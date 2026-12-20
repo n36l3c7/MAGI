@@ -18,8 +18,51 @@ cp env.example .env      # then set the passwords and MAGI_SECRET_KEY
 docker compose up -d --wait
 ```
 
+`MAGI_SECRET_KEY` is mandatory: at least 32 characters, never the placeholder.
+The API, the migrations and the command line refuse to start without a valid one.
+Generate it with:
+
+```sh
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Changing it later makes stored TOTP secrets unreadable, so users would have to
+enrol MFA again.
+
+`MAGI_ENVIRONMENT` defaults to `production`, where session cookies are marked
+`Secure` (HTTPS only). Set it to `development` only for local work over plain HTTP.
+
 The API listens on `http://localhost:8000` (`/health`, `/health/ready`).
 PostgreSQL is published on port 5432. Both ports can be changed in `.env`.
+
+## First administrator
+
+Nobody can self-register. Create the first admin from the command line (it prompts
+for the password, or reads `MAGI_ADMIN_PASSWORD`):
+
+```sh
+cd backend
+uv run python -m magi.cli create-admin --username admin
+```
+
+The admin then creates the other accounts through the API.
+
+Two more commands help when nobody with the right permissions can log in. Both are
+recorded in the audit log with the actor `cli`:
+
+```sh
+# Clear the failed-login counter and the 15-minute lockout
+uv run python -m magi.cli unlock --username alice
+
+# Set a temporary password (prompted, or MAGI_ADMIN_PASSWORD); the user must change
+# it at next login and all of the user's sessions are signed out
+uv run python -m magi.cli reset-password --username alice
+```
+
+## API
+
+The HTTP API lives under `/api/v1`. Interactive documentation is served at
+`/docs` (OpenAPI schema at `/openapi.json`).
 
 ## Running the backend on the host
 
@@ -46,7 +89,9 @@ uv run pytest
 ```
 
 Integration tests need the database and are skipped when it is unreachable.
-Set `MAGI_REQUIRE_DB=1` to make them fail instead.
+Set `MAGI_REQUIRE_DB=1` to make them fail instead. They never touch the development
+database: they recreate and use a separate `<database>_test` database (for example
+`magi_test`) on the same server, derived from `DATABASE_URL`.
 
 ## Migrations
 
