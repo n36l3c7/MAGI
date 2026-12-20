@@ -289,6 +289,40 @@ class ChatSessionOut(BaseModel):
     archived_at: datetime | None
 
 
+# --- messages ------------------------------------------------------------------------
+
+MESSAGE_MAX_LENGTH = 100_000
+
+
+class MessageCreate(StrictModel):
+    content: Annotated[str, StringConstraints(min_length=1, max_length=MESSAGE_MAX_LENGTH)]
+
+    @field_validator("content")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("content must not be blank")
+        return value
+
+
+class MessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    seq: int
+    role: Literal["user", "assistant"]
+    content: str
+    status: Literal["complete", "streaming", "error", "cancelled"]
+    provider: str | None
+    model: str | None
+    input_tokens: int | None
+    output_tokens: int | None
+    stop_reason: str | None
+    error_kind: str | None
+    created_at: datetime
+    completed_at: datetime | None
+
+
 # --- audit ---------------------------------------------------------------------------
 
 

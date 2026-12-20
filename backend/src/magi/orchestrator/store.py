@@ -1,0 +1,201 @@
+"""Persistence of chat turns. Every function runs in a short transaction.
+
+At most one answer per session is ``streaming``: the partial unique index
+``uq_messages_one_streaming`` enforces it across workers. A stream that crashed
+leaves its row ``streaming``; rows not touched for longer than the stale timeout
+are closed as ``error`` / ``interrupted``.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from magi.casper.models import ChatSession, Message, MessageStatus
+from magi.orchestrator.history import estimate_tokens
+
+STREAMING_INDEX = "uq_messages_one_streaming"
+ERROR_INTERRUPTED = "interrupted"
+
+
+class StreamInProgress(Exception):
+    """The session already has an answer streaming."""
+
+
+@dataclass(frozen=True)
+class OpenedTurn:
+    user_message_id: uuid.UUID
+    assistant_message_id: uuid.UUID
+
+
+async def expire_stale(
+    db: AsyncSession,
+    *,
+    now: datetime,
+    cutoff: datetime,
+    session_id: uuid.UUID | None = None,
+) -> int:
+    """Close ``streaming`` rows not touched since ``cutoff``. The caller commits."""
+    stmt = (
+        update(Message)
+        .where(Message.status == MessageStatus.STREAMING.value, Message.updated_at < cutoff)
+        .values(
+            status=MessageStatus.ERROR.value,
+            error_kind=ERROR_INTERRUPTED,
+            completed_at=now,
+            updated_at=now,
+        )
+    )
+    if session_id is not None:
+        stmt = stmt.where(Message.session_id == session_id)
+    result = await db.execute(stmt)
+    return int(result.rowcount)  # type: ignore[attr-defined]
+
+
+async def session_messages(db: AsyncSession, session_id: uuid.UUID) -> list[Message]:
+    stmt = select(Message).where(Message.session_id == session_id).order_by(Message.seq)
+    return list((await db.execute(stmt)).scalars())
+
+
+HISTORY_MAX_ROWS = 200
+
+
+async def recent_complete(
+    db: AsyncSession, session_id: uuid.UUID, *, budget: int, max_rows: int = HISTORY_MAX_ROWS
+) -> list[Message]:
+    """The newest ``complete`` messages, oldest first, enough to fill ``budget`` tokens.
+
+    Loads newest first and stops once the estimated size exceeds the budget (the row
+    that crosses it is kept so a pair is never cut in half), with a hard row cap.
+    """
+    stmt = (
+        select(Message)
+        .where(Message.session_id == session_id, Message.status == MessageStatus.COMPLETE.value)
+        .order_by(Message.seq.desc())
+        .limit(max_rows)
+    )
+    kept: list[Message] = []
+    used = 0
+    for message in (await db.execute(stmt)).scalars():
+        kept.append(message)
+        used += estimate_tokens(message.content)
+        if used > budget:
+            break
+    kept.reverse()
+    return kept
+
+
+async def count_user_streaming(db: AsyncSession, user_id: uuid.UUID) -> int:
+    """Answers currently streaming in sessions owned by ``user_id``."""
+    stmt = (
+        select(func.count())
+        .select_from(Message)
+        .join(ChatSession, ChatSession.id == Message.session_id)
+        .where(ChatSession.owner_id == user_id, Message.status == MessageStatus.STREAMING.value)
+    )
+    return int((await db.execute(stmt)).scalar_one())
+
+
+async def has_streaming(db: AsyncSession, session_id: uuid.UUID) -> bool:
+    stmt = select(Message.id).where(
+        Message.session_id == session_id, Message.status == MessageStatus.STREAMING.value
+    )
+    return (await db.execute(stmt.limit(1))).first() is not None
+
+
+async def open_turn(db: AsyncSession, chat: ChatSession, content: str, now: datetime) -> OpenedTurn:
+    """Save the user message and an empty ``streaming`` answer. The caller commits.
+
+    The caller holds the session row lock (``FOR UPDATE``), which serializes
+    ``seq`` allocation; the unique constraints are the backstop.
+    """
+    if await has_streaming(db, chat.id):
+        raise StreamInProgress
+    last = (
+        await db.execute(
+            select(func.coalesce(func.max(Message.seq), 0)).where(Message.session_id == chat.id)
+        )
+    ).scalar_one()
+    user = Message(
+        session_id=chat.id,
+        seq=last + 1,
+        role="user",
+        content=content,
+        status=MessageStatus.COMPLETE.value,
+        provider=chat.provider,
+        model=chat.model,
+        created_at=now,
+        updated_at=now,
+        completed_at=now,
+    )
+    answer = Message(
+        session_id=chat.id,
+        seq=last + 2,
+        role="assistant",
+        content="",
+        status=MessageStatus.STREAMING.value,
+        provider=chat.provider,
+        model=chat.model,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add_all([user, answer])
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        if STREAMING_INDEX in str(exc.orig):
+            raise StreamInProgress from None
+        raise
+    await db.execute(update(ChatSession).where(ChatSession.id == chat.id).values(updated_at=now))
+    return OpenedTurn(user.id, answer.id)
+
+
+async def save_partial(
+    db: AsyncSession, message_id: uuid.UUID, content: str, now: datetime
+) -> None:
+    await db.execute(
+        update(Message)
+        .where(Message.id == message_id, Message.status == MessageStatus.STREAMING.value)
+        .values(content=content, updated_at=now)
+    )
+
+
+async def touch(db: AsyncSession, message_id: uuid.UUID, now: datetime) -> None:
+    await db.execute(
+        update(Message)
+        .where(Message.id == message_id, Message.status == MessageStatus.STREAMING.value)
+        .values(updated_at=now)
+    )
+
+
+async def finalize(
+    db: AsyncSession,
+    message_id: uuid.UUID,
+    *,
+    status: MessageStatus,
+    content: str,
+    now: datetime,
+    stop_reason: str | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    error_kind: str | None = None,
+) -> bool:
+    """Close a ``streaming`` answer. False if it was no longer streaming."""
+    result = await db.execute(
+        update(Message)
+        .where(Message.id == message_id, Message.status == MessageStatus.STREAMING.value)
+        .values(
+            status=status.value,
+            content=content,
+            stop_reason=stop_reason,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            error_kind=error_kind,
+            completed_at=now,
+            updated_at=now,
+        )
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
