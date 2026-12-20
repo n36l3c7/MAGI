@@ -1,0 +1,174 @@
+"""Chat sessions: ``sessions.use``. Private to the owner unless explicitly shared."""
+
+import uuid
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Query, Response, status
+from sqlalchemy import func, or_, select
+
+from magi.casper import audit, permissions
+from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.models import ChatSession, SessionVisibility, User
+from magi.casper.routes.common import Pagination
+from magi.casper.schemas import ChatSessionCreate, ChatSessionOut, ChatSessionUpdate, Page
+
+router = APIRouter(prefix="/sessions", tags=["sessions"])
+
+Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
+
+
+def _not_found() -> Exception:
+    return api_error(status.HTTP_404_NOT_FOUND, "session_not_found", "Session not found")
+
+
+def _visible(user_id: uuid.UUID) -> object:
+    """Own sessions plus shared ones. Applied in the query, never after it."""
+    return or_(
+        ChatSession.owner_id == user_id,
+        ChatSession.visibility == SessionVisibility.SHARED.value,
+    )
+
+
+def _out(chat: ChatSession, owner_name: str, me: uuid.UUID) -> ChatSessionOut:
+    return ChatSessionOut(
+        id=chat.id,
+        owner_id=chat.owner_id,
+        owner_display_name=owner_name,
+        owned=chat.owner_id == me,
+        title=chat.title,
+        provider=chat.provider,
+        model=chat.model,
+        visibility=SessionVisibility(chat.visibility).value,
+        created_at=chat.created_at,
+        updated_at=chat.updated_at,
+        archived_at=chat.archived_at,
+    )
+
+
+async def _owner_name(db: DbSession, owner_id: uuid.UUID) -> str:
+    return (await db.execute(select(User.display_name).where(User.id == owner_id))).scalar_one()
+
+
+async def _get_visible(
+    db: DbSession, ctx: AuthContext, session_id: uuid.UUID, *, lock: bool = False
+) -> tuple[ChatSession, str]:
+    stmt = (
+        select(ChatSession, User.display_name)
+        .join(User, User.id == ChatSession.owner_id)
+        .where(ChatSession.id == session_id, _visible(ctx.user.id))  # type: ignore[arg-type]
+    )
+    if lock:
+        stmt = stmt.with_for_update(of=ChatSession)
+    row = (await db.execute(stmt)).one_or_none()
+    if row is None:
+        raise _not_found()
+    return row[0], row[1]
+
+
+def _require_owner(chat: ChatSession, ctx: AuthContext) -> None:
+    if chat.owner_id != ctx.user.id:
+        raise api_error(
+            status.HTTP_403_FORBIDDEN, "not_session_owner", "Only the owner can change this session"
+        )
+
+
+@router.get("")
+async def list_sessions(
+    ctx: Member,
+    db: DbSession,
+    page: Pagination,
+    scope: Annotated[Literal["mine", "shared", "all"], Query()] = "all",
+    include_archived: bool = False,
+) -> Page[ChatSessionOut]:
+    conditions: list[object] = [_visible(ctx.user.id)]
+    if scope == "mine":
+        conditions.append(ChatSession.owner_id == ctx.user.id)
+    elif scope == "shared":
+        conditions.append(ChatSession.visibility == SessionVisibility.SHARED.value)
+    if not include_archived:
+        conditions.append(ChatSession.archived_at.is_(None))
+    total = (
+        await db.execute(select(func.count()).select_from(ChatSession).where(*conditions))  # type: ignore[arg-type]
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            select(ChatSession, User.display_name)
+            .join(User, User.id == ChatSession.owner_id)
+            .where(*conditions)  # type: ignore[arg-type]
+            .order_by(ChatSession.updated_at.desc(), ChatSession.id)
+            .limit(page.limit)
+            .offset(page.offset)
+        )
+    ).all()
+    return Page(
+        items=[_out(chat, name, ctx.user.id) for chat, name in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) -> ChatSessionOut:
+    chat = ChatSession(
+        owner_id=ctx.user.id,
+        title=body.title,
+        provider=body.provider,
+        model=body.model,
+        visibility=SessionVisibility.PRIVATE.value,
+    )
+    db.add(chat)
+    await db.commit()
+    await db.refresh(chat)
+    return _out(chat, ctx.user.display_name, ctx.user.id)
+
+
+@router.get("/{session_id}")
+async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ChatSessionOut:
+    chat, name = await _get_visible(db, ctx, session_id)
+    return _out(chat, name, ctx.user.id)
+
+
+@router.patch("/{session_id}")
+async def update_session(
+    session_id: uuid.UUID, body: ChatSessionUpdate, ctx: Member, db: DbSession
+) -> ChatSessionOut:
+    chat, name = await _get_visible(db, ctx, session_id, lock=True)
+    _require_owner(chat, ctx)
+    fields = body.model_fields_set
+    if "title" in fields and body.title is not None:
+        chat.title = body.title
+    if "provider" in fields and body.provider is not None:
+        chat.provider = body.provider
+    if "model" in fields and body.model is not None:
+        chat.model = body.model
+    if "archived" in fields and body.archived is not None:
+        if body.archived and chat.archived_at is None:
+            chat.archived_at = ctx.now
+        elif not body.archived:
+            chat.archived_at = None
+    if (
+        "visibility" in fields
+        and body.visibility is not None
+        and body.visibility != chat.visibility
+    ):
+        chat.visibility = body.visibility
+        action = (
+            AuditAction.SESSION_SHARED
+            if body.visibility == "shared"
+            else AuditAction.SESSION_UNSHARED
+        )
+        audit.record(db, ctx.user, action, AuditTarget.SESSION, chat.id, at=ctx.now)
+    await db.commit()
+    await db.refresh(chat)
+    return _out(chat, name, ctx.user.id)
+
+
+@router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Response:
+    chat, _ = await _get_visible(db, ctx, session_id, lock=True)
+    _require_owner(chat, ctx)
+    await db.delete(chat)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

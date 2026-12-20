@@ -1,0 +1,66 @@
+"""Audit log, read only: ``audit.read``. There is no write path through the API."""
+
+import uuid
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
+
+from magi.casper import permissions
+from magi.casper.deps import AuthContext, DbSession, require
+from magi.casper.models import AuditEvent
+from magi.casper.routes.common import Pagination
+from magi.casper.schemas import AuditEventOut, Page
+
+router = APIRouter(prefix="/audit", tags=["audit"])
+
+Reader = Annotated[AuthContext, Depends(require(permissions.AUDIT_READ))]
+
+
+@router.get("")
+async def list_audit(
+    _: Reader,
+    db: DbSession,
+    page: Pagination,
+    actor_id: uuid.UUID | None = None,
+    actor: Annotated[str | None, Query(max_length=150, description="Actor username")] = None,
+    action: Annotated[str | None, Query(max_length=64)] = None,
+    target_type: Annotated[str | None, Query(max_length=64)] = None,
+    target_id: Annotated[str | None, Query(max_length=200)] = None,
+    from_: Annotated[datetime | None, Query(alias="from")] = None,
+    to: datetime | None = None,
+) -> Page[AuditEventOut]:
+    conditions = []
+    if actor_id is not None:
+        conditions.append(AuditEvent.actor_id == actor_id)
+    if actor is not None:
+        conditions.append(func.lower(AuditEvent.actor_username) == actor.strip().lower())
+    if action is not None:
+        conditions.append(AuditEvent.action == action)
+    if target_type is not None:
+        conditions.append(AuditEvent.target_type == target_type)
+    if target_id is not None:
+        conditions.append(AuditEvent.target_id == target_id)
+    if from_ is not None:
+        conditions.append(AuditEvent.at >= from_)
+    if to is not None:
+        conditions.append(AuditEvent.at <= to)
+    total = (
+        await db.execute(select(func.count()).select_from(AuditEvent).where(*conditions))
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            select(AuditEvent)
+            .where(*conditions)
+            .order_by(AuditEvent.at.desc(), AuditEvent.id.desc())
+            .limit(page.limit)
+            .offset(page.offset)
+        )
+    ).scalars()
+    return Page(
+        items=[AuditEventOut.model_validate(e) for e in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
