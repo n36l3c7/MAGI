@@ -1,0 +1,305 @@
+"""Request and response models for the Casper API."""
+
+import uuid
+from datetime import datetime
+from typing import Annotated, Any, Literal, Self
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+from magi.casper import permissions as permission_catalogue
+from magi.casper.models import LoginState
+from magi.casper.security import PASSWORD_MAX_LENGTH
+
+Password = Annotated[str, StringConstraints(min_length=1, max_length=PASSWORD_MAX_LENGTH)]
+TotpCode = Annotated[str, StringConstraints(min_length=6, max_length=10)]
+RecoveryCode = Annotated[str, StringConstraints(min_length=8, max_length=40)]
+
+
+class UserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    username: str
+    display_name: str
+    email: str | None
+    role_id: uuid.UUID
+    is_active: bool
+    must_change_password: bool
+    mfa_enabled: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+
+class RoleRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=150)
+    password: Password
+    # "bearer": the token is returned in the body. "cookie": it is set as an
+    # HttpOnly cookie and not returned.
+    transport: Literal["bearer", "cookie"] = "bearer"
+
+
+class LoginResponse(BaseModel):
+    state: LoginState
+    token: str | None
+    expires_at: datetime
+
+
+class SecondFactor(BaseModel):
+    """Exactly one of a TOTP code or a recovery code."""
+
+    code: TotpCode | None = None
+    recovery_code: RecoveryCode | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> Self:
+        if (self.code is None) == (self.recovery_code is None):
+            raise ValueError("Provide exactly one of code or recovery_code")
+        return self
+
+
+class MfaVerifyRequest(SecondFactor):
+    pass
+
+
+class SessionInfo(BaseModel):
+    state: LoginState
+    restriction: str | None
+    expires_at: datetime
+
+
+class MeResponse(BaseModel):
+    user: UserOut
+    role: RoleRef
+    permissions: list[str]
+    mfa_required: bool
+    session: SessionInfo
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: Password
+    new_password: Password
+
+
+class SessionStateResponse(BaseModel):
+    state: LoginState
+    restriction: str | None
+
+
+class MfaEnrollResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+
+
+class MfaEnrollRequest(BaseModel):
+    password: Password
+
+
+class MfaConfirmRequest(BaseModel):
+    code: TotpCode
+
+
+class RecoveryCodesResponse(BaseModel):
+    recovery_codes: list[str]
+
+
+class MfaDisableRequest(SecondFactor):
+    password: Password
+
+
+class RecoveryCodesRequest(BaseModel):
+    password: Password
+    code: TotpCode
+
+
+# --- pagination ----------------------------------------------------------------------
+
+
+class Page[T](BaseModel):
+    """Shape shared by every list endpoint."""
+
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+
+# --- users ---------------------------------------------------------------------------
+
+Username = Annotated[
+    str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,149}$")
+]
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Email = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
+]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class UserCreate(StrictModel):
+    username: Username
+    display_name: DisplayName
+    email: Email | None = None
+    role_id: uuid.UUID
+    # Temporary password chosen by the admin; the user must change it at first login.
+    password: Password
+
+
+class UserUpdate(StrictModel):
+    display_name: DisplayName | None = None
+    email: Email | None = None
+    role_id: uuid.UUID | None = None
+    is_active: bool | None = None
+
+    @model_validator(mode="after")
+    def _no_null_required_fields(self) -> Self:
+        for name in ("display_name", "role_id", "is_active"):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+class PasswordResetRequest(StrictModel):
+    password: Password
+
+
+# --- roles ---------------------------------------------------------------------------
+
+RoleName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+RoleDescription = Annotated[str, StringConstraints(max_length=1000)]
+
+
+def _check_permissions(values: list[str]) -> list[str]:
+    unknown = permission_catalogue.unknown_permissions(values)
+    if unknown:
+        raise ValueError(f"Unknown permissions: {', '.join(sorted(unknown))}")
+    return sorted(set(values))
+
+
+class PermissionOut(BaseModel):
+    name: str
+    description: str
+
+
+class RoleOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str
+    is_system: bool
+    mfa_required: bool
+    permissions: list[str]
+    user_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class RoleCreate(StrictModel):
+    name: RoleName
+    description: RoleDescription = ""
+    mfa_required: bool = False
+    permissions: list[str] = Field(default_factory=list)
+
+    _validate_permissions = field_validator("permissions")(_check_permissions)
+
+
+class RoleUpdate(StrictModel):
+    name: RoleName | None = None
+    description: RoleDescription | None = None
+    mfa_required: bool | None = None
+    permissions: list[str] | None = None
+
+    @field_validator("permissions")
+    @classmethod
+    def _validate_permissions(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else _check_permissions(value)
+
+    @model_validator(mode="after")
+    def _no_null_fields(self) -> Self:
+        for name in self.model_fields_set:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+# --- settings ------------------------------------------------------------------------
+
+
+class SecuritySettings(StrictModel):
+    mfa_required_for_all: bool
+
+
+# --- chat sessions -------------------------------------------------------------------
+
+SessionTitle = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+]
+ProviderName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+ModelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class ChatSessionCreate(StrictModel):
+    title: SessionTitle
+    provider: ProviderName
+    model: ModelName
+
+
+class ChatSessionUpdate(StrictModel):
+    title: SessionTitle | None = None
+    provider: ProviderName | None = None
+    model: ModelName | None = None
+    visibility: Literal["private", "shared"] | None = None
+    archived: bool | None = None
+
+    @model_validator(mode="after")
+    def _no_null_fields(self) -> Self:
+        for name in self.model_fields_set:
+            if getattr(self, name) is None:
+                raise ValueError(f"{name} cannot be null")
+        return self
+
+
+class ChatSessionOut(BaseModel):
+    id: uuid.UUID
+    owner_id: uuid.UUID
+    owner_display_name: str
+    owned: bool
+    title: str
+    provider: str
+    model: str
+    visibility: Literal["private", "shared"]
+    created_at: datetime
+    updated_at: datetime
+    archived_at: datetime | None
+
+
+# --- audit ---------------------------------------------------------------------------
+
+
+class AuditEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    at: datetime
+    actor_id: uuid.UUID | None
+    actor_username: str | None
+    action: str
+    target_type: str
+    target_id: str | None
+    details: dict[str, Any]

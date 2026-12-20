@@ -1,0 +1,204 @@
+"""Command line administration.
+
+Usage::
+
+    python -m magi.cli create-admin --username <name>
+    python -m magi.cli reset-password --username <name>
+    python -m magi.cli unlock --username <name>
+"""
+
+import argparse
+import asyncio
+import getpass
+import os
+import sys
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import UTC, datetime
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from magi.casper import audit, auth_service, permissions
+from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.models import Role, User
+from magi.config import ConfigurationError, get_settings
+
+ADMIN_PASSWORD_ENV = "MAGI_ADMIN_PASSWORD"  # noqa: S105
+CLI_ACTOR = "cli"
+ADMIN_ROLE_NAME = "admin"
+
+
+class CliError(Exception):
+    """A user-facing error; the message is printed and the exit code is 1."""
+
+
+async def create_admin(
+    db: AsyncSession, username: str, password: str, *, display_name: str | None = None
+) -> User:
+    """Create an active admin with the system admin role. Commits."""
+    username = username.strip()
+    if not username:
+        raise CliError("Username must not be empty")
+    if await auth_service.get_user_by_username(db, username) is not None:
+        raise CliError(f"User {username!r} already exists")
+    role = (
+        await db.execute(select(Role).where(Role.name == ADMIN_ROLE_NAME, Role.is_system))
+    ).scalar_one_or_none()
+    if role is None:
+        raise CliError("System admin role not found; run the database migrations first")
+    missing = permissions.ADMIN_LOCKED_PERMISSIONS - set(role.permissions)
+    if missing:
+        raise CliError("System admin role lacks required permissions: " + ", ".join(missing))
+
+    user = User(
+        username=username,
+        display_name=display_name or username,
+        role_id=role.id,
+        is_active=True,
+        must_change_password=False,
+    )
+    try:
+        await auth_service.set_password(user, password, must_change=False)
+    except auth_service.AuthServiceError as exc:
+        raise CliError(exc.message) from exc
+    db.add(user)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise CliError(f"User {username!r} already exists") from exc
+    audit.record(
+        db,
+        None,
+        AuditAction.USER_CREATED,
+        AuditTarget.USER,
+        user.id,
+        {"username": user.username, "role": role.name},
+        actor_username=CLI_ACTOR,
+        at=datetime.now(UTC),
+    )
+    await db.commit()
+    return user
+
+
+async def _get_user(db: AsyncSession, username: str) -> User:
+    user = await auth_service.get_user_by_username(db, username, for_update=True)
+    if user is None:
+        raise CliError(f"User {username.strip()!r} does not exist")
+    return user
+
+
+async def reset_password(db: AsyncSession, username: str, password: str) -> User:
+    """Set a new password that must be changed at next login; revoke all sessions. Commits."""
+    user = await _get_user(db, username)
+    try:
+        await auth_service.set_password(user, password, must_change=True)
+    except auth_service.AuthServiceError as exc:
+        raise CliError(exc.message) from exc
+    now = datetime.now(UTC)
+    user.failed_logins = 0
+    user.locked_until = None
+    await auth_service.revoke_user_sessions(db, user.id, now)
+    audit.record(
+        db,
+        None,
+        AuditAction.PASSWORD_RESET,
+        AuditTarget.USER,
+        user.id,
+        actor_username=CLI_ACTOR,
+        at=now,
+    )
+    await db.commit()
+    return user
+
+
+async def unlock(db: AsyncSession, username: str) -> User:
+    """Clear the failed-login counter and any lockout. Commits."""
+    user = await _get_user(db, username)
+    now = datetime.now(UTC)
+    was_locked = auth_service.is_locked(user, now)
+    user.failed_logins = 0
+    user.locked_until = None
+    audit.record(
+        db,
+        None,
+        AuditAction.USER_UNLOCKED,
+        AuditTarget.USER,
+        user.id,
+        {"was_locked": was_locked},
+        actor_username=CLI_ACTOR,
+        at=now,
+    )
+    await db.commit()
+    return user
+
+
+def _read_password() -> str:
+    from_env = os.environ.get(ADMIN_PASSWORD_ENV)
+    if from_env:
+        return from_env
+    if not sys.stdin.isatty():
+        raise CliError(f"No terminal for the password prompt; set {ADMIN_PASSWORD_ENV}")
+    first = getpass.getpass("Password: ")
+    second = getpass.getpass("Repeat password: ")
+    if first != second:
+        raise CliError("Passwords do not match")
+    return first
+
+
+async def _with_session(
+    action: Callable[[AsyncSession], Awaitable[object]],
+) -> None:
+    engine = create_async_engine(get_settings().async_database_url)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            await action(db)
+    finally:
+        await engine.dispose()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m magi.cli")
+    sub = parser.add_subparsers(dest="command", required=True)
+    create = sub.add_parser("create-admin", help="Create an administrator account")
+    create.add_argument("--username", required=True)
+    create.add_argument("--display-name", default=None)
+    reset = sub.add_parser(
+        "reset-password", help="Set a temporary password (changed at next login)"
+    )
+    reset.add_argument("--username", required=True)
+    unlock_cmd = sub.add_parser("unlock", help="Clear a login lockout")
+    unlock_cmd.add_argument("--username", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        get_settings()  # fail fast on invalid configuration
+        if args.command == "create-admin":
+            password = _read_password()
+            asyncio.run(
+                _with_session(
+                    lambda db: create_admin(
+                        db, args.username, password, display_name=args.display_name
+                    )
+                )
+            )
+            print(f"Admin {args.username!r} created.")
+        elif args.command == "reset-password":
+            password = _read_password()
+            asyncio.run(_with_session(lambda db: reset_password(db, args.username, password)))
+            print(f"Password of {args.username!r} reset; it must be changed at next login.")
+        elif args.command == "unlock":
+            asyncio.run(_with_session(lambda db: unlock(db, args.username)))
+            print(f"User {args.username!r} unlocked.")
+    except CliError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except ConfigurationError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

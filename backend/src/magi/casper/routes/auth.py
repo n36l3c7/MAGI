@@ -1,0 +1,245 @@
+"""Authentication endpoints: login, MFA, logout, password, current user."""
+
+from datetime import datetime
+from typing import NoReturn
+
+from fastapi import APIRouter, Request, Response, status
+
+from magi.casper import auth_service
+from magi.casper.auth_service import AuthServiceError, LoginOutcome
+from magi.casper.deps import (
+    SESSION_COOKIE,
+    AuthContext,
+    ClockDep,
+    CurrentLogin,
+    DbSession,
+    SelfService,
+    api_error,
+)
+from magi.casper.models import LoginState
+from magi.casper.schemas import (
+    LoginRequest,
+    LoginResponse,
+    MeResponse,
+    MfaConfirmRequest,
+    MfaDisableRequest,
+    MfaEnrollRequest,
+    MfaEnrollResponse,
+    MfaVerifyRequest,
+    PasswordChangeRequest,
+    RecoveryCodesRequest,
+    RecoveryCodesResponse,
+    RoleRef,
+    SessionInfo,
+    SessionStateResponse,
+    UserOut,
+)
+from magi.config import get_settings
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+_INVALID_LOGIN = (status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "Invalid credentials")
+
+
+def _client_info(request: Request) -> tuple[str | None, str | None]:
+    ip = request.client.host if request.client else None
+    return request.headers.get("User-Agent"), ip
+
+
+def _no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+
+
+def _set_session_cookie(
+    response: Response, token: str, expires_at: datetime, now: datetime
+) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=max(0, int((expires_at - now).total_seconds())),
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=not get_settings().is_development,
+    )
+
+
+def _clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        SESSION_COOKIE,
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=not get_settings().is_development,
+    )
+
+
+def _login_response(
+    response: Response, outcome: LoginOutcome, *, use_cookie: bool, now: datetime
+) -> LoginResponse:
+    _no_store(response)
+    issued = outcome.issued
+    if use_cookie:
+        _set_session_cookie(response, issued.token, issued.login_session.expires_at, now)
+    return LoginResponse(
+        state=outcome.state,
+        token=None if use_cookie else issued.token,
+        expires_at=issued.login_session.expires_at,
+    )
+
+
+async def _fail(db: DbSession, exc: AuthServiceError) -> NoReturn:
+    """Answer with the service error, first committing the failure if it changed state."""
+    if exc.persist:
+        await db.commit()
+    raise api_error(exc.status_code, exc.code, exc.message) from exc
+
+
+def _state_response(ctx: AuthContext) -> SessionStateResponse:
+    return SessionStateResponse(state=ctx.state, restriction=ctx.restriction)
+
+
+async def _refresh(db: DbSession, ctx: AuthContext) -> None:
+    ctx.mfa_required = await auth_service.mfa_required_for(db, ctx.role)
+    await auth_service.refresh_login_state(db, ctx.login_session, ctx.user, ctx.role)
+
+
+@router.post("/login")
+async def login(
+    body: LoginRequest, request: Request, response: Response, db: DbSession, clock: ClockDep
+) -> LoginResponse:
+    now = clock.now()
+    user_agent, ip = _client_info(request)
+    outcome = await auth_service.authenticate(
+        db, body.username, body.password, now, user_agent=user_agent, ip=ip
+    )
+    await db.commit()
+    if outcome is None:
+        raise api_error(*_INVALID_LOGIN)
+    return _login_response(response, outcome, use_cookie=body.transport == "cookie", now=now)
+
+
+@router.post("/mfa/verify")
+async def mfa_verify(
+    body: MfaVerifyRequest, request: Request, response: Response, ctx: CurrentLogin, db: DbSession
+) -> LoginResponse:
+    if ctx.state is not LoginState.MFA_PENDING:
+        raise api_error(status.HTTP_409_CONFLICT, "mfa_not_pending", "No MFA verification pending")
+    user_agent, ip = _client_info(request)
+    outcome = await auth_service.complete_mfa_login(
+        db,
+        ctx.login_session,
+        ctx.user,
+        ctx.now,
+        code=body.code,
+        recovery_code=body.recovery_code,
+        user_agent=user_agent,
+        ip=ip,
+    )
+    await db.commit()
+    if outcome is None:
+        raise api_error(status.HTTP_401_UNAUTHORIZED, "invalid_code", "The code is not valid")
+    return _login_response(response, outcome, use_cookie=ctx.via_cookie, now=ctx.now)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(ctx: CurrentLogin, db: DbSession) -> Response:
+    await auth_service.revoke_session(db, ctx.login_session, ctx.now)
+    await db.commit()
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    _clear_session_cookie(response)
+    return response
+
+
+@router.get("/me")
+async def me(ctx: SelfService) -> MeResponse:
+    return MeResponse(
+        user=UserOut.model_validate(ctx.user),
+        role=RoleRef.model_validate(ctx.role),
+        permissions=sorted(ctx.permissions),
+        mfa_required=ctx.mfa_required,
+        session=SessionInfo(
+            state=ctx.state,
+            restriction=ctx.restriction,
+            expires_at=ctx.login_session.expires_at,
+        ),
+    )
+
+
+@router.post("/password")
+async def change_password(
+    body: PasswordChangeRequest, ctx: SelfService, db: DbSession
+) -> SessionStateResponse:
+    try:
+        await auth_service.change_own_password(
+            db, ctx.user, ctx.login_session, body.current_password, body.new_password, ctx.now
+        )
+    except AuthServiceError as exc:
+        await _fail(db, exc)
+    await _refresh(db, ctx)
+    await db.commit()
+    return _state_response(ctx)
+
+
+@router.post("/mfa/enroll")
+async def mfa_enroll(
+    body: MfaEnrollRequest, ctx: SelfService, db: DbSession, response: Response
+) -> MfaEnrollResponse:
+    try:
+        enrollment = await auth_service.start_mfa_enrollment(db, ctx.user, body.password, ctx.now)
+    except AuthServiceError as exc:
+        await _fail(db, exc)
+    await db.commit()
+    _no_store(response)
+    return MfaEnrollResponse(secret=enrollment.secret, otpauth_uri=enrollment.otpauth_uri)
+
+
+@router.post("/mfa/confirm")
+async def mfa_confirm(
+    body: MfaConfirmRequest, ctx: SelfService, db: DbSession, response: Response
+) -> RecoveryCodesResponse:
+    try:
+        codes = await auth_service.confirm_mfa_enrollment(db, ctx.user, body.code, ctx.now)
+    except AuthServiceError as exc:
+        await _fail(db, exc)
+    await _refresh(db, ctx)
+    await db.commit()
+    _no_store(response)
+    return RecoveryCodesResponse(recovery_codes=codes)
+
+
+@router.post("/mfa/disable")
+async def mfa_disable(
+    body: MfaDisableRequest, ctx: SelfService, db: DbSession
+) -> SessionStateResponse:
+    try:
+        await auth_service.disable_mfa(
+            db,
+            ctx.user,
+            ctx.role,
+            body.password,
+            ctx.now,
+            code=body.code,
+            recovery_code=body.recovery_code,
+        )
+    except AuthServiceError as exc:
+        await _fail(db, exc)
+    await _refresh(db, ctx)
+    await db.commit()
+    return _state_response(ctx)
+
+
+@router.post("/mfa/recovery-codes")
+async def mfa_recovery_codes(
+    body: RecoveryCodesRequest, ctx: SelfService, db: DbSession, response: Response
+) -> RecoveryCodesResponse:
+    try:
+        codes = await auth_service.regenerate_recovery_codes(
+            db, ctx.user, body.password, body.code, ctx.now
+        )
+    except AuthServiceError as exc:
+        await _fail(db, exc)
+    await db.commit()
+    _no_store(response)
+    return RecoveryCodesResponse(recovery_codes=codes)
