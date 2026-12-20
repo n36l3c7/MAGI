@@ -1,21 +1,165 @@
+"""Shared fixtures.
+
+Database tests run against a dedicated ``<dbname>_test`` database, recreated once
+per test session from the Alembic migrations and reset before each test. When
+PostgreSQL is unreachable those tests are skipped, unless ``MAGI_REQUIRE_DB=1``.
+"""
+
+import asyncio
 import os
-from collections.abc import AsyncIterator
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
+from alembic.config import Config
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 
-os.environ.setdefault("MAGI_SECRET_KEY", "test-secret-key-not-for-production")
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+os.environ.setdefault("MAGI_SECRET_KEY", "test-secret-key-not-for-production-0123456789")
+# Explicit, so no test depends on the production default. Tests that need production
+# behaviour patch the settings themselves.
+os.environ["MAGI_ENVIRONMENT"] = "development"
+# Cheap Argon2 parameters: tests hash many passwords.
+os.environ.setdefault("MAGI_ARGON2_TIME_COST", "1")
+os.environ.setdefault("MAGI_ARGON2_MEMORY_COST", "1024")
+os.environ.setdefault("MAGI_ARGON2_PARALLELISM", "1")
 # Without a root .env (which Settings reads as a fallback) point at a local default.
-if not (Path(__file__).resolve().parents[2] / ".env").exists():
+if not (BACKEND_DIR.parent / ".env").exists():
     os.environ.setdefault("DATABASE_URL", "postgresql://magi:magi@localhost:5432/magi")
 
+from magi.config import Settings, get_settings  # noqa: E402
+
+
+def _derive_test_url() -> URL:
+    configured = make_url(Settings().async_database_url)  # type: ignore[call-arg]
+    name = configured.database or "magi"
+    return configured.set(database=name if name.endswith("_test") else f"{name}_test")
+
+
+TEST_DATABASE_URL = _derive_test_url()
+# Everything that reads settings from now on (app, Alembic, CLI subprocesses) uses
+# the test database, never the development one.
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL.render_as_string(hide_password=False)
+get_settings.cache_clear()
+
 from magi import db  # noqa: E402
+from magi.casper import auth_service  # noqa: E402
+from magi.casper.clock import FakeClock, get_clock  # noqa: E402
+from magi.casper.models import LoginState, Role, User  # noqa: E402
 from magi.main import create_app  # noqa: E402
+
+DEFAULT_PASSWORD = "correct horse battery staple"  # noqa: S105
+
+_seed_rows: dict[str, list[dict[str, Any]]] = {}
+
+
+# --- database lifecycle --------------------------------------------------------------
+
+
+def alembic_config() -> Config:
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    return cfg
+
+
+async def _recreate_database() -> None:
+    name = TEST_DATABASE_URL.database
+    if not name or not name.endswith("_test"):  # pragma: no cover - safety net
+        raise RuntimeError(f"Refusing to recreate non-test database {name!r}")
+    admin = create_async_engine(
+        TEST_DATABASE_URL.set(database="postgres"), isolation_level="AUTOCOMMIT", poolclass=NullPool
+    )
+    try:
+        async with admin.connect() as conn:
+            await conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+            await conn.execute(text(f'CREATE DATABASE "{name}"'))
+    finally:
+        await admin.dispose()
+
+
+def _tables() -> Sequence[Any]:
+    return list(db.Base.metadata.sorted_tables)
+
+
+async def _snapshot_seed() -> None:
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            for table in _tables():
+                rows = (await conn.execute(select(table))).mappings().all()
+                _seed_rows[table.name] = [dict(r) for r in rows]
+    finally:
+        await engine.dispose()
+
+
+async def reset_database() -> None:
+    """Empty every table and restore the rows the migrations seeded."""
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            names = ", ".join(f'"{t.name}"' for t in _tables())
+            await conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
+            for table in _tables():
+                rows = _seed_rows.get(table.name)
+                if rows:
+                    await conn.execute(table.insert(), rows)
+    finally:
+        await engine.dispose()
+
+
+def build_test_schema() -> None:
+    from alembic import command
+
+    command.upgrade(alembic_config(), "head")
+    asyncio.run(_snapshot_seed())
+
+
+@pytest.fixture(scope="session")
+def test_database() -> Iterator[URL]:
+    """Recreate the test database and migrate it to head, once per session."""
+    try:
+        asyncio.run(_recreate_database())
+    except Exception as exc:
+        if os.environ.get("MAGI_REQUIRE_DB") == "1":
+            pytest.fail(f"Database required but unreachable: {exc!r}")
+        pytest.skip("PostgreSQL is not reachable (set DATABASE_URL or start the db service)")
+    build_test_schema()
+    yield TEST_DATABASE_URL
+
+
+@pytest.fixture
+async def clean_db(test_database: URL) -> AsyncIterator[None]:
+    await reset_database()
+    yield
+    await db.dispose_engine()
+
+
+@pytest.fixture
+async def require_db(clean_db: None) -> AsyncIterator[None]:
+    """Backward-compatible alias: a reachable, clean test database."""
+    yield
+
+
+@pytest.fixture
+async def db_session(clean_db: None) -> AsyncIterator[AsyncSession]:
+    """A session on the test database for arranging and asserting state."""
+    async with db.get_sessionmaker()() as session:
+        yield session
+
+
+# --- application ---------------------------------------------------------------------
 
 
 @pytest.fixture
 async def client() -> AsyncIterator[AsyncClient]:
+    """Client for endpoints that need no database."""
     app = create_app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
@@ -23,14 +167,112 @@ async def client() -> AsyncIterator[AsyncClient]:
 
 
 @pytest.fixture
-async def require_db() -> AsyncIterator[None]:
-    """Skip when the database is unreachable, unless MAGI_REQUIRE_DB=1."""
-    try:
-        await db.ping()
-    except Exception as exc:
-        await db.dispose_engine()
-        if os.environ.get("MAGI_REQUIRE_DB") == "1":
-            pytest.fail(f"Database required but unreachable: {exc!r}")
-        pytest.skip("PostgreSQL is not reachable (set DATABASE_URL or start the db service)")
-    yield
-    await db.dispose_engine()
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def app(clean_db: None, clock: FakeClock) -> Any:
+    application = create_app()
+    application.dependency_overrides[get_clock] = lambda: clock
+    return application
+
+
+@pytest.fixture
+async def api_client(app: Any) -> AsyncIterator[AsyncClient]:
+    """Unauthenticated client bound to the test database."""
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
+        yield c
+
+
+MakeUser = Callable[..., Awaitable[User]]
+
+
+@pytest.fixture
+def make_user(db_session: AsyncSession, clock: FakeClock) -> MakeUser:
+    """Factory: ``await make_user(username=None, *, role="reader", permissions=None, ...)``.
+
+    ``permissions`` (a list) creates a dedicated custom role holding exactly those
+    permissions; otherwise ``role`` names an existing role. ``mfa=True`` enables TOTP
+    with a fresh secret (read it back with ``security.decrypt_totp_secret``).
+    """
+
+    async def _make(
+        username: str | None = None,
+        *,
+        password: str = DEFAULT_PASSWORD,
+        role: str = "reader",
+        permissions: list[str] | None = None,
+        role_mfa_required: bool | None = None,
+        must_change_password: bool = False,
+        is_active: bool = True,
+        mfa: bool = False,
+    ) -> User:
+        from magi.casper import security
+
+        if permissions is not None:
+            role_obj = Role(name=f"custom-{uuid.uuid4().hex[:8]}", permissions=list(permissions))
+            db_session.add(role_obj)
+            await db_session.flush()
+        else:
+            role_obj = (
+                await db_session.execute(select(Role).where(Role.name == role))
+            ).scalar_one()
+        if role_mfa_required is not None:
+            role_obj.mfa_required = role_mfa_required
+        user = User(
+            username=username or f"user-{uuid.uuid4().hex[:8]}",
+            display_name="Test User",
+            password_hash=security.hash_password(password),
+            role_id=role_obj.id,
+            is_active=is_active,
+            must_change_password=must_change_password,
+        )
+        if mfa:
+            user.totp_secret_encrypted = security.encrypt_totp_secret(security.new_totp_secret())
+            user.totp_enabled_at = clock.now()
+        db_session.add(user)
+        await db_session.commit()
+        return user
+
+    return _make
+
+
+AuthHeaders = Callable[..., Awaitable[dict[str, str]]]
+
+
+@pytest.fixture
+def auth_headers(db_session: AsyncSession, clock: FakeClock) -> AuthHeaders:
+    """Factory: ``await auth_headers(user, state=LoginState.FULL)`` -> bearer headers.
+
+    Issues a login session directly, skipping the login flow.
+    """
+
+    async def _headers(user: User, state: LoginState = LoginState.FULL) -> dict[str, str]:
+        issued = await auth_service.create_login_session(db_session, user, state, clock.now())
+        await db_session.commit()
+        return {"Authorization": f"Bearer {issued.token}"}
+
+    return _headers
+
+
+ClientFor = Callable[..., Awaitable[AsyncClient]]
+
+
+@pytest.fixture
+async def client_for(app: Any, auth_headers: AuthHeaders) -> AsyncIterator[ClientFor]:
+    """Factory: ``await client_for(user)`` -> AsyncClient authenticated as ``user``."""
+    opened: list[AsyncClient] = []
+
+    async def _client(user: User, state: LoginState = LoginState.FULL) -> AsyncClient:
+        c = AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers=await auth_headers(user, state),
+        )
+        opened.append(c)
+        return c
+
+    yield _client
+    for c in opened:
+        await c.aclose()
