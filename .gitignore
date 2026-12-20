@@ -1,0 +1,20 @@
+# Secrets and local configuration
+.env
+.env.*
+secrets/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+
+# Data
+data/
+*.sqlite
