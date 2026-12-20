@@ -1,6 +1,6 @@
 [project]
 name = "magi"
-version = "0.2.0"
+version = "0.3.0"
 description = "Knowledge and LLM engine for a cybersecurity team"
 requires-python = ">=3.13"
 dependencies = [
@@ -14,6 +14,8 @@ dependencies = [
     "pyotp>=2.12.5",
     "cryptography>=51.0.1",
     "anyio>=4.16.0",
+    "anthropic>=2.23.0",
+    "openai>=3.74.1",
 ]
 
 [dependency-groups]
@@ -23,6 +25,7 @@ dev = [
     "httpx",
     "ruff",
     "mypy",
+    "httpx2>=2.18.1",
 ]
 
 [build-system]
