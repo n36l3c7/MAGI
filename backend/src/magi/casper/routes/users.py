@@ -1,0 +1,233 @@
+"""User administration: ``users.manage``."""
+
+import uuid
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+
+from magi.casper import accounts, audit, auth_service, permissions
+from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.auth_service import AuthServiceError
+from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.models import Role, User
+from magi.casper.routes.common import Pagination, raise_service_error
+from magi.casper.schemas import (
+    Page,
+    PasswordResetRequest,
+    UserCreate,
+    UserOut,
+    UserUpdate,
+)
+
+router = APIRouter(prefix="/users", tags=["users"])
+
+Manager = Annotated[AuthContext, Depends(require(permissions.USERS_MANAGE))]
+
+
+def _not_found() -> Exception:
+    return api_error(status.HTTP_404_NOT_FOUND, "user_not_found", "User not found")
+
+
+def _unknown_role() -> Exception:
+    return api_error(422, "unknown_role", "Role does not exist")
+
+
+def _within(ctx: AuthContext, required: list[str]) -> None:
+    try:
+        accounts.ensure_within(ctx.permissions, required)
+    except AuthServiceError as exc:
+        raise_service_error(exc)
+
+
+async def _load_target(db: DbSession, ctx: AuthContext, user_id: uuid.UUID) -> tuple[User, Role]:
+    """Lock the target user; the actor must hold every permission of its current role."""
+    user = await _load_user(db, user_id)
+    role = await auth_service.get_role(db, user.role_id)
+    _within(ctx, role.permissions)
+    return user, role
+
+
+async def _load_user(db: DbSession, user_id: uuid.UUID) -> User:
+    stmt = select(User).where(User.id == user_id).with_for_update()
+    user = (await db.execute(stmt)).scalar_one_or_none()
+    if user is None:
+        raise _not_found()
+    return user
+
+
+@router.get("")
+async def list_users(
+    _: Manager,
+    db: DbSession,
+    page: Pagination,
+    q: Annotated[str | None, Query(max_length=150)] = None,
+    is_active: bool | None = None,
+    role_id: uuid.UUID | None = None,
+) -> Page[UserOut]:
+    conditions = []
+    if q:
+        pattern = f"%{q.strip().lower().replace('%', '').replace('_', '')}%"
+        conditions.append(
+            or_(
+                func.lower(User.username).like(pattern), func.lower(User.display_name).like(pattern)
+            )
+        )
+    if is_active is not None:
+        conditions.append(User.is_active.is_(is_active))
+    if role_id is not None:
+        conditions.append(User.role_id == role_id)
+    total = (
+        await db.execute(select(func.count()).select_from(User).where(*conditions))
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            select(User)
+            .where(*conditions)
+            .order_by(func.lower(User.username), User.id)
+            .limit(page.limit)
+            .offset(page.offset)
+        )
+    ).scalars()
+    return Page(
+        items=[UserOut.model_validate(u) for u in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_user(body: UserCreate, ctx: Manager, db: DbSession) -> UserOut:
+    role = await db.get(Role, body.role_id)
+    if role is None:
+        raise _unknown_role()
+    _within(ctx, role.permissions)
+    if await auth_service.get_user_by_username(db, body.username) is not None:
+        raise api_error(status.HTTP_409_CONFLICT, "username_taken", "Username already exists")
+    user = User(
+        username=body.username,
+        display_name=body.display_name,
+        email=body.email,
+        role_id=role.id,
+        is_active=True,
+    )
+    try:
+        await auth_service.set_password(user, body.password, must_change=True)
+    except AuthServiceError as exc:
+        raise_service_error(exc)
+    db.add(user)
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise api_error(
+            status.HTTP_409_CONFLICT, "username_taken", "Username already exists"
+        ) from exc
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.USER_CREATED,
+        AuditTarget.USER,
+        user.id,
+        {"username": user.username, "role": role.name},
+        at=ctx.now,
+    )
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.get("/{user_id}")
+async def get_user(user_id: uuid.UUID, _: Manager, db: DbSession) -> UserOut:
+    user = await db.get(User, user_id)
+    if user is None:
+        raise _not_found()
+    return UserOut.model_validate(user)
+
+
+@router.patch("/{user_id}")
+async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: DbSession) -> UserOut:
+    await accounts.lock_managers(db)
+    user, old_role = await _load_target(db, ctx, user_id)
+    fields = body.model_fields_set
+    changed: list[str] = []
+    is_self = user.id == ctx.user.id
+    new_role: Role | None = None
+    deactivated = False
+
+    if "display_name" in fields and body.display_name != user.display_name:
+        user.display_name = body.display_name  # type: ignore[assignment]
+        changed.append("display_name")
+    if "email" in fields and body.email != user.email:
+        user.email = body.email
+        changed.append("email")
+    if "role_id" in fields and body.role_id != user.role_id:
+        if is_self:
+            raise_service_error(accounts.forbid_self("You cannot change your own role"))
+        new_role = await db.get(Role, body.role_id)
+        if new_role is None:
+            raise _unknown_role()
+        _within(ctx, new_role.permissions)
+        user.role_id = new_role.id
+    if "is_active" in fields and body.is_active is not None and body.is_active != user.is_active:
+        deactivated = not body.is_active
+        if deactivated and is_self:
+            raise_service_error(accounts.forbid_self("You cannot deactivate yourself"))
+        user.is_active = body.is_active
+        if not deactivated:
+            changed.append("is_active")
+
+    if new_role is not None or deactivated:
+        await db.flush()
+        try:
+            await accounts.ensure_manager_remains(db)
+        except AuthServiceError as exc:
+            raise_service_error(exc)
+        await auth_service.revoke_user_sessions(db, user.id, ctx.now)
+
+    if changed:
+        audit.record(
+            db, ctx.user, AuditAction.USER_UPDATED, AuditTarget.USER, user.id,
+            {"changed": changed}, at=ctx.now,
+        )  # fmt: skip
+    if new_role is not None:
+        audit.record(
+            db, ctx.user, AuditAction.ROLE_ASSIGNED, AuditTarget.USER, user.id,
+            {"from": old_role.name, "to": new_role.name}, at=ctx.now,
+        )  # fmt: skip
+    if deactivated:
+        audit.record(
+            db, ctx.user, AuditAction.USER_DEACTIVATED, AuditTarget.USER, user.id, at=ctx.now
+        )
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.post("/{user_id}/reset-password")
+async def reset_password(
+    user_id: uuid.UUID, body: PasswordResetRequest, ctx: Manager, db: DbSession
+) -> UserOut:
+    user, _role = await _load_target(db, ctx, user_id)
+    try:
+        await auth_service.set_password(user, body.password, must_change=True)
+    except AuthServiceError as exc:
+        raise_service_error(exc)
+    user.failed_logins = 0
+    user.locked_until = None
+    await auth_service.revoke_user_sessions(db, user.id, ctx.now)
+    audit.record(db, ctx.user, AuditAction.PASSWORD_RESET, AuditTarget.USER, user.id, at=ctx.now)
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.post("/{user_id}/reset-mfa")
+async def reset_mfa(user_id: uuid.UUID, ctx: Manager, db: DbSession) -> UserOut:
+    user, _role = await _load_target(db, ctx, user_id)
+    await auth_service.reset_mfa(db, user, ctx.user, ctx.now)
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
