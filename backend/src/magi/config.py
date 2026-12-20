@@ -29,6 +29,36 @@ class Settings(BaseSettings):
     # Maximum concurrent Argon2 computations, run in worker threads off the event loop.
     argon2_max_threads: int = Field(default=4, ge=1, validation_alias="MAGI_ARGON2_MAX_THREADS")
 
+    # Model providers. Secrets: never logged, never returned by the API.
+    anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    # May embed credentials (user:pass@host), so it is handled as a secret too.
+    ollama_base_url: SecretStr | None = Field(default=None, validation_alias="OLLAMA_BASE_URL")
+
+    # Chat turns.
+    chat_max_tokens: int = Field(default=2048, ge=1, validation_alias="MAGI_CHAT_MAX_TOKENS")
+    chat_history_token_budget: int = Field(
+        default=8000, ge=1, validation_alias="MAGI_CHAT_HISTORY_TOKEN_BUDGET"
+    )
+    # A `streaming` answer not touched for this long is considered crashed.
+    chat_stream_stale_seconds: int = Field(
+        default=120, ge=10, validation_alias="MAGI_CHAT_STREAM_STALE_SECONDS"
+    )
+    # Concurrent streaming answers one user may have across all of their sessions.
+    chat_max_streams_per_user: int = Field(
+        default=3, ge=1, validation_alias="MAGI_CHAT_MAX_STREAMS_PER_USER"
+    )
+    # SSE keep-alive comment interval while waiting for the provider.
+    chat_heartbeat_seconds: float = Field(
+        default=15.0, gt=0, validation_alias="MAGI_CHAT_HEARTBEAT_SECONDS"
+    )
+
+    @field_validator("anthropic_api_key", "ollama_base_url", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("secret_key")
     @classmethod
     def _check_secret_key(cls, value: SecretStr) -> SecretStr:
