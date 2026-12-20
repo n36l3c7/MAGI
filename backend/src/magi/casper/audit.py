@@ -1,0 +1,100 @@
+"""Audit log recording.
+
+Events are added to the caller's database session, so they commit or roll back
+together with the change they describe. The log is append-only: this module has
+no update or delete path, and none must be added elsewhere.
+"""
+
+import enum
+import uuid
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from magi.casper.models import AuditEvent, User
+
+
+class AuditAction(enum.StrEnum):
+    LOGIN_SUCCEEDED = "login.succeeded"
+    LOGIN_FAILED = "login.failed"
+    LOGIN_LOCKED = "login.locked"
+    PASSWORD_CHANGED = "password.changed"  # noqa: S105
+    PASSWORD_RESET = "password.reset"  # noqa: S105
+    MFA_ENROLLED = "mfa.enrolled"
+    MFA_DISABLED = "mfa.disabled"
+    MFA_RESET = "mfa.reset"
+    MFA_RECOVERY_CODES_REGENERATED = "mfa.recovery_codes_regenerated"
+    USER_CREATED = "user.created"
+    USER_UPDATED = "user.updated"
+    USER_DEACTIVATED = "user.deactivated"
+    USER_UNLOCKED = "user.unlocked"
+    ROLE_CREATED = "role.created"
+    ROLE_UPDATED = "role.updated"
+    ROLE_DELETED = "role.deleted"
+    ROLE_ASSIGNED = "role.assigned"
+    SETTINGS_SECURITY_CHANGED = "settings.security_changed"
+    SESSION_SHARED = "session.shared"
+    SESSION_UNSHARED = "session.unshared"
+
+
+class AuditTarget(enum.StrEnum):
+    USER = "user"
+    ROLE = "role"
+    SETTINGS = "settings"
+    SESSION = "session"
+
+
+# Keys that may never appear in audit details, at any depth.
+_FORBIDDEN_KEY_PARTS = ("password", "secret", "token", "otp", "api_key", "private_key")
+_FORBIDDEN_KEYS = frozenset({"code", "codes", "code_hash", "recovery_code", "recovery_codes"})
+
+
+class AuditDetailsError(ValueError):
+    """Audit details contain a key reserved for secrets."""
+
+
+def _check_details(value: Any, path: str = "details") -> None:
+    if isinstance(value, Mapping):
+        for key, inner in value.items():
+            k = str(key).lower()
+            if k in _FORBIDDEN_KEYS or any(part in k for part in _FORBIDDEN_KEY_PARTS):
+                raise AuditDetailsError(f"Secret-like key {path}.{key} is not allowed in audit")
+            _check_details(inner, f"{path}.{key}")
+    elif isinstance(value, list | tuple):
+        for i, inner in enumerate(value):
+            _check_details(inner, f"{path}[{i}]")
+
+
+def record(
+    session: AsyncSession,
+    actor: User | None,
+    action: AuditAction | str,
+    target_type: AuditTarget | str,
+    target_id: uuid.UUID | str | None,
+    details: Mapping[str, Any] | None = None,
+    *,
+    actor_username: str | None = None,
+    at: datetime | None = None,
+) -> AuditEvent:
+    """Add an audit event to ``session``. The caller commits.
+
+    ``actor_username`` overrides the name kept on the event (for example the
+    name typed in a failed login, or ``cli``).
+    """
+    payload = dict(details or {})
+    _check_details(payload)
+    event = AuditEvent(
+        at=at or datetime.now(UTC),
+        actor_id=actor.id if actor is not None else None,
+        actor_username=(actor_username or (actor.username if actor is not None else None)),
+        action=str(action),
+        target_type=str(target_type),
+        target_id=str(target_id) if target_id is not None else None,
+        details=payload,
+    )
+    if event.actor_username is not None:
+        event.actor_username = event.actor_username[:150]
+    session.add(event)
+    return event
