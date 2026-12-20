@@ -6,6 +6,8 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import func, or_, select
 
+from magi.balthasar import service as provider_service
+from magi.balthasar.registry import ProviderUnavailable, registry
 from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
@@ -50,7 +52,7 @@ async def _owner_name(db: DbSession, owner_id: uuid.UUID) -> str:
     return (await db.execute(select(User.display_name).where(User.id == owner_id))).scalar_one()
 
 
-async def _get_visible(
+async def get_visible_session(
     db: DbSession, ctx: AuthContext, session_id: uuid.UUID, *, lock: bool = False
 ) -> tuple[ChatSession, str]:
     stmt = (
@@ -66,11 +68,31 @@ async def _get_visible(
     return row[0], row[1]
 
 
-def _require_owner(chat: ChatSession, ctx: AuthContext) -> None:
+def require_owner(chat: ChatSession, ctx: AuthContext) -> None:
     if chat.owner_id != ctx.user.id:
         raise api_error(
             status.HTTP_403_FORBIDDEN, "not_session_owner", "Only the owner can change this session"
         )
+
+
+async def validate_selection(db: DbSession, provider_id: str, model: str) -> None:
+    """422 unless the provider exists, is enabled and configured, and offers ``model``.
+
+    The model is checked only when the provider can list its models. The read
+    transaction is ended before contacting the provider.
+    """
+    try:
+        config = await registry.load(db, provider_id)
+        registry.check_usable(config)
+    except ProviderUnavailable as exc:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
+    finally:
+        # Ends the read transaction (commit, not rollback: loaded objects stay usable).
+        await db.commit()
+    try:
+        await provider_service.check_model(config, model)
+    except ProviderUnavailable as exc:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
 
 
 @router.get("")
@@ -111,6 +133,7 @@ async def list_sessions(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) -> ChatSessionOut:
+    await validate_selection(db, body.provider, body.model)
     chat = ChatSession(
         owner_id=ctx.user.id,
         title=body.title,
@@ -126,7 +149,7 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
 
 @router.get("/{session_id}")
 async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ChatSessionOut:
-    chat, name = await _get_visible(db, ctx, session_id)
+    chat, name = await get_visible_session(db, ctx, session_id)
     return _out(chat, name, ctx.user.id)
 
 
@@ -134,9 +157,17 @@ async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Chat
 async def update_session(
     session_id: uuid.UUID, body: ChatSessionUpdate, ctx: Member, db: DbSession
 ) -> ChatSessionOut:
-    chat, name = await _get_visible(db, ctx, session_id, lock=True)
-    _require_owner(chat, ctx)
     fields = body.model_fields_set
+    if fields & {"provider", "model"}:
+        current, _ = await get_visible_session(db, ctx, session_id)
+        require_owner(current, ctx)
+        await validate_selection(
+            db,
+            body.provider if body.provider is not None else current.provider,
+            body.model if body.model is not None else current.model,
+        )
+    chat, name = await get_visible_session(db, ctx, session_id, lock=True)
+    require_owner(chat, ctx)
     if "title" in fields and body.title is not None:
         chat.title = body.title
     if "provider" in fields and body.provider is not None:
@@ -167,8 +198,8 @@ async def update_session(
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Response:
-    chat, _ = await _get_visible(db, ctx, session_id, lock=True)
-    _require_owner(chat, ctx)
+    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    require_owner(chat, ctx)
     await db.delete(chat)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
