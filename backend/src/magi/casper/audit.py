@@ -37,6 +37,8 @@ class AuditAction(enum.StrEnum):
     SETTINGS_SECURITY_CHANGED = "settings.security_changed"
     SESSION_SHARED = "session.shared"
     SESSION_UNSHARED = "session.unshared"
+    PROVIDER_UPDATED = "provider.updated"
+    PROVIDER_TESTED = "provider.tested"
 
 
 class AuditTarget(enum.StrEnum):
@@ -44,6 +46,7 @@ class AuditTarget(enum.StrEnum):
     ROLE = "role"
     SETTINGS = "settings"
     SESSION = "session"
+    PROVIDER = "provider"
 
 
 # Keys that may never appear in audit details, at any depth.
