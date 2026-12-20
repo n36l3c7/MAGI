@@ -8,9 +8,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.clock import FakeClock
 from tests.conftest import ClientFor, MakeUser
+from tests.fake_provider import FakeProvider
 from tests.helpers import audit_events
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _providers(fake_provider: FakeProvider) -> FakeProvider:
+    return fake_provider
+
 
 ZERO = "00000000-0000-0000-0000-000000000000"
 BODY = {"title": "Phishing triage", "provider": "local", "model": "llama3"}

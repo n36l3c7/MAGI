@@ -30,6 +30,9 @@ os.environ["MAGI_ENVIRONMENT"] = "development"
 os.environ.setdefault("MAGI_ARGON2_TIME_COST", "1")
 os.environ.setdefault("MAGI_ARGON2_MEMORY_COST", "1024")
 os.environ.setdefault("MAGI_ARGON2_PARALLELISM", "1")
+# No test may reach a real provider, whatever the root .env says.
+os.environ["ANTHROPIC_API_KEY"] = ""
+os.environ["OLLAMA_BASE_URL"] = ""
 # Without a root .env (which Settings reads as a fallback) point at a local default.
 if not (BACKEND_DIR.parent / ".env").exists():
     os.environ.setdefault("DATABASE_URL", "postgresql://magi:magi@localhost:5432/magi")
@@ -54,6 +57,7 @@ from magi.casper import auth_service  # noqa: E402
 from magi.casper.clock import FakeClock, get_clock  # noqa: E402
 from magi.casper.models import LoginState, Role, User  # noqa: E402
 from magi.main import create_app  # noqa: E402
+from tests.fake_provider import FakeProvider  # noqa: E402
 
 DEFAULT_PASSWORD = "correct horse battery staple"  # noqa: S105
 
@@ -276,3 +280,24 @@ async def client_for(app: Any, auth_headers: AuthHeaders) -> AsyncIterator[Clien
     yield _client
     for c in opened:
         await c.aclose()
+
+
+# --- providers -----------------------------------------------------------------------
+
+
+@pytest.fixture
+async def fake_provider(db_session: AsyncSession) -> AsyncIterator[FakeProvider]:
+    """Both seeded providers (``claude``, ``local``) enabled and served by one FakeProvider.
+
+    Configure the returned object before the request that uses it.
+    """
+    from magi.balthasar.registry import registry
+
+    fake = FakeProvider()
+    await db_session.execute(text("UPDATE providers SET enabled = true"))
+    await db_session.commit()
+    async with (
+        registry.override_kind("claude", fake.factory),
+        registry.override_kind("openai_compatible", fake.factory),
+    ):
+        yield fake
