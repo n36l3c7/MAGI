@@ -26,7 +26,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://magi:ci-throwaway@localhost:5432/magi
-      MAGI_SECRET_KEY: ci-throwaway-secret
+      MAGI_SECRET_KEY: ci-throwaway-secret-key-not-used-anywhere-else
       MAGI_REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
