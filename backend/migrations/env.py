@@ -7,6 +7,7 @@ from alembic import context
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import magi.casper.models  # noqa: F401  (registers tables on the metadata)
 from magi.config import get_settings
 from magi.db import Base
 
