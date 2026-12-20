@@ -1,4 +1,4 @@
-"""ORM models for accounts, roles, login sessions, chat sessions and the audit log."""
+"""ORM models for accounts, roles, login sessions, chat sessions, messages and the audit log."""
 
 import enum
 import uuid
@@ -22,6 +22,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from magi.balthasar.models import ProviderRow  # noqa: F401  (registers "providers")
 from magi.db import Base
 
 
@@ -160,7 +161,9 @@ class ChatSession(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     title: Mapped[str] = mapped_column(String(300), nullable=False)
-    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    provider: Mapped[str] = mapped_column(
+        String(64), ForeignKey("providers.id", ondelete="RESTRICT"), nullable=False
+    )
     model: Mapped[str] = mapped_column(String(200), nullable=False)
     visibility: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=SessionVisibility.PRIVATE.value
@@ -168,6 +171,51 @@ class ChatSession(Base):
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MessageStatus(enum.StrEnum):
+    COMPLETE = "complete"
+    STREAMING = "streaming"
+    ERROR = "error"
+    CANCELLED = "cancelled"
+
+
+class Message(Base):
+    """One turn of a chat session. At most one ``streaming`` message per session."""
+
+    __tablename__ = "messages"
+    __table_args__ = (
+        UniqueConstraint("session_id", "seq", name="uq_messages_session_seq"),
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_messages_role"),
+        CheckConstraint(
+            "status IN ('complete', 'streaming', 'error', 'cancelled')", name="ck_messages_status"
+        ),
+        Index(
+            "uq_messages_one_streaming",
+            "session_id",
+            unique=True,
+            postgresql_where=text("status = 'streaming'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    provider: Mapped[str | None] = mapped_column(String(64))
+    model: Mapped[str | None] = mapped_column(String(200))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    stop_reason: Mapped[str | None] = mapped_column(String(64))
+    error_kind: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # Last write while streaming; a stale `streaming` row is a crashed stream.
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditEvent(Base):

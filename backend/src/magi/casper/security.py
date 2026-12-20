@@ -160,6 +160,13 @@ def _derive_key(info: bytes) -> bytes:
     return base64.urlsafe_b64encode(hkdf.derive(master))
 
 
+def fernet_for(info: bytes) -> Fernet:
+    """Fernet keyed from ``MAGI_SECRET_KEY`` with a purpose-specific HKDF label."""
+    if info == _HKDF_INFO_TOTP:
+        raise ValueError("The TOTP label is reserved")
+    return Fernet(_derive_key(info))
+
+
 def _totp_fernet() -> Fernet:
     return Fernet(_derive_key(_HKDF_INFO_TOTP))
 
