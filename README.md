@@ -626,6 +626,23 @@ Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
 `422 draft_too_long`) and `MAGI_LIVE_MAX_STREAMS_PER_USER` (more open live views get
 `429 too_many_live_streams`).
 
+## Daily work
+
+- **Export and print.** A session or a document can be downloaded as Markdown
+  (`GET /api/v1/sessions/{id}/export`, `GET /api/v1/documents/{id}/export`) or printed to
+  PDF from the browser. The file holds only what the person exporting may read: withheld
+  answers become one fixed line, unreadable sources are left out, and the TLP in the
+  header is the strictest over the readable documents used. Every export is audited.
+- **Notifications.** The bell lists events that concern you: added to a session or level
+  changed, a document you pinned or cited got a new version, indexing of your document
+  failed, feedback on your session, a provider down (for `providers.manage`), an
+  evaluation run you started finished. Each kind can be switched off. A notification
+  stores no text; titles are shown only while you may still read the target. At most
+  500 are kept per user.
+- **Search in sessions.** `GET /api/v1/sessions/search?q=` finds questions and answers in
+  the sessions you may read: words in Italian and English, and IP addresses, hashes and
+  CVE ids matched exactly. Answers withheld from you are never found nor counted.
+
 ## Security model
 
 These rules are enforced by the backend; the interface only shows their effect.
@@ -704,6 +721,9 @@ uv run alembic upgrade head
 uv run alembic downgrade base
 uv run alembic revision -m "describe the change"
 ```
+
+Upgrading to 0.13.0 (migration 0012) rewrites every row of the messages table to index
+it for search: run it at a quiet moment.
 
 ## Layout
 
