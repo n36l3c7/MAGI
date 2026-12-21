@@ -1,0 +1,48 @@
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.label {
+  color: var(--color-text);
+}
+
+/* The written word stays in the text colour: the "down" red does not reach 4.5:1 as text
+   on the lighter surfaces. Colour lives on the shape next to it. */
+.dot {
+  flex: none;
+  color: var(--dot-color);
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.operational {
+  --dot-color: var(--color-status-ok);
+}
+.degraded {
+  --dot-color: var(--color-status-degraded);
+}
+.down {
+  --dot-color: var(--color-status-down);
+}
+.unknown {
+  --dot-color: var(--color-text-muted);
+}
+
+/* The dot changes shape too, so the state never relies on colour alone. */
+.degraded .dot {
+  border-radius: 2px 50% 50% 2px;
+}
+.down .dot {
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.unknown .dot {
+  background: transparent;
+  border: 2px dotted currentColor;
+}

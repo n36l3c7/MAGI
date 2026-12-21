@@ -1,0 +1,16 @@
+/** Every route of the application, in one place. */
+export const paths = {
+  home: '/',
+  login: '/login',
+  loginMfa: '/login/mfa',
+  forcedPassword: '/forced/password',
+  forcedMfa: '/forced/mfa',
+  sessions: '/sessioni',
+  resources: '/risorse',
+  models: '/modelli',
+  team: '/team',
+  status: '/stato',
+  account: '/account',
+} as const;
+
+export type AppPath = (typeof paths)[keyof typeof paths];

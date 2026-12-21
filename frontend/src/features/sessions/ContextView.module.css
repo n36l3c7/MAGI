@@ -1,0 +1,156 @@
+.stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.skeleton {
+  display: block;
+  height: 5rem;
+}
+
+.meta {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.bar {
+  display: flex;
+  height: 1rem;
+  overflow: hidden;
+  border: 1px solid var(--color-control);
+  border-radius: var(--radius);
+}
+
+/* Monochrome: each part has its own grey level; the table beside it carries the names. */
+.segment,
+.swatch {
+  --level: #ececec;
+  background: var(--level);
+}
+.segment[data-part='instructions'],
+.swatch[data-part='instructions'] {
+  --level: #ececec;
+}
+.segment[data-part='pinned'],
+.swatch[data-part='pinned'] {
+  --level: #bdbdbd;
+}
+.segment[data-part='retrieved'],
+.swatch[data-part='retrieved'] {
+  --level: #8f8f8f;
+}
+.segment[data-part='history'],
+.swatch[data-part='history'] {
+  --level: #636363;
+}
+.segment[data-part='question'],
+.swatch[data-part='question'] {
+  --level: #3a3a3a;
+}
+
+.segment + .segment {
+  border-left: 1px solid var(--color-bg);
+}
+
+.partName {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.swatch {
+  display: inline-block;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1px solid var(--color-control);
+}
+
+.source {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 12rem;
+}
+
+.docTitle {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.section {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.scores {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-xs);
+}
+
+/* Not cited: dashed outline plus the written label, never colour alone. */
+.notCited {
+  border-style: dashed;
+}
+
+.details summary {
+  min-height: var(--target);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.pre {
+  margin: 0;
+  padding: var(--space-3);
+  max-height: 24rem;
+  overflow: auto;
+  background: var(--color-black);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plainList {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.prompt summary {
+  min-height: var(--target);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.prompt > * + * {
+  margin-top: var(--space-3);
+}
+
+.note {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}

@@ -1,0 +1,57 @@
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  background: var(--color-black);
+  border: 2px dashed var(--color-control);
+  border-radius: var(--radius);
+}
+
+.dragging {
+  border-style: solid;
+  border-color: var(--color-text);
+}
+
+.dropTitle {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: var(--text-lg);
+  margin: 0;
+}
+
+.fileLabel {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  font-weight: 500;
+}
+
+.fileInput {
+  max-width: 100%;
+  min-height: var(--target);
+  color: var(--color-text);
+}
+
+.fileName {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.problem {
+  margin: 0;
+  padding-left: var(--space-2);
+  border-left: 3px solid var(--color-text);
+}
+
+.progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}

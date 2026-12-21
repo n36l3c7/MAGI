@@ -1,0 +1,109 @@
+# MAGI web: serves the single-page app and proxies the API on the same origin.
+# Variables (envsubst, only MAGI_* are substituted):
+#   MAGI_API_UPSTREAM     where the API listens, for example http://api:8000
+#   MAGI_MAX_UPLOAD_MB    largest request body in MB (match the API's MAGI_MAX_UPLOAD_MB)
+
+server_tokens off;
+
+# The client address the API sees is always the one that reached this server: any
+# X-Forwarded-For sent by the client is replaced, never appended to.
+map $http_x_forwarded_proto $magi_forwarded_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
+server {
+    listen 8080;
+    listen [::]:8080;
+    server_name _;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    client_max_body_size ${MAGI_MAX_UPLOAD_MB}m;
+
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    gzip_min_length 1024;
+
+    include /etc/nginx/snippets/security-headers.conf;
+
+    # Container health check (not proxied).
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        include /etc/nginx/snippets/security-headers.conf;
+        return 200 "ok\n";
+    }
+
+    # Answer streaming: no buffering, long read timeout, no compression.
+    location ~ ^/api/v1/sessions/[^/]+/messages$ {
+        proxy_pass ${MAGI_API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $magi_forwarded_proto;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_cache off;
+        gzip off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    location /api/ {
+        proxy_pass ${MAGI_API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $magi_forwarded_proto;
+        proxy_read_timeout 120s;
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    location /health {
+        proxy_pass ${MAGI_API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $magi_forwarded_proto;
+        proxy_read_timeout 10s;
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # Hashed build output: cache for a year.
+    location /assets/ {
+        try_files $uri =404;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # The shell of the app is never cached, so a new build is picked up at once.
+    location = /index.html {
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # Static files that are not hashed (favicon).
+    location = /favicon.svg {
+        add_header Cache-Control "public, max-age=3600" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # History fallback for client-side routes.
+    location / {
+        try_files $uri /index.html;
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+}

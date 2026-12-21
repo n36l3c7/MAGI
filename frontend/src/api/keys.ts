@@ -1,0 +1,44 @@
+import type {
+  AuditListParams,
+  DocumentListParams,
+  PageParams,
+  SessionListParams,
+  UserListParams,
+  Uuid,
+} from './types';
+
+/** Central query-key factory: the same key means the same data everywhere. */
+export const queryKeys = {
+  session: ['auth', 'session'] as const,
+  health: ['health', 'ready'] as const,
+  providers: ['providers'] as const,
+  providerModels: (id: string) => ['providers', id, 'models'] as const,
+  collections: ['collections'] as const,
+  documents: ['documents'] as const,
+  documentList: (params: DocumentListParams) => ['documents', 'list', params] as const,
+  document: (id: Uuid) => ['documents', 'detail', id] as const,
+  documentVersions: (id: Uuid, params?: PageParams) =>
+    ['documents', 'detail', id, 'versions', params ?? {}] as const,
+  documentVersion: (id: Uuid, number: number) =>
+    ['documents', 'detail', id, 'versions', number] as const,
+  documentEntities: (id: Uuid) => ['documents', 'detail', id, 'entities'] as const,
+  entityDocuments: (type: string, value: string, params?: PageParams) =>
+    ['entities', type, value, params ?? {}] as const,
+  search: (body: unknown) => ['search', body] as const,
+  sessions: ['sessions'] as const,
+  sessionList: (params: SessionListParams) => ['sessions', 'list', params] as const,
+  chatSession: (id: Uuid) => ['sessions', 'detail', id] as const,
+  messages: (sessionId: Uuid, params?: PageParams) =>
+    ['sessions', 'detail', sessionId, 'messages', params ?? {}] as const,
+  sources: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'sources'] as const,
+  sessionCollections: (sessionId: Uuid) =>
+    ['sessions', 'detail', sessionId, 'collections'] as const,
+  messageContext: (messageId: Uuid) => ['messages', messageId, 'context'] as const,
+  usedVersion: (sessionId: Uuid, documentId: Uuid, number: number) =>
+    ['sessions', 'detail', sessionId, 'sources', documentId, 'versions', number] as const,
+  users: (params: UserListParams) => ['users', params] as const,
+  roles: (params?: PageParams) => ['roles', params ?? {}] as const,
+  permissions: ['permissions'] as const,
+  securitySettings: ['settings', 'security'] as const,
+  audit: (params: AuditListParams) => ['audit', params] as const,
+};

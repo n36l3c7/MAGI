@@ -1,0 +1,71 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+  min-width: var(--target);
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font-weight: 500;
+  font-size: var(--text-sm);
+  line-height: 1;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+
+.primary {
+  background: var(--color-text);
+  color: var(--color-text-inverse);
+}
+.primary:hover:not(:disabled) {
+  background: #ffffff;
+}
+
+.secondary {
+  background: var(--color-surface);
+  border-color: var(--color-control);
+  color: var(--color-text);
+}
+.secondary:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+.ghost {
+  background: transparent;
+  color: var(--color-text);
+}
+.ghost:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+/* Destructive actions stay monochrome: a double border and the written label mark them. */
+.danger {
+  background: transparent;
+  border: 3px double var(--color-text);
+  color: var(--color-text);
+}
+.danger:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+}
+
+.button:disabled,
+.button[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.small {
+  font-size: var(--text-xs);
+}
+
+.block {
+  width: 100%;
+}
+
+.icon {
+  padding: 0;
+  width: var(--target);
+}

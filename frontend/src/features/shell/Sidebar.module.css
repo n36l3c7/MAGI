@@ -1,0 +1,146 @@
+.sidebar {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: var(--sidebar-width);
+  padding: var(--space-4) var(--space-3);
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-line);
+  overflow-y: auto;
+}
+
+.collapsed {
+  width: var(--sidebar-width-collapsed);
+  align-items: center;
+  padding-inline: var(--space-2);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.collapsed .top {
+  flex-direction: column;
+}
+
+.brand {
+  padding-left: var(--space-2);
+  text-decoration: none;
+}
+
+.collapsed .brand {
+  padding-left: 0;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  width: 100%;
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius);
+  border-left: 3px solid transparent;
+  color: var(--color-text-muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.collapsed .link {
+  justify-content: center;
+  padding: 0;
+}
+
+.link:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.link[aria-current='page'] {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-left-color: var(--color-text);
+}
+
+.hexes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-line);
+  width: 100%;
+}
+
+.hexTitle {
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.hexLink {
+  display: flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.collapsed .hexLink {
+  justify-content: center;
+  padding: var(--space-1) 0;
+}
+
+.hexLink:hover {
+  background: var(--color-surface);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.user {
+  width: 100%;
+}
+
+.userTrigger {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.userText {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.userName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.userRole {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}

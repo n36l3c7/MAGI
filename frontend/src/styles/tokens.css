@@ -1,0 +1,62 @@
+/*
+ * Design tokens. Monochrome dark; colour is reserved for system status and is
+ * always shown next to a written label. Every colour used for text must stay
+ * at 4.5:1 or better against the surface it sits on (see tokens.test.ts).
+ */
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --color-bg: #151515;
+  --color-sidebar: #111111;
+  --color-surface: #1c1c1c;
+  --color-surface-hover: #242424;
+  --color-black: #000000;
+
+  /* Lines */
+  --color-line: #2a2a2a;
+  --color-control: #7a7a7a; /* borders of interactive controls, 3:1 on surfaces */
+
+  /* Text */
+  --color-text: #ececec;
+  --color-text-muted: #a3a3a3;
+  --color-text-inverse: #151515;
+
+  /* Status only */
+  --color-status-ok: #6ee7a0;
+  --color-status-degraded: #fbbf24;
+  --color-status-down: #ef4444;
+
+  /* Type */
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --font-display: 'Shippori Mincho B1', 'Hiragino Mincho ProN', 'Yu Mincho', serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.75rem;
+  --text-2xl: 2.5rem;
+  --text-hero: clamp(2.5rem, 8vw, 5.5rem);
+
+  /* Space and shape */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --radius: 6px;
+  --target: 44px;
+  --sidebar-width: 15.5rem;
+  --sidebar-width-collapsed: 4.75rem;
+
+  --focus-ring: 2px solid var(--color-text);
+  --focus-offset: 2px;
+  --shadow-overlay: 0 12px 40px rgb(0 0 0 / 0.6);
+  --z-sticky: 10;
+  --z-overlay: 100;
+  --z-toast: 200;
+}

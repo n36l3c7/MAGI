@@ -1,0 +1,50 @@
+.form {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 44rem;
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.collections {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.collection {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 0 calc(var(--space-5) + var(--space-2));
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.skeleton {
+  display: block;
+  height: 6rem;
+}
+
+.error {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
