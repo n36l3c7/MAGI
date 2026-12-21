@@ -266,6 +266,8 @@ class ChatSessionUpdate(StrictModel):
     model: ModelName | None = None
     visibility: Literal["private", "shared"] | None = None
     archived: bool | None = None
+    # Needed to share a session whose answers used documents that are still personal.
+    acknowledge_personal_sources: bool = False
 
     @model_validator(mode="after")
     def _no_null_fields(self) -> Self:
@@ -305,6 +307,13 @@ class MessageCreate(StrictModel):
         return value
 
 
+class CitationOut(BaseModel):
+    label: str
+    document_id: uuid.UUID
+    version: int
+    title: str
+
+
 class MessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -321,6 +330,8 @@ class MessageOut(BaseModel):
     error_kind: str | None
     created_at: datetime
     completed_at: datetime | None
+    # Sources the answer cited that the caller may read.
+    citations: list[CitationOut] = Field(default_factory=list)
 
 
 # --- audit ---------------------------------------------------------------------------

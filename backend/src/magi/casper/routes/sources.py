@@ -1,0 +1,669 @@
+"""Sources of a session, its collections, the saved context of an answer, the versions
+a citation points to, and "save as research".
+
+Everything about a session is readable by whoever may read the session and writable by
+its owner only. Material comes back through ``magi.orchestrator.queries``, which applies
+the viewer's visibility inside the SQL: a personal document of the owner never reaches
+someone else reading a shared session.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from magi.casper import audit, permissions
+from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.models import ChatSession, Message, MessageStatus, SessionVisibility
+from magi.casper.routes.chat_sessions import get_visible_session, require_owner
+from magi.casper.routes.documents import DocumentOut, Title, document_out
+from magi.casper.schemas import StrictModel
+from magi.config import get_settings
+from magi.melchior import access, extraction, service
+from magi.melchior.models import (
+    Collection,
+    Document,
+    DocumentKind,
+    DocumentVersion,
+    DocumentVisibility,
+    Tlp,
+)
+from magi.orchestrator import queries
+from magi.orchestrator.models import (
+    MessageContextItem,
+    SessionCollection,
+    SessionSource,
+    SourceState,
+)
+from magi.orchestrator.queries import Viewer
+
+router = APIRouter(tags=["sources"])
+
+Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
+Creator = Annotated[AuthContext, Depends(require(permissions.DOCUMENTS_WRITE_OWN))]
+
+SOURCE_AUDIT = {
+    SourceState.PINNED.value: AuditAction.SESSION_SOURCE_PINNED,
+    SourceState.EXCLUDED.value: AuditAction.SESSION_SOURCE_EXCLUDED,
+}
+
+
+# --- schemas -------------------------------------------------------------------------
+
+
+class SourceOut(BaseModel):
+    document_id: uuid.UUID
+    title: str
+    deleted: bool
+    # Answers whose context held the document, and answers that cited it.
+    times_retrieved: int
+    times_cited: int
+    state: Literal["pinned", "excluded"] | None
+    last_used_at: datetime | None
+
+
+class SourceStateBody(StrictModel):
+    state: Literal["pinned", "excluded", "none"]
+
+
+class SourceStateOut(BaseModel):
+    document_id: uuid.UUID
+    state: Literal["pinned", "excluded"] | None
+
+
+class CollectionSelection(BaseModel):
+    # Empty: every collection the user can use.
+    collection_ids: list[uuid.UUID]
+
+
+class CollectionSelectionBody(StrictModel):
+    collection_ids: list[uuid.UUID] = Field(max_length=200)
+
+
+class ContextItemOut(BaseModel):
+    ordinal: int
+    label: str
+    origin: str
+    document_id: uuid.UUID
+    version: int
+    title: str
+    heading_path: str
+    content: str
+    token_count: int
+    reasons: list[str]
+    scores: dict[str, Any]
+    cited: bool
+
+
+class AtFieldExcludedOut(BaseModel):
+    id: str
+    name: str
+
+
+class MessageContextOut(BaseModel):
+    message_id: uuid.UUID
+    question_message_id: uuid.UUID | None
+    provider: str
+    model: str
+    prompt_version: str
+    budget_tokens: int
+    composition: dict[str, Any]
+    at_field_excluded: list[AtFieldExcludedOut]
+    search_query: str
+    created_at: datetime
+    items: list[ContextItemOut]
+    # Exactly what was sent. Session owner only: the block may hold sources hidden from
+    # other readers.
+    system_prompt: str | None = None
+    user_turn: str | None = None
+
+
+class UsedVersionOut(BaseModel):
+    document_id: uuid.UUID
+    title: str
+    deleted: bool
+    number: int
+    content: str
+    note: str | None
+    created_at: datetime
+
+
+class SaveAsDocumentBody(StrictModel):
+    title: Title
+    collection_id: uuid.UUID
+
+
+# --- helpers -------------------------------------------------------------------------
+
+
+def _viewer(ctx: AuthContext) -> Viewer:
+    return Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+
+
+def _document_not_found() -> Exception:
+    return api_error(status.HTTP_404_NOT_FOUND, "document_not_found", "Document not found")
+
+
+def _personal(visibility: str) -> bool:
+    return visibility == DocumentVisibility.PERSONAL.value
+
+
+# --- sources -------------------------------------------------------------------------
+
+
+@router.get("/sessions/{session_id}/sources")
+async def list_sources(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list[SourceOut]:
+    await get_visible_session(db, ctx, session_id)
+    usage = await queries.session_sources(db, session_id, _viewer(ctx))
+    return [
+        SourceOut(
+            document_id=u.document_id,
+            title=u.title,
+            deleted=u.deleted,
+            times_retrieved=u.times_retrieved,
+            times_cited=u.times_cited,
+            state=u.state,  # type: ignore[arg-type]
+            last_used_at=u.last_used_at,
+        )
+        for u in usage
+    ]
+
+
+@router.put("/sessions/{session_id}/sources/{document_id}")
+async def set_source(
+    session_id: uuid.UUID,
+    document_id: uuid.UUID,
+    body: SourceStateBody,
+    ctx: Member,
+    db: DbSession,
+) -> SourceStateOut:
+    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    require_owner(chat, ctx)
+    include_shared = ctx.has(permissions.DOCUMENTS_READ_SHARED)
+
+    current = (
+        await db.execute(
+            select(SessionSource).where(
+                SessionSource.session_id == chat.id, SessionSource.document_id == document_id
+            )
+        )
+    ).scalar_one_or_none()
+    previous = current.state if current is not None else None
+
+    visibility: str
+    if body.state == "none":
+        # The owner can always clear a row of their own session, whatever happened to
+        # the document since. The answer is the same whether a row or a document exists.
+        if current is None:
+            return SourceStateOut(document_id=document_id, state=None)
+        visibility = (
+            await db.execute(select(Document.visibility).where(Document.id == document_id))
+        ).scalar_one()
+    else:
+        # Pinning and excluding need a live document the owner can see.
+        found = (
+            await db.execute(
+                select(Document.visibility, access.allowed_for(chat.provider))
+                .join(Collection, Collection.id == Document.collection_id)
+                .where(
+                    Document.id == document_id,
+                    access.visible_to(ctx.user.id, include_shared=include_shared),
+                )
+            )
+        ).one_or_none()
+        if found is None:
+            # Not readable by the owner: the same answer whether it exists or not.
+            raise _document_not_found()
+        visibility = found[0]
+        provider_allowed = bool(found[1])
+
+    if body.state == "pinned":
+        if chat.visibility == SessionVisibility.SHARED.value and _personal(visibility):
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                "personal_document_in_shared_session",
+                "A shared session cannot use personal documents",
+            )
+        if not provider_allowed:
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                "provider_not_allowed",
+                "The provider of this session is not allowed to read this document",
+            )
+        if previous != SourceState.PINNED.value:
+            # Only pins the owner can still read count against the limit.
+            pinned = (
+                await db.execute(
+                    select(func.count())
+                    .select_from(SessionSource)
+                    .join(Document, Document.id == SessionSource.document_id)
+                    .where(
+                        SessionSource.session_id == chat.id,
+                        SessionSource.state == SourceState.PINNED.value,
+                        access.visible_to(ctx.user.id, include_shared=include_shared),
+                    )
+                )
+            ).scalar_one()
+            if pinned >= get_settings().session_max_pinned:
+                raise api_error(
+                    status.HTTP_409_CONFLICT,
+                    "pinned_limit_reached",
+                    "This session already has the maximum number of pinned documents",
+                )
+
+    new_state: str | None = None if body.state == "none" else body.state
+    if new_state != previous:
+        if new_state is None:
+            await db.execute(
+                delete(SessionSource).where(
+                    SessionSource.session_id == chat.id, SessionSource.document_id == document_id
+                )
+            )
+            action = AuditAction.SESSION_SOURCE_CLEARED
+        else:
+            if current is None:
+                db.add(
+                    SessionSource(
+                        session_id=chat.id,
+                        document_id=document_id,
+                        state=new_state,
+                        set_by=ctx.user.id,
+                        set_at=ctx.now,
+                    )
+                )
+            else:
+                current.state = new_state
+                current.set_by = ctx.user.id
+                current.set_at = ctx.now
+            action = SOURCE_AUDIT[new_state]
+        audit.record(
+            db,
+            ctx.user,
+            action,
+            AuditTarget.SESSION,
+            chat.id,
+            {"document_id": str(document_id)},
+            at=ctx.now,
+            personal=_personal(visibility),
+        )
+        await db.commit()
+    return SourceStateOut(document_id=document_id, state=new_state)  # type: ignore[arg-type]
+
+
+# --- collections ---------------------------------------------------------------------
+
+
+async def _selected(db: AsyncSession, session_id: uuid.UUID) -> list[uuid.UUID]:
+    rows = (
+        await db.execute(
+            select(SessionCollection.collection_id).where(
+                SessionCollection.session_id == session_id
+            )
+        )
+    ).scalars()
+    return sorted(rows, key=str)
+
+
+@router.get("/sessions/{session_id}/collections")
+async def get_collections(session_id: uuid.UUID, ctx: Member, db: DbSession) -> CollectionSelection:
+    await get_visible_session(db, ctx, session_id)
+    return CollectionSelection(collection_ids=await _selected(db, session_id))
+
+
+@router.put("/sessions/{session_id}/collections")
+async def put_collections(
+    session_id: uuid.UUID, body: CollectionSelectionBody, ctx: Member, db: DbSession
+) -> CollectionSelection:
+    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    require_owner(chat, ctx)
+    wanted = sorted(set(body.collection_ids), key=str)
+    if wanted:
+        known = set(
+            (await db.execute(select(Collection.id).where(Collection.id.in_(wanted)))).scalars()
+        )
+        if missing := [c for c in wanted if c not in known]:
+            raise api_error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "collection_not_found",
+                f"Unknown collection: {missing[0]}",
+            )
+    before = await _selected(db, chat.id)
+    if before != wanted:
+        await db.execute(delete(SessionCollection).where(SessionCollection.session_id == chat.id))
+        db.add_all(SessionCollection(session_id=chat.id, collection_id=c) for c in wanted)
+        audit.record(
+            db,
+            ctx.user,
+            AuditAction.SESSION_COLLECTIONS_UPDATED,
+            AuditTarget.SESSION,
+            chat.id,
+            {"collection_ids": [str(c) for c in wanted]},
+            at=ctx.now,
+        )
+        await db.commit()
+    return CollectionSelection(collection_ids=wanted)
+
+
+# --- saved context of an answer ------------------------------------------------------
+
+
+@router.get("/messages/{message_id}/context")
+async def get_message_context(
+    message_id: uuid.UUID, ctx: Member, db: DbSession
+) -> MessageContextOut:
+    not_found = api_error(status.HTTP_404_NOT_FOUND, "message_not_found", "Message not found")
+    session_id = (
+        await db.execute(select(Message.session_id).where(Message.id == message_id))
+    ).scalar_one_or_none()
+    if session_id is None:
+        raise not_found
+    try:
+        chat, _ = await get_visible_session(db, ctx, session_id)
+    except HTTPException:
+        raise not_found from None
+    viewer = _viewer(ctx)
+    view = await queries.message_context(db, message_id, viewer)
+    if view is None:
+        raise api_error(
+            status.HTTP_404_NOT_FOUND, "context_not_found", "This message has no saved context"
+        )
+    saved = view.context
+    owner = chat.owner_id == ctx.user.id
+
+    numbers = dict(
+        (
+            await db.execute(
+                select(DocumentVersion.id, DocumentVersion.number).where(
+                    DocumentVersion.id.in_([i.version_id for i in view.items])
+                )
+            )
+        ).all()
+    )
+    excluded = list(saved.at_field_excluded)
+    composition = dict(saved.composition)
+    if not owner:
+        # Reduced to what the viewer could have computed from the items they may read.
+        composition = queries.viewer_composition(composition, view.items)
+        ids = [uuid.UUID(e["id"]) for e in excluded]
+        listed = await queries.visible_collection_ids(db, ids, viewer)
+        excluded = [e for e in excluded if uuid.UUID(e["id"]) in listed]
+    return MessageContextOut(
+        message_id=saved.message_id,
+        question_message_id=saved.question_message_id,
+        provider=saved.provider,
+        model=saved.model,
+        prompt_version=saved.prompt_version,
+        budget_tokens=saved.budget_tokens,
+        composition=composition,
+        at_field_excluded=[AtFieldExcludedOut(id=e["id"], name=e["name"]) for e in excluded],
+        search_query=saved.search_query,
+        created_at=saved.created_at,
+        system_prompt=saved.system_prompt if owner else None,
+        user_turn=saved.user_turn if owner else None,
+        items=[
+            ContextItemOut(
+                ordinal=i.ordinal,
+                label=i.label,
+                origin=i.origin,
+                document_id=i.document_id,
+                version=numbers[i.version_id],
+                title=i.title,
+                heading_path=i.heading_path,
+                content=i.content,
+                token_count=i.token_count,
+                reasons=list(i.reasons),
+                scores=dict(i.scores),
+                cited=i.cited,
+            )
+            for i in view.items
+        ],
+    )
+
+
+# --- the version a citation points to ------------------------------------------------
+
+
+@router.get("/sessions/{session_id}/sources/{document_id}/versions/{number}")
+async def get_used_version(
+    session_id: uuid.UUID, document_id: uuid.UUID, number: int, ctx: Member, db: DbSession
+) -> UsedVersionOut:
+    await get_visible_session(db, ctx, session_id)
+    version = await queries.session_used_version(db, session_id, document_id, number, _viewer(ctx))
+    if version is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, "version_not_found", "Version not found")
+    document = (
+        await db.execute(
+            select(Document.title, Document.deleted_at).where(
+                Document.id == document_id,
+                access.readable_in_sessions(
+                    ctx.user.id, include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED)
+                ),
+            )
+        )
+    ).one()
+    return UsedVersionOut(
+        document_id=document_id,
+        title=document[0],
+        deleted=document[1] is not None,
+        number=version.number,
+        content=version.content,
+        note=version.note,
+        created_at=version.created_at,
+    )
+
+
+# --- save as research ----------------------------------------------------------------
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+@dataclass(frozen=True)
+class _Restrictions:
+    # Providers allowed by every source still in the transcript; None: no sources.
+    providers: set[str] | None
+    tlp: str
+    left_out: int
+
+
+_TLP_ORDER = [t.value for t in Tlp]
+
+
+async def _transcript(
+    db: AsyncSession, chat: ChatSession, title: str, viewer: Viewer
+) -> tuple[str, _Restrictions]:
+    """The transcript, and the restrictions it inherits from the documents its answers
+    were built from. A question and answer whose context holds a document the owner can
+    no longer read are left out (and a note says so)."""
+    messages = list(
+        (
+            await db.execute(
+                select(Message)
+                .where(
+                    Message.session_id == chat.id, Message.status == MessageStatus.COMPLETE.value
+                )
+                .order_by(Message.seq)
+            )
+        ).scalars()
+    )
+    if not messages:
+        raise api_error(
+            status.HTTP_409_CONFLICT, "session_empty", "The session has no complete messages yet"
+        )
+    answers = [m.id for m in messages if m.role == "assistant"]
+    used: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for message_id, document_id in (
+        await db.execute(
+            select(MessageContextItem.message_id, MessageContextItem.document_id)
+            .where(MessageContextItem.message_id.in_(answers))
+            .distinct()
+        )
+    ).all():
+        used.setdefault(message_id, set()).add(document_id)
+    all_docs = {d for ids in used.values() for d in ids}
+    # Current state of every source: who can read it, its effective providers, its TLP.
+    readable = access.readable_in_sessions(viewer.user_id, include_shared=viewer.include_shared)
+    rows = (
+        await db.execute(
+            select(
+                Document.id,
+                Collection.allowed_providers,
+                Document.allowed_providers,
+                Document.tlp,
+                case((readable, True), else_=False),
+            )
+            .join(Collection, Collection.id == Document.collection_id)
+            .where(Document.id.in_(list(all_docs)))
+        )
+    ).all()
+    state = {row[0]: row for row in rows}
+
+    kept: list[Message] = []
+    left_out = 0
+    for message in messages:
+        if message.role == "assistant" and any(
+            d not in state or not state[d][4] for d in used.get(message.id, ())
+        ):
+            left_out += 1
+            if kept and kept[-1].role == "user":
+                kept.pop()
+            continue
+        kept.append(message)
+    if not kept:
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "sources_no_longer_available",
+            "Every answer of this session used documents that are no longer available",
+        )
+    kept_answers = [m.id for m in kept if m.role == "assistant"]
+    sources = {d for m in kept_answers for d in used.get(m, ())}
+    providers: set[str] | None = None
+    tlp = Tlp.AMBER.value
+    for doc_id in sources:
+        _, collection_list, document_list, doc_tlp, _ = state[doc_id]
+        effective = set(collection_list or ())
+        if document_list is not None:
+            effective &= set(document_list)
+        providers = effective if providers is None else providers & effective
+        if _TLP_ORDER.index(doc_tlp) > _TLP_ORDER.index(tlp):
+            tlp = doc_tlp
+
+    cited = await queries.message_citations(db, kept_answers, viewer)
+    lines = [f"# {_one_line(title)}", ""]
+    if left_out:
+        lines += [
+            f"> Note: {left_out} question(s) and answer(s) of the session were left out "
+            "because they used documents that are no longer available.",
+            "",
+        ]
+    round_number = 0
+    answer_round: dict[uuid.UUID, int] = {}
+    for message in kept:
+        if message.role == "user":
+            round_number += 1
+            lines += [f"## Question {round_number}", "", message.content, ""]
+        else:
+            answer_round[message.id] = round_number
+            lines += [f"### Answer {round_number}", "", message.content, ""]
+
+    listed: dict[tuple[uuid.UUID, int], tuple[str, list[str]]] = {}
+    for message_id in kept_answers:
+        for source in cited.get(message_id, []):
+            entry = listed.setdefault((source.document_id, source.version), (source.title, []))
+            entry[1].append(f"{source.label} in answer {answer_round[message_id]}")
+    if listed:
+        lines += ["## Sources", ""]
+        lines += [
+            f"- {_one_line(name)}, version {version} ({', '.join(labels)})"
+            for (_, version), (name, labels) in listed.items()
+        ]
+        lines.append("")
+    return "\n".join(lines), _Restrictions(providers, tlp, left_out)
+
+
+@router.post("/sessions/{session_id}/save-as-document", status_code=status.HTTP_201_CREATED)
+async def save_as_document(
+    session_id: uuid.UUID,
+    body: SaveAsDocumentBody,
+    ctx: Member,
+    _creator: Creator,
+    db: DbSession,
+) -> DocumentOut:
+    """An explicit request, never automatic: a personal ``research`` document with the
+    transcript of the session and the sources its answers cited."""
+    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    require_owner(chat, ctx)
+    try:
+        collection = await service.get_collection(db, body.collection_id)
+    except service.MelchiorError as exc:
+        raise api_error(exc.status_code, exc.code, exc.message) from None
+    transcript, limits = await _transcript(db, chat, body.title, _viewer(ctx))
+    content = service.normalize_content(transcript)
+    if len(content) > extraction.MAX_TEXT_CHARS:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "transcript_too_large",
+            "The session is too long to be saved as one document",
+        )
+    # The new document never opens up what its sources restricted: providers allowed by
+    # every source (within the target collection's list) and the strictest TLP.
+    allowed: list[str] | None = None
+    if limits.providers is not None:
+        allowed = sorted(limits.providers & set(collection.allowed_providers))
+        if not allowed:
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                "collection_too_open",
+                "No provider allowed by the session's sources is allowed by this collection",
+            )
+    doc = Document(
+        collection_id=collection.id,
+        author_id=ctx.user.id,
+        title=body.title,
+        kind=DocumentKind.NATIVE.value,
+        doc_type="research",
+        tags=[],
+        tlp=limits.tlp,
+        visibility=DocumentVisibility.PERSONAL.value,
+        allowed_providers=allowed,
+    )
+    db.add(doc)
+    await db.flush()
+    await service.save_content(db, doc, content=content, user_id=ctx.user.id, initial=True)
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_CREATED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        {
+            "kind": doc.kind,
+            "visibility": doc.visibility,
+            "collection_id": str(doc.collection_id),
+            "source_session_id": str(chat.id),
+            "allowed_providers": allowed,
+            "tlp": limits.tlp,
+            "turns_left_out": limits.left_out,
+        },
+        at=ctx.now,
+        personal=True,
+    )
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.SESSION_SAVED_AS_DOCUMENT,
+        AuditTarget.SESSION,
+        chat.id,
+        {"document_id": str(doc.id)},
+        at=ctx.now,
+        personal=True,
+    )
+    await db.commit()
+    return await document_out(db, ctx, doc.id)

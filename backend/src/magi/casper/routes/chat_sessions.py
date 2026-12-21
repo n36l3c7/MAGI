@@ -1,9 +1,10 @@
 """Chat sessions: ``sessions.use``. Private to the owner unless explicitly shared."""
 
 import uuid
+from datetime import timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select
 
 from magi.balthasar import service as provider_service
@@ -14,6 +15,9 @@ from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, SessionVisibility, User
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import ChatSessionCreate, ChatSessionOut, ChatSessionUpdate, Page
+from magi.config import get_settings
+from magi.orchestrator import store
+from magi.orchestrator.queries import personal_source_count
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -168,12 +172,60 @@ async def update_session(
         )
     chat, name = await get_visible_session(db, ctx, session_id, lock=True)
     require_owner(chat, ctx)
+    sharing = (
+        "visibility" in fields
+        and body.visibility == SessionVisibility.SHARED.value
+        and chat.visibility != SessionVisibility.SHARED.value
+    )
+    acknowledged = False
+    if sharing:
+        # The same row lock as the start of an answer: an answer streaming now was
+        # built for a private session and may be using personal documents.
+        await store.expire_stale(
+            db,
+            now=ctx.now,
+            cutoff=ctx.now - timedelta(seconds=get_settings().chat_stream_stale_seconds),
+            session_id=chat.id,
+        )
+        if await store.has_streaming(db, chat.id):
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                "stream_in_progress",
+                "An answer is streaming in this session; share it once the answer is done",
+            )
+        # The answers may quote documents that are personal to the owner.
+        personal = await personal_source_count(db, chat.id)
+        acknowledged = body.acknowledge_personal_sources
+        if personal and not acknowledged:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "personal_sources_require_acknowledgement",
+                    "message": (
+                        "Answers in this session used personal documents; "
+                        "set acknowledge_personal_sources to share it anyway"
+                    ),
+                    "personal_sources": personal,
+                },
+            )
     if "title" in fields and body.title is not None:
         chat.title = body.title
+    before = {"provider": chat.provider, "model": chat.model}
     if "provider" in fields and body.provider is not None:
         chat.provider = body.provider
     if "model" in fields and body.model is not None:
         chat.model = body.model
+    after = {"provider": chat.provider, "model": chat.model}
+    if after != before:
+        audit.record(
+            db,
+            ctx.user,
+            AuditAction.SESSION_MODEL_CHANGED,
+            AuditTarget.SESSION,
+            chat.id,
+            {"before": before, "after": after},
+            at=ctx.now,
+        )
     if "archived" in fields and body.archived is not None:
         if body.archived and chat.archived_at is None:
             chat.archived_at = ctx.now
@@ -190,7 +242,15 @@ async def update_session(
             if body.visibility == "shared"
             else AuditAction.SESSION_UNSHARED
         )
-        audit.record(db, ctx.user, action, AuditTarget.SESSION, chat.id, at=ctx.now)
+        audit.record(
+            db,
+            ctx.user,
+            action,
+            AuditTarget.SESSION,
+            chat.id,
+            {"acknowledged": acknowledged} if sharing else None,
+            at=ctx.now,
+        )
     await db.commit()
     await db.refresh(chat)
     return _out(chat, name, ctx.user.id)
