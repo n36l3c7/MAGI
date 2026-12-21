@@ -1,0 +1,32 @@
+{
+  "Event": {
+    "info": "Example phishing wave",
+    "date": "2024-04-02",
+    "threat_level_id": "2",
+    "Tag": [
+      {"name": "tlp:amber"},
+      {"name": "misp-galaxy:mitre-attack-pattern=\"Phishing - T1566\""},
+      {"name": "type:OSINT"}
+    ],
+    "Attribute": [
+      {"type": "ip-dst", "value": "192.0.2.44", "comment": "mail relay", "to_ids": true},
+      {"type": "domain", "value": "phish.example.com", "comment": "landing page", "to_ids": true},
+      {"type": "url", "value": "http://phish.example.com/login", "comment": "", "to_ids": false},
+      {"type": "sha256", "value": "fcde2b2edba56bf408601fb721fe9b5c338d10ee429ea04fae5511b68fbf8fb9", "comment": "attachment", "to_ids": true},
+      {"type": "email-src", "value": "billing@phish.example.com", "comment": "sender", "to_ids": true},
+      {"type": "vulnerability", "value": "CVE-2099-5555", "comment": "", "to_ids": false},
+      {"type": "AS", "value": "64500", "comment": "hosting", "to_ids": false},
+      {"type": "filename|sha256", "value": "invoice.exe|2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae", "comment": "payload", "to_ids": true},
+      {"type": "text", "value": "free text is not an indicator", "comment": "", "to_ids": false}
+    ],
+    "Object": [
+      {
+        "name": "file",
+        "Attribute": [
+          {"type": "filename", "value": "stage2.dll", "comment": "", "to_ids": true},
+          {"type": "md5", "value": "d41d8cd98f00b204e9800998ecf8427e", "comment": "", "to_ids": true}
+        ]
+      }
+    ]
+  }
+}

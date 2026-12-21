@@ -349,6 +349,7 @@ async def test_slow_pdf_extraction_is_killed(
 ) -> None:
     c = await client_for(await make_user(role="editor"))
     monkeypatch.setattr(get_settings(), "extraction_timeout_seconds", 1.0)
+    monkeypatch.setattr(get_settings(), "ocr_enabled", False)
     monkeypatch.setattr(
         extraction,
         "worker_command",
