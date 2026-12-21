@@ -1,0 +1,97 @@
+import { useDeferredValue, useId, useRef, type ReactNode } from 'react';
+import { Button, Icon, Markdown } from '../../components';
+import { t, type StringKey } from '../../i18n';
+import styles from './Editor.module.css';
+import { applyFormat, type FormatKind } from './markdownFormat';
+
+interface MarkdownEditorProps {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  /** Id of an element that describes the editor (for example an error). */
+  describedBy?: string | undefined;
+}
+
+const TOOLS: { kind: FormatKind; glyph: ReactNode; label: StringKey }[] = [
+  { kind: 'bold', glyph: 'B', label: 'resources.editor.bold' },
+  { kind: 'italic', glyph: 'I', label: 'resources.editor.italic' },
+  { kind: 'heading', glyph: 'H', label: 'resources.editor.heading' },
+  { kind: 'link', glyph: 'Link', label: 'resources.editor.link' },
+  { kind: 'code', glyph: '</>', label: 'resources.editor.code' },
+  { kind: 'list', glyph: <Icon name="list" size={16} />, label: 'resources.editor.list' },
+  { kind: 'quote', glyph: <Icon name="quote" size={16} />, label: 'resources.editor.quote' },
+];
+
+/** Markdown source with a syntax toolbar and a live preview beside it (below on narrow screens). */
+export function MarkdownEditor({ value, onChange, disabled, describedBy }: MarkdownEditorProps) {
+  const id = useId();
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const preview = useDeferredValue(value);
+
+  const format = (kind: FormatKind) => {
+    const area = ref.current;
+    if (!area) return;
+    const placeholders = {
+      bold: t('resources.editor.placeholder.bold'),
+      italic: t('resources.editor.placeholder.italic'),
+      heading: '',
+      link: t('resources.editor.placeholder.link'),
+      code: t('resources.editor.placeholder.code'),
+      list: '',
+      quote: '',
+    };
+    const result = applyFormat(value, area.selectionStart, area.selectionEnd, kind, placeholders);
+    onChange(result.value);
+    // The value is controlled: restore the selection after React has written it.
+    requestAnimationFrame(() => {
+      area.focus();
+      area.setSelectionRange(result.selectionStart, result.selectionEnd);
+    });
+  };
+
+  return (
+    <div className={styles.editor}>
+      <div className={styles.source}>
+        <div
+          role="toolbar"
+          aria-label={t('resources.editor.toolbar')}
+          aria-controls={id}
+          className={styles.toolbar}
+        >
+          {TOOLS.map((tool) => (
+            <Button
+              key={tool.kind}
+              aria-label={t(tool.label)}
+              title={t(tool.label)}
+              disabled={disabled}
+              onClick={() => format(tool.kind)}
+            >
+              <span aria-hidden="true">{tool.glyph}</span>
+            </Button>
+          ))}
+        </div>
+        <label htmlFor={id} className={styles.label}>
+          {t('resources.editor.source')}
+        </label>
+        <textarea
+          id={id}
+          ref={ref}
+          className={styles.textarea}
+          value={value}
+          disabled={disabled}
+          spellCheck={false}
+          aria-describedby={describedBy}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </div>
+      <section className={styles.preview} aria-label={t('resources.editor.preview')}>
+        <h3 className={styles.label}>{t('resources.editor.preview')}</h3>
+        {preview.trim() ? (
+          <Markdown>{preview}</Markdown>
+        ) : (
+          <p className={styles.empty}>{t('resources.editor.previewEmpty')}</p>
+        )}
+      </section>
+    </div>
+  );
+}

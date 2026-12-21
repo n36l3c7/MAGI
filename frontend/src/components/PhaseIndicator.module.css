@@ -1,0 +1,62 @@
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.marker {
+  flex: none;
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid var(--color-control);
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+
+.name {
+  font-weight: 500;
+}
+
+.state {
+  font-size: var(--text-xs);
+}
+
+.active {
+  color: var(--color-text);
+}
+.active .marker {
+  border-color: var(--color-text);
+  background: linear-gradient(90deg, var(--color-text) 50%, transparent 50%);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.done {
+  color: var(--color-text);
+}
+.done .marker {
+  border-color: var(--color-text);
+  background: var(--color-text);
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .active .marker {
+    animation: none;
+  }
+}

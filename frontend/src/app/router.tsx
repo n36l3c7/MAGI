@@ -1,0 +1,122 @@
+import { lazy, Suspense, type ReactNode } from 'react';
+import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
+import { AccountPage } from '../features/auth/AccountPage';
+import { ForcedMfaPage } from '../features/auth/ForcedMfaPage';
+import { ForcedPasswordPage } from '../features/auth/ForcedPasswordPage';
+import { LoginPage } from '../features/auth/LoginPage';
+import { MfaPage } from '../features/auth/MfaPage';
+import { AppShell } from '../features/shell/AppShell';
+import { Spinner } from '../components';
+import { t } from '../i18n';
+import { AreaGuard, HomeRedirect, RequireRoute } from './guards';
+import { NotFoundPage } from './pages';
+import { paths } from './paths';
+
+// The sections are separate chunks: the login screens do not pay for them.
+const ModelsPage = lazy(() =>
+  import('../features/models').then((m) => ({ default: m.ModelsPage })),
+);
+const ResourcesPage = lazy(() =>
+  import('../features/resources').then((m) => ({ default: m.ResourcesPage })),
+);
+const SessionsPage = lazy(() =>
+  import('../features/sessions').then((m) => ({ default: m.SessionsPage })),
+);
+const StatusPage = lazy(() =>
+  import('../features/status').then((m) => ({ default: m.StatusPage })),
+);
+const TeamPage = lazy(() => import('../features/team').then((m) => ({ default: m.TeamPage })));
+
+/** Waits for a section's chunk inside the shell, which stays on screen. */
+function Lazy({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<Spinner label={t('app.loading')} />}>{children}</Suspense>;
+}
+
+/**
+ * Feature routes use a trailing splat (`sessioni/*`) so a feature can add nested routes
+ * without touching this file.
+ */
+export const routes: RouteObject[] = [
+  {
+    element: <AreaGuard area="login" />,
+    children: [{ path: paths.login, element: <LoginPage /> }],
+  },
+  {
+    element: <AreaGuard area="mfa" />,
+    children: [{ path: paths.loginMfa, element: <MfaPage /> }],
+  },
+  {
+    element: <AreaGuard area="forced-password" />,
+    children: [{ path: paths.forcedPassword, element: <ForcedPasswordPage /> }],
+  },
+  {
+    element: <AreaGuard area="forced-mfa" />,
+    children: [{ path: paths.forcedMfa, element: <ForcedMfaPage /> }],
+  },
+  {
+    element: <AreaGuard area="app" />,
+    children: [
+      {
+        element: <AppShell />,
+        children: [
+          { index: true, element: <HomeRedirect /> },
+          {
+            path: `${paths.sessions.slice(1)}/*`,
+            element: (
+              <RequireRoute path={paths.sessions}>
+                <Lazy>
+                  <SessionsPage />
+                </Lazy>
+              </RequireRoute>
+            ),
+          },
+          {
+            path: `${paths.resources.slice(1)}/*`,
+            element: (
+              <RequireRoute path={paths.resources}>
+                <Lazy>
+                  <ResourcesPage />
+                </Lazy>
+              </RequireRoute>
+            ),
+          },
+          {
+            path: `${paths.models.slice(1)}/*`,
+            element: (
+              <RequireRoute path={paths.models}>
+                <Lazy>
+                  <ModelsPage />
+                </Lazy>
+              </RequireRoute>
+            ),
+          },
+          {
+            path: `${paths.team.slice(1)}/*`,
+            element: (
+              <RequireRoute path={paths.team}>
+                <Lazy>
+                  <TeamPage />
+                </Lazy>
+              </RequireRoute>
+            ),
+          },
+          {
+            path: `${paths.status.slice(1)}/*`,
+            element: (
+              <RequireRoute path={paths.status}>
+                <Lazy>
+                  <StatusPage />
+                </Lazy>
+              </RequireRoute>
+            ),
+          },
+          { path: paths.account.slice(1), element: <AccountPage /> },
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+    ],
+  },
+  { path: '*', element: <Navigate to={paths.home} replace /> },
+];
+
+export const createAppRouter = () => createBrowserRouter(routes);

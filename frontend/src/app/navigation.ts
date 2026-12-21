@@ -1,0 +1,53 @@
+import type { IconName } from '../components';
+import type { StringKey } from '../i18n';
+import { PERMISSIONS } from '../api/types';
+import { paths } from './paths';
+
+/**
+ * Single map of route -> permissions. A user sees (and may open) a route when they hold
+ * at least ONE of the listed permissions; an empty list means any signed-in user.
+ * This only decides what the interface shows: the backend checks every call.
+ */
+export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
+  [paths.sessions]: [PERMISSIONS.sessionsUse],
+  [paths.resources]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
+  [paths.models]: [PERMISSIONS.sessionsUse, PERMISSIONS.providersManage],
+  [paths.team]: [
+    PERMISSIONS.usersManage,
+    PERMISSIONS.rolesManage,
+    PERMISSIONS.auditRead,
+    PERMISSIONS.settingsManage,
+  ],
+  [paths.status]: [],
+  [paths.account]: [],
+};
+
+export interface NavItem {
+  path: string;
+  label: StringKey;
+  icon: IconName;
+}
+
+/** Navigation order. */
+export const NAV_ITEMS: readonly NavItem[] = [
+  { path: paths.sessions, label: 'nav.sessions', icon: 'sessions' },
+  { path: paths.resources, label: 'nav.resources', icon: 'resources' },
+  { path: paths.models, label: 'nav.models', icon: 'models' },
+  { path: paths.team, label: 'nav.team', icon: 'team' },
+  { path: paths.status, label: 'nav.status', icon: 'status' },
+];
+
+export function canAccessRoute(path: string, permissions: readonly string[]): boolean {
+  const required = ROUTE_ACCESS[path];
+  if (!required) return false;
+  return required.length === 0 || required.some((permission) => permissions.includes(permission));
+}
+
+export function visibleNavItems(permissions: readonly string[]): NavItem[] {
+  return NAV_ITEMS.filter((item) => canAccessRoute(item.path, permissions));
+}
+
+/** Where `/` goes: the first section the user can open. */
+export function homePath(permissions: readonly string[]): string | null {
+  return visibleNavItems(permissions)[0]?.path ?? null;
+}

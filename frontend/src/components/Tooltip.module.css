@@ -1,0 +1,20 @@
+.wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.tip {
+  position: absolute;
+  z-index: var(--z-overlay);
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 18rem;
+  width: max-content;
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-text);
+  color: var(--color-text-inverse);
+  border-radius: var(--radius);
+  font-size: var(--text-xs);
+  pointer-events: none;
+}

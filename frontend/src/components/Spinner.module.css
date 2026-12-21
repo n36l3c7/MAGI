@@ -1,0 +1,59 @@
+.wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.spinner {
+  animation: spin 800ms linear infinite;
+}
+
+.track {
+  stroke: var(--color-line);
+}
+
+.arc {
+  stroke: var(--color-text);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* No rotation: the arc stays static and the written label carries the meaning. */
+  .spinner {
+    animation: none;
+  }
+}
+
+.skeleton {
+  display: block;
+  height: 1em;
+  border-radius: var(--radius);
+  background: linear-gradient(
+    90deg,
+    var(--color-surface),
+    var(--color-surface-hover),
+    var(--color-surface)
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+    background: var(--color-surface-hover);
+  }
+}

@@ -1,0 +1,28 @@
+import { isApiError, type ApiError } from '../api/errors';
+import { t, type StringKey } from '../i18n';
+
+interface ErrorTextRules {
+  /** Backend error code to the Italian message that explains it. */
+  codes: Record<string, StringKey>;
+  /** Messages for a 404 and a 403 that carry no known code. */
+  notFound: StringKey;
+  forbidden: StringKey;
+  /** Section-specific fallbacks (status codes, validation) tried after the code table. */
+  extra?: (error: ApiError) => StringKey | null;
+}
+
+/**
+ * A message in Italian for any failure of a request: the code table first, then the
+ * status fallbacks. The backend's English text is never shown.
+ */
+export function apiErrorMessage(error: unknown, rules: ErrorTextRules): string {
+  if (isApiError(error)) {
+    const key = rules.codes[error.code];
+    if (key) return t(key);
+    if (error.status === 404) return t(rules.notFound);
+    if (error.status === 403) return t(rules.forbidden);
+    const extra = rules.extra?.(error);
+    if (extra) return t(extra);
+  }
+  return t('common.unexpectedError');
+}

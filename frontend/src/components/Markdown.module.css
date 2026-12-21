@@ -1,0 +1,97 @@
+.root {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.root > :first-child {
+  margin-top: 0;
+}
+.root > :last-child {
+  margin-bottom: 0;
+}
+
+.root h1,
+.root h2,
+.root h3,
+.root h4 {
+  margin: var(--space-5) 0 var(--space-2);
+  font-weight: 600;
+}
+.root h1 {
+  font-size: var(--text-xl);
+}
+.root h2 {
+  font-size: var(--text-lg);
+}
+.root h3,
+.root h4 {
+  font-size: var(--text-md);
+}
+
+.root p,
+.root ul,
+.root ol,
+.root blockquote,
+.root pre {
+  margin: 0 0 var(--space-3);
+}
+
+.root ul,
+.root ol {
+  padding-left: var(--space-5);
+}
+
+.root blockquote {
+  padding-left: var(--space-4);
+  border-left: 3px solid var(--color-control);
+  color: var(--color-text-muted);
+}
+
+.root code {
+  padding: 0.1em 0.35em;
+  background: var(--color-surface-hover);
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+.root pre {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-black);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  overflow-x: auto;
+}
+
+.root pre code {
+  padding: 0;
+  background: transparent;
+  font-size: var(--text-sm);
+  overflow-wrap: normal;
+}
+
+.root hr {
+  border: 0;
+  border-top: 1px solid var(--color-line);
+  margin: var(--space-4) 0;
+}
+
+.tableWrap {
+  overflow-x: auto;
+  margin: 0 0 var(--space-3);
+}
+
+.root table {
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.root th,
+.root td {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  text-align: left;
+}
+
+.root th {
+  background: var(--color-surface);
+}

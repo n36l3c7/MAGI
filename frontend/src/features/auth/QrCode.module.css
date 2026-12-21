@@ -1,0 +1,11 @@
+.qr {
+  display: block;
+  width: 12rem;
+  height: 12rem;
+  padding: 0;
+  background: #ffffff; /* a QR code needs a light quiet zone to be scanned */
+}
+
+.module {
+  fill: #000000;
+}

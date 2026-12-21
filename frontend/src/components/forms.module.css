@@ -1,0 +1,147 @@
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.label {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.optional {
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.error {
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  border-left: 3px solid var(--color-text);
+  padding-left: var(--space-2);
+}
+
+.control {
+  width: 100%;
+  min-height: var(--target);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-control);
+  border-radius: var(--radius);
+  color: var(--color-text);
+}
+
+.control::placeholder {
+  color: var(--color-text-muted);
+}
+
+.control:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.control[aria-invalid='true'] {
+  border-width: 2px;
+  border-style: dashed;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+textarea.control {
+  min-height: 7rem;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.passwordWrap {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.passwordWrap .control {
+  flex: 1;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--target);
+  cursor: pointer;
+}
+
+.choice input {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--color-text);
+  flex: none;
+}
+
+.choiceBody {
+  display: flex;
+  flex-direction: column;
+}
+
+.choice .switch {
+  appearance: none;
+  position: relative;
+  width: 2.75rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  background: var(--color-surface-hover);
+  border: 1px solid var(--color-control);
+  cursor: pointer;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+  transition: transform 120ms;
+}
+
+.switch:checked {
+  background: var(--color-text);
+}
+
+.switch:checked::after {
+  transform: translateX(1.25rem);
+  background: var(--color-text-inverse);
+}
+
+.formError {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-control);
+  border-left: 4px solid var(--color-text);
+  border-radius: var(--radius);
+  font-size: var(--text-sm);
+}
+
+.selectWrap {
+  position: relative;
+}
+
+.passwordWrap .toggle {
+  width: var(--target);
+  flex: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}

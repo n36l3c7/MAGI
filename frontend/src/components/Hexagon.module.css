@@ -1,0 +1,67 @@
+.hexagon {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text);
+}
+
+.below {
+  flex-direction: column;
+  gap: var(--space-1);
+  text-align: center;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.name {
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.state {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.operational {
+  --hex-color: var(--color-status-ok);
+}
+.degraded {
+  --hex-color: var(--color-status-degraded);
+}
+.down {
+  --hex-color: var(--color-status-down);
+}
+.unknown {
+  --hex-color: var(--color-text-muted);
+}
+
+.svg {
+  flex: none;
+}
+
+.outline {
+  fill: none;
+  stroke: var(--hex-color);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.unknown .outline {
+  stroke-dasharray: 5 4;
+}
+
+.inner {
+  fill: var(--hex-color);
+}
+
+.innerLine {
+  fill: none;
+  stroke: var(--hex-color);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}

@@ -1,0 +1,48 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  /* The shell pads the page; the thread scrolls inside the remaining height. */
+  height: calc(100dvh - 2 * var(--space-6));
+  min-height: 28rem;
+  gap: var(--space-2);
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.skeletonTitle {
+  display: block;
+  height: 2.5rem;
+  width: 16rem;
+}
+
+.skeletonBody {
+  display: block;
+  height: 12rem;
+}
+
+.error {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+}
+
+.outcome {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.notice {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px dashed var(--color-control);
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+}

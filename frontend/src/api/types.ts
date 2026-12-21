@@ -1,0 +1,662 @@
+/**
+ * Request and response shapes of the MAGI API, mirrored from the backend schemas
+ * (`magi/casper/schemas.py` and the route modules). UUIDs and timestamps are strings.
+ */
+
+export type Uuid = string;
+export type IsoDateTime = string;
+
+export interface Page<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PageParams {
+  limit?: number;
+  offset?: number;
+}
+
+// --- permissions ------------------------------------------------------------------------
+
+export const PERMISSIONS = {
+  sessionsUse: 'sessions.use',
+  documentsReadShared: 'documents.read_shared',
+  documentsWriteOwn: 'documents.write_own',
+  documentsEditShared: 'documents.edit_shared',
+  documentsShareOwn: 'documents.share_own',
+  entitiesEdit: 'entities.edit',
+  collectionsManage: 'collections.manage',
+  providersManage: 'providers.manage',
+  usersManage: 'users.manage',
+  rolesManage: 'roles.manage',
+  auditRead: 'audit.read',
+  settingsManage: 'settings.manage',
+} as const;
+
+export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
+
+export interface PermissionOut {
+  name: string;
+  description: string;
+}
+
+// --- auth -------------------------------------------------------------------------------
+
+export type LoginState = 'mfa_pending' | 'restricted' | 'full';
+export type SessionRestriction = 'password_change_required' | 'mfa_enrollment_required';
+
+export interface User {
+  id: Uuid;
+  username: string;
+  display_name: string;
+  email: string | null;
+  role_id: Uuid;
+  is_active: boolean;
+  must_change_password: boolean;
+  mfa_enabled: boolean;
+  created_at: IsoDateTime;
+  last_login_at: IsoDateTime | null;
+}
+
+export interface RoleRef {
+  id: Uuid;
+  name: string;
+}
+
+export interface SessionInfo {
+  state: LoginState;
+  restriction: SessionRestriction | null;
+  expires_at: IsoDateTime;
+}
+
+export interface Me {
+  user: User;
+  role: RoleRef;
+  permissions: string[];
+  mfa_required: boolean;
+  session: SessionInfo;
+}
+
+/** What the client knows about the login session. Cached under one query key. */
+export type SessionStatus =
+  { kind: 'anonymous' } | { kind: 'mfa_pending' } | { kind: 'authenticated'; me: Me };
+
+export interface LoginRequest {
+  username: string;
+  password: string;
+  transport: 'cookie';
+}
+
+export interface LoginResponse {
+  state: LoginState;
+  /** Always null with cookie transport. */
+  token: string | null;
+  expires_at: IsoDateTime;
+}
+
+export type SecondFactor = { code: string } | { recovery_code: string };
+
+export interface SessionStateResponse {
+  state: LoginState;
+  restriction: SessionRestriction | null;
+}
+
+export interface MfaEnrollResponse {
+  secret: string;
+  otpauth_uri: string;
+}
+
+export interface RecoveryCodesResponse {
+  recovery_codes: string[];
+}
+
+// --- users and roles --------------------------------------------------------------------
+
+export interface UserCreate {
+  username: string;
+  display_name: string;
+  email?: string | null;
+  role_id: Uuid;
+  /** Temporary password; the user must change it at the first login. */
+  password: string;
+}
+
+export interface UserUpdate {
+  display_name?: string;
+  email?: string | null;
+  role_id?: Uuid;
+  is_active?: boolean;
+}
+
+export interface UserListParams extends PageParams {
+  q?: string;
+  is_active?: boolean;
+  role_id?: Uuid;
+}
+
+export interface Role {
+  id: Uuid;
+  name: string;
+  description: string;
+  is_system: boolean;
+  mfa_required: boolean;
+  permissions: string[];
+  user_count: number;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+}
+
+export interface RoleCreate {
+  name: string;
+  description?: string;
+  mfa_required?: boolean;
+  permissions?: string[];
+}
+
+export type RoleUpdate = Partial<RoleCreate>;
+
+export interface SecuritySettings {
+  mfa_required_for_all: boolean;
+}
+
+// --- audit ------------------------------------------------------------------------------
+
+export interface AuditEvent {
+  id: Uuid;
+  at: IsoDateTime;
+  actor_id: Uuid | null;
+  actor_username: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface AuditListParams extends PageParams {
+  actor_id?: Uuid;
+  actor?: string;
+  action?: string;
+  target_type?: string;
+  target_id?: string;
+  from?: IsoDateTime;
+  to?: IsoDateTime;
+}
+
+// --- providers --------------------------------------------------------------------------
+
+export type HealthLabel = 'ok' | 'degraded' | 'down' | 'unknown';
+
+export interface ProviderHealth {
+  status: HealthLabel;
+  detail: string;
+}
+
+export interface Provider {
+  id: string;
+  display_name: string;
+  kind: string;
+  enabled: boolean;
+  configured: boolean;
+  key_source: 'database' | 'environment' | null;
+  health: ProviderHealth;
+  /** The fields below are present only with `providers.manage`. */
+  base_url?: string | null;
+  settings?: Record<string, unknown> | null;
+  key_unreadable?: boolean | null;
+}
+
+export interface ProviderModel {
+  id: string;
+  display_name: string;
+  context_window: number | null;
+}
+
+export interface ProviderPatch {
+  enabled?: boolean;
+  display_name?: string;
+  /** Empty string or null clears the stored value. */
+  base_url?: string | null;
+  /** Write-only. Empty string clears the stored key. */
+  api_key?: string;
+  settings?: Record<string, unknown>;
+}
+
+export interface ProviderTestResult {
+  status: HealthLabel;
+  detail: string;
+}
+
+// --- collections ------------------------------------------------------------------------
+
+export interface Collection {
+  id: Uuid;
+  name: string;
+  description: string;
+  allowed_providers: string[];
+  /** Documents the requesting user can see. */
+  document_count: number;
+  /** Set when the collection is archived: it takes no new documents and is not searched. */
+  archived_at: IsoDateTime | null;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+}
+
+export interface CollectionCreate {
+  name: string;
+  description?: string;
+  allowed_providers: string[];
+}
+
+export type CollectionPatch = Partial<CollectionCreate> & { archived?: boolean };
+
+// --- documents --------------------------------------------------------------------------
+
+export type DocType =
+  'manual' | 'runbook' | 'technology' | 'incident_report' | 'research' | 'other';
+export type Tlp = 'clear' | 'green' | 'amber' | 'amber_strict' | 'red';
+export type DocumentVisibility = 'personal' | 'shared';
+export type DocumentKind = 'native' | 'imported';
+
+export const DOC_TYPES: readonly DocType[] = [
+  'manual',
+  'runbook',
+  'technology',
+  'incident_report',
+  'research',
+  'other',
+];
+export const TLP_LEVELS: readonly Tlp[] = ['clear', 'green', 'amber', 'amber_strict', 'red'];
+
+export interface DocumentSummary {
+  id: Uuid;
+  collection_id: Uuid;
+  author_id: Uuid;
+  author_display_name: string;
+  owned: boolean;
+  title: string;
+  kind: DocumentKind | string;
+  doc_type: DocType | string;
+  tags: string[];
+  tlp: Tlp | string;
+  visibility: DocumentVisibility | string;
+  /** Null: the collection's list applies. */
+  allowed_providers: string[] | null;
+  current_version_id: Uuid | null;
+  current_version: number | null;
+  /** Indexing state, for example `pending`, `indexed`, `failed`. */
+  index_status: string;
+  index_error: string | null;
+  original_mime: string | null;
+  original_size: number | null;
+  original_sha256: string | null;
+  text_modified: boolean;
+  /** Set when an import produced no text (for example a scanned PDF). */
+  import_note: string | null;
+  deleted_at: IsoDateTime | null;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+}
+
+export interface DocumentDetail extends DocumentSummary {
+  content: string;
+}
+
+export interface DocumentVersion {
+  id: Uuid;
+  number: number;
+  content_hash: string;
+  size: number;
+  created_by: Uuid | null;
+  created_at: IsoDateTime;
+  note: string | null;
+}
+
+export interface DocumentVersionDetail extends DocumentVersion {
+  content: string;
+}
+
+export interface ContentSaved {
+  /** False when the content was identical to the current version. */
+  created: boolean;
+  version_number: number;
+  document: DocumentSummary;
+}
+
+export interface DocumentCreate {
+  title: string;
+  collection_id: Uuid;
+  content?: string;
+  doc_type?: DocType;
+  tlp?: Tlp;
+  visibility?: DocumentVisibility;
+  allowed_providers?: string[] | null;
+  tags?: string[];
+}
+
+export interface DocumentPatch {
+  title?: string;
+  collection_id?: Uuid;
+  doc_type?: DocType;
+  tlp?: Tlp;
+  visibility?: DocumentVisibility;
+  allowed_providers?: string[] | null;
+  tags?: string[];
+}
+
+export interface DocumentImport {
+  file: File;
+  collection_id: Uuid;
+  title?: string;
+  doc_type?: DocType;
+  tlp?: Tlp;
+  visibility?: DocumentVisibility;
+  tags?: string[];
+}
+
+export type DocumentSortField = 'updated_at' | 'title' | 'created_at' | 'doc_type' | 'tlp';
+
+export interface DocumentListParams extends PageParams {
+  collection_id?: Uuid;
+  kind?: DocumentKind;
+  doc_type?: DocType;
+  tag?: string;
+  /** Case-insensitive title filter. */
+  q?: string;
+  scope?: 'all' | 'mine' | 'shared';
+  /** List the trash instead of live documents. */
+  deleted?: boolean;
+  tlp?: Tlp;
+  visibility?: DocumentVisibility;
+  sort?: DocumentSortField;
+  order?: 'asc' | 'desc';
+}
+
+// --- entities ---------------------------------------------------------------------------
+
+export type EntityType = 'ip' | 'domain' | 'hash' | 'cve' | 'asn' | 'mitre';
+export const ENTITY_TYPES: readonly EntityType[] = ['ip', 'domain', 'hash', 'cve', 'asn', 'mitre'];
+
+export interface Entity {
+  type: EntityType | string;
+  value: string;
+  /** `detected` by the extractor or `manual`. */
+  origin: 'detected' | 'manual' | string;
+  occurrences: number | null;
+}
+
+export interface RemovedEntity {
+  type: EntityType | string;
+  value: string;
+}
+
+export interface DocumentEntities {
+  items: Entity[];
+  /** Detected by the extractor but removed by a person. */
+  removed: RemovedEntity[];
+  /** True when the list may be incomplete. */
+  partial: boolean;
+  index_status: string;
+}
+
+export interface EntityOverrideIn {
+  type: EntityType;
+  value: string;
+  action: 'add' | 'remove';
+}
+
+export interface EntityOverride {
+  type: string;
+  value: string;
+  action: string;
+}
+
+// --- search -----------------------------------------------------------------------------
+
+export type MatchReason = 'exact' | 'semantic' | 'entity';
+
+export interface SearchRequest {
+  query: string;
+  collection_ids?: Uuid[] | null;
+  provider_id?: string | null;
+  exclude_document_ids?: Uuid[];
+  limit?: number;
+  group_by_document?: boolean;
+}
+
+export interface SearchHit {
+  chunk_id: Uuid;
+  document_id: Uuid;
+  version_id: Uuid;
+  title: string;
+  collection_id: Uuid;
+  collection_name: string;
+  heading_path: string;
+  snippet: string;
+  reasons: (MatchReason | string)[];
+  scores: Record<string, number>;
+  score: number;
+  tlp: string;
+  doc_type: string;
+  tags: string[];
+  visibility: string;
+  matched_chunks: number;
+}
+
+export interface SearchResponse {
+  items: SearchHit[];
+}
+
+// --- chat sessions and messages ---------------------------------------------------------
+
+export type SessionVisibility = 'private' | 'shared';
+
+export interface ChatSession {
+  id: Uuid;
+  owner_id: Uuid;
+  owner_display_name: string;
+  owned: boolean;
+  title: string;
+  provider: string;
+  model: string;
+  visibility: SessionVisibility;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+  archived_at: IsoDateTime | null;
+}
+
+export interface ChatSessionCreate {
+  title: string;
+  provider: string;
+  model: string;
+}
+
+export interface ChatSessionUpdate {
+  title?: string;
+  provider?: string;
+  model?: string;
+  visibility?: SessionVisibility;
+  archived?: boolean;
+  /** Needed to share a session whose answers used documents that are still personal. */
+  acknowledge_personal_sources?: boolean;
+}
+
+export interface SessionListParams extends PageParams {
+  scope?: 'mine' | 'shared' | 'all';
+  include_archived?: boolean;
+}
+
+export interface Citation {
+  label: string;
+  document_id: Uuid;
+  version: number;
+  title: string;
+  /** Section of the document the cited text comes from; empty when unknown. */
+  heading_path: string;
+}
+
+export type MessageStatus = 'complete' | 'streaming' | 'error' | 'cancelled';
+
+export interface Message {
+  id: Uuid;
+  seq: number;
+  role: 'user' | 'assistant';
+  content: string;
+  status: MessageStatus;
+  provider: string | null;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  stop_reason: string | null;
+  error_kind: string | null;
+  created_at: IsoDateTime;
+  completed_at: IsoDateTime | null;
+  /** Sources the answer cited that the caller may read. */
+  citations: Citation[];
+  /**
+   * A viewer of a shared session cannot read one of the answer's sources: the content
+   * is empty and there are no citations.
+   */
+  redacted?: boolean;
+}
+
+// --- sources, context -------------------------------------------------------------------
+
+export type SourceState = 'pinned' | 'excluded';
+
+export interface SessionSource {
+  document_id: Uuid;
+  title: string;
+  deleted: boolean;
+  /** Answers whose context held the document. */
+  times_retrieved: number;
+  /** Answers that cited the document. */
+  times_cited: number;
+  state: SourceState | null;
+  last_used_at: IsoDateTime | null;
+}
+
+export interface SourceStateBody {
+  state: SourceState | 'none';
+}
+
+export interface SourceStateOut {
+  document_id: Uuid;
+  state: SourceState | null;
+}
+
+export interface CollectionSelection {
+  /** Empty: every collection the user can use. */
+  collection_ids: Uuid[];
+}
+
+export interface ContextItem {
+  ordinal: number;
+  label: string;
+  /** `pinned` or `retrieved`. */
+  origin: string;
+  document_id: Uuid;
+  version: number;
+  title: string;
+  heading_path: string;
+  content: string;
+  token_count: number;
+  reasons: string[];
+  scores: Record<string, unknown>;
+  cited: boolean;
+}
+
+export interface AtFieldExcluded {
+  id: string;
+  name: string;
+}
+
+export interface ContextComposition {
+  instructions: number;
+  pinned: number;
+  retrieved: number;
+  history: number;
+  question: number;
+  total: number;
+  history_pairs?: number;
+  dropped?: unknown;
+  warnings?: string[];
+  [key: string]: unknown;
+}
+
+export interface MessageContext {
+  message_id: Uuid;
+  question_message_id: Uuid | null;
+  provider: string;
+  model: string;
+  prompt_version: string;
+  budget_tokens: number;
+  composition: ContextComposition;
+  at_field_excluded: AtFieldExcluded[];
+  search_query: string;
+  created_at: IsoDateTime;
+  items: ContextItem[];
+  /** Exactly what was sent. Session owner only. */
+  system_prompt: string | null;
+  user_turn: string | null;
+  /** The prompt is not shown to this viewer (null prompts above). */
+  prompt_withheld?: boolean;
+}
+
+export interface UsedVersion {
+  document_id: Uuid;
+  title: string;
+  deleted: boolean;
+  number: number;
+  content: string;
+  note: string | null;
+  created_at: IsoDateTime;
+}
+
+export interface SaveAsDocumentBody {
+  title: string;
+  collection_id: Uuid;
+}
+
+// --- streaming events -------------------------------------------------------------------
+
+export type StreamPhase = 'melchior' | 'at_field' | 'balthasar';
+
+export type PhaseEvent =
+  | { phase: 'melchior'; warnings: string[]; personal_sources_disabled: boolean }
+  | { phase: 'at_field'; excluded: AtFieldExcluded[] }
+  | { phase: 'balthasar' };
+
+export interface DoneCitation {
+  label: string;
+  document_id: Uuid;
+  version_id: Uuid;
+  title: string;
+  heading_path: string;
+}
+
+export interface DoneEvent {
+  message_id: Uuid;
+  stop_reason: string | null;
+  usage: { input_tokens: number; output_tokens: number } | null;
+  citations: DoneCitation[];
+  context: { total_tokens: number; items: number; cited: number };
+}
+
+/** Error kinds the backend sends in an `error` event, plus client-side ones. */
+export interface StreamError {
+  kind: string;
+  message: string;
+}
+
+// --- health -----------------------------------------------------------------------------
+
+export interface HealthResponse {
+  status: string;
+  version: string;
+}
+
+export interface ReadyResponse {
+  status: string;
+}
