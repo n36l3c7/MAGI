@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, distinct, func, not_, select
+from sqlalchemy import Select, and_, distinct, func, not_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -26,6 +26,7 @@ from magi.orchestrator.models import (
     ItemOrigin,
     MessageContext,
     MessageContextItem,
+    MessageProvenance,
     SessionSource,
 )
 
@@ -116,6 +117,38 @@ async def message_citations(
     return result
 
 
+def _provenance_rows(message_ids: Sequence[uuid.UUID]) -> Any:
+    """(message_id, document_id) of the provenance closure of the given answers: the
+    recorded provenance, and their own context items (always part of it)."""
+    ids = list(message_ids)
+    # access: fragment — document ids only; every caller filters or checks them
+    return union(
+        select(MessageProvenance.message_id, MessageProvenance.document_id).where(
+            MessageProvenance.message_id.in_(ids)
+        ),
+        select(MessageContextItem.message_id, MessageContextItem.document_id).where(
+            MessageContextItem.message_id.in_(ids)
+        ),
+    ).subquery("provenance")
+
+
+async def provenance_of(
+    db: AsyncSession, message_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, set[uuid.UUID]]:
+    """Provenance closure of each answer: every document whose text may have reached the
+    model for it, directly or through the history it was sent with. Ids only: callers
+    check them with an access predicate before anything is shown."""
+    if not message_ids:
+        return {}
+    # access: internal — document ids, checked by the callers; never returned as such
+    rows = _provenance_rows(message_ids)
+    found = (await db.execute(select(rows.c.message_id, rows.c.document_id))).all()
+    result: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for message_id, document_id in found:
+        result.setdefault(message_id, set()).add(document_id)
+    return result
+
+
 async def answers_with_unreadable_sources(
     db: AsyncSession,
     message_ids: Sequence[uuid.UUID],
@@ -123,12 +156,26 @@ async def answers_with_unreadable_sources(
     *,
     acknowledged_author: uuid.UUID | None = None,
 ) -> set[uuid.UUID]:
-    """Of ``message_ids``, the answers whose saved context holds at least one document
+    """Of ``message_ids``, the answers whose provenance closure (their own context and
+    the history they were built on, see ``provenance_of``) holds at least one document
     ``viewer`` may not read, in one query. Personal documents of
     ``acknowledged_author`` (the owner of a shared session, who acknowledged them when
     sharing) do not count."""
     if not message_ids:
         return set()
+    rows = _provenance_rows(message_ids)
+    found = await db.execute(
+        select(rows.c.message_id)
+        .join(Document, Document.id == rows.c.document_id)
+        .where(_hidden(viewer, acknowledged_author))
+        .distinct()
+    )
+    return set(found.scalars())
+
+
+def _hidden(viewer: Viewer, acknowledged_author: uuid.UUID | None) -> ColumnElement[bool]:
+    """Documents ``viewer`` may not read, except personal documents of
+    ``acknowledged_author``: the rule that withholds an answer."""
     hidden = not_(_readable(viewer))
     if acknowledged_author is not None:
         hidden = and_(
@@ -140,13 +187,27 @@ async def answers_with_unreadable_sources(
                 )
             ),
         )
-    rows = await db.execute(
-        select(MessageContextItem.message_id)
-        .join(Document, Document.id == MessageContextItem.document_id)
-        .where(MessageContextItem.message_id.in_(list(message_ids)), hidden)
-        .distinct()
+    return hidden
+
+
+async def documents_hidden_from(
+    db: AsyncSession,
+    document_ids: Sequence[uuid.UUID],
+    viewer: Viewer,
+    *,
+    acknowledged_author: uuid.UUID | None = None,
+) -> bool:
+    """Whether at least one of ``document_ids`` (the provenance of an answer still being
+    written) is a document ``viewer`` may not read: the same rule as
+    ``answers_with_unreadable_sources`` applies to saved contexts."""
+    if not document_ids:
+        return False
+    found = await db.execute(
+        select(Document.id)
+        .where(Document.id.in_(list(document_ids)), _hidden(viewer, acknowledged_author))
+        .limit(1)
     )
-    return set(rows.scalars())
+    return found.first() is not None
 
 
 async def visible_collection_ids(

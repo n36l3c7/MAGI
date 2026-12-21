@@ -273,7 +273,10 @@ class ChatSessionUpdate(StrictModel):
     title: SessionTitle | None = None
     provider: ProviderName | None = None
     model: ModelName | None = None
+    # Legacy switch: ``shared`` opens the session to the team for reading (if it was not
+    # open already), ``private`` removes team access and every member.
     visibility: Literal["private", "shared"] | None = None
+    team_access: Literal["none", "read", "write"] | None = None
     archived: bool | None = None
     # Needed to share a session whose answers used documents that are still personal.
     acknowledge_personal_sources: bool = False
@@ -283,7 +286,12 @@ class ChatSessionUpdate(StrictModel):
         for name in self.model_fields_set:
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
+        if {"visibility", "team_access"} <= self.model_fields_set:
+            raise ValueError("visibility and team_access cannot be changed together")
         return self
+
+
+SessionLevel = Literal["owner", "write", "read"]
 
 
 class ChatSessionOut(BaseModel):
@@ -295,9 +303,36 @@ class ChatSessionOut(BaseModel):
     provider: str
     model: str
     visibility: Literal["private", "shared"]
+    team_access: Literal["none", "read", "write"]
+    # The caller's effective level (``write`` only with ``sessions.collaborate``).
+    my_level: SessionLevel
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
+
+
+MemberLevelName = Literal["read", "write"]
+
+
+class SessionMemberPut(StrictModel):
+    level: MemberLevelName
+    # Needed when this first member shares a session whose answers used personal
+    # documents of the owner.
+    acknowledge_personal_sources: bool = False
+
+
+class SessionMemberOut(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    level: MemberLevelName
+    added_at: datetime
+
+
+class MemberCandidateOut(BaseModel):
+    """An active user the owner may invite. Never their email, username or role."""
+
+    id: uuid.UUID
+    display_name: str
 
 
 # --- messages ------------------------------------------------------------------------
@@ -330,6 +365,9 @@ class MessageOut(BaseModel):
     id: uuid.UUID
     seq: int
     role: Literal["user", "assistant"]
+    # Who asked (user messages); None for answers.
+    author_id: uuid.UUID | None = None
+    author_display_name: str | None = None
     content: str
     status: Literal["complete", "streaming", "error", "cancelled"]
     provider: str | None

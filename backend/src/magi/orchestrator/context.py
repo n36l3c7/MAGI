@@ -37,6 +37,9 @@ DROP_HISTORY_AT_FIELD = "history_at_field"
 DROP_HISTORY_ARCHIVED = "history_archived"
 # Answers without a saved context: what they were built from cannot be checked.
 DROP_HISTORY_NO_CONTEXT = "history_no_context"
+# Answers withheld from whoever asks (their provenance holds documents the asker may
+# not read), with their questions. For the owner, only answers others asked count.
+DROP_HISTORY_UNREADABLE = "history_unreadable"
 
 
 @dataclass(frozen=True, slots=True)

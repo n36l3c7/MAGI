@@ -5,7 +5,7 @@ from typing import NoReturn
 
 from fastapi import APIRouter, Request, Response, status
 
-from magi.casper import auth_service
+from magi.casper import auth_service, live
 from magi.casper.auth_service import AuthServiceError, LoginOutcome
 from magi.casper.client_address import resolve_client_address
 from magi.casper.deps import (
@@ -152,6 +152,8 @@ async def mfa_verify(
 async def logout(ctx: CurrentLogin, db: DbSession) -> Response:
     await auth_service.revoke_session(db, ctx.login_session, ctx.now)
     await db.commit()
+    # Live streams opened with this login end now.
+    live.hub.recheck_user(ctx.user.id)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
     _clear_session_cookie(response)
     return response
@@ -184,6 +186,8 @@ async def change_password(
         await _fail(db, exc)
     await _refresh(db, ctx)
     await db.commit()
+    # Other login sessions were revoked: their live streams end now.
+    live.hub.recheck_user(ctx.user.id)
     return _state_response(ctx)
 
 

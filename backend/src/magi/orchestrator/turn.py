@@ -1,17 +1,25 @@
 """Run one chat turn: build the context, stream the answer, persist both.
 
-Phases are streamed as they start: ``melchior`` (search), ``at_field`` (collections
+A turn runs on its own, not tied to the request that asked: events go to a
+``TurnSink`` (the live hub), which fans them out to whoever is listening. Phases are
+streamed as they start: ``melchior`` (search), ``at_field`` (collections
 left out for this provider), ``balthasar`` (the second barrier and the model). No
 database connection is held while waiting for the embedding model or the provider:
 partial text and the final state are written in short transactions of their own. The
 context actually sent is saved in the transaction that closes the answer, whatever
-the outcome (complete, error or cancelled).
+the outcome (complete, error or cancelled). The answer's provenance closure (the
+documents of its context and of the history answers sent with it) is written as soon as
+the context is assembled, before the provider is called: whatever text the row ever
+holds, even after a crash, is covered by it. The sink then learns the assembled context,
+so it can decide who may read the answer before any text.
 """
 
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any, Protocol
 
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +32,6 @@ from magi.casper import audit
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
 from magi.casper.models import MessageStatus, User
-from magi.casper.sse import Emit, sse_comment, sse_event
 from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.orchestrator import pipeline, prompt, store
@@ -42,8 +49,18 @@ ERROR_MESSAGES: dict[str, str] = {
     "bad_request": "The provider rejected the request",
     "unknown": "The provider request failed",
     "at_field": "Some material may not be sent to this provider",
+    "access_revoked": "You can no longer ask questions in this session",
     "internal": "The answer could not be completed",
 }
+
+
+class TurnSink(Protocol):
+    """Receives the events of a turn: ``phase``, ``delta``, ``reset``, ``done`` and
+    ``error`` with today's payloads, and the assembled context before generation."""
+
+    async def publish(self, event: str, data: dict[str, Any]) -> None: ...
+
+    async def context_ready(self, prepared: PreparedContext) -> None: ...
 
 
 @dataclass
@@ -65,7 +82,6 @@ class _Progress:
     parts: list[str] = field(default_factory=list)
     usage: Usage | None = None
     stop_reason: str | None = None
-    last_emit: float = field(default_factory=time.monotonic)
     last_persist: float = field(default_factory=time.monotonic)
     context: PreparedContext | None = None
     # True once the request may have left (the AT Field check passed): from then on the
@@ -81,6 +97,13 @@ class _Progress:
         return "".join(self.parts)
 
 
+async def _write_provenance(turn: Turn, prepared: PreparedContext) -> None:
+    """Record the provenance closure before any text exists (fails the turn otherwise)."""
+    async with get_sessionmaker()() as db:
+        pipeline.add_provenance(db, turn.message_id, prepared.provenance)
+        await db.commit()
+
+
 async def _write_partial(turn: Turn, progress: _Progress) -> None:
     progress.last_persist = time.monotonic()
     async with get_sessionmaker()() as db:
@@ -88,7 +111,7 @@ async def _write_partial(turn: Turn, progress: _Progress) -> None:
         await db.commit()
 
 
-def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, owner: User | None) -> None:
+def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, asker: User | None) -> None:
     if progress.saved:
         return
     if progress.dispatched and progress.context is not None:
@@ -96,7 +119,7 @@ def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, owner: Use
     if progress.blocked is not None:
         audit.record(
             db,
-            owner,
+            asker,
             AuditAction.AT_FIELD_BLOCKED,
             AuditTarget.SESSION,
             turn.session_id,
@@ -106,7 +129,8 @@ def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, owner: Use
                 "message_id": str(turn.message_id),
             },
             at=turn.clock.now(),
-            # Private sessions: shown to the owner only (sharing waits for the stream).
+            # Private sessions: shown to the owner (the only one who can ask there) only
+            # (sharing waits for the stream).
             personal=not turn.input.session_shared,
         )
 
@@ -134,8 +158,9 @@ async def _close(
             error_kind=(error_kind[:32] if error_kind else None) if minimal else error_kind,
         )
         if extras:
-            owner = await db.get(User, turn.input.owner_id) if progress.blocked else None
-            _record_extras(db, turn, progress, owner)
+            # The event's actor is whoever asked: their request was blocked.
+            asker = await db.get(User, turn.input.asker_id) if progress.blocked else None
+            _record_extras(db, turn, progress, asker)
         await db.commit()
         if extras:
             progress.saved = True
@@ -166,22 +191,21 @@ async def _finalize(
 
 
 async def abort_turn(turn: Turn) -> None:
-    """The response never started: close the answer as cancelled, release the lease."""
+    """The turn was stopped before it ran: close the answer as cancelled, release the
+    lease."""
     try:
         await _safe_finalize(turn, _Progress(), MessageStatus.CANCELLED)
     finally:
         await turn.lease.release()
 
 
-async def _heartbeat(turn: Turn, emit: Emit, progress: _Progress) -> None:
-    """Keep the connection and the ``streaming`` row alive while the provider is quiet."""
+async def _heartbeat(turn: Turn, progress: _Progress) -> None:
+    """Keep the ``streaming`` row alive while the provider is quiet, so the stale-stream
+    expiry never closes a healthy answer. Listeners get their own keep-alives."""
     interval = turn.heartbeat_seconds
     while True:
         await anyio.sleep(interval)
         now = time.monotonic()
-        if now - progress.last_emit >= interval:
-            progress.last_emit = now
-            await emit(sse_comment())
         if now - progress.last_persist >= interval:
             progress.last_persist = now
             try:
@@ -192,30 +216,31 @@ async def _heartbeat(turn: Turn, emit: Emit, progress: _Progress) -> None:
                 log.warning("Could not refresh a streaming message: %s", type(exc).__name__)
 
 
-async def _prepare(turn: Turn, send: Emit) -> PreparedContext:
+Send = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+async def _prepare(turn: Turn, send: Send) -> PreparedContext:
     """Phases ``melchior`` and ``at_field``: search and context assembly."""
     inp = turn.input
     query = pipeline.search_query(inp.question, inp.previous, get_settings().context_followup_words)
     vector, warnings = await pipeline.embed_query(query)
     await send(
-        sse_event(
-            "phase",
-            {
-                "phase": "melchior",
-                "warnings": list(warnings),
-                # A shared session never uses personal documents.
-                "personal_sources_disabled": inp.session_shared,
-            },
-        )
+        "phase",
+        {
+            "phase": "melchior",
+            "warnings": list(warnings),
+            # A shared session never uses personal documents.
+            "personal_sources_disabled": inp.session_shared,
+        },
     )
     budget = await pipeline.context_budget(turn.lease, inp.model, inp.max_tokens)
     retrieval = await pipeline.retrieve(inp, query, vector, warnings)
-    await send(sse_event("phase", {"phase": "at_field", "excluded": retrieval.at_field_excluded}))
+    await send("phase", {"phase": "at_field", "excluded": retrieval.at_field_excluded})
     assembly = pipeline.assemble(inp, retrieval, budget)
     return PreparedContext(inp, retrieval, assembly)
 
 
-async def _generate(turn: Turn, prepared: PreparedContext, send: Emit, progress: _Progress) -> None:
+async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress: _Progress) -> None:
     """Phase ``balthasar``: second barrier, then stream the answer. Raises on failure."""
     inp, assembly = turn.input, prepared.assembly
     items = await pipeline.second_barrier(inp, assembly)
@@ -234,13 +259,13 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Emit, progress:
                 if not text:
                     continue
                 progress.parts.append(text)
-                await send(sse_event("delta", {"text": text}))
+                await send("delta", {"text": text})
                 if time.monotonic() - progress.last_persist >= PERSIST_INTERVAL_SECONDS:
                     await _write_partial(turn, progress)
             elif isinstance(event, TextReset):
                 # What was streamed so far was reasoning: nothing of it is kept.
                 progress.parts.clear()
-                await send(sse_event("reset", {}))
+                await send("reset", {})
                 await _write_partial(turn, progress)
             elif isinstance(event, Usage):
                 progress.usage = event
@@ -276,13 +301,11 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
     }
 
 
-async def run_turn(turn: Turn, emit: Emit) -> None:
-    """Producer for ``EventStreamResponse``. Never raises except on cancellation."""
+async def run_turn(turn: Turn, sink: TurnSink) -> None:
+    """Run the turn to its end. Never raises except on cancellation; the provider lease
+    is always released."""
     progress = _Progress()
-
-    async def send(chunk: bytes) -> None:
-        progress.last_emit = time.monotonic()
-        await emit(chunk)
+    send = sink.publish
 
     try:
         failure: str | None = None
@@ -292,17 +315,27 @@ async def run_turn(turn: Turn, emit: Emit) -> None:
         except Exception as exc:
             log.error("Building the context failed: %s", type(exc).__name__)
             failure = "internal"
+        if prepared is not None:
+            try:
+                await _write_provenance(turn, prepared)
+            except Exception as exc:
+                log.error("Saving the provenance failed: %s", type(exc).__name__)
+                failure, prepared = "internal", None
 
         if prepared is not None:
-            await send(sse_event("phase", {"phase": "balthasar"}))
+            # Who may read the answer is decided here, before any text exists.
+            await sink.context_ready(prepared)
+            await send("phase", {"phase": "balthasar"})
             async with anyio.create_task_group() as tg:
-                tg.start_soon(_heartbeat, turn, send, progress)
+                tg.start_soon(_heartbeat, turn, progress)
                 try:
                     await _generate(turn, prepared, send, progress)
                 except ProviderError as exc:
                     failure = exc.kind
                 except ATFieldViolation:
                     failure = "at_field"
+                except pipeline.AskerRevoked:
+                    failure = "access_revoked"
                 except Exception as exc:
                     log.error("Chat turn failed: %s", type(exc).__name__)
                     failure = "internal"
@@ -313,16 +346,14 @@ async def run_turn(turn: Turn, emit: Emit) -> None:
             progress.cited = prompt.parse_citations(progress.text, prepared.assembly.labels())
             closed = await _finalize(turn, progress, MessageStatus.COMPLETE)
             if closed is MessageStatus.COMPLETE:
-                await send(sse_event("done", _done_payload(turn, progress)))
+                await send("done", _done_payload(turn, progress))
             else:
-                await send(
-                    sse_event("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})
-                )
+                await send("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})
         else:
             failure = failure or "internal"
             await _finalize(turn, progress, MessageStatus.ERROR, error_kind=failure)
             message = ERROR_MESSAGES.get(failure, ERROR_MESSAGES["internal"])
-            await send(sse_event("error", {"kind": failure, "message": message}))
+            await send("error", {"kind": failure, "message": message})
     except anyio.get_cancelled_exc_class():
         with anyio.CancelScope(shield=True):
             progress.cited = []

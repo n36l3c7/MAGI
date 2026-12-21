@@ -79,6 +79,20 @@ class Settings(BaseSettings):
     chat_heartbeat_seconds: float = Field(
         default=15.0, gt=0, validation_alias="MAGI_CHAT_HEARTBEAT_SECONDS"
     )
+    # Collaborative sessions: the floor lapses after this long without a draft update,
+    # and one user may publish a draft at most this often.
+    floor_idle_seconds: float = Field(
+        default=30.0, gt=0, validation_alias="MAGI_FLOOR_IDLE_SECONDS"
+    )
+    draft_min_interval_ms: int = Field(
+        default=200, ge=0, validation_alias="MAGI_DRAFT_MIN_INTERVAL_MS"
+    )
+    # Longest draft (characters); a message may be longer, its draft is then not shared.
+    draft_max_chars: int = Field(default=8000, ge=1, validation_alias="MAGI_DRAFT_MAX_CHARS")
+    # Live event streams (``/events``) one user may have open at once, across sessions.
+    live_max_streams_per_user: int = Field(
+        default=12, ge=1, validation_alias="MAGI_LIVE_MAX_STREAMS_PER_USER"
+    )
 
     # Context of an answer. The token budget is the model's context window (when the
     # provider reports it) minus the answer's max tokens minus the safety margin, never

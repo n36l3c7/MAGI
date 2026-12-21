@@ -2,7 +2,8 @@
 
 The producer receives an ``emit`` callable. When the client goes away (an
 ``http.disconnect`` message, or a failed write) the producer is cancelled at its
-next await, so it can stop upstream work and record what happened.
+next await. Producers are listeners of the live hub (``magi.casper.live``): being
+cancelled only detaches them; the answers they follow run on regardless.
 """
 
 import json

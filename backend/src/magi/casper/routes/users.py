@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from magi.casper import accounts, audit, auth_service, permissions
+from magi.casper import accounts, audit, auth_service, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.deps import AuthContext, DbSession, api_error, require
@@ -202,6 +202,9 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
             db, ctx.user, AuditAction.USER_DEACTIVATED, AuditTarget.USER, user.id, at=ctx.now
         )
     await db.commit()
+    if new_role is not None or deactivated:
+        # Live streams of the user end now, not at the next heartbeat.
+        live.hub.recheck_user(user.id)
     await db.refresh(user)
     return UserOut.model_validate(user)
 
@@ -220,6 +223,7 @@ async def reset_password(
     await auth_service.revoke_user_sessions(db, user.id, ctx.now)
     audit.record(db, ctx.user, AuditAction.PASSWORD_RESET, AuditTarget.USER, user.id, at=ctx.now)
     await db.commit()
+    live.hub.recheck_user(user.id)
     await db.refresh(user)
     return UserOut.model_validate(user)
 
@@ -229,5 +233,6 @@ async def reset_mfa(user_id: uuid.UUID, ctx: Manager, db: DbSession) -> UserOut:
     user, _role = await _load_target(db, ctx, user_id)
     await auth_service.reset_mfa(db, user, ctx.user, ctx.now)
     await db.commit()
+    live.hub.recheck_user(user.id)
     await db.refresh(user)
     return UserOut.model_validate(user)

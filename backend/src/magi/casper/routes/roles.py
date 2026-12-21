@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from magi.casper import accounts, audit, permissions
+from magi.casper import accounts, audit, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
@@ -207,6 +207,8 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
             db, ctx.user, AuditAction.ROLE_UPDATED, AuditTarget.ROLE, role.id, details, at=ctx.now
         )
         await db.commit()
+        # Who may read or ask where may have changed for every holder of the role.
+        live.hub.recheck_all()
         await db.refresh(role)
     return _out(role, await _user_count(db, role.id))
 

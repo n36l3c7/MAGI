@@ -7,12 +7,15 @@ are closed as ``error`` / ``interrupted``.
 """
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from magi.casper.models import ChatSession, Message, MessageStatus
 from magi.orchestrator.history import estimate_tokens
@@ -88,15 +91,42 @@ async def recent_complete(
     return kept
 
 
+def _question() -> Any:
+    """The user message an answer replies to: the one right before it."""
+    return aliased(Message, name="question")
+
+
 async def count_user_streaming(db: AsyncSession, user_id: uuid.UUID) -> int:
-    """Answers currently streaming in sessions owned by ``user_id``."""
+    """Answers currently streaming to questions asked by ``user_id``, in any session."""
+    question = _question()
     stmt = (
         select(func.count())
         .select_from(Message)
-        .join(ChatSession, ChatSession.id == Message.session_id)
-        .where(ChatSession.owner_id == user_id, Message.status == MessageStatus.STREAMING.value)
+        .join(
+            question,
+            and_(question.session_id == Message.session_id, question.seq == Message.seq - 1),
+        )
+        .where(question.author_id == user_id, Message.status == MessageStatus.STREAMING.value)
     )
     return int((await db.execute(stmt)).scalar_one())
+
+
+async def answer_askers(
+    db: AsyncSession, answer_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, uuid.UUID | None]:
+    """Who asked the question each answer replies to (None: unknown)."""
+    if not answer_ids:
+        return {}
+    question = _question()
+    rows = await db.execute(
+        select(Message.id, question.author_id)
+        .join(
+            question,
+            and_(question.session_id == Message.session_id, question.seq == Message.seq - 1),
+        )
+        .where(Message.id.in_(list(answer_ids)))
+    )
+    return {row[0]: row[1] for row in rows.all()}
 
 
 async def has_streaming(db: AsyncSession, session_id: uuid.UUID) -> bool:
@@ -106,8 +136,16 @@ async def has_streaming(db: AsyncSession, session_id: uuid.UUID) -> bool:
     return (await db.execute(stmt.limit(1))).first() is not None
 
 
-async def open_turn(db: AsyncSession, chat: ChatSession, content: str, now: datetime) -> OpenedTurn:
-    """Save the user message and an empty ``streaming`` answer. The caller commits.
+async def open_turn(
+    db: AsyncSession,
+    chat: ChatSession,
+    content: str,
+    now: datetime,
+    *,
+    author_id: uuid.UUID | None = None,
+) -> OpenedTurn:
+    """Save the user message (asked by ``author_id``, the owner by default) and an empty
+    ``streaming`` answer. The caller commits.
 
     The caller holds the session row lock (``FOR UPDATE``), which serializes
     ``seq`` allocation; the unique constraints are the backstop.
@@ -123,6 +161,7 @@ async def open_turn(db: AsyncSession, chat: ChatSession, content: str, now: date
         session_id=chat.id,
         seq=last + 1,
         role="user",
+        author_id=author_id if author_id is not None else chat.owner_id,
         content=content,
         status=MessageStatus.COMPLETE.value,
         provider=chat.provider,

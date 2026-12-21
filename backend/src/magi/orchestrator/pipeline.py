@@ -2,7 +2,9 @@
 
 Each step that touches the database runs in a short transaction of its own; none is
 held open while the embedding model or the provider works. Retrieval always acts with
-the identity of the session owner.
+the identity and permissions of whoever asks (the session owner or a participant), so a
+participant never gets material they may not read; settings of the session (chosen
+collections, pins, exclusions) are the owner's.
 """
 
 import logging
@@ -20,6 +22,7 @@ from magi.balthasar.registry import ProviderLease, registry
 from magi.balthasar.types import ContextItem
 from magi.casper import permissions
 from magi.casper.models import ChatSession, Role, SessionVisibility, User
+from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
 from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.melchior import access
@@ -33,16 +36,18 @@ from magi.melchior.models import (
     VersionChunk,
 )
 from magi.melchior.search import SearchHit, SearchRequest, search
-from magi.orchestrator import context, prompt
+from magi.orchestrator import context, prompt, store
 from magi.orchestrator.context import Assembly, Passage, PinnedDocument
 from magi.orchestrator.history import Pair, collect_pairs, estimate_tokens
 from magi.orchestrator.models import (
     MessageContext,
     MessageContextItem,
+    MessageProvenance,
     SessionCollection,
     SessionSource,
     SourceState,
 )
+from magi.orchestrator.queries import Viewer, answers_with_unreadable_sources, provenance_of
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +75,10 @@ class TurnInput:
 
     session_id: uuid.UUID
     owner_id: uuid.UUID
+    # Who asks: the owner, or a participant with write access. Every access decision
+    # on documents uses this identity.
+    asker_id: uuid.UUID
+    # The asker's ``documents.read_shared``.
     include_shared: bool
     provider_id: str
     model: str
@@ -84,6 +93,10 @@ class TurnInput:
     def own_personal(self) -> bool:
         return not self.session_shared
 
+    @property
+    def asked_by_owner(self) -> bool:
+        return self.asker_id == self.owner_id
+
 
 @dataclass(slots=True)
 class Retrieval:
@@ -93,7 +106,13 @@ class Retrieval:
     pinned: list[PinnedDocument] = field(default_factory=list)
     retrieved: list[Passage] = field(default_factory=list)
     pairs: list[Pair] = field(default_factory=list)
+    # Provenance closure of each answer in ``pairs`` (see ``queries.provenance_of``).
+    history_provenance: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
     dropped: dict[str, int] = field(default_factory=dict)
+
+
+class AskerRevoked(Exception):
+    """The asker may no longer ask in the session (read fresh before sending)."""
 
 
 @dataclass(slots=True)
@@ -101,6 +120,16 @@ class PreparedContext:
     input: TurnInput
     retrieval: Retrieval
     assembly: Assembly
+
+    @property
+    def provenance(self) -> frozenset[uuid.UUID]:
+        """Every document whose text reaches the model with this request: the reference
+        items, and the provenance of each history answer actually sent. Who may read the
+        answer is decided on this, never on the items alone."""
+        ids = {item.passage.document_id for item in self.assembly.items}
+        for message_id in self.assembly.history_message_ids:
+            ids |= self.retrieval.history_provenance.get(message_id, set())
+        return frozenset(ids)
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +194,7 @@ async def context_budget(lease: ProviderLease, model: str, max_tokens: int) -> i
 
 async def fresh_access(
     db: AsyncSession,
-    owner_id: uuid.UUID,
+    user_id: uuid.UUID,
     include_shared: bool,
     document_ids: Iterable[uuid.UUID],
     *,
@@ -177,7 +206,7 @@ async def fresh_access(
     if not ids:
         return {}
     predicate = access.visible_to(
-        owner_id, include_shared=include_shared, include_own_personal=include_own_personal
+        user_id, include_shared=include_shared, include_own_personal=include_own_personal
     )
     visible = case((predicate, True), else_=False)
     rows = (
@@ -206,13 +235,13 @@ async def fresh_access(
     return result
 
 
-async def _owner_permissions(db: AsyncSession, owner_id: uuid.UUID) -> frozenset[str] | None:
-    """The owner's current permissions; ``None`` if the account is gone or disabled."""
+async def _current_permissions(db: AsyncSession, user_id: uuid.UUID) -> frozenset[str] | None:
+    """The user's current permissions; ``None`` if the account is gone or disabled."""
     row = (
         await db.execute(
             select(Role.permissions)
             .join(User, User.role_id == Role.id)
-            .where(User.id == owner_id, User.is_active.is_(True))
+            .where(User.id == user_id, User.is_active.is_(True))
         )
     ).first()
     return None if row is None else permissions.effective(row[0])
@@ -231,25 +260,14 @@ async def _recorded_contexts(db: AsyncSession, message_ids: Sequence[uuid.UUID])
 async def _history_documents(
     db: AsyncSession, message_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, set[uuid.UUID]]:
-    if not message_ids:
-        return {}
-    # access: internal — document ids of saved contexts, checked by fresh_access next
-    rows = (
-        await db.execute(
-            select(MessageContextItem.message_id, MessageContextItem.document_id)
-            .where(MessageContextItem.message_id.in_(list(message_ids)))
-            .distinct()
-        )
-    ).all()
-    result: dict[uuid.UUID, set[uuid.UUID]] = {}
-    for message_id, document_id in rows:
-        result.setdefault(message_id, set()).add(document_id)
-    return result
+    """Provenance closure of history answers (their own sources and those of the history
+    they were built on); checked by ``fresh_access`` next."""
+    return await provenance_of(db, message_ids)
 
 
 def _visible(inp: TurnInput) -> Any:
     return access.visible_to(
-        inp.owner_id, include_shared=inp.include_shared, include_own_personal=inp.own_personal
+        inp.asker_id, include_shared=inp.include_shared, include_own_personal=inp.own_personal
     )
 
 
@@ -264,7 +282,7 @@ async def _at_field_excluded(
     db: AsyncSession, inp: TurnInput, chosen: list[uuid.UUID]
 ) -> list[dict[str, str]]:
     """Chosen collections (or, with none chosen, the collections holding a document the
-    owner can see) whose AT Field does not allow the session's provider. Archived
+    asker can see) whose AT Field does not allow the session's provider. Archived
     collections are out of retrieval altogether and are not reported."""
     stmt = select(Collection.id, Collection.name).where(
         ~(literal(inp.provider_id) == any_(Collection.allowed_providers)),
@@ -415,7 +433,7 @@ async def _search(
         return await search(
             db,
             request,
-            user_id=inp.owner_id,
+            user_id=inp.asker_id,
             include_shared=inp.include_shared,
             semantic=vector is not None,
             query_vector=vector,
@@ -425,7 +443,7 @@ async def _search(
         if WARNING_SEMANTIC_UNAVAILABLE not in warnings:
             warnings.append(dict(WARNING_SEMANTIC_UNAVAILABLE))
         return await search(
-            db, request, user_id=inp.owner_id, include_shared=inp.include_shared, semantic=False
+            db, request, user_id=inp.asker_id, include_shared=inp.include_shared, semantic=False
         )
 
 
@@ -472,8 +490,8 @@ async def retrieve(
                 )
             ).scalars()
         )
-        # access: own — pin and exclude state of the session; only its owner asks, and
-        # every pinned document is loaded again through access predicates
+        # access: own — pin and exclude state of the session, set by its owner; every
+        # pinned document is loaded again through access predicates for the asker
         sources = (
             await db.execute(
                 select(SessionSource.document_id, SessionSource.state)
@@ -532,38 +550,67 @@ async def retrieve(
             PinnedDocument(wholes[d], tuple(fallback.get(d, ()))) for d in pinned_ids if d in wholes
         ]
         missing = [d for d in pinned_ids if d not in wholes]
-        personal = 0
-        if missing and inp.session_shared:
-            # The owner's personal pins are kept but ignored while the session is shared.
-            # access: own — a count of the asking owner's own personal pins
-            personal = int(
-                (
-                    await db.execute(
-                        select(func.count()).where(
-                            Document.id.in_(missing),
-                            Document.author_id == inp.owner_id,
-                            Document.visibility == DocumentVisibility.PERSONAL.value,
+        if inp.asked_by_owner:
+            personal = 0
+            if missing and inp.session_shared:
+                # The owner's personal pins are kept but ignored while the session is
+                # shared.
+                # access: own — a count of the asking owner's own personal pins
+                personal = int(
+                    (
+                        await db.execute(
+                            select(func.count()).where(
+                                Document.id.in_(missing),
+                                Document.author_id == inp.owner_id,
+                                Document.visibility == DocumentVisibility.PERSONAL.value,
+                            )
                         )
-                    )
-                ).scalar_one()
-            )
-        result.dropped[context.DROP_PINNED_PERSONAL] = personal
-        result.dropped[context.DROP_PINNED_UNAVAILABLE] = len(missing) - personal
+                    ).scalar_one()
+                )
+            result.dropped[context.DROP_PINNED_PERSONAL] = personal
+            result.dropped[context.DROP_PINNED_UNAVAILABLE] = len(missing) - personal
+        else:
+            # The pins are the owner's: how many of them the participant cannot use would
+            # tell them about documents they may not see (personal ones included).
+            result.dropped[context.DROP_PINNED_PERSONAL] = 0
+            result.dropped[context.DROP_PINNED_UNAVAILABLE] = 0
 
         # History: drop a pair whose answer has no saved context (what it was built from
-        # is unknown), or whose saved sources may not reach this provider (read fresh).
+        # is unknown), or whose sources (its provenance closure) may not reach this
+        # provider (read fresh). Everything is decided for the asker.
         pairs = collect_pairs(inp.previous)
         answer_ids = [p.answer_id for p in pairs if p.answer_id is not None]
         recorded = await _recorded_contexts(db, answer_ids)
-        used = await _history_documents(db, answer_ids)
+        with_context = [p for p in pairs if p.answer_id in recorded]
+        result.dropped[context.DROP_HISTORY_NO_CONTEXT] = len(pairs) - len(with_context)
+        # Fail closed: an answer withheld from the asker when they read the session
+        # never reaches the model as their history, and neither does the question it
+        # answered. The rule of ``list_messages``: a participant is checked on every
+        # answer (the owner's acknowledged personal documents aside); the owner on the
+        # answers others asked.
+        candidates = [p.answer_id for p in with_context if p.answer_id is not None]
+        acknowledged: uuid.UUID | None = inp.owner_id
+        if inp.asked_by_owner:
+            askers = await store.answer_askers(db, candidates)
+            candidates = [a for a in candidates if askers.get(a) != inp.owner_id]
+            acknowledged = None
+        withheld = await answers_with_unreadable_sources(
+            db,
+            candidates,
+            Viewer(inp.asker_id, inp.include_shared),
+            acknowledged_author=acknowledged,
+        )
+        readable = [p for p in with_context if p.answer_id not in withheld]
+        result.dropped[context.DROP_HISTORY_UNREADABLE] = len(with_context) - len(readable)
+        with_context = readable
+        used = await _history_documents(db, [p.answer_id for p in with_context if p.answer_id])
         docs = await fresh_access(
             db,
-            inp.owner_id,
+            inp.asker_id,
             inp.include_shared,
             {d for ids in used.values() for d in ids},
             include_own_personal=inp.own_personal,
         )
-        with_context = [p for p in pairs if p.answer_id in recorded]
 
         def sources_of(pair: Pair) -> list[DocumentAccess | None]:
             return [docs.get(d) for d in used.get(pair.answer_id, ())]  # type: ignore[arg-type]
@@ -571,7 +618,9 @@ async def retrieve(
         live = [p for p in with_context if not any(e and e.archived for e in sources_of(p))]
         kept = [p for p in live if all(_allowed(e, inp.provider_id) for e in sources_of(p))]
         result.pairs = kept
-        result.dropped[context.DROP_HISTORY_NO_CONTEXT] = len(pairs) - len(with_context)
+        result.history_provenance = {
+            p.answer_id: set(used.get(p.answer_id, ())) for p in kept if p.answer_id is not None
+        }
         result.dropped[context.DROP_HISTORY_ARCHIVED] = len(with_context) - len(live)
         result.dropped[context.DROP_HISTORY_AT_FIELD] = len(live) - len(kept)
     return result
@@ -597,18 +646,32 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
 
 async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem]:
     """Re-read, immediately before sending, every document whose material is in the
-    request (reference items and history pairs): deleted, visible to the owner, and the
-    effective allowed providers, and whether the session is shared now (then no personal
-    document qualifies). Nothing carried from retrieval is trusted. The result feeds the
-    AT Field check inside ``dispatch``."""
+    request (reference items and history pairs): deleted, visible to the asker with
+    their current permissions, and the effective allowed providers, and whether the
+    session is shared now (then no personal document qualifies). Nothing carried from
+    retrieval is trusted. The result feeds the AT Field check inside ``dispatch``.
+
+    The asker must still be allowed to ask in the session (the owner, or the ``write``
+    level with ``sessions.collaborate``), read fresh: ``AskerRevoked`` otherwise."""
     doc_ids = {item.passage.document_id for item in assembly.items}
     async with get_sessionmaker()() as db:
+        granted = await _current_permissions(db, inp.asker_id)
+        if not inp.asked_by_owner:
+            raw = (
+                await db.execute(
+                    select(raw_level(inp.asker_id)).where(
+                        ChatSession.id == inp.session_id, readable_by(inp.asker_id)
+                    )
+                )
+            ).scalar_one_or_none()
+            level = Level.NONE if raw is None or granted is None else effective_level(raw, granted)
+            if not at_least(level, Level.WRITE):
+                raise AskerRevoked
         history = await _history_documents(db, assembly.history_message_ids)
         for ids in history.values():
             doc_ids |= ids
         if not doc_ids:
             return []
-        granted = await _owner_permissions(db, inp.owner_id)
         include_shared = granted is not None and permissions.DOCUMENTS_READ_SHARED in granted
         visibility = (
             await db.execute(select(ChatSession.visibility).where(ChatSession.id == inp.session_id))
@@ -616,7 +679,7 @@ async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem
         shared_now = visibility != SessionVisibility.PRIVATE.value
         docs = await fresh_access(
             db,
-            inp.owner_id,
+            inp.asker_id,
             include_shared,
             doc_ids,
             include_own_personal=not (shared_now or inp.session_shared),
@@ -675,6 +738,16 @@ def add_context(
             cited=item.label in cited_set,
         )
         for item in assembly.items
+    )
+
+
+def add_provenance(
+    db: AsyncSession, message_id: uuid.UUID, document_ids: Iterable[uuid.UUID]
+) -> None:
+    """Record the provenance closure of an answer (the caller's transaction)."""
+    db.add_all(
+        MessageProvenance(message_id=message_id, document_id=document_id)
+        for document_id in sorted(set(document_ids), key=str)
     )
 
 

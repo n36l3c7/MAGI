@@ -17,13 +17,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import audit, permissions
+from magi.casper import audit, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, Message, MessageStatus, SessionVisibility
-from magi.casper.routes.chat_sessions import get_visible_session, private, require_owner
+from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.documents import DocumentOut, Title, document_out
 from magi.casper.schemas import StrictModel
+from magi.casper.session_access import require_owner
 from magi.config import get_settings
 from magi.melchior import access, extraction, service
 from magi.melchior.models import (
@@ -34,9 +35,8 @@ from magi.melchior.models import (
     DocumentVisibility,
     Tlp,
 )
-from magi.orchestrator import queries
+from magi.orchestrator import queries, store
 from magi.orchestrator.models import (
-    MessageContextItem,
     SessionCollection,
     SessionSource,
     SourceState,
@@ -118,12 +118,13 @@ class MessageContextOut(BaseModel):
     search_query: str
     created_at: datetime
     items: list[ContextItemOut]
-    # Exactly what was sent. Session owner only (the block may hold sources hidden from
-    # other readers), and only while the owner can still read every source of it.
+    # Exactly what was sent. Only for whoever asked the question (the block may hold
+    # sources hidden from other readers), and only while they can still read every
+    # source of it.
     system_prompt: str | None = None
     user_turn: str | None = None
-    # True when the owner's saved prompt is held back because one of its sources is no
-    # longer readable by the owner. Always false for other readers (never offered).
+    # True when the asker's saved prompt is held back because one of its sources is no
+    # longer readable by them. Always false for other readers (never offered).
     prompt_withheld: bool = False
 
 
@@ -162,7 +163,7 @@ def _personal(visibility: str) -> bool:
 
 @router.get("/sessions/{session_id}/sources")
 async def list_sources(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list[SourceOut]:
-    await get_visible_session(db, ctx, session_id)
+    await session_access.load(db, ctx, session_id)
     usage = await queries.session_sources(db, session_id, _viewer(ctx))
     return [
         SourceOut(
@@ -186,7 +187,7 @@ async def set_source(
     ctx: Member,
     db: DbSession,
 ) -> SourceStateOut:
-    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
     require_owner(chat, ctx)
     include_shared = ctx.has(permissions.DOCUMENTS_READ_SHARED)
 
@@ -328,7 +329,7 @@ async def _selected(db: AsyncSession, session_id: uuid.UUID) -> list[uuid.UUID]:
 
 @router.get("/sessions/{session_id}/collections")
 async def get_collections(session_id: uuid.UUID, ctx: Member, db: DbSession) -> CollectionSelection:
-    await get_visible_session(db, ctx, session_id)
+    await session_access.load(db, ctx, session_id)
     return CollectionSelection(collection_ids=await _selected(db, session_id))
 
 
@@ -336,7 +337,7 @@ async def get_collections(session_id: uuid.UUID, ctx: Member, db: DbSession) -> 
 async def put_collections(
     session_id: uuid.UUID, body: CollectionSelectionBody, ctx: Member, db: DbSession
 ) -> CollectionSelection:
-    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
     require_owner(chat, ctx)
     wanted = sorted(set(body.collection_ids), key=str)
     before = await _selected(db, chat.id)
@@ -396,7 +397,7 @@ async def get_message_context(
     if session_id is None:
         raise not_found
     try:
-        chat, _ = await get_visible_session(db, ctx, session_id)
+        await session_access.load(db, ctx, session_id)
     except HTTPException:
         raise not_found from None
     viewer = _viewer(ctx)
@@ -406,7 +407,11 @@ async def get_message_context(
             status.HTTP_404_NOT_FOUND, "context_not_found", "This message has no saved context"
         )
     saved = view.context
-    owner = chat.owner_id == ctx.user.id
+    # The full record (verbatim prompt, saved composition) is for whoever asked the
+    # question: the session owner, or the participant who asked it.
+    # An answer whose asker is unknown has no full record for anybody.
+    asker = (await store.answer_askers(db, [message_id])).get(message_id)
+    owner = asker is not None and asker == ctx.user.id
     # The verbatim prompt holds the full text of every source: withhold it as soon as
     # one of them is no longer readable (made personal by its author, for instance).
     withheld = owner and bool(
@@ -473,7 +478,7 @@ async def get_message_context(
 async def get_used_version(
     session_id: uuid.UUID, document_id: uuid.UUID, number: int, ctx: Member, db: DbSession
 ) -> UsedVersionOut:
-    await get_visible_session(db, ctx, session_id)
+    await session_access.load(db, ctx, session_id)
     version = await queries.session_used_version(db, session_id, document_id, number, _viewer(ctx))
     if version is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "version_not_found", "Version not found")
@@ -520,8 +525,9 @@ async def _transcript(
     db: AsyncSession, chat: ChatSession, title: str, viewer: Viewer
 ) -> tuple[str, _Restrictions]:
     """The transcript, and the restrictions it inherits from the documents its answers
-    were built from. A question and answer whose context holds a document the owner can
-    no longer read are left out (and a note says so)."""
+    were built from. A question and answer whose provenance closure (its context and the
+    history it was built on) holds a document the owner can no longer read are left out
+    (and a note says so)."""
     messages = list(
         (
             await db.execute(
@@ -538,17 +544,9 @@ async def _transcript(
             status.HTTP_409_CONFLICT, "session_empty", "The session has no complete messages yet"
         )
     answers = [m.id for m in messages if m.role == "assistant"]
-    used: dict[uuid.UUID, set[uuid.UUID]] = {}
-    # access: internal — document ids of the saved contexts, checked for the owner
-    # below before any pair is kept; never returned
-    for message_id, document_id in (
-        await db.execute(
-            select(MessageContextItem.message_id, MessageContextItem.document_id)
-            .where(MessageContextItem.message_id.in_(answers))
-            .distinct()
-        )
-    ).all():
-        used.setdefault(message_id, set()).add(document_id)
+    # Document ids of the provenance closures, checked for the owner below before any
+    # pair is kept; never returned.
+    used = await queries.provenance_of(db, answers)
     all_docs = {d for ids in used.values() for d in ids}
     # Current state of every source: who can read it, its effective providers, its TLP.
     readable = access.readable_in_sessions(viewer.user_id, include_shared=viewer.include_shared)
@@ -640,7 +638,7 @@ async def save_as_document(
 ) -> DocumentOut:
     """An explicit request, never automatic: a personal ``research`` document with the
     transcript of the session and the sources its answers cited."""
-    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
     require_owner(chat, ctx)
     try:
         collection = await service.get_open_collection(db, body.collection_id)

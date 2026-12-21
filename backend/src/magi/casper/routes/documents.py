@@ -18,7 +18,7 @@ from sqlalchemy import Select, any_, case, func, literal, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from magi.casper import audit, permissions
+from magi.casper import audit, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
 from magi.casper.models import User
@@ -584,6 +584,7 @@ async def update_document(
         doc.allowed_providers = providers
         changed.append("allowed_providers")
 
+    visibility_changed = False
     if body.visibility is not None and body.visibility != doc.visibility:
         if doc.author_id != ctx.user.id:
             raise _denied("Only the author can change the visibility")
@@ -602,6 +603,7 @@ async def update_document(
             personal=body.visibility == DocumentVisibility.PERSONAL.value,
         )
         doc.visibility = body.visibility
+        visibility_changed = True
     if changed:
         current = {
             "collection_id": str(doc.collection_id),
@@ -626,6 +628,9 @@ async def update_document(
             personal=_personal(doc),
         )
     await db.commit()
+    if changed or visibility_changed:
+        # Who may read a running answer built from this document may have changed.
+        live.hub.recheck_answers()
     return await document_out(db, ctx, doc.id)
 
 
