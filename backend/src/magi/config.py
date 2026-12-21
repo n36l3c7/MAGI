@@ -1,12 +1,15 @@
 """Application settings read from environment variables."""
 
+import ipaddress
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
@@ -44,6 +47,11 @@ class Settings(BaseSettings):
     google_cloud_project: str | None = Field(default=None, validation_alias="GOOGLE_CLOUD_PROJECT")
     google_cloud_location: str | None = Field(
         default=None, validation_alias="GOOGLE_CLOUD_LOCATION"
+    )
+    # Addresses or networks (comma-separated) of reverse proxies allowed to state the
+    # client address in X-Forwarded-For. Empty: the connecting peer is the client.
+    trusted_proxies: Annotated[tuple[IPNetwork, ...], NoDecode] = Field(
+        default=(), validation_alias="MAGI_TRUSTED_PROXIES"
     )
     # Background health checks of the enabled providers; 0 switches them off.
     provider_health_interval_seconds: float = Field(
@@ -176,6 +184,24 @@ class Settings(BaseSettings):
     @property
     def resolved_model_cache_dir(self) -> Path:
         return self.model_cache_dir or (self.data_dir / "models")
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _parse_trusted_proxies(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        networks: list[IPNetwork] = []
+        for position, entry in enumerate(value.split(","), start=1):
+            entry = entry.strip()
+            if not entry:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(entry, strict=False))
+            except ValueError:
+                raise ValueError(
+                    f"MAGI_TRUSTED_PROXIES entry {position} is not an IP address or CIDR network"
+                ) from None
+        return tuple(networks)
 
     @field_validator("embedding_revision", mode="before")
     @classmethod

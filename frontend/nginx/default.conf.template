@@ -2,15 +2,18 @@
 # Variables (envsubst, only MAGI_* are substituted):
 #   MAGI_API_UPSTREAM     where the API listens, for example http://api:8000
 #   MAGI_MAX_UPLOAD_MB    largest request body in MB (match the API's MAGI_MAX_UPLOAD_MB)
+# Not substituted here, read by nginx/10-magi-trusted-proxies.sh at start:
+#   MAGI_WEB_TRUSTED_PROXIES  optional comma-separated IPs/CIDRs of a reverse proxy in
+#                             front of this server (default empty = direct).
+#
+# The client address the API sees is always the one that reached this server: any
+# X-Forwarded-For sent by the client is replaced, never appended to. When
+# MAGI_WEB_TRUSTED_PROXIES is set, the generated conf.d/00-magi-proxies.conf makes
+# nginx take the real client from X-Forwarded-For (only through those proxies) and
+# defines $magi_forwarded_proto: the proxy's X-Forwarded-Proto when trusted, $scheme
+# otherwise.
 
 server_tokens off;
-
-# The client address the API sees is always the one that reached this server: any
-# X-Forwarded-For sent by the client is replaced, never appended to.
-map $http_x_forwarded_proto $magi_forwarded_proto {
-    default $http_x_forwarded_proto;
-    ""      $scheme;
-}
 
 server {
     listen 8080;
