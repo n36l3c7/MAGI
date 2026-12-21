@@ -78,6 +78,11 @@ container, so the browser talks to one origin only.
   it cites and the exact context that was sent.
 - **Risorse**: collections, document table, search, Markdown editor, versions
   with comparison, entities, import of PDF and text files, trash.
+- **Entità**: every indicator found in the documents (IP addresses, domains, hashes,
+  CVE, ASN, MITRE techniques, URLs, email addresses, file names) has a page with the
+  documents that hold it, the indicators it appears with and the sessions that cited
+  those documents. A document page lists the documents related to it by shared
+  indicators, rarest first. Only documents you can read are counted.
 - **Stato**: the three modules around one verdict, with the details below. "Vista
   console" (`/stato/console`) is the same data on a full screen, meant for a display
   that stays on; `Esc` goes back. Both redraw every 30 seconds.
@@ -339,6 +344,33 @@ Imported PDFs are read in a separate process, killed after
 restored with `POST /documents/{id}/restore` by its author, or by an editor of shared
 documents when it is shared.
 
+### Indicator files and OCR
+
+`POST /documents/import` also accepts **STIX 2.1 bundles**, **MISP event JSON** and
+**indicator lists** (CSV or TXT, one indicator per line or `type,value[,comment]`,
+defanged values allowed). The format is decided from the content, never from the
+extension alone; ordinary JSON, prose CSV, text and Markdown follow the normal path
+(JSON and CSV files that are not an indicator format are refused as
+`unsupported_file_type`). The original file is stored untouched. The searchable text is
+a Markdown rendering (heading, description, one table per indicator type, relations);
+`text_source` is `structured` and `import_format` is `stix`, `misp` or `ioc_list`. The
+indicators read from structured fields are stored as entity corrections that survive
+re-indexing and are reported with source `import`. A TLP marking in the file is used
+when the upload did not choose one; when the upload chose a less strict level the
+file's level is applied and the response lists it in `warnings`. Files are untrusted:
+strings are length-capped and escaped, nesting depth, object count and size are
+limited (`422 structured_too_deep` / `structured_too_large`), and no reference in the
+file is ever fetched.
+
+PDF pages with fewer than 20 characters of text are read with OCR (`pdftoppm` and
+`tesseract`, Italian and English) inside the same isolated extraction process, one page
+at a time. `text_source` becomes `ocr` or `mixed` and the version keeps the page count,
+the OCR page count and the confidence (0-100) per page. `MAGI_OCR_ENABLED` (default
+true), `MAGI_OCR_MAX_PAGES` (50) and `MAGI_OCR_TIMEOUT_SECONDS` (120, for the whole
+document) set the limits. The backend image installs `tesseract-ocr` (with the Italian
+and English data) and `poppler-utils`; when the programs are missing, OCR is disabled or
+a limit is hit, the text layer is kept and the import note says so.
+
 Exposing a document to more model providers (removing its own provider list, or
 moving it to a collection that allows more) is reserved to its author and to
 collection managers. Audit events about personal documents are shown only to the
@@ -350,6 +382,21 @@ Queue documents again from the command line (or with `POST /documents/{id}/reind
 docker compose exec api python -m magi.cli reindex --all
 docker compose exec api python -m magi.cli reindex --document <id>
 ```
+
+After upgrading to 0.11.0, run the entity extraction once over the documents indexed
+before it, so that they get the new URL, email address and file name entities. It reads
+the stored chunks and does not re-embed anything; it is safe to run again, works in
+batches and prints its progress. Documents it reports as not matching their chunks need
+a full `reindex`.
+
+```sh
+docker compose exec api python -m magi.cli reindex-entities --all
+docker compose exec api python -m magi.cli reindex-entities --document <id>
+```
+
+Downgrading the database below 0.11.0 (`alembic downgrade 0009`) is refused while it
+would lose entity corrections (URL, email or file name entities, indicators from
+structured imports); set `MAGI_ALLOW_LOSSY_DOWNGRADE=1` to accept the loss.
 
 ### Search
 
