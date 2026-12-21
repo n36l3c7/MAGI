@@ -3,8 +3,14 @@
 Pure and dependency-free: ``extract(text)`` finds IPv4/IPv6 addresses, domains, hashes
 (MD5, SHA-1, SHA-256, SHA-512), CVE ids, AS numbers and MITRE ATT&CK technique ids.
 Values are normalized (lowercase hashes and domains, uppercase CVE, canonical IPs) and
-defanged indicators (``hxxp``, ``[.]``, ``(.)``, ``[:]``) are recognized. ``start`` and
-``end`` are offsets into the original text.
+defanged indicators (``hxxp``, ``[.]``, ``(.)``, ``[:]``, ``[at]``) are recognized.
+``start`` and ``end`` are offsets into the original text.
+
+``extract_all(text)`` adds URLs, email addresses and file names. These may overlap the
+entities above: a URL also yields its domain or IP, an email address its domain. File
+names are recognized only with an extension from a short list relevant to security work
+(executables, scripts, archives, macro documents, disk images), so ordinary prose and
+domains are not taken for file names.
 """
 
 import bisect
@@ -18,10 +24,18 @@ TYPE_HASH = "hash"
 TYPE_CVE = "cve"
 TYPE_ASN = "asn"
 TYPE_MITRE = "mitre"
-ENTITY_TYPES = (TYPE_IP, TYPE_DOMAIN, TYPE_HASH, TYPE_CVE, TYPE_ASN, TYPE_MITRE)
+TYPE_URL = "url"
+TYPE_EMAIL = "email"
+TYPE_FILENAME = "filename"
+CORE_TYPES = (TYPE_IP, TYPE_DOMAIN, TYPE_HASH, TYPE_CVE, TYPE_ASN, TYPE_MITRE)
+EXTRA_TYPES = (TYPE_URL, TYPE_EMAIL, TYPE_FILENAME)
+ENTITY_TYPES = CORE_TYPES + EXTRA_TYPES
 
 MAX_ASN = 4_294_967_295
 MAX_DOMAIN_LENGTH = 253
+MAX_URL_LENGTH = 2048
+MAX_EMAIL_LENGTH = 254
+MAX_FILENAME_LENGTH = 255
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +51,7 @@ class Entity:
 _DEFANG = re.compile(
     r"hxxp(?P<s>s?)(?=://|\[://\]|\[:\])"
     r"|\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)"
-    r"|\[://\]|\[:\]|\[@\]",
+    r"|\[://\]|\[:\]|\[@\]|\[at\]",
     re.IGNORECASE,
 )
 
@@ -66,7 +80,7 @@ def _refang(text: str) -> tuple[str, list[int], list[int]]:
             replacement = "://"
         elif piece == "[:]":
             replacement = ":"
-        else:
+        else:  # "[@]" or "[at]"
             replacement = "@"
         for ch in replacement:
             out.append(ch)
@@ -163,9 +177,7 @@ def _domain_ok(clean: str, match: re.Match[str]) -> bool:
     return True
 
 
-def extract(text: str) -> list[Entity]:
-    """All entities in ``text``, ordered by position. Duplicates are kept."""
-    clean, starts, ends = _refang(text)
+def _core(clean: str, starts: list[int], ends: list[int]) -> list[Entity]:
     # Claimed spans, disjoint and sorted: overlap checks are a binary search.
     taken_starts: list[int] = []
     taken_ends: list[int] = []
@@ -213,7 +225,147 @@ def extract(text: str) -> list[Entity]:
             for m in _DOMAIN.finditer(clean):
                 if _domain_ok(clean, m):
                     add(TYPE_DOMAIN, m.group(0).lower(), m.start(), m.end())
+    return found
 
+
+def extract(text: str) -> list[Entity]:
+    """Entities of the core types (IP, domain, hash, CVE, ASN, MITRE) in ``text``,
+    ordered by position, never overlapping. Duplicates are kept."""
+    found = _core(*_refang(text))
+    found.sort(key=lambda e: (e.start, e.end))
+    return found
+
+
+# --- URLs, email addresses, file names -----------------------------------------------
+
+_URL = re.compile(
+    r"(?<![\w.+\-])(?P<scheme>https?|ftps?|sftp)://(?P<rest>[^\s<>\"'`{}|\\^]+)",
+    re.IGNORECASE,
+)
+_URL_TRAILING = ".,;:!?*"
+_PORT = re.compile(r"\d{1,5}")
+_EMAIL = re.compile(
+    r"(?<![\w.+\-/%])"
+    r"(?P<local>[A-Za-z0-9_%+\-](?:[A-Za-z0-9._%+\-]{0,62}[A-Za-z0-9_%+\-])?)"
+    r"@(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?)"
+    r"(?![\w\-@]|\.\w)"
+)
+# Extensions that matter in incident work: executables and libraries, scripts,
+# shortcuts and installers, macro-enabled Office files, archives and disk images.
+# Plain documents (pdf, docx, txt) are left out on purpose: too common in prose; so is
+# ``com``, a TLD.
+_FILE_EXTENSIONS = (
+    "exe dll sys drv scr cpl ocx pif msi msp "
+    "ps1 psm1 bat cmd vbs vbe js jse wsf wsh hta lnk jar "
+    "docm dotm xlsm xltm xlsb xlam pptm ppam xll one "
+    "zip rar 7z tgz cab ace arj iso img vhd vhdx dmg apk"
+).split()
+_FILENAME = re.compile(
+    r"(?<![\w\-.$~%@])"
+    r"(?P<name>[A-Za-z0-9_$~\-]+(?:\.[A-Za-z0-9_$~\-]+)*)"
+    rf"\.(?P<ext>{'|'.join(sorted(_FILE_EXTENSIONS, key=len, reverse=True))})"
+    r"(?![\w\-$~]|\.\w)",
+    re.IGNORECASE,
+)
+# Well-known JavaScript libraries written like file names in prose ("Node.js").
+_JS_LIBRARIES = frozenset(
+    "node vue next nuxt react express three d3 chart ember backbone angular p5 "  # noqa: SIM905
+    "moment nest deno solid alpine svelte knockout socket.io pdf tf ml5 anime".split()
+)
+
+
+def _host(raw: str) -> str | None:
+    """Canonical host of a URL or email address: an IP or a domain, else None. File-like
+    two-letter TLDs count here (the host follows ``://`` or ``@``)."""
+    host = raw.lower()
+    if host.startswith("[") and host.endswith("]"):
+        v6 = _valid_ipv6(host[1:-1])
+        return f"[{v6[0]}]" if v6 is not None and v6[1] == len(host) - 2 else None
+    if (v4 := _valid_ipv4(host)) is not None:
+        return v4
+    if len(host) > MAX_DOMAIN_LENGTH or host.endswith((".tar.gz", ".tar.bz2", ".tar.xz")):
+        return None
+    return host if _DOMAIN.fullmatch(host) else None
+
+
+def _trim_url(rest: str) -> str:
+    """Drop sentence punctuation and unbalanced closing brackets at the end."""
+    while rest:
+        last = rest[-1]
+        if last in _URL_TRAILING or (
+            (last == ")" and rest.count("(") < rest.count(")"))
+            or (last == "]" and rest.count("[") < rest.count("]"))
+        ):
+            rest = rest[:-1]
+            continue
+        break
+    return rest
+
+
+def _url_value(scheme: str, rest: str) -> str | None:
+    cut = min((i for i in (rest.find(c) for c in "/?#") if i >= 0), default=len(rest))
+    authority, tail = rest[:cut], rest[cut:]
+    userinfo = ""
+    if "@" in authority:
+        userinfo, authority = authority.rsplit("@", 1)
+        userinfo += "@"
+    port = ""
+    if authority.startswith("["):
+        close = authority.find("]")
+        if close < 0:
+            return None
+        host, port = authority[: close + 1], authority[close + 1 :]
+        if port and not port.startswith(":"):
+            return None
+        port = port[1:]
+    elif ":" in authority:
+        host, port = authority.rsplit(":", 1)
+        if not port:
+            return None
+    else:
+        host = authority
+    if port and (not _PORT.fullmatch(port) or not 0 < int(port) <= 65535):
+        return None
+    canonical = _host(host)
+    if canonical is None:
+        return None
+    value = f"{scheme.lower()}://{userinfo}{canonical}{':' + port if port else ''}{tail}"
+    return value if len(value) <= MAX_URL_LENGTH else None
+
+
+def _extras(clean: str, starts: list[int], ends: list[int]) -> list[Entity]:
+    found: list[Entity] = []
+
+    def add(kind: str, value: str, a: int, b: int) -> None:
+        found.append(Entity(kind, value, starts[a], ends[b - 1]))
+
+    for m in _URL.finditer(clean):
+        rest = _trim_url(m.group("rest"))
+        if rest and (value := _url_value(m.group("scheme"), rest)) is not None:
+            add(TYPE_URL, value, m.start(), m.start("rest") + len(rest))
+    for m in _EMAIL.finditer(clean):
+        local, host = m.group("local"), m.group("host")
+        if ".." in local or _valid_ipv4(host) is not None:
+            continue
+        domain = _host(host)
+        if domain is not None and len(m.group(0)) <= MAX_EMAIL_LENGTH:
+            add(TYPE_EMAIL, f"{local.lower()}@{domain}", m.start(), m.end())
+    for m in _FILENAME.finditer(clean):
+        name, ext = m.group("name").lower(), m.group("ext").lower()
+        if len(m.group(0)) > MAX_FILENAME_LENGTH:
+            continue
+        if ext == "js" and name in _JS_LIBRARIES:
+            continue
+        add(TYPE_FILENAME, f"{name}.{ext}", m.start(), m.end())
+    return found
+
+
+def extract_all(text: str) -> list[Entity]:
+    """Entities of every type in ``text``, ordered by position. The core types never
+    overlap each other (as in ``extract``); URLs, email addresses and file names may
+    overlap them and each other. Duplicates are kept."""
+    clean, starts, ends = _refang(text)
+    found = _core(clean, starts, ends) + _extras(clean, starts, ends)
     found.sort(key=lambda e: (e.start, e.end))
     return found
 
@@ -231,10 +383,17 @@ def normalize(entity_type: str, raw: str) -> str | None:
     candidate = raw.strip()
     if not candidate or entity_type not in ENTITY_TYPES:
         return None
-    found = extract(candidate)
-    if len(found) != 1:
-        return None
-    entity = found[0]
-    if entity.type != entity_type or entity.start != 0 or entity.end != len(candidate):
-        return None
-    return entity.value
+    if entity_type in CORE_TYPES:
+        found = extract(candidate)
+        if len(found) != 1:
+            return None
+        entity = found[0]
+        if entity.type != entity_type or entity.start != 0 or entity.end != len(candidate):
+            return None
+        return entity.value
+    whole = [
+        e
+        for e in extract_all(candidate)
+        if e.type == entity_type and e.start == 0 and e.end == len(candidate)
+    ]
+    return whole[0].value if len(whole) == 1 else None

@@ -221,7 +221,7 @@ def _entity_counts(draft: ChunkDraft) -> Counter[tuple[str, str]]:
     """Entities of a chunk; occurrences inside the leading overlap count as zero, so the
     sum over a version's chunks is the document's count."""
     counts: Counter[tuple[str, str]] = Counter()
-    for e in entities.extract(draft.content):
+    for e in entities.extract_all(draft.content):
         counts[(e.type, e.value)] += 0 if e.start < draft.overlap_chars else 1
     return counts
 
@@ -749,3 +749,111 @@ __all__ = [
     "queue_reindex",
     "recover_stuck",
 ]
+
+
+# --- entities only -------------------------------------------------------------------
+
+
+class ReextractOutcome(enum.StrEnum):
+    UPDATED = "updated"
+    # Not indexed (pending, indexing, error), deleted, or changed meanwhile: the indexer
+    # will extract its entities anyway.
+    SKIPPED = "skipped"
+    # The text no longer chunks into the stored chunks (another tokenizer): reindex it.
+    MISMATCH = "mismatch"
+
+
+async def reextract_entities(
+    document_id: uuid.UUID,
+    *,
+    sessionmaker: async_sessionmaker[AsyncSession] | None = None,
+    runner: EmbeddingRunner | None = None,
+) -> ReextractOutcome:
+    """Run entity extraction again over the chunks of the current version of an indexed
+    document, without embedding anything: the text is chunked again (as the indexer
+    does, for the overlap of each chunk) and matched to the stored chunks by hash.
+    Idempotent. Used after an upgrade that adds entity types."""
+    maker = sessionmaker or get_sessionmaker()
+    runner = runner or get_runner()
+    async with maker() as db:
+        row = (
+            await db.execute(
+                select(Document.current_version_id, DocumentVersion.content)
+                .join(DocumentVersion, DocumentVersion.id == Document.current_version_id)
+                .where(
+                    Document.id == document_id,
+                    Document.deleted_at.is_(None),
+                    Document.index_status == IndexStatus.READY.value,
+                )
+            )
+        ).one_or_none()
+        await db.rollback()
+    if row is None:
+        return ReextractOutcome.SKIPPED
+    version_id, content = row
+    try:
+        drafts = await runner.chunk(content, max_chunks=get_settings().max_chunks_per_document)
+    except ChunkLimitExceeded:
+        return ReextractOutcome.MISMATCH
+    by_hash = {d.content_hash: d for d in drafts}
+    hashes = list(by_hash)
+
+    async with maker() as db:
+        doc = (
+            await db.execute(select(Document).where(Document.id == document_id).with_for_update())
+        ).scalar_one_or_none()
+        if (
+            doc is None
+            or doc.deleted_at is not None
+            or doc.current_version_id != version_id
+            or doc.index_status != IndexStatus.READY.value
+            or doc.index_started_at is not None
+        ):
+            await db.rollback()
+            return ReextractOutcome.SKIPPED
+        stored = dict(
+            (
+                await db.execute(
+                    select(Chunk.content_hash, Chunk.id)
+                    .join(VersionChunk, VersionChunk.chunk_id == Chunk.id)
+                    .where(VersionChunk.version_id == version_id)
+                )
+            ).all()
+        )
+        if set(stored) != set(hashes):
+            await db.rollback()
+            return ReextractOutcome.MISMATCH
+        links, truncated = await _capped_entities(db, doc.id, drafts, by_hash, hashes)
+        chunk_ids = [stored[h] for h in hashes]
+        unlinked = set(
+            (
+                await db.execute(
+                    delete(ChunkEntity)
+                    .where(ChunkEntity.chunk_id.in_(chunk_ids))
+                    .returning(ChunkEntity.entity_id)
+                )
+            ).scalars()
+        )
+        for h in hashes:
+            await db.execute(
+                update(Chunk).where(Chunk.id == stored[h]).values(entities_truncated=h in truncated)
+            )
+        await _link_entities(db, {stored[h]: links[h] for h in hashes})
+        await _collect_entities(db, unlinked)
+        await db.commit()
+    return ReextractOutcome.UPDATED
+
+
+async def reextract_candidates(
+    db: AsyncSession, *, after: uuid.UUID | None, limit: int
+) -> list[uuid.UUID]:
+    """Ids of live indexed documents, in id order, after ``after`` (keyset batches)."""
+    stmt = (
+        select(Document.id)
+        .where(Document.deleted_at.is_(None), Document.index_status == IndexStatus.READY.value)
+        .order_by(Document.id)
+        .limit(limit)
+    )
+    if after is not None:
+        stmt = stmt.where(Document.id > after)
+    return list((await db.execute(stmt)).scalars())

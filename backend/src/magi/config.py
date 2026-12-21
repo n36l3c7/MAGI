@@ -132,6 +132,13 @@ class Settings(BaseSettings):
         default=2, ge=1, le=32, validation_alias="MAGI_EXTRACTION_CONCURRENCY"
     )
     pdf_max_pages: int = Field(default=2000, ge=1, validation_alias="MAGI_PDF_MAX_PAGES")
+    # OCR for PDF pages without text (needs tesseract and poppler-utils; without them the
+    # import keeps the text layer and says so in its note).
+    ocr_enabled: bool = Field(default=True, validation_alias="MAGI_OCR_ENABLED")
+    ocr_max_pages: int = Field(default=50, ge=1, le=2000, validation_alias="MAGI_OCR_MAX_PAGES")
+    ocr_timeout_seconds: float = Field(
+        default=120.0, gt=0, validation_alias="MAGI_OCR_TIMEOUT_SECONDS"
+    )
     # Entities computed from text before a document is indexed: only this prefix is read.
     entities_preview_chars: int = Field(
         default=200_000, ge=1000, validation_alias="MAGI_ENTITIES_PREVIEW_CHARS"

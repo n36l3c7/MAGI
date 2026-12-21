@@ -6,6 +6,7 @@ Usage::
     python -m magi.cli reset-password --username <name>
     python -m magi.cli unlock --username <name>
     python -m magi.cli reindex --all | --document <id>
+    python -m magi.cli reindex-entities --all | --document <id>
 """
 
 import argparse
@@ -15,6 +16,7 @@ import os
 import sys
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -26,6 +28,7 @@ from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import Role, User
 from magi.config import ConfigurationError, get_settings
 from magi.melchior import indexer
+from magi.melchior.embedding import EmbeddingRunner
 from magi.melchior.models import Document
 
 ADMIN_PASSWORD_ENV = "MAGI_ADMIN_PASSWORD"  # noqa: S105
@@ -176,6 +179,69 @@ async def reindex(db: AsyncSession, document_id: uuid.UUID | None) -> int:
     return queued
 
 
+REEXTRACT_BATCH = 100
+
+
+@dataclass
+class ReextractReport:
+    documents: int = 0
+    updated: int = 0
+    skipped: int = 0
+    mismatched: int = 0
+
+
+async def reindex_entities(
+    maker: async_sessionmaker[AsyncSession],
+    document_id: uuid.UUID | None,
+    *,
+    runner: EmbeddingRunner | None = None,
+    batch: int = REEXTRACT_BATCH,
+    progress: Callable[[str], None] = print,
+) -> ReextractReport:
+    """Run entity extraction again over the current versions of indexed documents (all,
+    or one), without embedding. Idempotent; works in batches and reports progress."""
+    report = ReextractReport()
+    if document_id is not None:
+        async with maker() as db:
+            # access: internal — operator command run on the server, no user identity
+            exists_ = (
+                await db.execute(
+                    select(Document.id).where(
+                        Document.id == document_id, Document.deleted_at.is_(None)
+                    )
+                )
+            ).scalar_one_or_none()
+        if exists_ is None:
+            raise CliError(f"Document {document_id} does not exist")
+        targets: list[uuid.UUID] | None = [document_id]
+    else:
+        targets = None
+    after: uuid.UUID | None = None
+    while True:
+        if targets is not None:
+            ids, targets = targets, []
+        else:
+            async with maker() as db:
+                ids = await indexer.reextract_candidates(db, after=after, limit=batch)
+        if not ids:
+            break
+        for did in ids:
+            outcome = await indexer.reextract_entities(did, sessionmaker=maker, runner=runner)
+            report.documents += 1
+            if outcome is indexer.ReextractOutcome.UPDATED:
+                report.updated += 1
+            elif outcome is indexer.ReextractOutcome.MISMATCH:
+                report.mismatched += 1
+            else:
+                report.skipped += 1
+        after = ids[-1]
+        progress(
+            f"{report.documents} document(s) processed: {report.updated} updated, "
+            f"{report.skipped} skipped, {report.mismatched} to reindex"
+        )
+    return report
+
+
 def _read_password() -> str:
     from_env = os.environ.get(ADMIN_PASSWORD_ENV)
     if from_env:
@@ -200,6 +266,21 @@ async def _with_session(
         await engine.dispose()
 
 
+async def _reindex_entities(document_id: uuid.UUID | None) -> None:
+    engine = create_async_engine(get_settings().async_database_url)
+    try:
+        report = await reindex_entities(
+            async_sessionmaker(engine, expire_on_commit=False), document_id
+        )
+    finally:
+        await engine.dispose()
+    print(f"Done: {report.updated} of {report.documents} document(s) updated.")
+    if report.mismatched:
+        print(
+            f"{report.mismatched} document(s) no longer match their chunks: run `reindex` for them."
+        )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m magi.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -216,6 +297,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     target = reindex_cmd.add_mutually_exclusive_group(required=True)
     target.add_argument("--all", action="store_true", help="Every live document")
     target.add_argument("--document", type=uuid.UUID, help="One document id")
+    entities_cmd = sub.add_parser(
+        "reindex-entities",
+        help="Extract entities again from indexed documents, without re-embedding",
+    )
+    entities_target = entities_cmd.add_mutually_exclusive_group(required=True)
+    entities_target.add_argument("--all", action="store_true", help="Every indexed document")
+    entities_target.add_argument("--document", type=uuid.UUID, help="One document id")
     args = parser.parse_args(argv)
 
     try:
@@ -245,6 +333,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             asyncio.run(_with_session(_queue))
             print(f"{box[0]} document(s) queued for indexing.")
+        elif args.command == "reindex-entities":
+            asyncio.run(_reindex_entities(None if args.all else args.document))
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

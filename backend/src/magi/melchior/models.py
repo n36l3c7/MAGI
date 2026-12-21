@@ -3,6 +3,7 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -19,7 +20,8 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
+from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.orm import Mapped, mapped_column
 
 from magi.db import Base
@@ -54,6 +56,22 @@ class DocumentVisibility(enum.StrEnum):
     SHARED = "shared"
 
 
+class TextSource(enum.StrEnum):
+    """Where the searchable text of a document comes from."""
+
+    NATIVE = "native"  # written in MAGI
+    EXTRACTED = "extracted"  # the text layer of an imported file
+    OCR = "ocr"  # every page read by OCR
+    MIXED = "mixed"  # some pages from the text layer, some by OCR
+    STRUCTURED = "structured"  # rendered from a structured file (STIX, MISP, IOC list)
+
+
+class ImportFormat(enum.StrEnum):
+    STIX = "stix"
+    MISP = "misp"
+    IOC_LIST = "ioc_list"
+
+
 class IndexStatus(enum.StrEnum):
     PENDING = "pending"
     INDEXING = "indexing"
@@ -68,6 +86,9 @@ class EntityType(enum.StrEnum):
     CVE = "cve"
     ASN = "asn"
     MITRE = "mitre"
+    URL = "url"
+    EMAIL = "email"
+    FILENAME = "filename"
 
 
 class OverrideAction(enum.StrEnum):
@@ -75,8 +96,25 @@ class OverrideAction(enum.StrEnum):
     REMOVE = "remove"
 
 
+class OverrideOrigin(enum.StrEnum):
+    """Who decided the current action of a correction."""
+
+    MANUAL = "manual"  # a person, through the API
+    IMPORT = "import"  # the structured fields of an imported file
+
+
 def _in(column: str, enum_type: type[enum.StrEnum]) -> str:
     return f"{column} IN ({', '.join(repr(m.value) for m in enum_type)})"
+
+
+def _default_text_source(context: DefaultExecutionContext) -> str:
+    params: dict[str, Any] = context.get_current_parameters()  # type: ignore[no-untyped-call]
+    kind = params.get("kind")
+    return (
+        TextSource.EXTRACTED.value
+        if kind == DocumentKind.IMPORTED.value
+        else TextSource.NATIVE.value
+    )
 
 
 def _uuid_pk() -> Mapped[uuid.UUID]:
@@ -124,6 +162,8 @@ class Document(Base):
         CheckConstraint(_in("tlp", Tlp), name="ck_documents_tlp"),
         CheckConstraint(_in("visibility", DocumentVisibility), name="ck_documents_visibility"),
         CheckConstraint(_in("index_status", IndexStatus), name="ck_documents_index_status"),
+        CheckConstraint(_in("text_source", TextSource), name="ck_documents_text_source"),
+        CheckConstraint(_in("import_format", ImportFormat), name="ck_documents_import_format"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -153,6 +193,7 @@ class Document(Base):
     current_version_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("document_versions.id", ondelete="SET NULL", use_alter=True, name="fk_current"),
+        index=True,
     )
     index_status: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=IndexStatus.PENDING.value
@@ -167,6 +208,16 @@ class Document(Base):
     original_sha256: Mapped[str | None] = mapped_column(String(64))
     original_size: Mapped[int | None] = mapped_column(Integer)
     text_modified: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # ``native`` for native documents, ``extracted`` for imported ones unless the import
+    # used OCR or a structured format.
+    text_source: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=_default_text_source,
+        server_default=TextSource.NATIVE.value,
+    )
+    # Structured imports only: the detected format.
+    import_format: Mapped[str | None] = mapped_column(String(16))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
@@ -196,6 +247,9 @@ class DocumentVersion(Base):
     )
     created_at: Mapped[datetime] = _created_at()
     note: Mapped[str | None] = mapped_column(Text)
+    # OCR summary of an imported PDF: ``{"pages", "ocr_pages", "mean_confidence",
+    # "page_confidence": {page: confidence}}``. NULL when no page went through OCR.
+    ocr: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class Chunk(Base):
@@ -263,6 +317,13 @@ class Entity(Base):
     __table_args__ = (
         UniqueConstraint("type", "value", name="uq_entities_type_value"),
         CheckConstraint(_in("type", EntityType), name="ck_entities_type"),
+        # Entity search by substring.
+        Index(
+            "ix_entities_value_trgm",
+            "value",
+            postgresql_using="gin",
+            postgresql_ops={"value": "gin_trgm_ops"},
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -290,10 +351,18 @@ class ChunkEntity(Base):
 
 
 class DocumentEntityOverride(Base):
-    """Manual correction of a document's entities; survives re-indexing."""
+    """Correction of a document's entities; survives re-indexing.
+
+    ``origin`` says who decided the current ``action`` (a person or the import) and never
+    depends on ``created_by`` (which a removed user leaves NULL). ``imported`` records
+    that the import supplied the entity: when a person's correction on it is cleared,
+    the import's ``add`` comes back instead of the row disappearing."""
 
     __tablename__ = "document_entity_overrides"
-    __table_args__ = (CheckConstraint(_in("action", OverrideAction), name="ck_overrides_action"),)
+    __table_args__ = (
+        CheckConstraint(_in("action", OverrideAction), name="ck_overrides_action"),
+        CheckConstraint(_in("origin", OverrideOrigin), name="ck_overrides_origin"),
+    )
 
     document_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
@@ -305,6 +374,10 @@ class DocumentEntityOverride(Base):
         index=True,
     )
     action: Mapped[str] = mapped_column(String(8), nullable=False)
+    origin: Mapped[str] = mapped_column(
+        String(8), nullable=False, server_default=OverrideOrigin.MANUAL.value
+    )
+    imported: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
