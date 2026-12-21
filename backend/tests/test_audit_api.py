@@ -120,3 +120,20 @@ async def test_audit_write_methods_not_allowed(make_user: MakeUser, client_for: 
     c = await client_for(await make_user(role="admin"))
     for method in ("POST", "PUT", "PATCH", "DELETE"):
         assert (await c.request(method, "/api/v1/audit")).status_code == 405
+
+
+async def test_filter_catalogue_lists_every_action_and_target(
+    make_user: MakeUser, client_for: ClientFor
+) -> None:
+    anonymous = AsyncClient(
+        transport=__import__("httpx").ASGITransport(app=create_app()), base_url="http://t"
+    )
+    async with anonymous:
+        assert (await anonymous.get("/api/v1/audit/actions")).status_code == 401
+    denied = await client_for(await make_user(permissions=["users.manage"]))
+    assert (await denied.get("/api/v1/audit/actions")).status_code == 403
+    c = await client_for(await make_user(permissions=["audit.read"]))
+    body = (await c.get("/api/v1/audit/actions")).json()
+    assert body["actions"] == sorted(a.value for a in AuditAction)
+    assert body["target_types"] == sorted(t.value for t in AuditTarget)
+    assert "provider.tested" in body["actions"] and "provider" in body["target_types"]

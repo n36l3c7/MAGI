@@ -42,6 +42,12 @@ os.environ["MAGI_SEARCH_SEMANTIC_MIN_SIMILARITY"] = "0.15"
 # No test may reach a real provider, whatever the root .env says.
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["OLLAMA_BASE_URL"] = ""
+os.environ["OPENAI_API_KEY"] = ""
+os.environ["GOOGLE_CLOUD_PROJECT"] = ""
+os.environ["GOOGLE_CLOUD_LOCATION"] = ""
+# No background health checks (tests record results themselves), no status caching.
+os.environ["MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS"] = "0"
+os.environ["MAGI_STATUS_CACHE_SECONDS"] = "0"
 # Without a root .env (which Settings reads as a fallback) point at a local default.
 if not (BACKEND_DIR.parent / ".env").exists():
     os.environ.setdefault("DATABASE_URL", "postgresql://magi:magi@127.0.0.1:5432/magi")
@@ -305,16 +311,28 @@ async def client_for(app: Any, auth_headers: AuthHeaders) -> AsyncIterator[Clien
 # --- providers -----------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def no_test_cooldown(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Tests call ``POST /providers/{id}/test`` back to back; the cooldown has its own test."""
+    from magi.casper.routes import providers as provider_routes
+
+    monkeypatch.setattr(provider_routes, "TEST_COOLDOWN_SECONDS", 0.0)
+    provider_routes._last_test.clear()
+    yield
+
+
 @pytest.fixture
 async def fake_provider(db_session: AsyncSession) -> AsyncIterator[FakeProvider]:
-    """Both seeded providers (``claude``, ``local``) enabled and served by one FakeProvider.
+    """Providers ``claude`` and ``local`` enabled and served by one FakeProvider.
 
     Configure the returned object before the request that uses it.
     """
     from magi.balthasar.registry import registry
 
     fake = FakeProvider()
-    await db_session.execute(text("UPDATE providers SET enabled = true"))
+    await db_session.execute(
+        text("UPDATE providers SET enabled = true WHERE id IN ('claude', 'local')")
+    )
     await db_session.commit()
     async with (
         registry.override_kind("claude", fake.factory),

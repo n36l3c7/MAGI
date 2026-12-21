@@ -29,12 +29,15 @@ async def post(c: AsyncClient, provider: str, model: str = "m1") -> tuple[int, s
 
 async def test_seeded_providers(db_session: AsyncSession) -> None:
     rows = {p.id: p for p in (await db_session.execute(select(ProviderRow))).scalars()}
-    assert set(rows) == {"claude", "local"}
+    assert set(rows) == {"claude", "local", "openai", "gemini"}
     assert rows["claude"].kind == "claude"
     assert rows["local"].kind == "openai_compatible"
-    # Both are seeded enabled; a provider is usable only when it is also configured.
+    assert (rows["openai"].kind, rows["gemini"].kind) == ("openai", "gemini")
+    # claude and local are seeded enabled, openai and gemini disabled; a provider is
+    # usable only when it is also configured.
     assert rows["claude"].enabled is True
     assert rows["local"].enabled is True
+    assert rows["openai"].enabled is False and rows["gemini"].enabled is False
     assert rows["local"].base_url is None  # resolved from OLLAMA_BASE_URL at run time
     assert all(p.api_key_encrypted is None for p in rows.values())
 
