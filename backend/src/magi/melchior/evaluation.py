@@ -446,23 +446,36 @@ async def _finish(
     metrics: dict[str, Any] | None = None,
     outcomes: Sequence[Outcome] = (),
 ) -> None:
+    from magi.casper import notify
+
     async with maker() as db:
         # Only a run still pending or running is closed: one already marked failed (the
         # startup sweep) keeps its state and gets no results.
-        closed = await db.execute(
-            update(EvalRun)
-            .where(
-                EvalRun.id == run_id,
-                EvalRun.status.in_([EvalRunStatus.PENDING.value, EvalRunStatus.RUNNING.value]),
+        closed = (
+            await db.execute(
+                update(EvalRun)
+                .where(
+                    EvalRun.id == run_id,
+                    EvalRun.status.in_([EvalRunStatus.PENDING.value, EvalRunStatus.RUNNING.value]),
+                )
+                .values(
+                    status=status.value,
+                    error=error,
+                    metrics=metrics,
+                    finished_at=datetime.now(UTC),
+                )
+                .returning(EvalRun.started_by)
             )
-            .values(
-                status=status.value,
-                error=error,
-                metrics=metrics,
-                finished_at=datetime.now(UTC),
-            )
-        )
-        if closed.rowcount:  # type: ignore[attr-defined]
+        ).one_or_none()
+        if closed is not None:
+            starter = closed[0]
+            if starter is not None:
+                # Runs started through the API: their starter hears of the end.
+                await notify.guarded(
+                    db,
+                    "evaluation.run_finished",
+                    lambda: notify.evaluation_run_finished(db, run_id=run_id, starter_id=starter),
+                )
             for position, o in enumerate(outcomes):
                 db.add(
                     EvalResult(

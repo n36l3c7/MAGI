@@ -16,11 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import service as provider_service
 from magi.balthasar.registry import ProviderUnavailable, registry
-from magi.casper import audit, live, permissions, session_access
+from magi.casper import audit, live, notify, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, SessionMember, SessionVisibility, TeamAccess, User
-from magi.casper.routes.common import Pagination
+from magi.casper.routes.common import Pagination, date_bound
 from magi.casper.schemas import (
     ChatSessionCreate,
     ChatSessionOut,
@@ -29,11 +29,13 @@ from magi.casper.schemas import (
     Page,
     SessionMemberOut,
     SessionMemberPut,
+    SessionSearchHitOut,
+    SessionSearchOut,
 )
 from magi.casper.session_access import Level, effective_level, raw_level, require_owner
 from magi.config import get_settings
-from magi.orchestrator import store
-from magi.orchestrator.queries import personal_source_count
+from magi.orchestrator import session_search, store
+from magi.orchestrator.queries import Viewer, personal_source_count
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
@@ -42,6 +44,10 @@ Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 CODE_MEMBER_IS_OWNER = "member_is_owner"
 CODE_USER_NOT_FOUND = "user_not_found"
 CODE_MEMBER_NOT_FOUND = "member_not_found"
+
+SEARCH_MIN_CHARS = 2
+SEARCH_MAX_CHARS = 200
+SEARCH_MAX_LIMIT = 50
 
 
 def _out(chat: ChatSession, owner_name: str, level: Level) -> ChatSessionOut:
@@ -243,6 +249,57 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
     await db.commit()
     await db.refresh(chat)
     return _out(chat, ctx.user.display_name, Level.OWNER)
+
+
+# Declared before ``/{session_id}``: "search" must not be taken for a session id.
+@router.get("/search")
+async def search_sessions(
+    ctx: Member,
+    db: DbSession,
+    q: Annotated[str, Query(min_length=SEARCH_MIN_CHARS, max_length=SEARCH_MAX_CHARS)],
+    owner: Annotated[Literal["mine", "shared", "all"], Query()] = "all",
+    from_: Annotated[str | None, Query(alias="from", max_length=40)] = None,
+    to: Annotated[str | None, Query(max_length=40)] = None,
+    limit: Annotated[int, Query(ge=1, le=SEARCH_MAX_LIMIT)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> SessionSearchOut:
+    """Questions and answers matching ``q`` in the sessions the caller may read. Answers
+    withheld from the caller never match and are not counted."""
+    parsed = session_search.parse(q.strip())
+    if len(q.strip()) < SEARCH_MIN_CHARS or parsed.empty:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_query",
+            "The query has nothing to search for",
+        )
+    since = date_bound(from_, upper=False)
+    until = date_bound(to, upper=True)
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    hits, total = await session_search.search_sessions(
+        db,
+        viewer,
+        parsed,
+        owner=owner,
+        since=since,
+        until=until,
+        limit=limit,
+        offset=offset,
+    )
+    return SessionSearchOut(
+        items=[
+            SessionSearchHitOut(
+                session_id=h.session_id,
+                title=h.title,
+                message_id=h.message_id,
+                role=h.role,  # type: ignore[arg-type]
+                created_at=h.created_at,
+                snippet=h.snippet,
+                rank=h.rank,
+            )
+            for h in hits
+        ],
+        total=total,
+    )
 
 
 @router.get("/{session_id}")
@@ -473,6 +530,9 @@ async def put_member(
             AuditAction.SESSION_MEMBER_ADDED,
             {"user_id": str(user_id), "level": body.level},
         )
+        await notify.session_invited(
+            db, session_id=chat.id, user_id=user_id, actor_id=ctx.user.id, level=body.level
+        )
     elif member.level != body.level:
         _audit_membership(
             db,
@@ -482,6 +542,9 @@ async def put_member(
             {"user_id": str(user_id), "before": member.level, "after": body.level},
         )
         member.level = body.level
+        await notify.session_level_changed(
+            db, session_id=chat.id, user_id=user_id, actor_id=ctx.user.id, level=body.level
+        )
     await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
     out = SessionMemberOut(
         user_id=user_id,

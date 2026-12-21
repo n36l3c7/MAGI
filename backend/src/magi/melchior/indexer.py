@@ -438,22 +438,34 @@ async def _link_entities(
 
 
 async def _fail(db: AsyncSession, c: Claim, exc: BaseException) -> None:
+    from magi.casper import notify
+
     await db.rollback()
-    await db.execute(
-        update(Document)
-        .where(
-            Document.id == c.document_id,
-            Document.index_started_at == c.token,
-            Document.index_status == IndexStatus.INDEXING.value,
+    author_id = (
+        await db.execute(
+            update(Document)
+            .where(
+                Document.id == c.document_id,
+                Document.index_started_at == c.token,
+                Document.index_status == IndexStatus.INDEXING.value,
+            )
+            .values(
+                index_status=IndexStatus.ERROR.value,
+                index_error=_safe_error(exc),
+                index_started_at=None,
+                index_heartbeat_at=None,
+                **_keep_updated_at(),
+            )
+            .returning(Document.author_id)
         )
-        .values(
-            index_status=IndexStatus.ERROR.value,
-            index_error=_safe_error(exc),
-            index_started_at=None,
-            index_heartbeat_at=None,
-            **_keep_updated_at(),
+    ).scalar_one_or_none()
+    if author_id is not None:
+        author = author_id
+        await notify.guarded(
+            db,
+            "document.index_failed",
+            lambda: notify.document_index_failed(db, document_id=c.document_id, author_id=author),
         )
-    )
     # Changed while indexing: leave it pending for the new version, release the claim.
     await db.execute(
         update(Document)

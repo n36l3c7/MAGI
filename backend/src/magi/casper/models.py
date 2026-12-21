@@ -19,7 +19,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from magi.balthasar.models import ProviderRow  # noqa: F401  (registers "providers")
@@ -289,6 +289,14 @@ class Message(Base):
             unique=True,
             postgresql_where=text("status = 'streaming'"),
         ),
+        # Search in past sessions: words (``tsv``) and identifiers (trigrams).
+        Index("ix_messages_tsv", "tsv", postgresql_using="gin"),
+        Index(
+            "ix_messages_content_trgm",
+            "content",
+            postgresql_using="gin",
+            postgresql_ops={"content": "gin_trgm_ops"},
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -319,6 +327,15 @@ class Message(Base):
     # Last write while streaming; a stale `streaming` row is a crashed stream.
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Words of the text in Italian and English (stemmed), for the search in sessions.
+    # Kept by a database trigger (migration 0012): computed when a message is written
+    # with any status but ``streaming`` (an answer gets it once, when it ends), from the
+    # first ``SEARCH_TEXT_LIMIT`` characters. Never loaded with the row.
+    tsv: Mapped[Any] = mapped_column(TSVECTOR, deferred=True)
+
+
+# Characters of a message fed to its search vector (the trigger of migration 0012).
+SEARCH_TEXT_LIMIT = 200_000
 
 
 FEEDBACK_NOTE_MAX_CHARS = 2000

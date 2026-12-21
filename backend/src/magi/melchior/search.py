@@ -142,7 +142,8 @@ def analyze(query: str) -> _Analysis:
 
     def add_literal(value: str) -> None:
         key = value.lower()
-        if key not in seen and len(result.literals) < MAX_LITERALS:
+        # A quoted run of blanks is no literal (nothing to match, no boundary to build).
+        if key and key not in seen and len(result.literals) < MAX_LITERALS:
             seen.add(key)
             result.literals.append(value)
 

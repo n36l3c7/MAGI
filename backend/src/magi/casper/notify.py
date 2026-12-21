@@ -1,0 +1,535 @@
+"""In-app notifications: emitted with the event, rendered with the reader's rights.
+
+Emitting. Each ``*`` function below is called in the transaction of the event it
+reports and adds one row per recipient with ``INSERT ... SELECT``: the recipients are
+chosen in SQL, and a recipient is skipped when they switched the kind off, when they
+are the actor (nobody is told about their own action) or when the account is inactive.
+A row holds the kind, the ids and non-sensitive scalars: never a title or any text.
+At most ``MAX_PER_USER`` rows are kept per user (the oldest read ones go first).
+
+Reading. ``render`` computes what an item shows at read time, with a bounded number of
+queries per page: a title only if the reader may read the target now
+(``session_access.readable_by`` for sessions, ``access.visible_to`` for documents), the
+answer of a ``feedback.received`` only if it is not withheld from the reader
+(``queries.answer_not_withheld``). A target the reader may not read any more gives
+``params: {}`` and ``link: None``.
+"""
+
+import logging
+import uuid
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from sqlalchemy import (
+    Select,
+    any_,
+    delete,
+    exists,
+    func,
+    insert,
+    literal,
+    not_,
+    select,
+    union,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from magi.balthasar.models import ProviderRow
+from magi.casper import permissions, session_access
+from magi.casper.models import ChatSession, Message, Role, User
+from magi.casper.notification_models import (
+    Notification,
+    NotificationKind,
+    NotificationPreference,
+)
+from magi.melchior import access
+from magi.melchior.eval_models import EvalRun
+from magi.melchior.models import Document
+from magi.orchestrator.feedback import readable_answers
+from magi.orchestrator.models import MessageContextItem, SessionSource, SourceState
+from magi.orchestrator.queries import Viewer
+
+log = logging.getLogger(__name__)
+
+MAX_PER_USER = 500
+KINDS: tuple[str, ...] = tuple(k.value for k in NotificationKind)
+
+_TARGETS = ("session_id", "message_id", "document_id", "run_id", "provider_id")
+
+
+# --- emitting ------------------------------------------------------------------------
+
+
+def _holders(permission: str) -> ColumnElement[bool]:
+    """Condition on ``User`` (with ``Role`` joined): the user's role grants it."""
+    return literal(permission) == any_(Role.permissions)
+
+
+async def _emit(
+    db: AsyncSession,
+    kind: NotificationKind,
+    recipients: Select[Any],
+    *,
+    actor_id: uuid.UUID | None = None,
+    permission: str | None = None,
+    dedup: Literal["unread", "ever"] | None = None,
+    data: dict[str, str | int | bool] | None = None,
+    **targets: uuid.UUID | str | None,
+) -> list[uuid.UUID]:
+    """Insert one notification per recipient (``recipients`` selects user ids) and
+    return who got one. ``permission``: only holders of it. ``dedup="unread"``: nothing
+    for a user who still has an unread one of the same kind about the same targets;
+    ``dedup="ever"``: nothing for a user who ever had one of the same kind about the
+    same targets from the same actor."""
+    unknown = set(targets) - set(_TARGETS)
+    if unknown:  # pragma: no cover - programming error
+        raise ValueError(f"Unknown notification targets: {sorted(unknown)}")
+    found = recipients.subquery("recipients")
+    uid = found.c[0]
+    conditions: list[ColumnElement[bool]] = [
+        User.is_active.is_(True),
+        not_(
+            exists().where(
+                NotificationPreference.user_id == uid,
+                NotificationPreference.kind == kind.value,
+                NotificationPreference.enabled.is_(False),
+            )
+        ),
+    ]
+    if actor_id is not None:
+        conditions.append(uid != actor_id)
+    if permission is not None:
+        conditions.append(_holders(permission))
+    values = {k: v for k, v in targets.items() if v is not None}
+    if dedup is not None:
+        same = [getattr(Notification, k) == v for k, v in values.items()]
+        if dedup == "unread":
+            same.append(Notification.read_at.is_(None))
+        elif actor_id is not None:
+            same.append(Notification.actor_id == actor_id)
+        conditions.append(
+            not_(
+                exists().where(
+                    Notification.user_id == uid,
+                    Notification.kind == kind.value,
+                    *same,
+                )
+            )
+        )
+    columns: dict[str, Any] = {"user_id": uid, "kind": literal(kind.value)}
+    for name, value in values.items():
+        if name == "provider_id":
+            columns[name] = literal(value)
+        else:
+            columns[name] = literal(value, PG_UUID(as_uuid=True))
+    if actor_id is not None:
+        columns["actor_id"] = literal(actor_id, PG_UUID(as_uuid=True))
+    if data:
+        columns["data"] = literal(data, JSONB)
+    chosen = (
+        select(*columns.values())
+        .select_from(found)
+        .join(User, User.id == uid)
+        .join(Role, Role.id == User.role_id)
+        .where(*conditions)
+        .distinct()
+    )
+    added = list(
+        (
+            await db.execute(
+                insert(Notification)
+                .from_select(list(columns), chosen)
+                .returning(Notification.user_id)
+            )
+        ).scalars()
+    )
+    if added:
+        await _trim(db, added)
+    return added
+
+
+async def _trim(db: AsyncSession, user_ids: Sequence[uuid.UUID]) -> None:
+    """Keep the newest ``MAX_PER_USER`` rows of each user, unread ones first: the
+    oldest read rows go first, unread ones only when there are more unread than that.
+    Only users above the limit are touched, each under a transaction-scoped advisory
+    lock taken in a fixed order (no deadlock between concurrent emitters)."""
+    over = list(
+        (
+            await db.execute(
+                select(Notification.user_id)
+                .where(Notification.user_id.in_(sorted(set(user_ids))))
+                .group_by(Notification.user_id)
+                .having(func.count() > MAX_PER_USER)
+                .order_by(Notification.user_id)
+            )
+        ).scalars()
+    )
+    if not over:
+        return
+    for user_id in over:
+        await db.execute(
+            select(func.pg_advisory_xact_lock(func.hashtext(f"notifications:{user_id}")))
+        )
+    ranked = (
+        select(
+            Notification.id,
+            func.row_number()
+            .over(
+                partition_by=Notification.user_id,
+                order_by=(
+                    Notification.read_at.is_(None).desc(),
+                    Notification.created_at.desc(),
+                    Notification.id.desc(),
+                ),
+            )
+            .label("position"),
+        )
+        .where(Notification.user_id.in_(over))
+        .subquery()
+    )
+    await db.execute(
+        delete(Notification).where(
+            Notification.id.in_(select(ranked.c.id).where(ranked.c.position > MAX_PER_USER))
+        )
+    )
+
+
+async def guarded(db: AsyncSession, what: str, emit: Callable[[], Awaitable[object]]) -> None:
+    """Run an emitter in a savepoint: on a background path (indexer, evaluation, health
+    checks) a failed notification is logged and dropped, never the state change it
+    reports."""
+    try:
+        async with db.begin_nested():
+            await emit()
+    except Exception as exc:
+        log.warning("Notification %s not recorded: %s", what, type(exc).__name__)
+
+
+def _user(user_id: uuid.UUID) -> Select[Any]:
+    return select(User.id).where(User.id == user_id)
+
+
+async def session_invited(
+    db: AsyncSession,
+    *,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    level: str,
+) -> None:
+    """``user_id`` was added to the session as a participant."""
+    await _emit(
+        db,
+        NotificationKind.SESSION_INVITED,
+        _user(user_id),
+        actor_id=actor_id,
+        data={"level": level},
+        session_id=session_id,
+    )
+
+
+async def session_level_changed(
+    db: AsyncSession,
+    *,
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    level: str,
+) -> None:
+    await _emit(
+        db,
+        NotificationKind.SESSION_LEVEL_CHANGED,
+        _user(user_id),
+        actor_id=actor_id,
+        data={"level": level},
+        session_id=session_id,
+    )
+
+
+async def document_changed(
+    db: AsyncSession, *, document_id: uuid.UUID, actor_id: uuid.UUID
+) -> None:
+    """A new content version of a live shared document: to the owners of the sessions
+    that pinned it or whose answers cited it, if they may read shared documents. One
+    unread notification per user and document."""
+    pinned = (
+        select(ChatSession.owner_id)
+        .select_from(SessionSource)
+        .join(ChatSession, ChatSession.id == SessionSource.session_id)
+        .join(Document, Document.id == SessionSource.document_id)
+        .where(
+            SessionSource.document_id == document_id,
+            SessionSource.state == SourceState.PINNED.value,
+            access.shared_live(),
+        )
+    )
+    cited = (
+        select(ChatSession.owner_id)
+        .select_from(MessageContextItem)
+        .join(Message, Message.id == MessageContextItem.message_id)
+        .join(ChatSession, ChatSession.id == Message.session_id)
+        .join(Document, Document.id == MessageContextItem.document_id)
+        .where(
+            MessageContextItem.document_id == document_id,
+            MessageContextItem.cited.is_(True),
+            access.shared_live(),
+        )
+    )
+    owners = union(pinned, cited).subquery("owners")
+    await _emit(
+        db,
+        NotificationKind.DOCUMENT_CHANGED,
+        select(owners.c[0]),
+        actor_id=actor_id,
+        permission=permissions.DOCUMENTS_READ_SHARED,
+        dedup="unread",
+        document_id=document_id,
+    )
+
+
+async def document_index_failed(
+    db: AsyncSession, *, document_id: uuid.UUID, author_id: uuid.UUID
+) -> None:
+    """Indexing of the author's document failed. One unread notification per document."""
+    await _emit(
+        db,
+        NotificationKind.DOCUMENT_INDEX_FAILED,
+        _user(author_id),
+        dedup="unread",
+        document_id=document_id,
+    )
+
+
+async def feedback_received(
+    db: AsyncSession,
+    *,
+    session_id: uuid.UUID,
+    message_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    actor_id: uuid.UUID,
+) -> None:
+    """Someone else left feedback on an answer of the owner's session: only if the owner
+    may read that answer (it is not withheld from them)."""
+    granted = (
+        await db.execute(
+            select(Role.permissions).join(User, User.role_id == Role.id).where(User.id == owner_id)
+        )
+    ).scalar_one_or_none()
+    viewer = Viewer(owner_id, permissions.DOCUMENTS_READ_SHARED in (granted or []))
+    owner = (
+        select(ChatSession.owner_id)
+        .select_from(Message)
+        .join(ChatSession, ChatSession.id == Message.session_id)
+        .where(
+            Message.id == message_id,
+            ChatSession.id == session_id,
+            ChatSession.owner_id == owner_id,
+            *readable_answers(viewer),
+        )
+    )
+    await _emit(
+        db,
+        NotificationKind.FEEDBACK_RECEIVED,
+        owner,
+        actor_id=actor_id,
+        # Once per answer and author of the feedback: removing and leaving it again
+        # does not notify twice.
+        dedup="ever",
+        session_id=session_id,
+        message_id=message_id,
+    )
+
+
+async def provider_down(
+    db: AsyncSession, *, provider_id: str, actor_id: uuid.UUID | None = None
+) -> None:
+    """A provider was seen down: to the holders of ``providers.manage``, unless they
+    still have an unread one about it."""
+    await _emit(
+        db,
+        NotificationKind.PROVIDER_DOWN,
+        select(User.id),
+        actor_id=actor_id,
+        permission=permissions.PROVIDERS_MANAGE,
+        dedup="unread",
+        provider_id=provider_id,
+    )
+
+
+async def evaluation_run_finished(
+    db: AsyncSession, *, run_id: uuid.UUID, starter_id: uuid.UUID
+) -> None:
+    await _emit(
+        db,
+        NotificationKind.EVALUATION_RUN_FINISHED,
+        _user(starter_id),
+        run_id=run_id,
+    )
+
+
+# --- reading -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Rendered:
+    params: dict[str, str] = field(default_factory=dict)
+    link: dict[str, str] | None = None
+
+
+async def render(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    granted: frozenset[str],
+    rows: Sequence[Notification],
+) -> dict[uuid.UUID, Rendered]:
+    """What each notification shows to ``user_id`` (holding ``granted``) now."""
+    viewer = Viewer(user_id, permissions.DOCUMENTS_READ_SHARED in granted)
+    # Sessions are shown only to who may use them, documents only to who may read some.
+    may_sessions = permissions.SESSIONS_USE in granted
+    may_documents = bool(
+        {permissions.DOCUMENTS_READ_SHARED, permissions.DOCUMENTS_WRITE_OWN} & granted
+    )
+    session_ids = (
+        {r.session_id for r in rows if r.session_id is not None} if may_sessions else set()
+    )
+    document_ids = (
+        {r.document_id for r in rows if r.document_id is not None} if may_documents else set()
+    )
+    answer_ids = {
+        r.message_id
+        for r in rows
+        if r.kind == NotificationKind.FEEDBACK_RECEIVED.value
+        and r.message_id is not None
+        and may_sessions
+    }
+    actor_ids = {r.actor_id for r in rows if r.actor_id is not None}
+    provider_ids = {r.provider_id for r in rows if r.provider_id is not None}
+    run_ids = {r.run_id for r in rows if r.run_id is not None}
+
+    sessions: dict[uuid.UUID, str] = {}
+    if session_ids:
+        sessions = {
+            sid: title
+            for sid, title in (
+                await db.execute(
+                    select(ChatSession.id, ChatSession.title).where(
+                        ChatSession.id.in_(list(session_ids)),
+                        session_access.readable_by(user_id),
+                    )
+                )
+            ).all()
+        }
+    documents: dict[uuid.UUID, str] = {}
+    if document_ids:
+        documents = {
+            did: title
+            for did, title in (
+                await db.execute(
+                    select(Document.id, Document.title).where(
+                        Document.id.in_(list(document_ids)),
+                        access.visible_to(user_id, include_shared=viewer.include_shared),
+                    )
+                )
+            ).all()
+        }
+    answers: set[uuid.UUID] = set()
+    if answer_ids:
+        answers = set(
+            (
+                await db.execute(
+                    select(Message.id)
+                    .join(ChatSession, ChatSession.id == Message.session_id)
+                    .where(Message.id.in_(list(answer_ids)), *readable_answers(viewer))
+                )
+            ).scalars()
+        )
+    actors: dict[uuid.UUID, str] = {}
+    if actor_ids:
+        actors = {
+            uid: name
+            for uid, name in (
+                await db.execute(
+                    select(User.id, User.display_name).where(User.id.in_(list(actor_ids)))
+                )
+            ).all()
+        }
+    providers: dict[str, str] = {}
+    if provider_ids and permissions.PROVIDERS_MANAGE in granted:
+        providers = {
+            pid: name
+            for pid, name in (
+                await db.execute(
+                    select(ProviderRow.id, ProviderRow.display_name).where(
+                        ProviderRow.id.in_(list(provider_ids))
+                    )
+                )
+            ).all()
+        }
+    runs: dict[uuid.UUID, str | None] = {}
+    if run_ids and permissions.EVALUATION_READ in granted:
+        runs = {
+            rid: label
+            for rid, label in (
+                await db.execute(
+                    select(EvalRun.id, EvalRun.label).where(EvalRun.id.in_(list(run_ids)))
+                )
+            ).all()
+        }
+
+    def one(r: Notification) -> Rendered:
+        kind = r.kind
+        actor = actors.get(r.actor_id) if r.actor_id is not None else None
+        if kind in (
+            NotificationKind.SESSION_INVITED.value,
+            NotificationKind.SESSION_LEVEL_CHANGED.value,
+        ):
+            if r.session_id not in sessions:
+                return Rendered()
+            params = {"session_title": sessions[r.session_id]}
+            if actor is not None:
+                params["actor_name"] = actor
+            if isinstance(r.data.get("level"), str):
+                params["level"] = r.data["level"]
+            return Rendered(params, {"type": "session", "id": str(r.session_id)})
+        if kind == NotificationKind.FEEDBACK_RECEIVED.value:
+            if r.session_id not in sessions:
+                return Rendered()
+            params = {"session_title": sessions[r.session_id]}
+            link = {"type": "session", "id": str(r.session_id)}
+            # Who left feedback, and on which answer, only with an answer they may read.
+            if r.message_id in answers:
+                link["message_id"] = str(r.message_id)
+                if actor is not None:
+                    params["actor_name"] = actor
+            return Rendered(params, link)
+        if kind in (
+            NotificationKind.DOCUMENT_CHANGED.value,
+            NotificationKind.DOCUMENT_INDEX_FAILED.value,
+        ):
+            if r.document_id not in documents:
+                return Rendered()
+            params = {"document_title": documents[r.document_id]}
+            if actor is not None:
+                params["actor_name"] = actor
+            return Rendered(params, {"type": "document", "id": str(r.document_id)})
+        if kind == NotificationKind.PROVIDER_DOWN.value:
+            if r.provider_id not in providers:
+                return Rendered()
+            return Rendered(
+                {"provider_name": providers[r.provider_id]},
+                {"type": "provider", "id": str(r.provider_id)},
+            )
+        if kind == NotificationKind.EVALUATION_RUN_FINISHED.value:
+            if r.run_id not in runs:
+                return Rendered()
+            label = runs[r.run_id]
+            return Rendered(
+                {"run_label": label} if label else {}, {"type": "run", "id": str(r.run_id)}
+            )
+        return Rendered()  # pragma: no cover - every kind is handled above
+
+    return {r.id: one(r) for r in rows}

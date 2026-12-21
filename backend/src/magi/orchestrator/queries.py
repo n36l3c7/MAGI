@@ -392,7 +392,8 @@ async def session_sources(
     db: AsyncSession, session_id: uuid.UUID, viewer: Viewer
 ) -> list[SourceUsage]:
     """Documents used in the session (or pinned / excluded in it) that ``viewer`` may
-    read, with how many answers retrieved and cited each. Most used first."""
+    read, with how many answers retrieved and cited each. Most used first. Only answers
+    not withheld from ``viewer`` count, for the numbers and the last use alike."""
     usage_rows = (
         await db.execute(
             select(
@@ -404,8 +405,13 @@ async def session_sources(
                 func.max(Message.created_at),
             )
             .join(Message, Message.id == MessageContextItem.message_id)
+            .join(ChatSession, ChatSession.id == Message.session_id)
             .join(Document, Document.id == MessageContextItem.document_id)
-            .where(Message.session_id == session_id, _readable(viewer))
+            .where(
+                Message.session_id == session_id,
+                _readable(viewer),
+                answer_not_withheld(viewer),
+            )
             .group_by(MessageContextItem.document_id)
         )
     ).all()

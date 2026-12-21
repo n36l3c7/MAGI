@@ -10,10 +10,11 @@ messages of the adapters, never a payload.
 import asyncio
 import contextlib
 import logging
+import uuid
 from datetime import UTC, datetime
 
 import anyio
-from sqlalchemy import ColumnElement, and_, update
+from sqlalchemy import ColumnElement, and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from magi.balthasar.models import ProviderRow
@@ -26,6 +27,7 @@ log = logging.getLogger(__name__)
 
 HEALTH_TIMEOUT_SECONDS = 4.0
 MAX_DETAIL = 200
+DOWN = "down"
 
 
 async def run_check(config: ResolvedProvider) -> ProviderHealth:
@@ -58,20 +60,37 @@ async def record(
     config: ResolvedProvider,
     health: ProviderHealth,
     at: datetime | None = None,
+    *,
+    actor_id: uuid.UUID | None = None,
 ) -> None:
     """Store a result on the row without touching ``updated_at`` (not a configuration
     change). Written only if the row still has the ``updated_at`` that ``config`` was
-    loaded with: a result about an old configuration is dropped. Does not commit."""
-    await db.execute(
-        update(ProviderRow)
-        .where(_unchanged(config.id, config.updated_at))
-        .values(
-            health_status=health.status,
-            health_detail=health.detail[:MAX_DETAIL],
-            health_checked_at=at or datetime.now(UTC),
-            updated_at=ProviderRow.updated_at,
+    loaded with: a result about an old configuration is dropped. Does not commit.
+
+    A provider seen ``down`` after being anything else starts an outage: the holders of
+    ``providers.manage`` are notified (not ``actor_id``, who ran the check)."""
+    from magi.casper import notify
+
+    before = select(ProviderRow.health_status).where(ProviderRow.id == config.id).scalar_subquery()
+    previous = (
+        await db.execute(
+            update(ProviderRow)
+            .where(_unchanged(config.id, config.updated_at))
+            .values(
+                health_status=health.status,
+                health_detail=health.detail[:MAX_DETAIL],
+                health_checked_at=at or datetime.now(UTC),
+                updated_at=ProviderRow.updated_at,
+            )
+            .returning(before)
         )
-    )
+    ).one_or_none()
+    if previous is not None and health.status == DOWN and previous[0] != DOWN:
+        await notify.guarded(
+            db,
+            "provider.down",
+            lambda: notify.provider_down(db, provider_id=config.id, actor_id=actor_id),
+        )
 
 
 async def clear(db: AsyncSession, config: ResolvedProvider) -> None:
