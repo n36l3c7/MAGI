@@ -1,5 +1,6 @@
 import { modelsStrings } from './models';
 import { entitiesStrings } from './entities';
+import { qualityStrings } from './quality';
 import { resourcesStrings } from './resources';
 import { sessionsStrings } from './sessions';
 import { shellStrings } from './shell';
@@ -106,6 +107,7 @@ export const it = {
   status: statusStrings,
   resources: resourcesStrings,
   entities: entitiesStrings,
+  quality: qualityStrings,
   auth: {
     login: {
       title: 'Accedi',

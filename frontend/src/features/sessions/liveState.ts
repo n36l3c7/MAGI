@@ -1,6 +1,7 @@
 import type {
   AtFieldExcluded,
   Floor,
+  Grounding,
   Participant,
   PhaseEvent,
   StreamPhase,
@@ -22,6 +23,8 @@ export interface LiveAnswer {
   errorKind: string | null;
   /** The answer ended (done or error); the saved message replaces it once reloaded. */
   finished: boolean;
+  /** From `answer.done`: how well sources back the answer. */
+  grounding: Grounding | null;
 }
 
 /** How the last answer ended when it did not complete. */
@@ -67,6 +70,10 @@ export type LiveAction =
 
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
+function groundingOf(value: unknown): Grounding | null {
+  return value === 'sourced' || value === 'partial' || value === 'none' ? value : null;
+}
+
 function freshAnswer(messageId: Uuid, askerId: Uuid | null): LiveAnswer {
   return {
     messageId,
@@ -79,6 +86,7 @@ function freshAnswer(messageId: Uuid, askerId: Uuid | null): LiveAnswer {
     withheld: false,
     errorKind: null,
     finished: false,
+    grounding: null,
   };
 }
 
@@ -167,7 +175,7 @@ function applyAnswerEvent(
       const cancelled = str(data['status']) === 'cancelled';
       return {
         ...state,
-        live: { ...current, finished: true },
+        live: { ...current, finished: true, grounding: groundingOf(data['grounding']) },
         outcome: cancelled
           ? { messageId, askerId: current.askerId, errorKind: null, cancelled: true }
           : state.outcome,

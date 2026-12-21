@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef } from 'react';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
@@ -15,6 +15,8 @@ import {
   StaticChip,
 } from './ComposerParts';
 import { COUNTER_THRESHOLD, MESSAGE_MAX_LENGTH } from './limits';
+import { apiErrorText } from './errors';
+import { KnowledgeChip } from './KnowledgeChip';
 import { useSources } from './queries';
 import styles from './Composer.module.css';
 
@@ -81,6 +83,14 @@ export function Composer({
   const locked = streaming || blocked;
 
   const sources = useSources(session.id);
+  const queryClient = useQueryClient();
+  // The switch is the owner's: a PATCH of the session, shown as sent once the server agrees.
+  const knowledge = useMutation({
+    mutationFn: (value: boolean) => sessionsApi.update(session.id, { model_knowledge: value }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.chatSession(session.id), updated);
+    },
+  });
   const selection = useQuery({
     queryKey: queryKeys.sessionCollections(session.id),
     queryFn: ({ signal }) => sessionsApi.collections(session.id, { signal }),
@@ -118,6 +128,13 @@ export function Composer({
           <span className={styles.muted}>
             {t('sessions.composer.readOnlyHint', { owner: session.owner_display_name })}
           </span>
+        </p>
+        <p className={styles.muted}>
+          {t(
+            (session.model_knowledge ?? true)
+              ? 'sessions.knowledge.chipOn'
+              : 'sessions.knowledge.chipOff',
+          )}
         </p>
         <WriterStatus text={writer ? t('sessions.composer.writing', { name: writer.name }) : ''} />
         {writer && writer.draft !== '' ? <DraftBlock writer={writer} /> : null}
@@ -191,6 +208,12 @@ export function Composer({
           {pinned > 0 ? (
             <Chip onClick={onOpenSources}>{t('sessions.composer.pinned', { count: pinned })}</Chip>
           ) : null}
+          <KnowledgeChip
+            value={session.model_knowledge ?? true}
+            onChange={isOwner && !streaming ? (value) => knowledge.mutate(value) : undefined}
+            pending={knowledge.isPending}
+            error={knowledge.isError ? apiErrorText(knowledge.error) : null}
+          />
           <ComposerSpacer />
           {showCounter ? (
             <p id={counterId} className={styles.counter} role={over ? 'alert' : undefined}>

@@ -8,11 +8,13 @@ interface Props {
   /** Name of the setting; the chip's accessible name is "label: text". */
   label: string;
   mono?: boolean;
+  /** Replaces "label: text" as the chip's accessible name. */
+  accessibleName?: string;
   children: ReactNode;
 }
 
 /** A chip that opens a small non-modal panel: Escape closes it and returns to the chip. */
-export function ChipPopover({ chip, label, mono, children }: Props) {
+export function ChipPopover({ chip, label, mono, accessibleName, children }: Props) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -47,7 +49,7 @@ export function ChipPopover({ chip, label, mono, children }: Props) {
         ref={buttonRef}
         menu
         mono={mono}
-        aria-label={`${label}: ${chip}`}
+        aria-label={accessibleName ?? `${label}: ${chip}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}

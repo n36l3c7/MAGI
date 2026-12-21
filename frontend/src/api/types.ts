@@ -33,6 +33,9 @@ export const PERMISSIONS = {
   rolesManage: 'roles.manage',
   auditRead: 'audit.read',
   settingsManage: 'settings.manage',
+  feedbackRead: 'feedback.read',
+  evaluationRead: 'evaluation.read',
+  evaluationManage: 'evaluation.manage',
 } as const;
 
 export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -77,6 +80,8 @@ export interface Me {
   permissions: string[];
   mfa_required: boolean;
   session: SessionInfo;
+  /** The instance default of the model-knowledge switch for a new session. */
+  model_knowledge_default: boolean;
 }
 
 /** What the client knows about the login session. Cached under one query key. */
@@ -595,6 +600,8 @@ export interface ChatSession {
   created_at: IsoDateTime;
   updated_at: IsoDateTime;
   archived_at: IsoDateTime | null;
+  /** The answer may come from the model's own knowledge when sources are missing. */
+  model_knowledge?: boolean | null;
 }
 
 export interface SessionMember {
@@ -613,9 +620,11 @@ export interface ChatSessionCreate {
   title: string;
   provider: string;
   model: string;
+  model_knowledge?: boolean;
 }
 
 export interface ChatSessionUpdate {
+  model_knowledge?: boolean;
   title?: string;
   provider?: string;
   model?: string;
@@ -666,6 +675,132 @@ export interface Message {
    * is empty and there are no citations.
    */
   redacted?: boolean;
+  /** How well sources back the answer; null for old and withheld answers. */
+  grounding?: Grounding | null;
+  /** The knowledge switch as it was for that turn. */
+  model_knowledge?: boolean | null;
+  my_feedback?: MyFeedback | null;
+  feedback_summary?: FeedbackCounts | null;
+}
+
+// --- answer quality: grounding, feedback, evaluation -------------------------------------
+
+export type Grounding = 'sourced' | 'partial' | 'none';
+export type FeedbackRating = 'up' | 'down';
+export type FeedbackReason =
+  'wrong_source' | 'missing_source' | 'invented' | 'incomplete' | 'other';
+
+export interface MyFeedback {
+  rating: FeedbackRating;
+  reasons?: FeedbackReason[] | null;
+  note?: string | null;
+}
+
+export interface FeedbackCounts {
+  up: number;
+  down: number;
+}
+
+export interface FeedbackBody {
+  rating: FeedbackRating;
+  reasons?: FeedbackReason[];
+  note?: string;
+}
+
+export interface FeedbackItem {
+  id: Uuid;
+  rating: FeedbackRating;
+  reasons: FeedbackReason[];
+  note: string | null;
+  created_at: IsoDateTime;
+  author_name: string;
+  session_id: Uuid;
+  session_title: string;
+  message_id: Uuid;
+  question_excerpt: string;
+  provider: string | null;
+  model: string | null;
+  grounding: Grounding | null;
+}
+
+export interface FeedbackListParams {
+  rating?: FeedbackRating;
+  reason?: FeedbackReason;
+  provider?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface FeedbackSummaryRow {
+  provider: string;
+  model: string;
+  up: number;
+  down: number;
+}
+
+export type EvalKind = 'exact' | 'semantic' | 'entity' | 'off_topic';
+
+export interface EvalCaseBody {
+  question: string;
+  kind: EvalKind;
+  collection_ids: Uuid[];
+  expected_document_ids: Uuid[];
+  expected_phrases: string[];
+  notes: string;
+  enabled: boolean;
+}
+
+export interface EvalCase extends EvalCaseBody {
+  id: Uuid;
+}
+
+export interface EvalMetrics {
+  recall_at_5?: number | null;
+  recall_at_10?: number | null;
+  mrr?: number | null;
+  off_topic_rejection?: number | null;
+  cases?: number | null;
+}
+
+export interface EvalRetrieved {
+  document_id: Uuid;
+  /** Null once the document is no longer live and shared. */
+  title: string | null;
+  score: number;
+  reason: string;
+}
+
+export interface EvalResult {
+  /** Null when the case has been deleted since. */
+  case_id: Uuid | null;
+  question: string;
+  kind: EvalKind;
+  hit_rank: number | null;
+  retrieved: EvalRetrieved[];
+  passed: boolean;
+}
+
+export interface EvalRun {
+  id: Uuid;
+  label: string | null;
+  status: 'pending' | 'running' | 'done' | 'failed';
+  provider_id?: string | null;
+  started_at: IsoDateTime;
+  finished_at: IsoDateTime | null;
+  /** Display name. */
+  started_by?: string | null;
+  error?: string | null;
+  settings?: Record<string, unknown> | null;
+  metrics?: { overall?: EvalMetrics | null; by_kind?: Record<string, EvalMetrics> | null } | null;
+  results?: EvalResult[] | null;
+}
+
+export interface EvalRunCreate {
+  provider_id?: string;
+  case_ids?: Uuid[];
+  label?: string;
 }
 
 // --- sources, context -------------------------------------------------------------------

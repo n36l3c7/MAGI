@@ -54,7 +54,12 @@ describe('context menu on a message', () => {
     await user.pointer({ keys: '[MouseRight]', target: await answer() });
     const menu = await screen.findByRole('menu', { name: 'Azioni sul messaggio' });
     // Nothing to stop: the answer is complete.
-    expect(labels(menu)).toEqual(['Copia il testo', 'Mostra il contesto']);
+    expect(labels(menu)).toEqual([
+      'Copia il testo',
+      'Mostra il contesto',
+      'Segna come utile',
+      'Segna come non utile…',
+    ]);
     await user.click(within(menu).getByRole('menuitem', { name: 'Mostra il contesto' }));
     expect(
       await screen.findByRole('dialog', { name: 'Contesto della risposta' }),

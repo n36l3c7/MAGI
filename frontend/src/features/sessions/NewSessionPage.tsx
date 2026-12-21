@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
+import { useMe } from '../../api/auth';
 import { sessionsApi } from '../../api/resources';
 import {
   AtFieldMark,
@@ -14,6 +15,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { ChipPopover } from './ChipPopover';
+import { KnowledgeChip } from './KnowledgeChip';
 import { ComposerRow, ComposerSpacer, ComposerSurface, SendButton } from './ComposerParts';
 import { apiErrorText } from './errors';
 import { sessionPath } from './links';
@@ -45,6 +47,9 @@ export function NewSessionPage() {
   const [text, setText] = useState(() => params.get('q') ?? '');
   const [providerId, setProviderId] = useState('');
   const [modelId, setModelId] = useState('');
+  // Untouched: the server's default applies and nothing is sent; the chip shows that default.
+  const defaultKnowledge = useMe()?.model_knowledge_default ?? true;
+  const [knowledge, setKnowledge] = useState<boolean | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const models = useProviderModels(providerId || null);
@@ -79,6 +84,7 @@ export function NewSessionPage() {
         title: titleFrom(question),
         provider: providerId,
         model: modelId,
+        ...(knowledge === null ? {} : { model_knowledge: knowledge }),
       });
       // A failed selection must not lose the session: report it and carry on.
       let selectionFailed = false;
@@ -204,6 +210,7 @@ export function NewSessionPage() {
                   </ul>
                 )}
               </ChipPopover>
+              <KnowledgeChip value={knowledge ?? defaultKnowledge} onChange={setKnowledge} />
               <ComposerSpacer />
               <SendButton
                 type="submit"

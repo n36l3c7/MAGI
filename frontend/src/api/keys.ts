@@ -49,4 +49,10 @@ export const queryKeys = {
   securitySettings: ['settings', 'security'] as const,
   audit: (params: AuditListParams) => ['audit', params] as const,
   auditCatalogue: ['audit', 'catalogue'] as const,
+  feedback: ['feedback'] as const,
+  feedbackList: (params: unknown) => ['feedback', 'list', params] as const,
+  feedbackSummary: (params: unknown) => ['feedback', 'summary', params] as const,
+  evalCases: ['evaluation', 'cases'] as const,
+  evalRuns: ['evaluation', 'runs'] as const,
+  evalRun: (id: Uuid) => ['evaluation', 'runs', id] as const,
 };

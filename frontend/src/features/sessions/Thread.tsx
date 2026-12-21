@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
-import type { ChatSession, Message } from '../../api/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import type { ChatSession, FeedbackReason, Message } from '../../api/types';
 import {
   AtFieldMark,
   Badge,
@@ -14,10 +15,13 @@ import {
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
+import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerMarkdown, type CitationInfo } from './AnswerMarkdown';
 import { streamErrorText } from './errors';
+import { GroundingTag } from './GroundingTag';
 import { useSources } from './queries';
 import { useSourceItems } from './sourceActions';
+import { canGiveFeedback, useAnswerFeedback } from './useAnswerFeedback';
 import styles from './Thread.module.css';
 import type { LiveAnswer } from './liveState';
 
@@ -51,6 +55,8 @@ interface MessageTarget {
   /** An answer with a saved context (not a question, not hidden, not still being written). */
   hasContext: boolean;
   live: boolean;
+  /** Feedback the caller may leave on this answer, and what they left. */
+  feedback?: { rating: 'up' | 'down' | null };
 }
 
 /** Plain text of an answer, for the clipboard. */
@@ -88,6 +94,16 @@ export function Thread({
     [sources.data],
   );
   const sourceItems = useSourceItems(session, onOpenCitation);
+  const feedback = useAnswerFeedback(session.id);
+  // The message whose reasons panel is open: one at a time, from the button or the menu.
+  const [panelFor, setPanelFor] = useState<string | null>(null);
+
+  // A link to a message (`#message-<id>`, from the feedback review) scrolls to it.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!hash.startsWith('#message-') || messages.length === 0) return;
+    document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'center' });
+  }, [hash, messages.length]);
 
   // Follow the answer only while the reader is already at the bottom.
   useEffect(() => {
@@ -98,6 +114,11 @@ export function Thread({
   // The live answer stands in for its own (still unfinished) saved copy.
   const shown = live ? messages.filter((m) => m.id !== live.messageId) : messages;
 
+  const toggleUp = (id: string, rating: 'up' | 'down' | null) => {
+    if (rating === 'up') feedback.remove(id);
+    else feedback.save(id, { rating: 'up' });
+  };
+
   const messageItems = (target: MessageTarget): MenuItem[] => [
     { id: 'copy', label: t('sessions.menu.copy'), onSelect: () => copy(target.text) },
     ...(target.hasContext
@@ -107,6 +128,30 @@ export function Thread({
             label: t('sessions.menu.context'),
             onSelect: () => onOpenContext(target.id),
           },
+        ]
+      : []),
+    ...(target.feedback
+      ? [
+          {
+            id: 'feedback-up',
+            label: t('sessions.menu.feedbackUp'),
+            separated: true,
+            onSelect: () => toggleUp(target.id, target.feedback?.rating ?? null),
+          },
+          {
+            id: 'feedback-down',
+            label: t('sessions.menu.feedbackDown'),
+            onSelect: () => setPanelFor(target.id),
+          },
+          ...(target.feedback.rating
+            ? [
+                {
+                  id: 'feedback-remove',
+                  label: t('sessions.menu.feedbackRemove'),
+                  onSelect: () => feedback.remove(target.id),
+                },
+              ]
+            : []),
         ]
       : []),
     ...(target.live && canStop
@@ -168,6 +213,11 @@ export function Thread({
                   onOpenCitation={onOpenCitation}
                   onOpenContext={onOpenContext}
                   onCopy={copy}
+                  panelOpen={panelFor === message.id}
+                  onPanel={(open) => setPanelFor(open ? message.id : null)}
+                  onUp={() => toggleUp(message.id, message.my_feedback?.rating ?? null)}
+                  onSaveDown={(body) => feedback.save(message.id, { rating: 'down', ...body })}
+                  onRemoveFeedback={() => feedback.remove(message.id)}
                 />
               )}
             </li>
@@ -177,6 +227,7 @@ export function Thread({
               live={live}
               waiting={waiting}
               model={session.model}
+              modelKnowledge={session.model_knowledge}
               menu={messageMenu}
             />
           </li>
@@ -218,6 +269,7 @@ function UserBubble({
 }) {
   return (
     <article
+      id={`message-${message.id}`}
       className={styles.user}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
@@ -244,11 +296,20 @@ function statusText(message: Message): string | null {
   }
 }
 
-function AnswerHead({ model }: { model?: string | null | undefined }) {
+function AnswerHead({
+  model,
+  grounding,
+  modelKnowledge,
+}: {
+  model?: string | null | undefined;
+  grounding?: Message['grounding'];
+  modelKnowledge?: boolean | null | undefined;
+}) {
   return (
     <h3 className={styles.answerWho}>
       <span className={styles.brand}>{t('sessions.chat.assistant')}</span>
       {model ? <span className={styles.model}>{model}</span> : null}
+      <GroundingTag grounding={grounding} modelKnowledge={modelKnowledge} />
     </h3>
   );
 }
@@ -264,6 +325,11 @@ function AssistantBubble({
   onOpenCitation,
   onOpenContext,
   onCopy,
+  panelOpen,
+  onPanel,
+  onUp,
+  onSaveDown,
+  onRemoveFeedback,
 }: {
   message: Message;
   menu: MessageMenu;
@@ -271,6 +337,11 @@ function AssistantBubble({
   onOpenCitation: OpenCitation;
   onOpenContext: (messageId: string) => void;
   onCopy: (text: string) => void;
+  panelOpen: boolean;
+  onPanel: (open: boolean) => void;
+  onUp: () => void;
+  onSaveDown: (body: { reasons: FeedbackReason[]; note: string }) => void;
+  onRemoveFeedback: () => void;
 }) {
   const citations = useMemo<CitationInfo[]>(
     () =>
@@ -289,15 +360,19 @@ function AssistantBubble({
     text: message.content,
     hasContext: !message.redacted,
     live: false,
+    ...(canGiveFeedback(message)
+      ? { feedback: { rating: message.my_feedback?.rating ?? null } }
+      : {}),
   };
   if (message.redacted) {
     return (
       <article
+        id={`message-${message.id}`}
         className={styles.assistant}
         aria-label={t('sessions.chat.answerLabel')}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        {...menu.bind({ ...target, text: '', hasContext: false })}
+        {...menu.bind({ id: target.id, text: '', hasContext: false, live: false })}
       >
         <AnswerHead />
         <Redacted />
@@ -306,13 +381,18 @@ function AssistantBubble({
   }
   return (
     <article
+      id={`message-${message.id}`}
       className={styles.assistant}
       aria-label={t('sessions.chat.answerLabel')}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
       {...menu.bind(target)}
     >
-      <AnswerHead model={message.model} />
+      <AnswerHead
+        model={message.model}
+        grounding={message.grounding}
+        modelKnowledge={message.model_knowledge}
+      />
       {message.content ? (
         <AnswerMarkdown
           citations={citations}
@@ -361,6 +441,16 @@ function AssistantBubble({
         <Button variant="ghost" size="sm" onClick={() => onOpenContext(message.id)}>
           {t('sessions.chat.context')}
         </Button>
+        {canGiveFeedback(message) ? (
+          <AnswerFeedback
+            message={message}
+            panelOpen={panelOpen}
+            onPanel={onPanel}
+            onUp={onUp}
+            onSave={onSaveDown}
+            onRemove={onRemoveFeedback}
+          />
+        ) : null}
         {citations.length > 0 ? (
           <span className={styles.cites}>
             {t('sessions.chat.citedCount', { count: citations.length })}
@@ -375,11 +465,13 @@ function LiveAnswerView({
   live,
   waiting,
   model,
+  modelKnowledge,
   menu,
 }: {
   live: LiveAnswer | null;
   waiting: boolean;
   model: string;
+  modelKnowledge: boolean | null | undefined;
   menu: MessageMenu;
 }) {
   if (live?.withheld) {
@@ -406,7 +498,11 @@ function LiveAnswerView({
           tabIndex={0}
           {...(target ? menu.bind(target) : {})}
         >
-          <AnswerHead model={model} />
+          <AnswerHead
+            model={model}
+            grounding={live.finished ? live.grounding : null}
+            modelKnowledge={modelKnowledge}
+          />
           <PhaseIndicator
             states={phaseStates(live.phase, live.finished && !live.errorKind)}
             className={styles.phases}
