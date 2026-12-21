@@ -30,7 +30,6 @@ from magi.melchior.models import Document
 
 ADMIN_PASSWORD_ENV = "MAGI_ADMIN_PASSWORD"  # noqa: S105
 CLI_ACTOR = "cli"
-ADMIN_ROLE_NAME = "admin"
 
 
 class CliError(Exception):
@@ -46,9 +45,7 @@ async def create_admin(
         raise CliError("Username must not be empty")
     if await auth_service.get_user_by_username(db, username) is not None:
         raise CliError(f"User {username!r} already exists")
-    role = (
-        await db.execute(select(Role).where(Role.name == ADMIN_ROLE_NAME, Role.is_system))
-    ).scalar_one_or_none()
+    role = (await db.execute(select(Role).where(Role.is_admin_role))).scalar_one_or_none()
     if role is None:
         raise CliError("System admin role not found; run the database migrations first")
     missing = permissions.ADMIN_LOCKED_PERMISSIONS - set(role.permissions)
@@ -142,6 +139,7 @@ async def reindex(db: AsyncSession, document_id: uuid.UUID | None) -> int:
     """Queue live documents (all, or one) for indexing. Commits; returns how many."""
     doc: Document | None = None
     if document_id is not None:
+        # access: internal — operator command run on the server, no user identity involved
         doc = (
             await db.execute(
                 select(Document).where(Document.id == document_id, Document.deleted_at.is_(None))

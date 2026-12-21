@@ -149,7 +149,7 @@ async def get_user(user_id: uuid.UUID, _: Manager, db: DbSession) -> UserOut:
 
 @router.patch("/{user_id}")
 async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: DbSession) -> UserOut:
-    await accounts.lock_managers(db)
+    holders = await accounts.lock_managers(db)
     user, old_role = await _load_target(db, ctx, user_id)
     fields = body.model_fields_set
     changed: list[str] = []
@@ -182,7 +182,7 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
     if new_role is not None or deactivated:
         await db.flush()
         try:
-            await accounts.ensure_manager_remains(db)
+            await accounts.ensure_manager_remains(db, holders)
         except AuthServiceError as exc:
             raise_service_error(exc)
         await auth_service.revoke_user_sessions(db, user.id, ctx.now)

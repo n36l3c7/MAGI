@@ -68,6 +68,13 @@ def deleted_for(user_id: uuid.UUID, *, edit_shared: bool) -> ColumnElement[bool]
     )
 
 
+def collection_active() -> ColumnElement[bool]:
+    """The collection is not archived: its documents may be retrieved for a chat or a
+    search. Requires ``Collection`` joined to ``Document``. Archived collections stay
+    readable everywhere else (lists, citations, sources)."""
+    return Collection.archived_at.is_(None)
+
+
 def allowed_for(provider_id: str) -> ColumnElement[bool]:
     """The provider is in the collection's list and, if the document narrows the list,
     in the document's list too. Requires ``Collection`` joined to ``Document``."""

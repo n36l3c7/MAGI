@@ -72,6 +72,12 @@ async def get_visible_session(
     return row[0], row[1]
 
 
+def private(chat: ChatSession) -> bool:
+    """Audit events about a private session are shown only to their actor (the owner);
+    those of a shared session to every auditor."""
+    return chat.visibility != SessionVisibility.SHARED.value
+
+
 def require_owner(chat: ChatSession, ctx: AuthContext) -> None:
     if chat.owner_id != ctx.user.id:
         raise api_error(
@@ -146,6 +152,17 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
         visibility=SessionVisibility.PRIVATE.value,
     )
     db.add(chat)
+    await db.flush()
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.SESSION_CREATED,
+        AuditTarget.SESSION,
+        chat.id,
+        {"provider": chat.provider, "model": chat.model},
+        at=ctx.now,
+        personal=True,  # a new session is private
+    )
     await db.commit()
     await db.refresh(chat)
     return _out(chat, ctx.user.display_name, ctx.user.id)
@@ -194,7 +211,7 @@ async def update_session(
                 "An answer is streaming in this session; share it once the answer is done",
             )
         # The answers may quote documents that are personal to the owner.
-        personal = await personal_source_count(db, chat.id)
+        personal = await personal_source_count(db, chat.id, chat.owner_id)
         acknowledged = body.acknowledge_personal_sources
         if personal and not acknowledged:
             raise HTTPException(
@@ -208,8 +225,11 @@ async def update_session(
                     "personal_sources": personal,
                 },
             )
-    if "title" in fields and body.title is not None:
+    # Titles are not written to the log: they may describe private work.
+    updated: list[str] = []
+    if "title" in fields and body.title is not None and body.title != chat.title:
         chat.title = body.title
+        updated.append("title")
     before = {"provider": chat.provider, "model": chat.model}
     if "provider" in fields and body.provider is not None:
         chat.provider = body.provider
@@ -225,12 +245,26 @@ async def update_session(
             chat.id,
             {"before": before, "after": after},
             at=ctx.now,
+            personal=private(chat),
         )
     if "archived" in fields and body.archived is not None:
         if body.archived and chat.archived_at is None:
             chat.archived_at = ctx.now
-        elif not body.archived:
+            updated.append("archived")
+        elif not body.archived and chat.archived_at is not None:
             chat.archived_at = None
+            updated.append("archived")
+    if updated:
+        audit.record(
+            db,
+            ctx.user,
+            AuditAction.SESSION_UPDATED,
+            AuditTarget.SESSION,
+            chat.id,
+            {"changed": updated, "archived": chat.archived_at is not None},
+            at=ctx.now,
+            personal=private(chat),
+        )
     if (
         "visibility" in fields
         and body.visibility is not None
@@ -250,6 +284,8 @@ async def update_session(
             chat.id,
             {"acknowledged": acknowledged} if sharing else None,
             at=ctx.now,
+            # Sharing and unsharing are shown to every auditor.
+            personal=False,
         )
     await db.commit()
     await db.refresh(chat)
@@ -260,6 +296,15 @@ async def update_session(
 async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Response:
     chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
     require_owner(chat, ctx)
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.SESSION_DELETED,
+        AuditTarget.SESSION,
+        chat.id,
+        at=ctx.now,
+        personal=private(chat),
+    )
     await db.delete(chat)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

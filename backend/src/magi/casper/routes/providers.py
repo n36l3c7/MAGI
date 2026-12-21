@@ -9,7 +9,8 @@ from urllib.parse import urlsplit, urlunsplit
 import anyio
 from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, StringConstraints, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import any_, exists, literal, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.models import ProviderRow
 from magi.balthasar.provider_config import ResolvedProvider, encrypt_api_key, resolve
@@ -19,6 +20,7 @@ from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.schemas import StrictModel
+from magi.melchior.models import Collection, Document
 
 router = APIRouter(prefix="/providers", tags=["providers"])
 
@@ -85,6 +87,23 @@ def strip_userinfo(url: str) -> str:
     if "@" not in parts.netloc:
         return url
     return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+async def _named_in_allowed_lists(db: AsyncSession, provider_id: str) -> bool:
+    """Whether any collection or document lists the provider as allowed (AT Field)."""
+    named = literal(provider_id)
+    # access: internal — a yes/no over every allowed list; no document leaves this function
+    stmt = select(
+        or_(
+            exists().where(named == any_(Collection.allowed_providers)),
+            exists().where(named == any_(Document.allowed_providers)),
+        )
+    )
+    return bool((await db.execute(stmt)).scalar_one())
+
+
+def _url_for_audit(url: str | None) -> str | None:
+    return None if url is None else strip_userinfo(url)
 
 
 class ProviderPatch(StrictModel):
@@ -252,8 +271,10 @@ async def update_provider(
         raise _unknown()
     fields = body.model_fields_set
     changed: list[str] = []
+    details: dict[str, object] = {}
 
     if "enabled" in fields and body.enabled is not None and body.enabled != row.enabled:
+        details["enabled"] = {"before": row.enabled, "after": body.enabled}
         row.enabled = body.enabled
         changed.append("enabled")
     if (
@@ -272,6 +293,21 @@ async def update_provider(
                 "base_url_not_allowed",
                 "This provider does not accept a custom base URL",
             )
+        # Changing where a provider sends the documents it may read is also a change to
+        # what the AT Field lets out: it needs the collection managers' permission.
+        if not ctx.has(permissions.COLLECTIONS_MANAGE) and await _named_in_allowed_lists(
+            db, row.id
+        ):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN,
+                "permission_denied",
+                "Changing the address of a provider that collections or documents allow "
+                "needs the collections.manage permission",
+            )
+        details["base_url"] = {
+            "before": _url_for_audit(row.base_url),
+            "after": _url_for_audit(body.base_url),
+        }
         row.base_url = body.base_url
         changed.append("base_url")
         if new_key is None and row.api_key_encrypted is not None:
@@ -287,6 +323,12 @@ async def update_provider(
         if "api_key" not in changed:
             changed.append("api_key")
     if "settings" in fields and body.settings is not None and body.settings != row.settings:
+        old_settings = dict(row.settings or {})
+        details["settings_keys"] = sorted(
+            k
+            for k in set(old_settings) | set(body.settings)
+            if old_settings.get(k) != body.settings.get(k)
+        )
         row.settings = body.settings
         changed.append("settings")
 
@@ -298,7 +340,7 @@ async def update_provider(
             AuditAction.PROVIDER_UPDATED,
             AuditTarget.PROVIDER,
             row.id,
-            {"changed": changed},
+            {"changed": changed, **details},
             at=ctx.now,
         )
     await db.commit()

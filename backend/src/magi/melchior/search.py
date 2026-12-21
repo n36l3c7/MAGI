@@ -13,7 +13,8 @@ them with Reciprocal Rank Fusion:
   ``add`` matches the document).
 
 Every branch applies the same filter inside its SQL: visibility (``access.visible_to``),
-live documents, current version only, chosen collections, provider allowed
+live documents, current version only, collections not archived
+(``access.collection_active``), chosen collections, provider allowed
 (``access.allowed_for``), excluded documents. All user input is bound as parameters.
 
 A chunk found by an identifier (literal or entity) always ranks above chunks found
@@ -192,7 +193,8 @@ class _Scope:
                 self.user_id,
                 include_shared=self.include_shared,
                 include_own_personal=req.include_own_personal,
-            )
+            ),
+            access.collection_active(),
         ]
         if req.collection_ids is not None:
             conditions.append(Document.collection_id.in_(list(req.collection_ids)))
@@ -286,6 +288,8 @@ async def _fulltext(db: AsyncSession, scope: _Scope, terms: list[str], n: int) -
 async def _entity_ids(db: AsyncSession, pairs: list[tuple[str, str]]) -> list[uuid.UUID]:
     if not pairs:
         return []
+    # access: internal — entity vocabulary lookup; the ids only feed filtered queries
+    # and an unknown value runs the same queries, so existence is never revealed
     return list(
         (
             await db.execute(select(Entity.id).where(tuple_(Entity.type, Entity.value).in_(pairs)))
@@ -493,6 +497,7 @@ async def search(
     # entity to (attributed to the document's best chunk so far, else its first chunk).
     doc_of: dict[uuid.UUID, uuid.UUID] = {}
     if added_docs or candidates:
+        # access: internal — maps chunk ids found by the filtered branches to documents
         rows = (
             await db.execute(
                 select(Chunk.id, Chunk.document_id).where(

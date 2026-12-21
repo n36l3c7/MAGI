@@ -106,6 +106,8 @@ def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, owner: Use
                 "message_id": str(turn.message_id),
             },
             at=turn.clock.now(),
+            # Private sessions: shown to the owner only (sharing waits for the stream).
+            personal=not turn.input.session_shared,
         )
 
 

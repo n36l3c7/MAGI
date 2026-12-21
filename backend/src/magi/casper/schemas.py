@@ -312,6 +312,7 @@ class CitationOut(BaseModel):
     document_id: uuid.UUID
     version: int
     title: str
+    heading_path: str = ""
 
 
 class MessageOut(BaseModel):
@@ -332,6 +333,9 @@ class MessageOut(BaseModel):
     completed_at: datetime | None
     # Sources the answer cited that the caller may read.
     citations: list[CitationOut] = Field(default_factory=list)
+    # Someone else's shared session only: the answer was built from a document the
+    # caller may not read (or is still streaming), so its text is withheld ("").
+    redacted: bool = False
 
 
 # --- audit ---------------------------------------------------------------------------

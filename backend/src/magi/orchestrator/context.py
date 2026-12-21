@@ -33,6 +33,8 @@ DROP_RETRIEVED_BUDGET = "retrieved_budget"
 DROP_DUPLICATE = "duplicate"
 DROP_HISTORY_BUDGET = "history_budget"
 DROP_HISTORY_AT_FIELD = "history_at_field"
+# Answers built from documents of a collection archived since.
+DROP_HISTORY_ARCHIVED = "history_archived"
 # Answers without a saved context: what they were built from cannot be checked.
 DROP_HISTORY_NO_CONTEXT = "history_no_context"
 
@@ -146,6 +148,7 @@ def assemble(
         DROP_DUPLICATE: 0,
         DROP_HISTORY_BUDGET: 0,
         DROP_HISTORY_AT_FIELD: 0,
+        DROP_HISTORY_ARCHIVED: 0,
         DROP_HISTORY_NO_CONTEXT: 0,
     }
     for key, value in (dropped or {}).items():

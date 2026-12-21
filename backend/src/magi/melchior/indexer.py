@@ -21,6 +21,9 @@ resolve. If the content changed while indexing, the document stays ``pending`` a
 indexed again.
 """
 
+# access-module: internal — the background indexer reads and writes every document by
+# id to build the index; nothing it reads is returned to a user.
+
 import asyncio
 import contextlib
 import enum
