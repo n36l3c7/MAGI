@@ -30,6 +30,9 @@ export const queryKeys = {
   chatSession: (id: Uuid) => ['sessions', 'detail', id] as const,
   messages: (sessionId: Uuid, params?: PageParams) =>
     ['sessions', 'detail', sessionId, 'messages', params ?? {}] as const,
+  sessionMembers: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'members'] as const,
+  memberCandidates: (sessionId: Uuid, q: string) =>
+    ['sessions', 'detail', sessionId, 'member-candidates', q] as const,
   sources: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'sources'] as const,
   sessionCollections: (sessionId: Uuid) =>
     ['sessions', 'detail', sessionId, 'collections'] as const,

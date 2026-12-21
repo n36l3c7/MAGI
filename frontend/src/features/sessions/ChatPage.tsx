@@ -3,7 +3,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { isApiError } from '../../api/errors';
-import { PERMISSIONS } from '../../api/types';
+import { sessionsApi } from '../../api/resources';
+import { PERMISSIONS, type Floor } from '../../api/types';
 import {
   Button,
   EmptyState,
@@ -16,15 +17,17 @@ import {
 import { t } from '../../i18n';
 import type { CitationInfo } from './AnswerMarkdown';
 import { ChatHeader } from './ChatHeader';
-import { Composer } from './Composer';
+import { Composer, type Writer } from './Composer';
 import { ContextView } from './ContextView';
-import { apiErrorText, streamErrorText } from './errors';
+import { apiErrorText, isCode, streamErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
 import { useChatSession, useMessages } from './queries';
 import { SaveAsResearchDialog } from './SaveAsResearchDialog';
 import { SourcesPanel, type ReaderTarget } from './SourcesPanel';
 import { Thread } from './Thread';
 import { useChatStream } from './useChatStream';
+import { holderFromError, useDraftSync, type FloorHolder } from './useDraftSync';
+import { useSessionEvents } from './useSessionEvents';
 import { paths } from '../../app/paths';
 import styles from './ChatPage.module.css';
 
@@ -66,27 +69,62 @@ export function ChatPage() {
   return <ChatView key={session.data.id} sessionId={session.data.id} />;
 }
 
+/** The floor holder who is not the caller, if any. */
+function otherHolder(floor: Floor | null, meId: string): FloorHolder | null {
+  if (!floor?.holder_id || floor.holder_id === meId) return null;
+  return { id: floor.holder_id, name: floor.holder_display_name };
+}
+
 function ChatView({ sessionId }: { sessionId: string }) {
   const queryClient = useQueryClient();
-  const { has } = usePermissions();
+  const { has, me } = usePermissions();
+  const meId = me?.user.id ?? '';
   const session = useChatSession(sessionId);
   const messages = useMessages(sessionId);
+  const events = useSessionEvents(sessionId);
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [reader, setReader] = useState<ReaderTarget | null>(null);
   const [contextFor, setContextFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [takingFloor, setTakingFloor] = useState(false);
+  // A 409 `floor_taken` is valid until the next floor event says otherwise.
+  const [refused, setRefused] = useState<{ holder: FloorHolder; floor: Floor | null } | null>(null);
+
+  const floorHolder =
+    otherHolder(events.floor, meId) ??
+    (refused && refused.floor === events.floor ? refused.holder : null);
+
+  const onFloorTaken = useCallback(
+    (holder: FloorHolder) => setRefused({ holder, floor: events.floor }),
+    [events.floor],
+  );
 
   const onRejected = useCallback(
     (content: string, error: unknown) => {
       setDraft((current) => (current === '' ? content : current));
       setSendError(apiErrorText(error));
+      const holder = holderFromError(error);
+      if (holder) setRefused({ holder, floor: events.floor });
       void queryClient.invalidateQueries({ queryKey: ['sessions', 'detail', sessionId] });
     },
-    [queryClient, sessionId],
+    [queryClient, sessionId, events.floor],
   );
   const stream = useChatStream({ sessionId, onRejected });
+
+  const live = events.live;
+  const streaming = stream.sending || (live !== null && !live.finished);
+  const level = session.data?.my_level ?? 'read';
+  const isOwner = level === 'owner';
+  const canType = level !== 'read' && !streaming && floorHolder === null;
+  const sync = useDraftSync({ sessionId, text: draft, active: canType, onFloorTaken });
+
+  // Stable: a new function per render would remount the citation chips (and drop their tooltip).
+  const openCitation = useCallback((citation: CitationInfo) => {
+    setReader({ documentId: citation.documentId, version: citation.version });
+    setSourcesOpen(true);
+  }, []);
 
   const citedVersions = useMemo(() => {
     const latest = new Map<string, number>();
@@ -104,20 +142,58 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const send = () => {
     const content = draft;
     setDraft('');
+    sync.markSent();
     setSendError(null);
     void stream.send(content);
   };
 
-  const openCitation = (citation: CitationInfo) => {
-    setReader({ documentId: citation.documentId, version: citation.version });
-    setSourcesOpen(true);
+  const stop = () => {
+    if (!live) return;
+    sessionsApi.stop(sessionId, live.messageId).catch((error: unknown) => {
+      // Already over is fine; anything else is worth saying.
+      if (!isCode(error, 'not_streaming')) setSendError(apiErrorText(error));
+    });
   };
+
+  const takeFloor = () => {
+    setTakingFloor(true);
+    sessionsApi
+      .takeFloor(sessionId)
+      .then(() => setRefused(null))
+      .catch((error: unknown) => setSendError(apiErrorText(error)))
+      .finally(() => setTakingFloor(false));
+  };
+
+  // The other person's draft, from the live channel (it is never sent back to its author).
+  const writer: Writer | null = floorHolder
+    ? {
+        name: floorHolder.name ?? t('sessions.composer.someone'),
+        draft: events.draft && events.draft.authorId === floorHolder.id ? events.draft.text : '',
+      }
+    : null;
+  const canStop = streaming && live !== null && (isOwner || live.askerId === meId);
+  const outcome = events.outcome && events.outcome.askerId === meId ? events.outcome : null;
+
+  if (events.status === 'revoked') {
+    return (
+      <>
+        <PageHeader title={t('sessions.chat.revokedTitle')} />
+        <EmptyState
+          title={t('sessions.chat.revokedTitle')}
+          action={<LinkButton to={paths.sessions}>{t('sessions.chat.backToList')}</LinkButton>}
+        >
+          {t('sessions.chat.revokedBody')}
+        </EmptyState>
+      </>
+    );
+  }
 
   return (
     <div className={styles.page}>
       <ChatHeader
         session={data}
-        streaming={stream.streaming}
+        streaming={streaming}
+        participants={events.participants}
         canSave={has(PERMISSIONS.documentsWriteOwn)}
         onOpenSources={() => {
           setReader(null);
@@ -139,47 +215,57 @@ function ChatView({ sessionId }: { sessionId: string }) {
         ) : (
           <Thread
             messages={messages.data}
-            live={stream.turn}
+            live={live}
+            meId={meId}
+            participantCount={events.participants.length}
+            waiting={stream.sending && live === null}
             onOpenCitation={openCitation}
             onOpenContext={setContextFor}
           />
         )}
       </PanelBoundary>
 
-      {stream.outcome ? (
+      {events.status === 'reconnecting' ? (
+        <p className={styles.notice} role="status">
+          {t('sessions.chat.reconnecting')}
+        </p>
+      ) : null}
+
+      {outcome ? (
         <div className={styles.outcome}>
-          {stream.outcome.errorKind ? (
-            <StripeBand>{streamErrorText(stream.outcome.errorKind)}</StripeBand>
+          {outcome.errorKind ? (
+            <StripeBand>{streamErrorText(outcome.errorKind)}</StripeBand>
           ) : (
             <p role="status">{t('sessions.chat.cancelledNotice')}</p>
           )}
-          <Button variant="ghost" onClick={stream.dismiss}>
+          <Button variant="ghost" onClick={events.dismissOutcome}>
             {t('common.close')}
           </Button>
         </div>
       ) : null}
 
-      {data.owned ? (
-        data.archived_at ? (
-          <p className={styles.notice} role="status">
-            {t('sessions.chat.archivedNotice')}
-          </p>
-        ) : (
-          <>
-            <FormError>{sendError}</FormError>
-            <Composer
-              value={draft}
-              onChange={setDraft}
-              onSend={send}
-              onStop={stream.stop}
-              streaming={stream.streaming}
-            />
-          </>
-        )
-      ) : (
+      {data.archived_at ? (
         <p className={styles.notice} role="status">
-          {t('sessions.chat.readOnlyNotice', { owner: data.owner_display_name })}
+          {t('sessions.chat.archivedNotice')}
         </p>
+      ) : (
+        <>
+          <FormError>{sendError}</FormError>
+          <Composer
+            level={level}
+            value={draft}
+            onChange={setDraft}
+            onSend={send}
+            onStop={stop}
+            streaming={streaming}
+            canStop={canStop}
+            writer={writer}
+            isOwner={isOwner}
+            onTakeFloor={takeFloor}
+            takingFloor={takingFloor}
+            ownerName={data.owner_display_name}
+          />
+        </>
       )}
 
       <SourcesPanel

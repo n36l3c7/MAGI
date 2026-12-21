@@ -1,5 +1,5 @@
 import { API_BASE, baseHeaders, failureFromResponse } from './client';
-import { ApiError, ErrorCode, networkError } from './errors';
+import { ApiError, ErrorCode, SESSION_RESTRICTION_CODES, networkError } from './errors';
 import type { DoneEvent, PhaseEvent, StreamError } from './types';
 
 export interface SseEvent {
@@ -229,4 +229,84 @@ export async function streamMessage(
   if (!finished && !signal?.aborted) {
     onError?.({ kind: 'interrupted', message: '' });
   }
+}
+
+export interface SessionEventsCallbacks {
+  signal: AbortSignal;
+  /** The connection is established (the server answered 200 with an event stream). */
+  onOpen?: () => void;
+  /** A named event with its parsed JSON payload (`{}` when the payload is not an object). */
+  onEvent: (name: string, data: Record<string, unknown>) => void;
+}
+
+/** How a connection to `/events` ended without an error: the stream closed, or access is gone. */
+export type SessionEventsEnd = 'ended' | 'denied';
+
+/**
+ * Follows the live channel of a session (`GET /sessions/{id}/events`). Resolves when the
+ * stream ends (`ended`), when the server refuses it because access is gone (`denied`: 403 or
+ * 404), or quietly on abort. Other failures (network, 5xx, 401) reject with an ApiError.
+ */
+export async function streamSessionEvents(
+  sessionId: string,
+  callbacks: SessionEventsCallbacks,
+): Promise<SessionEventsEnd> {
+  const { signal, onOpen, onEvent } = callbacks;
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/events`, {
+      method: 'GET',
+      headers: { Accept: 'text/event-stream' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal,
+    });
+  } catch (cause) {
+    if (signal.aborted) return 'ended';
+    throw networkError(cause);
+  }
+  if (!response.ok) {
+    const error = await failureFromResponse(response);
+    if (
+      (error.status === 403 || error.status === 404) &&
+      !SESSION_RESTRICTION_CODES.includes(error.code)
+    ) {
+      return 'denied';
+    }
+    throw error;
+  }
+  if (
+    !response.body ||
+    !(response.headers.get('Content-Type') ?? '').includes('text/event-stream')
+  ) {
+    throw new ApiError(
+      response.status,
+      ErrorCode.badResponse,
+      'The response is not an event stream',
+    );
+  }
+  onOpen?.();
+  const parser = createSseParser((event) => {
+    const payload = parseJson(event.data);
+    const data =
+      payload !== null && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
+    onEvent(event.event, data);
+  });
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parser.push(decoder.decode(value, { stream: true }));
+    }
+    parser.push(decoder.decode());
+    parser.end();
+  } catch (cause) {
+    if (signal.aborted) return 'ended';
+    throw networkError(cause);
+  } finally {
+    reader.releaseLock();
+  }
+  return 'ended';
 }

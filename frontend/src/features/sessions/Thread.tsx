@@ -5,11 +5,17 @@ import { t } from '../../i18n';
 import { AnswerMarkdown, type CitationInfo } from './AnswerMarkdown';
 import { streamErrorText } from './errors';
 import styles from './Thread.module.css';
-import type { LiveTurn } from './useChatStream';
+import type { LiveAnswer } from './liveState';
 
 interface Props {
   messages: readonly Message[];
-  live: LiveTurn | null;
+  live: LiveAnswer | null;
+  /** The caller, to tell their questions from the others'. */
+  meId: string;
+  /** Connected people; with more than one, questions carry their author's name. */
+  participantCount: number;
+  /** An answer is expected (the question was sent) but its first event has not arrived. */
+  waiting: boolean;
   onOpenCitation: (citation: CitationInfo) => void;
   onOpenContext: (messageId: string) => void;
 }
@@ -17,7 +23,15 @@ interface Props {
 /** Distance from the bottom, in pixels, within which the thread follows new text. */
 const BOTTOM_SLACK = 48;
 
-export function Thread({ messages, live, onOpenCitation, onOpenContext }: Props) {
+export function Thread({
+  messages,
+  live,
+  meId,
+  participantCount,
+  waiting,
+  onOpenCitation,
+  onOpenContext,
+}: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
 
@@ -25,7 +39,10 @@ export function Thread({ messages, live, onOpenCitation, onOpenContext }: Props)
   useEffect(() => {
     const node = scroller.current;
     if (node && atBottom.current) node.scrollTop = node.scrollHeight;
-  }, [messages, live?.text, live?.phase, live?.question]);
+  }, [messages, live?.text, live?.phase, waiting]);
+
+  // The live answer stands in for its own (still unfinished) saved copy.
+  const shown = live ? messages.filter((m) => m.id !== live.messageId) : messages;
 
   return (
     // The region scrolls: keyboard users reach it with Tab like any scrollable area.
@@ -41,14 +58,17 @@ export function Thread({ messages, live, onOpenCitation, onOpenContext }: Props)
         atBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight <= BOTTOM_SLACK;
       }}
     >
-      {messages.length === 0 && !live ? (
+      {messages.length === 0 && !live && !waiting ? (
         <p className={styles.empty}>{t('sessions.chat.noMessages')}</p>
       ) : null}
       <ol className={styles.list}>
-        {messages.map((message) => (
+        {shown.map((message) => (
           <li key={message.id} className={styles.item}>
             {message.role === 'user' ? (
-              <UserBubble content={message.content} />
+              <UserBubble
+                content={message.content}
+                author={authorName(message, meId, participantCount)}
+              />
             ) : (
               <AssistantBubble
                 message={message}
@@ -58,23 +78,27 @@ export function Thread({ messages, live, onOpenCitation, onOpenContext }: Props)
             )}
           </li>
         ))}
-        {live ? (
-          <li className={styles.item}>
-            <UserBubble content={live.question} />
-          </li>
-        ) : null}
         <li className={styles.item}>
-          <LiveAnswer live={live} />
+          <LiveAnswerView live={live} waiting={waiting} />
         </li>
       </ol>
     </div>
   );
 }
 
-function UserBubble({ content }: { content: string }) {
+/** Who asked, when it is worth saying: other people's questions, or any in a busy room. */
+function authorName(message: Message, meId: string, participantCount: number): string {
+  const mine = message.author_id === meId || !message.author_id;
+  const name = message.author_display_name;
+  if (mine && participantCount <= 1) return t('sessions.chat.you');
+  if (!name) return mine ? t('sessions.chat.you') : t('sessions.composer.someone');
+  return mine ? t('sessions.chat.authorYou', { name }) : name;
+}
+
+function UserBubble({ content, author }: { content: string; author: string }) {
   return (
     <article className={styles.user}>
-      <h3 className={styles.who}>{t('sessions.chat.you')}</h3>
+      <h3 className={styles.who}>{author}</h3>
       <p className={styles.question}>{content}</p>
     </article>
   );
@@ -152,14 +176,25 @@ function AssistantBubble({
   );
 }
 
-function LiveAnswer({ live }: { live: LiveTurn | null }) {
+function LiveAnswerView({ live, waiting }: { live: LiveAnswer | null; waiting: boolean }) {
+  if (live?.withheld) {
+    return (
+      <div className={styles.liveWrap}>
+        <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
+          <h3 className={styles.who}>{t('sessions.chat.assistant')}</h3>
+          <p className={styles.redacted}>{t('sessions.chat.redacted')}</p>
+        </article>
+        <div className={styles.liveEmpty} aria-live="polite" data-testid="live-answer" />
+      </div>
+    );
+  }
   return (
     <div className={styles.liveWrap}>
       {live ? (
         <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
           <h3 className={styles.who}>{t('sessions.chat.assistant')}</h3>
           <PhaseIndicator
-            states={phaseStates(live.phase, live.finished && !live.errorKind && !live.cancelled)}
+            states={phaseStates(live.phase, live.finished && !live.errorKind)}
             className={styles.phases}
           />
           {live.excluded.length > 0 ? (
@@ -186,6 +221,11 @@ function LiveAnswer({ live }: { live: LiveTurn | null }) {
           {live.text === '' && !live.finished ? (
             <Spinner label={t('sessions.chat.waiting')} />
           ) : null}
+        </article>
+      ) : waiting ? (
+        <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
+          <h3 className={styles.who}>{t('sessions.chat.assistant')}</h3>
+          <Spinner label={t('sessions.chat.waiting')} />
         </article>
       ) : null}
       {/* Streamed text is announced politely and never takes focus. */}

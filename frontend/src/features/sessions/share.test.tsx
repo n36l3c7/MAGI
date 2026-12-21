@@ -3,7 +3,6 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { errorBody } from '../../test/fixtures';
 import {
-  frame,
   makeCollection,
   makeMessage,
   makeSession,
@@ -17,123 +16,6 @@ const freshMessages = () => ({
     makeMessage({ id: 'u1', seq: 1, content: 'Domanda' }),
     makeMessage({ id: 'a1', seq: 2, role: 'assistant', content: 'Risposta' }),
   ],
-});
-
-describe('sharing', () => {
-  it('shares a session directly when no personal source was used', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
-      backend: { messages: freshMessages() },
-    });
-    await user.click(await screen.findByRole('switch', { name: 'Condivisa con il team' }));
-    await waitFor(() =>
-      expect(backend.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
-        visibility: 'shared',
-      }),
-    );
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: 'Condivisa con il team' })).toBeChecked(),
-    );
-  });
-
-  it('asks for acknowledgement when personal sources were used, explaining what readers see, then re-sends with the flag', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
-      backend: { messages: freshMessages() },
-    });
-    let attempts = 0;
-    server.use(
-      http.patch('/api/v1/sessions/s1', async ({ request }) => {
-        const body = (await request.json()) as { acknowledge_personal_sources?: boolean };
-        attempts += 1;
-        if (!body.acknowledge_personal_sources) {
-          return HttpResponse.json(
-            {
-              detail: {
-                code: 'personal_sources_require_acknowledgement',
-                message: 'm',
-                personal_sources: 2,
-              },
-            },
-            { status: 409 },
-          );
-        }
-        backend.sessions[0]!.visibility = 'shared';
-        return HttpResponse.json(backend.sessions[0]);
-      }),
-    );
-    await user.click(await screen.findByRole('switch', { name: 'Condivisa con il team' }));
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Condividere anche le fonti personali?',
-    });
-    expect(within(dialog).getByText('Documenti personali coinvolti: 2.')).toBeInTheDocument();
-    expect(
-      within(dialog).getByText(/non potrà aprire i tuoi documenti personali/),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText(/comunque riportare parti/)).toBeInTheDocument();
-    expect(attempts).toBe(1);
-
-    await user.click(within(dialog).getByRole('button', { name: 'Condividi comunque' }));
-    await waitFor(() => expect(attempts).toBe(2));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('dialog', { name: 'Condividere anche le fonti personali?' }),
-      ).not.toBeInTheDocument(),
-    );
-    expect(await screen.findByRole('switch', { name: 'Condivisa con il team' })).toBeChecked();
-  });
-
-  it('cancelling the acknowledgement leaves the session private', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: { messages: freshMessages() } });
-    server.use(
-      http.patch('/api/v1/sessions/s1', () =>
-        HttpResponse.json(errorBody('personal_sources_require_acknowledgement'), { status: 409 }),
-      ),
-    );
-    await user.click(await screen.findByRole('switch', { name: 'Condivisa con il team' }));
-    const dialog = await screen.findByRole('dialog', {
-      name: 'Condividere anche le fonti personali?',
-    });
-    await user.click(within(dialog).getByRole('button', { name: 'Annulla' }));
-    expect(screen.getByRole('switch', { name: 'Condivisa con il team' })).not.toBeChecked();
-  });
-
-  it('explains a refusal while an answer is streaming, and blocks the switch locally', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
-      backend: {
-        messages: freshMessages(),
-        stream: { frames: [frame('phase', { phase: 'balthasar' })], hang: true },
-      },
-    });
-    const box = await screen.findByLabelText('La tua domanda');
-    await user.type(box, 'Domanda{Enter}');
-    const toggle = screen.getByRole('switch', { name: 'Condivisa con il team' });
-    await waitFor(() => expect(toggle).toBeDisabled());
-    expect(
-      screen.getByText(/Non puoi cambiare la condivisione mentre arriva una risposta/),
-    ).toBeInTheDocument();
-  });
-
-  it('shows the server refusal to share while streaming (409 stream_in_progress)', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: { messages: freshMessages() } });
-    server.use(
-      http.patch('/api/v1/sessions/s1', () =>
-        HttpResponse.json(errorBody('stream_in_progress'), { status: 409 }),
-      ),
-    );
-    await user.click(await screen.findByRole('switch', { name: 'Condivisa con il team' }));
-    expect(await screen.findByText(/sta già arrivando una risposta/)).toBeInTheDocument();
-  });
-
-  it('stops sharing again with a single click', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
-      backend: { sessions: [makeSession({ visibility: 'shared' })], messages: freshMessages() },
-    });
-    await user.click(await screen.findByRole('switch', { name: 'Condivisa con il team' }));
-    await waitFor(() =>
-      expect(backend.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
-        visibility: 'private',
-      }),
-    );
-  });
 });
 
 describe('read-only mode', () => {
@@ -152,11 +34,11 @@ describe('read-only mode', () => {
   it('shows who shared it and offers no composer, rename, share or model change', async () => {
     renderSessions('/sessioni/s1', { backend: shared() });
     expect(await screen.findByText('Condivisa da Bruno Verdi')).toBeInTheDocument();
-    expect(screen.getByText(/puoi leggerla ma non scrivere/)).toBeInTheDocument();
+    expect(screen.getByText('Sola lettura')).toBeInTheDocument();
     expect(screen.queryByLabelText('La tua domanda')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Rinomina' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cambia modello' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('switch', { name: 'Condivisa con il team' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Condividi' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Salva come ricerca' })).not.toBeInTheDocument();
     // Reading goes on: the answer and its context are available.
     expect(await screen.findByText('Risposta')).toBeInTheDocument();

@@ -272,18 +272,23 @@ describe('chat streaming', () => {
     expect((await screen.findAllByText(pattern)).length).toBeGreaterThan(0);
   });
 
-  it('reports an interrupted connection when the stream ends without a result', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+  it('keeps the answer going on the live channel when the request stream ends early, and says when the connection is lost', async () => {
+    const { user, backend } = renderSessions('/sessioni/s1', {
       backend: backendWith({
         frames: [...PHASES, frame('delta', { text: 'Testo tronc' })],
         saved: { content: 'Testo tronc', status: 'streaming' },
       }),
     });
     await ask(user, 'Domanda');
-    expect(await screen.findByText(/connessione si è interrotta/)).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('region', { name: 'Conversazione' })).getByText('Testo tronc'),
-    ).toBeInTheDocument();
+    const live = await screen.findByTestId('live-answer');
+    await waitFor(() => expect(live).toHaveTextContent('Testo tronc'));
+    backend.endEvents('s1');
+    expect(await screen.findByText(/Connessione persa/)).toBeInTheDocument();
+    // The channel comes back by itself (after the first backoff) and the notice goes away.
+    await waitFor(() => expect(screen.queryByText(/Connessione persa/)).not.toBeInTheDocument(), {
+      timeout: 4000,
+    });
+    expect(backend.eventConnections('s1')).toBe(1);
   });
 
   it('tells the user in the shared-session notice that personal documents are not used', async () => {
