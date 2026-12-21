@@ -9,6 +9,11 @@ x-backend: &backend
     MAGI_SECRET_KEY: ${MAGI_SECRET_KEY}
     MAGI_ENVIRONMENT: ${MAGI_ENVIRONMENT:-production}
     OLLAMA_BASE_URL: ${OLLAMA_BASE_URL_DOCKER:-http://host.docker.internal:11434}
+    MAGI_DATA_DIR: /data
+    # The embedding model is downloaded here on first indexing (inside the data volume).
+    MAGI_MODEL_CACHE_DIR: /data/models
+  volumes:
+    - magi-data:/data
   extra_hosts:
     - "host.docker.internal:host-gateway"
 
@@ -57,3 +62,4 @@ services:
 
 volumes:
   magi-db:
+  magi-data:
