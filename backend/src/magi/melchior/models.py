@@ -109,6 +109,9 @@ class Collection(Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    # Archived: receives no new documents, cannot be chosen for a session and is left
+    # out of search and retrieval. Its documents stay readable (lists, citations).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 
