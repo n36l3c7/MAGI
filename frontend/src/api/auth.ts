@@ -86,6 +86,16 @@ export function resetToAnonymous(queryClient: QueryClient): void {
 }
 
 /**
+ * Removes everything cached except the session itself. The route guard calls it once the
+ * signed-in pages are off screen: until then they can create their queries again.
+ */
+export function dropPrivateQueries(queryClient: QueryClient): void {
+  const isPrivate = (query: { queryKey: readonly unknown[] }) => query.queryKey[0] !== 'auth';
+  void queryClient.cancelQueries({ predicate: isPrivate });
+  queryClient.removeQueries({ predicate: isPrivate });
+}
+
+/**
  * Authentication calls. They are plain functions, not mutations: a mutation would keep
  * its variables (the passwords) in the cache. Secrets live only in the call.
  */
