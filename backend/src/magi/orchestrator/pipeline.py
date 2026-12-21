@@ -47,7 +47,12 @@ from magi.orchestrator.models import (
     SessionSource,
     SourceState,
 )
-from magi.orchestrator.queries import Viewer, answers_with_unreadable_sources, provenance_of
+from magi.orchestrator.queries import (
+    Viewer,
+    answers_with_unreadable_sources,
+    provenance_of,
+    visible_collection_ids,
+)
 
 log = logging.getLogger(__name__)
 
@@ -88,6 +93,8 @@ class TurnInput:
     previous: Sequence[PastMessage] = ()
     # A shared session never uses personal documents, not even the owner's.
     session_shared: bool = False
+    # The session's model knowledge switch when the question was accepted.
+    model_knowledge: bool = True
 
     @property
     def own_personal(self) -> bool:
@@ -103,6 +110,8 @@ class Retrieval:
     search_query: str
     warnings: list[dict[str, str]] = field(default_factory=list)
     at_field_excluded: list[dict[str, str]] = field(default_factory=list)
+    # Names of the excluded collections the asker may see: the only ones the prompt names.
+    at_field_named: list[str] = field(default_factory=list)
     pinned: list[PinnedDocument] = field(default_factory=list)
     retrieved: list[Passage] = field(default_factory=list)
     pairs: list[Pair] = field(default_factory=list)
@@ -299,6 +308,21 @@ async def _at_field_excluded(
         )
     rows = (await db.execute(stmt.order_by(Collection.name))).all()
     return [{"id": str(row[0]), "name": row[1]} for row in rows]
+
+
+async def _named_for_asker(
+    db: AsyncSession, inp: TurnInput, excluded: list[dict[str, str]]
+) -> list[str]:
+    """Names of the excluded collections holding a live shared document. A collection
+    holding only personal documents (the asker's own included) is never named to the
+    model: the name would reveal that they exist."""
+    if not excluded:
+        return []
+    ids = [uuid.UUID(e["id"]) for e in excluded]
+    visible = await visible_collection_ids(
+        db, ids, Viewer(inp.asker_id, inp.include_shared), shared_only=True
+    )
+    return [e["name"] for e in excluded if uuid.UUID(e["id"]) in visible]
 
 
 async def _load_pinned(
@@ -503,6 +527,7 @@ async def retrieve(
         excluded_ids = [d for d, state in sources if state == SourceState.EXCLUDED.value]
 
         result.at_field_excluded = await _at_field_excluded(db, inp, chosen)
+        result.at_field_named = await _named_for_asker(db, inp, result.at_field_excluded)
 
         main_hits = await _search(
             db,
@@ -636,6 +661,8 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
         pairs=retrieval.pairs,
         history_cap=max(0, settings.chat_history_token_budget - estimate_tokens(inp.question)),
         dropped=retrieval.dropped,
+        model_knowledge=inp.model_knowledge,
+        at_field_excluded=retrieval.at_field_named,
     )
     assembly.composition["warnings"] = [w["code"] for w in retrieval.warnings]
     return assembly

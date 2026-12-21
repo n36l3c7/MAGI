@@ -166,6 +166,7 @@ async def me(ctx: SelfService) -> MeResponse:
         role=RoleRef.model_validate(ctx.role),
         permissions=sorted(ctx.permissions),
         mfa_required=ctx.mfa_required,
+        model_knowledge_default=get_settings().model_knowledge_default,
         session=SessionInfo(
             state=ctx.state,
             restriction=ctx.restriction,

@@ -19,7 +19,7 @@ from magi.casper.routes import api_router
 from magi.casper.upload_limit import UploadLimitMiddleware
 from magi.config import get_settings
 from magi.db import dispose_engine, get_sessionmaker
-from magi.melchior import embedding, indexer
+from magi.melchior import embedding, evaluation, indexer
 from magi.orchestrator import store
 
 log = logging.getLogger(__name__)
@@ -53,6 +53,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:  # the database may not be up yet; requests sweep too
         log.warning("Stale stream sweep skipped: %s", type(exc).__name__)
     try:
+        await evaluation.fail_stale_runs()
+    except Exception as exc:  # the database may not be up yet
+        log.warning("Stale evaluation run sweep skipped: %s", type(exc).__name__)
+    try:
         await check_embedding_model()
     except Exception as exc:  # the database may not be up yet; the indexer checks too
         log.warning("Embedding model check skipped: %s", type(exc).__name__)
@@ -66,6 +70,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     yield
     # Running answers are stopped (closed as cancelled) while the database is still up.
     await live.shutdown()
+    await evaluation.manager.shutdown()
     await monitor.stop()
     if worker is not None:
         await worker.stop()
@@ -83,6 +88,11 @@ def create_app() -> FastAPI:
         UploadLimitMiddleware,
         path="/api/v1/documents/import",
         max_bytes=lambda: get_settings().max_upload_mb * 1024 * 1024,
+    )
+    app.add_middleware(
+        UploadLimitMiddleware,
+        path="/api/v1/evaluation/cases/import",
+        max_bytes=lambda: evaluation.MAX_YAML_BYTES,
     )
     app.include_router(health_router)
     app.include_router(api_router)

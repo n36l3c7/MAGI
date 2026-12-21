@@ -56,6 +56,7 @@ def _out(chat: ChatSession, owner_name: str, level: Level) -> ChatSessionOut:
         visibility=SessionVisibility(chat.visibility).value,
         team_access=TeamAccess(chat.team_access).value,
         my_level=level.value,  # type: ignore[arg-type]  # never NONE: the session was read
+        model_knowledge=chat.model_knowledge,
         created_at=chat.created_at,
         updated_at=chat.updated_at,
         archived_at=chat.archived_at,
@@ -221,6 +222,11 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
         model=body.model,
         visibility=SessionVisibility.PRIVATE.value,
         team_access=TeamAccess.NONE.value,
+        model_knowledge=(
+            body.model_knowledge
+            if body.model_knowledge is not None
+            else get_settings().model_knowledge_default
+        ),
     )
     db.add(chat)
     await db.flush()
@@ -230,7 +236,7 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
         AuditAction.SESSION_CREATED,
         AuditTarget.SESSION,
         chat.id,
-        {"provider": chat.provider, "model": chat.model},
+        {"provider": chat.provider, "model": chat.model, "model_knowledge": chat.model_knowledge},
         at=ctx.now,
         personal=True,  # a new session is private
     )
@@ -301,6 +307,15 @@ async def update_session(
             at=ctx.now,
             personal=private(chat),
         )
+    knowledge_changed = (
+        "model_knowledge" in fields
+        and body.model_knowledge is not None
+        and body.model_knowledge != chat.model_knowledge
+    )
+    if knowledge_changed:
+        assert body.model_knowledge is not None  # noqa: S101 - checked just above
+        chat.model_knowledge = body.model_knowledge
+        updated.append("model_knowledge")
     if "archived" in fields and body.archived is not None:
         if body.archived and chat.archived_at is None:
             chat.archived_at = ctx.now
@@ -315,7 +330,11 @@ async def update_session(
             AuditAction.SESSION_UPDATED,
             AuditTarget.SESSION,
             chat.id,
-            {"changed": updated, "archived": chat.archived_at is not None},
+            {
+                "changed": updated,
+                "archived": chat.archived_at is not None,
+                **({"model_knowledge": chat.model_knowledge} if knowledge_changed else {}),
+            },
             at=ctx.now,
             personal=private(chat),
         )

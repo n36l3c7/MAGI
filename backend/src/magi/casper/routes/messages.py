@@ -10,7 +10,7 @@ is closed before streaming starts.
 
 import uuid
 from datetime import timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select
@@ -21,15 +21,22 @@ from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, requir
 from magi.casper.models import Message, MessageStatus, SessionVisibility, User
 from magi.casper.routes.common import Pagination
 from magi.casper.routes.live import AccessMark
-from magi.casper.schemas import CitationOut, MessageCreate, MessageOut, Page
+from magi.casper.schemas import (
+    CitationOut,
+    FeedbackSummaryOut,
+    MessageCreate,
+    MessageOut,
+    MyFeedbackOut,
+    Page,
+)
 from magi.casper.sse import Emit, EventStreamResponse
 from magi.config import get_settings
-from magi.orchestrator import store
+from magi.orchestrator import feedback, store
 from magi.orchestrator.pipeline import PastMessage, TurnInput
 from magi.orchestrator.queries import (
     Viewer,
-    answers_with_unreadable_sources,
     message_citations,
+    withheld_answers,
 )
 from magi.orchestrator.turn import Turn, abort_turn
 
@@ -70,30 +77,11 @@ async def list_messages(
     # Citations come back filtered for the caller in SQL: a personal source of the
     # owner never shows up for someone else reading a shared session.
     cited = await message_citations(db, answers, viewer)
-    redacted: set[uuid.UUID] = set()
-    if chat.owner_id != ctx.user.id:
-        # An answer built from material this reader may not read is withheld, except
-        # for the owner's personal documents (acknowledged when the session was
-        # shared); so is an answer still streaming (its sources are not saved yet).
-        redacted = await answers_with_unreadable_sources(
-            db, answers, viewer, acknowledged_author=chat.owner_id
-        )
-        redacted |= {
-            m.id
-            for m in messages
-            if m.role == "assistant" and m.status == MessageStatus.STREAMING.value
-        }
-    else:
-        # The owner reads their own answers as before. An answer a participant asked may
-        # hold material the owner may not read (shared documents without
-        # ``documents.read_shared``): the same rule as for any other reader. An answer
-        # whose asker is unknown is not taken for the owner's.
-        askers = await store.answer_askers(db, answers)
-        others = [a for a in answers if askers.get(a) != chat.owner_id]
-        redacted = await answers_with_unreadable_sources(db, others, viewer)
-        redacted |= {
-            m.id for m in messages if m.id in others and m.status == MessageStatus.STREAMING.value
-        }
+    # Answers withheld from this reader (see ``queries.withheld_answers``).
+    redacted = await withheld_answers(db, chat, viewer, messages)
+    mine, counts = await feedback.mine_and_counts(
+        db, [a for a in answers if a not in redacted], ctx.user.id
+    )
 
     def out(m: Message) -> MessageOut:
         base = MessageOut.model_validate(m).model_copy(
@@ -113,10 +101,24 @@ async def list_messages(
                     "completed_at": None,
                     "provider": None,
                     "model": None,
+                    "grounding": None,
+                    "model_knowledge": None,
+                    "my_feedback": None,
+                    "feedback_summary": None,
                 }
             )
+        update: dict[str, Any] = {}
+        if m.role == "assistant" and m.status == MessageStatus.COMPLETE.value:
+            own = mine.get(m.id)
+            up, down = counts.get(m.id, (0, 0))
+            update["feedback_summary"] = FeedbackSummaryOut(up=up, down=down)
+            if own is not None:
+                update["my_feedback"] = MyFeedbackOut.model_validate(
+                    {"rating": own.rating, "reasons": list(own.reasons), "note": own.note}
+                )
         return base.model_copy(
             update={
+                **update,
                 "citations": [
                     CitationOut(
                         label=c.label,
@@ -126,7 +128,7 @@ async def list_messages(
                         heading_path=c.heading_path,
                     )
                     for c in cited.get(m.id, [])
-                ]
+                ],
             }
         )
 
@@ -220,6 +222,7 @@ async def post_message(
             # Read under the session row lock, which sharing also takes: a session cannot
             # become shared while this answer streams (sharing waits, then refuses).
             session_shared=chat.visibility == SessionVisibility.SHARED.value,
+            model_knowledge=chat.model_knowledge,
         )
     except BaseException:
         if lease is not None:

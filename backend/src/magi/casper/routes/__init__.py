@@ -9,6 +9,8 @@ from magi.casper.routes import (
     collections,
     documents,
     entities,
+    evaluation,
+    feedback,
     live,
     messages,
     providers,
@@ -27,6 +29,8 @@ api_router.include_router(roles.router)
 api_router.include_router(settings.router)
 api_router.include_router(chat_sessions.router)
 api_router.include_router(messages.router)
+api_router.include_router(feedback.router)
+api_router.include_router(evaluation.router)
 api_router.include_router(live.router)
 api_router.include_router(sources.router)
 api_router.include_router(providers.router)

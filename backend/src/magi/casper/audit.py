@@ -66,6 +66,14 @@ class AuditAction(enum.StrEnum):
     ENTITY_OVERRIDE_ADDED = "entity.override_added"
     ENTITY_OVERRIDE_REMOVED = "entity.override_removed"
     AT_FIELD_BLOCKED = "at_field.blocked"
+    FEEDBACK_SET = "feedback.set"
+    FEEDBACK_REMOVED = "feedback.removed"
+    EVALUATION_CASE_CREATED = "evaluation.case_created"
+    EVALUATION_CASE_DRAFTED = "evaluation.case_drafted"
+    EVALUATION_CASE_UPDATED = "evaluation.case_updated"
+    EVALUATION_CASE_DELETED = "evaluation.case_deleted"
+    EVALUATION_CASES_IMPORTED = "evaluation.cases_imported"
+    EVALUATION_RUN_STARTED = "evaluation.run_started"
 
 
 class AuditTarget(enum.StrEnum):
@@ -76,6 +84,9 @@ class AuditTarget(enum.StrEnum):
     PROVIDER = "provider"
     COLLECTION = "collection"
     DOCUMENT = "document"
+    MESSAGE = "message"
+    EVALUATION_CASE = "evaluation_case"
+    EVALUATION_RUN = "evaluation_run"
 
 
 # Keys that may never appear in audit details, at any depth.

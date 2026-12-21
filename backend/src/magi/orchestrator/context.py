@@ -139,9 +139,13 @@ def assemble(
     history_cap: int,
     dropped: dict[str, int] | None = None,
     estimate: TokenEstimator = estimate_tokens,
+    model_knowledge: bool = True,
+    at_field_excluded: Sequence[str] = (),
 ) -> Assembly:
     """Fill ``budget`` tokens. ``dropped`` carries counts decided earlier (pinned
-    documents no longer available, history pairs refused by the AT Field)."""
+    documents no longer available, history pairs refused by the AT Field).
+    ``model_knowledge`` and ``at_field_excluded`` (collection names the asker may see)
+    shape the system prompt."""
     drops: dict[str, int] = {
         DROP_PINNED_UNAVAILABLE: 0,
         DROP_PINNED_PERSONAL: 0,
@@ -158,7 +162,7 @@ def assemble(
         drops[key] = drops.get(key, 0) + value
 
     # The system prompt variant depends on whether material is sent; reserve the longer.
-    instructions = max(estimate(prompt.system_prompt(True)), estimate(prompt.system_prompt(False)))
+    instructions = max(estimate(v) for v in prompt.system_prompt_variants(at_field_excluded))
     block_overhead = estimate(f"<{prompt.BLOCK_TAG}>\n\n</{prompt.BLOCK_TAG}>\n\n")
     question_tokens = estimate(question)
     used = instructions + block_overhead + question_tokens
@@ -262,7 +266,7 @@ def assemble(
         sources.append(source)
         part_tokens[group.origin] += estimate(prompt.render_source(source))
 
-    system = prompt.system_prompt(bool(sources))
+    system = prompt.system_prompt(bool(sources), model_knowledge, at_field_excluded)
     turn = prompt.user_turn(sources, question)
     history: list[ChatMessage] = []
     for pair in kept:

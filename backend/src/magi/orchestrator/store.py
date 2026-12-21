@@ -178,6 +178,8 @@ async def open_turn(
         status=MessageStatus.STREAMING.value,
         provider=chat.provider,
         model=chat.model,
+        # The switch as it is for this turn (read under the session row lock).
+        model_knowledge=chat.model_knowledge,
         created_at=now,
         updated_at=now,
     )
@@ -221,6 +223,7 @@ async def finalize(
     input_tokens: int | None = None,
     output_tokens: int | None = None,
     error_kind: str | None = None,
+    grounding: str | None = None,
 ) -> bool:
     """Close a ``streaming`` answer. False if it was no longer streaming."""
     result = await db.execute(
@@ -233,6 +236,7 @@ async def finalize(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             error_kind=error_kind,
+            grounding=grounding,
             completed_at=now,
             updated_at=now,
         )

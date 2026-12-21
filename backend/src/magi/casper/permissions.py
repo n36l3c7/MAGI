@@ -20,6 +20,9 @@ USERS_MANAGE: Final = "users.manage"
 ROLES_MANAGE: Final = "roles.manage"
 AUDIT_READ: Final = "audit.read"
 SETTINGS_MANAGE: Final = "settings.manage"
+FEEDBACK_READ: Final = "feedback.read"
+EVALUATION_READ: Final = "evaluation.read"
+EVALUATION_MANAGE: Final = "evaluation.manage"
 
 PERMISSIONS: Final[dict[str, str]] = {
     SESSIONS_USE: "Create and use chat sessions",
@@ -35,6 +38,9 @@ PERMISSIONS: Final[dict[str, str]] = {
     ROLES_MANAGE: "Manage roles",
     AUDIT_READ: "Read the audit log",
     SETTINGS_MANAGE: "Manage instance security settings",
+    FEEDBACK_READ: "Review feedback left on answers",
+    EVALUATION_READ: "Read evaluation cases and runs",
+    EVALUATION_MANAGE: "Manage evaluation cases and start evaluation runs",
 }
 
 ALL_PERMISSIONS: Final[frozenset[str]] = frozenset(PERMISSIONS)
@@ -46,6 +52,7 @@ EDITOR_PERMISSIONS: Final[frozenset[str]] = READER_PERMISSIONS | {
     DOCUMENTS_EDIT_SHARED,
     DOCUMENTS_SHARE_OWN,
     ENTITIES_EDIT,
+    EVALUATION_READ,
 }
 ADMIN_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS
 
