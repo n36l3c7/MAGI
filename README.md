@@ -78,6 +78,19 @@ container, so the browser talks to one origin only.
   it cites and the exact context that was sent.
 - **Risorse**: collections, document table, search, Markdown editor, versions
   with comparison, entities, import of PDF and text files, trash.
+- **Stato**: the three modules around one verdict, with the details below. "Vista
+  console" (`/stato/console`) is the same data on a full screen, meant for a display
+  that stays on; `Esc` goes back. Both redraw every 30 seconds.
+
+Every object that can be acted on (a session, a message, a source, a document, a
+collection, a version, a provider, a member, a role, a log entry) has a context menu:
+right-click, `Shift+F10` or the menu key. It offers the same actions as the buttons,
+limited to what the role allows. `Shift` + right-click opens the browser's own menu.
+
+Keyboard: `Ctrl+K` (`Cmd+K` on macOS) opens the command palette, which searches
+pages, sessions, collections and documents; `N` starts a session; `G` then `S`, `R`,
+`M`, `T` or `X` goes to Sessioni, Risorse, Modelli, Team or Stato; `/` focuses the
+search field of the page; `?` lists every shortcut available where you are.
 
 The page sets a strict Content-Security-Policy: no inline scripts or styles, no
 third-party origins, fonts are bundled. Document text and model answers are
