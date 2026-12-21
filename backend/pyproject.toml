@@ -1,6 +1,6 @@
 [project]
 name = "magi"
-version = "0.3.0"
+version = "0.4.0"
 description = "Knowledge and LLM engine for a cybersecurity team"
 requires-python = ">=3.13"
 dependencies = [
@@ -16,6 +16,13 @@ dependencies = [
     "anyio>=4.16.0",
     "anthropic>=2.23.0",
     "openai>=3.74.1",
+    "pgvector>=0.5.1",
+    "pypdf>=7.4.2",
+    "python-multipart>=0.0.37",
+    "onnxruntime>=1.32.0",
+    "tokenizers>=1.0.0",
+    "huggingface-hub>=2.8.0",
+    "numpy>=2.5.5",
 ]
 
 [dependency-groups]
@@ -44,7 +51,7 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "ASYNC", "S"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S106"]
+"tests/**" = ["S101", "S106", "S311"]
 
 [tool.mypy]
 strict = true

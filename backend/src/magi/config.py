@@ -1,14 +1,18 @@
 """Application settings read from environment variables."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
 SECRET_KEY_MIN_LENGTH = 32
+DEFAULT_EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
+_COMMIT = re.compile(r"[0-9a-f]{40}")
 _SECRET_KEY_PLACEHOLDERS = frozenset({"change_me", "changeme"})
 _SECRET_KEY_HINT = 'generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'  # noqa: S105
 
@@ -51,6 +55,106 @@ class Settings(BaseSettings):
     chat_heartbeat_seconds: float = Field(
         default=15.0, gt=0, validation_alias="MAGI_CHAT_HEARTBEAT_SECONDS"
     )
+
+    # Knowledge base: where original files are kept, and the upload size limit.
+    data_dir: Path = Field(default=Path("./data"), validation_alias="MAGI_DATA_DIR")
+    max_upload_mb: int = Field(default=50, ge=1, le=1024, validation_alias="MAGI_MAX_UPLOAD_MB")
+    # PDF extraction runs in a subprocess, killed after this many seconds.
+    extraction_timeout_seconds: float = Field(
+        default=60.0, gt=0, validation_alias="MAGI_EXTRACTION_TIMEOUT_SECONDS"
+    )
+    extraction_concurrency: int = Field(
+        default=2, ge=1, le=32, validation_alias="MAGI_EXTRACTION_CONCURRENCY"
+    )
+    pdf_max_pages: int = Field(default=2000, ge=1, validation_alias="MAGI_PDF_MAX_PAGES")
+    # Entities computed from text before a document is indexed: only this prefix is read.
+    entities_preview_chars: int = Field(
+        default=200_000, ge=1000, validation_alias="MAGI_ENTITIES_PREVIEW_CHARS"
+    )
+    # Entities stored by the indexer; beyond these the chunk is marked truncated.
+    max_entities_per_chunk: int = Field(
+        default=500, ge=1, validation_alias="MAGI_MAX_ENTITIES_PER_CHUNK"
+    )
+    max_entities_per_document: int = Field(
+        default=20_000, ge=1, validation_alias="MAGI_MAX_ENTITIES_PER_DOCUMENT"
+    )
+    # A document that would need more chunks is not indexed (status `error`).
+    max_chunks_per_document: int = Field(
+        default=5000, ge=1, validation_alias="MAGI_MAX_CHUNKS_PER_DOCUMENT"
+    )
+
+    # Embeddings. One model per instance; changing it requires re-indexing everything.
+    embedder: Literal["onnx", "fake"] = Field(default="onnx", validation_alias="MAGI_EMBEDDER")
+    embedding_model: str = Field(
+        default=DEFAULT_EMBEDDING_MODEL, validation_alias="MAGI_EMBEDDING_MODEL"
+    )
+    # Commit hash of the model repository. Required for any model but the default one,
+    # whose revision is pinned in the code: weights must never change under an index.
+    embedding_revision: str | None = Field(default=None, validation_alias="MAGI_EMBEDDING_REVISION")
+    # Where the model is downloaded on first use. Default: <MAGI_DATA_DIR>/models.
+    model_cache_dir: Path | None = Field(default=None, validation_alias="MAGI_MODEL_CACHE_DIR")
+    embedding_batch_size: int = Field(
+        default=16, ge=1, le=256, validation_alias="MAGI_EMBEDDING_BATCH_SIZE"
+    )
+    # CPU threads for the model; 0 lets the runtime decide.
+    embedding_threads: int = Field(default=0, ge=0, validation_alias="MAGI_EMBEDDING_THREADS")
+
+    # Background indexer.
+    indexer_enabled: bool = Field(default=True, validation_alias="MAGI_INDEXER_ENABLED")
+    indexer_poll_seconds: float = Field(
+        default=2.0, gt=0, validation_alias="MAGI_INDEXER_POLL_SECONDS"
+    )
+    # A document left `indexing` longer than this (a crashed worker) is queued again.
+    indexer_stuck_seconds: int = Field(
+        default=900, ge=30, validation_alias="MAGI_INDEXER_STUCK_SECONDS"
+    )
+
+    # Hybrid search: Reciprocal Rank Fusion constant, branch weights, candidates per branch.
+    search_rrf_k: int = Field(default=60, ge=1, validation_alias="MAGI_SEARCH_RRF_K")
+    search_weight_exact: float = Field(
+        default=1.0, ge=0, validation_alias="MAGI_SEARCH_WEIGHT_EXACT"
+    )
+    search_weight_semantic: float = Field(
+        default=1.0, ge=0, validation_alias="MAGI_SEARCH_WEIGHT_SEMANTIC"
+    )
+    search_weight_entity: float = Field(
+        default=1.0, ge=0, validation_alias="MAGI_SEARCH_WEIGHT_ENTITY"
+    )
+    search_branch_limit: int = Field(
+        default=50, ge=1, le=500, validation_alias="MAGI_SEARCH_BRANCH_LIMIT"
+    )
+    # Semantic neighbours below this cosine similarity are dropped unless another branch
+    # also found them. Calibrated for multilingual-e5-base (matching ~0.82-0.88,
+    # unrelated ~0.66-0.76).
+    search_semantic_min_similarity: float = Field(
+        default=0.78, ge=-1, le=1, validation_alias="MAGI_SEARCH_SEMANTIC_MIN_SIMILARITY"
+    )
+
+    @property
+    def resolved_model_cache_dir(self) -> Path:
+        return self.model_cache_dir or (self.data_dir / "models")
+
+    @field_validator("embedding_revision", mode="before")
+    @classmethod
+    def _blank_revision(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _pinned_model(self) -> "Settings":
+        if self.embedding_revision is not None and not _COMMIT.fullmatch(self.embedding_revision):
+            raise ValueError("MAGI_EMBEDDING_REVISION must be a 40-character commit hash")
+        if (
+            self.embedder == "onnx"
+            and self.embedding_model != DEFAULT_EMBEDDING_MODEL
+            and self.embedding_revision is None
+        ):
+            raise ValueError(
+                "MAGI_EMBEDDING_MODEL is not the default model: set MAGI_EMBEDDING_REVISION "
+                "to the commit hash of the model repository to use"
+            )
+        return self
 
     @field_validator("anthropic_api_key", "ollama_base_url", mode="before")
     @classmethod
