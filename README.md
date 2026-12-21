@@ -115,6 +115,97 @@ curl -N -X POST http://localhost:8000/api/v1/sessions/$SESSION_ID/messages \
   -d '{"content": "Summarize the MITRE technique T1059."}'
 ```
 
+## Knowledge base
+
+Documents live in collections. A document is either **native** (Markdown written in
+MAGI) or **imported** (PDF or plain text: the original file is kept untouched and the
+extracted text is what gets edited and searched). Every content save creates a new
+version; metadata changes (title, tags, TLP, collection) do not. Deleting a document
+is soft: it leaves search but stays readable from the sessions that cited it.
+
+### Indexing
+
+After each content save the document is `pending`. A background worker inside the
+API process picks it up (`indexing`), splits the current version into chunks, embeds
+them and marks it `ready` (or `error`, with a short reason in `index_error`).
+
+- Chunks follow the Markdown structure: sections by heading, then paragraphs packed to
+  about 350 tokens (never more than 480; the model reads at most 512). Fenced code
+  blocks and tables are not split unless they are too long on their own. Each chunk
+  carries its heading path (`Incident > Containment`).
+- Each chunk is identified by a hash of its text and heading path. Saving a new
+  version re-embeds only the chunks that changed; boundaries are content-defined, so an
+  edit usually touches one or two chunks.
+- Old versions keep their chunks, so citations to them keep resolving.
+- Entities (IPs, domains, hashes, CVEs, AS numbers, MITRE techniques) are extracted
+  per chunk; manual corrections (`/documents/{id}/entities/overrides`) survive
+  re-indexing.
+- A document left `indexing` by a crash returns to `pending` after
+  `MAGI_INDEXER_STUCK_SECONDS` without a heartbeat (a running job refreshes it).
+- Limits: at most `MAGI_MAX_CHUNKS_PER_DOCUMENT` chunks (beyond that the document is
+  marked `error`) and a cap on stored entities per chunk and per document. Until a
+  document is indexed, its entity list is computed from the beginning of the text and
+  flagged `partial`.
+
+Imported PDFs are read in a separate process, killed after
+`MAGI_EXTRACTION_TIMEOUT_SECONDS` (`422 extraction_timeout`); uploads over
+`MAGI_MAX_UPLOAD_MB` are rejected while they stream. A soft-deleted document can be
+restored with `POST /documents/{id}/restore` by its author, or by an editor of shared
+documents when it is shared.
+
+Exposing a document to more model providers (removing its own provider list, or
+moving it to a collection that allows more) is reserved to its author and to
+collection managers. Audit events about personal documents are shown only to the
+user who caused them.
+
+Queue documents again from the command line (or with `POST /documents/{id}/reindex`):
+
+```sh
+docker compose exec api python -m magi.cli reindex --all
+docker compose exec api python -m magi.cli reindex --document <id>
+```
+
+### Search
+
+`POST /api/v1/search` with `{"query": "...", "collection_ids": [...], "provider_id":
+"claude", "exclude_document_ids": [...], "limit": 10, "group_by_document": false}`
+returns chunks of the current versions only, with title, heading path, snippet,
+scores and the reasons each chunk matched:
+
+| Reason | Meaning |
+|---|---|
+| `exact` | Literal match of an identifier or quoted phrase (`10.0.0.1`, a hash, `CVE-2024-3094`, `srv-dc01.corp.local`, `"lateral movement"`), or full-text match of the query words |
+| `semantic` | Close in meaning to the query (embedding similarity) |
+| `entity` | Holds an entity found in the query (IP, domain, hash, CVE, ASN, MITRE technique), including manual corrections |
+
+Semantic matches that no other branch found are dropped below
+`MAGI_SEARCH_SEMANTIC_MIN_SIMILARITY` (cosine, default 0.78), so unrelated text does not
+fill the results. Results from the three branches are fused with Reciprocal Rank Fusion
+(`MAGI_SEARCH_WEIGHT_*`, `MAGI_SEARCH_RRF_K`); a chunk that matches an identifier always
+ranks above chunks that only match in meaning. Defanged indicators in the query
+(`10[.]0[.]0[.]1`, `hxxp://evil[.]com`) are matched like the plain form. Personal
+documents of other users, deleted documents and collections that do not allow the
+given provider are excluded inside the search queries.
+
+### Embedding model
+
+Embeddings come from `intfloat/multilingual-e5-base` (768 dimensions, Italian and
+English), run locally on CPU with ONNX Runtime. The model (about 1.1 GB) is downloaded
+from Hugging Face on the first indexing into `MAGI_MODEL_CACHE_DIR` (default
+`<MAGI_DATA_DIR>/models`, inside the `magi-data` volume in Compose); nothing is
+downloaded before that. Air-gapped installs can pre-fill that directory.
+
+Another model can be configured with `MAGI_EMBEDDING_MODEL`, together with
+`MAGI_EMBEDDING_REVISION` set to a commit hash of its repository: an unpinned model is
+refused, so the weights can never change under an existing index. It must produce
+768-dimensional vectors.
+
+The model used to build the index is recorded in the database. **Changing
+`MAGI_EMBEDDING_MODEL` requires re-indexing everything**: until the recorded model and
+the configured one agree, indexing stops and search answers `503`. The model is fixed
+for the instance; to switch, clear the index and the recorded model, then run
+`reindex --all`.
+
 ## Running the backend on the host
 
 Start only the database (`docker compose up -d --wait db`), then:

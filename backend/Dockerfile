@@ -1,6 +1,6 @@
 FROM python:3.13-slim
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /bin/
 
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
 
@@ -14,10 +14,14 @@ COPY alembic.ini ./
 COPY migrations ./migrations
 RUN uv sync --locked --no-dev
 
-RUN useradd --system --create-home --uid 1000 magi && chown -R magi /app
+# No model is baked in: it is downloaded into /data/models on first indexing.
+RUN useradd --system --create-home --uid 1000 magi \
+    && mkdir -p /data/models \
+    && chown -R magi /app /data
 USER magi
 
-ENV PATH="/app/.venv/bin:$PATH"
+ENV PATH="/app/.venv/bin:$PATH" MAGI_DATA_DIR=/data MAGI_MODEL_CACHE_DIR=/data/models \
+    HF_HUB_DISABLE_TELEMETRY=1
 
 EXPOSE 8000
 CMD ["uvicorn", "magi.main:app", "--host", "0.0.0.0", "--port", "8000"]

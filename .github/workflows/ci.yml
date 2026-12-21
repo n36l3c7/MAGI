@@ -25,7 +25,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://magi:ci-throwaway@localhost:5432/magi
+      DATABASE_URL: postgresql://magi:ci-throwaway@127.0.0.1:5432/magi
       MAGI_SECRET_KEY: ci-throwaway-secret-key-not-used-anywhere-else
       MAGI_REQUIRE_DB: "1"
     steps:
