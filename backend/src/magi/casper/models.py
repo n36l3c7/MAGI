@@ -55,11 +55,23 @@ class SessionVisibility(enum.StrEnum):
 
 class Role(Base):
     __tablename__ = "roles"
+    __table_args__ = (
+        Index(
+            "uq_roles_admin_role",
+            "is_admin_role",
+            unique=True,
+            postgresql_where=text("is_admin_role"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     name: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # The system administrator role (one at most): the role the first admin gets and the
+    # one that must keep the permissions needed to manage users and roles. Identified by
+    # this flag, never by its name.
+    is_admin_role: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     mfa_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     permissions: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
     created_at: Mapped[datetime] = _created_at()
