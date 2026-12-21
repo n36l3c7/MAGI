@@ -24,7 +24,7 @@ const ADVANCE = { se: 0.78, sa: 0.7, mo: 0.62 } as const;
  * Keeps a line inside its frame: when the estimated width passes `max`, the browser is told
  * to squeeze the text to exactly `max`. Nothing is set for a line that already fits.
  */
-function fit(
+export function fit(
   text: string,
   face: keyof typeof ADVANCE,
   size: number,
