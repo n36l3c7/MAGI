@@ -22,6 +22,10 @@ export const queryKeys = {
   documentVersion: (id: Uuid, number: number) =>
     ['documents', 'detail', id, 'versions', number] as const,
   documentEntities: (id: Uuid) => ['documents', 'detail', id, 'entities'] as const,
+  documentRelated: (id: Uuid) => ['documents', 'detail', id, 'related'] as const,
+  entityTypes: ['entities', 'types'] as const,
+  entitySearch: (params: unknown) => ['entities', 'search', params] as const,
+  entityDetail: (type: string, value: string) => ['entities', 'detail', type, value] as const,
   entityDocuments: (type: string, value: string, params?: PageParams) =>
     ['entities', type, value, params ?? {}] as const,
   search: (body: unknown) => ['search', body] as const,

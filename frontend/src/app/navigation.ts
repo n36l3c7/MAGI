@@ -11,6 +11,8 @@ import { paths } from './paths';
 export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [paths.sessions]: [PERMISSIONS.sessionsUse],
   [paths.resources]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
+  // Same visibility rule as the documents the entities come from.
+  [paths.entities]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
   // GET /providers needs `sessions.use`; `providers.manage` only adds the configuration.
   [paths.models]: [PERMISSIONS.sessionsUse],
   // One tab per permission: the page shows the tabs the role allows.
@@ -35,6 +37,7 @@ export interface NavItem {
 export const NAV_ITEMS: readonly NavItem[] = [
   { path: paths.sessions, label: 'nav.sessions', icon: 'sessions' },
   { path: paths.resources, label: 'nav.resources', icon: 'resources' },
+  { path: paths.entities, label: 'nav.entities', icon: 'search' },
   { path: paths.models, label: 'nav.models', icon: 'models' },
   { path: paths.team, label: 'nav.team', icon: 'team' },
   { path: paths.status, label: 'nav.status', icon: 'status' },

@@ -24,9 +24,13 @@ import type {
   DocumentSummary,
   DocumentVersion,
   DocumentVersionDetail,
+  EntityDetail,
   EntityOverride,
   EntityOverrideIn,
+  EntitySearchPage,
+  EntitySearchParams,
   EntityType,
+  EntityTypeCount,
   MemberCandidate,
   MemberLevel,
   Message,
@@ -38,6 +42,7 @@ import type {
   ProviderModel,
   ProviderPatch,
   ProviderTestResult,
+  RelatedDocuments,
   Role,
   RoleBrief,
   RoleCreate,
@@ -99,7 +104,7 @@ export const documentsApi = {
       if (value !== undefined && value !== null) form.append(key, String(value));
     }
     for (const tag of tags ?? []) form.append('tags', tag);
-    return api.upload<DocumentSummary>('/documents/import', form);
+    return api.upload<DocumentSummary & { warnings?: string[] }>('/documents/import', form);
   },
   update: (id: Uuid, body: DocumentPatch) => api.patch<DocumentSummary>(`/documents/${id}`, body),
   remove: (id: Uuid) => api.delete(`/documents/${id}`),
@@ -111,6 +116,12 @@ export const documentsApi = {
   originalUrl: (id: Uuid) => `/api/v1/documents/${id}/original`,
   versions: (id: Uuid, params: PageParams = {}, o?: Signal) =>
     api.get<Page<DocumentVersion>>(`/documents/${id}/versions`, { ...params }, withSignal(o)),
+  related: (id: Uuid, limit?: number, o?: Signal) =>
+    api.get<RelatedDocuments>(
+      `/documents/${id}/related`,
+      limit ? { limit } : undefined,
+      withSignal(o),
+    ),
   version: (id: Uuid, number: number, o?: Signal) =>
     api.get<DocumentVersionDetail>(`/documents/${id}/versions/${number}`, undefined, withSignal(o)),
 };
@@ -123,6 +134,12 @@ export const entitiesApi = {
     api.post<EntityOverride>(`/documents/${id}/entities/overrides`, body),
   clearOverride: (id: Uuid, type: EntityType, value: string) =>
     api.delete(`/documents/${id}/entities/overrides`, { type, value }),
+  types: (o?: Signal) => api.get<EntityTypeCount[]>('/entities/types', undefined, withSignal(o)),
+  search: (params: EntitySearchParams = {}, o?: Signal) =>
+    api.get<EntitySearchPage>('/entities/search', { ...params }, withSignal(o)),
+  /** The value travels in the query string: it may contain slashes. */
+  detail: (type: string, value: string, o?: Signal) =>
+    api.get<EntityDetail>(`/entities/${encodeURIComponent(type)}/detail`, { value }, withSignal(o)),
   documentsWith: (type: EntityType, value: string, params: PageParams = {}, o?: Signal) =>
     api.get<Page<DocumentSummary>>('/entities', { type, value, ...params }, withSignal(o)),
 };

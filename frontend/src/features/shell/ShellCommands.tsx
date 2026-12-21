@@ -4,6 +4,7 @@ import { canAccessRoute, visibleNavItems } from '../../app/navigation';
 import { paths } from '../../app/paths';
 import { useCommandItems, useShortcut, type CommandItem } from '../../components';
 import { t } from '../../i18n';
+import { EntitiesCommands } from '../entities/EntitiesCommands';
 import { ResourcesCommands } from '../resources/ResourcesCommands';
 import { SessionCommands } from '../sessions/useSessionCommands';
 
@@ -13,16 +14,18 @@ export const NEW_SESSION_PATH = `${paths.sessions}/nuova`;
 const CHORDS: Readonly<Record<string, string>> = {
   [paths.sessions]: 'g s',
   [paths.resources]: 'g r',
+  [paths.entities]: 'g e',
   [paths.models]: 'g m',
   [paths.team]: 'g t',
   [paths.status]: 'g x',
 };
 
 const CHORD_LABEL: Readonly<
-  Record<string, 'goSessions' | 'goResources' | 'goModels' | 'goTeam' | 'goStatus'>
+  Record<string, 'goSessions' | 'goResources' | 'goEntities' | 'goModels' | 'goTeam' | 'goStatus'>
 > = {
   [paths.sessions]: 'goSessions',
   [paths.resources]: 'goResources',
+  [paths.entities]: 'goEntities',
   [paths.models]: 'goModels',
   [paths.team]: 'goTeam',
   [paths.status]: 'goStatus',
@@ -85,6 +88,7 @@ export function ShellCommands() {
     <>
       {canChat ? <SessionCommands /> : null}
       {canAccessRoute(paths.resources, permissions) ? <ResourcesCommands /> : null}
+      {canAccessRoute(paths.entities, permissions) ? <EntitiesCommands /> : null}
       {sections.map((item) =>
         CHORDS[item.path] ? <GoShortcut key={item.path} path={item.path} /> : null,
       )}

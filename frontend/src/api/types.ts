@@ -322,6 +322,22 @@ export interface DocumentSummary {
   deleted_at: IsoDateTime | null;
   created_at: IsoDateTime;
   updated_at: IsoDateTime;
+  /** Where the text comes from. Missing in older responses. */
+  text_source?: TextSource | null;
+  /** OCR summary, when pages were read with OCR. */
+  ocr?: OcrInfo | null;
+  /** Set when the document was built from a structured indicator file. */
+  import_format?: ImportFormat | null;
+}
+
+export type TextSource = 'native' | 'extracted' | 'ocr' | 'mixed' | 'structured';
+export type ImportFormat = 'stix' | 'misp' | 'ioc_list';
+
+export interface OcrInfo {
+  pages: number;
+  ocr_pages: number;
+  /** 0..100 */
+  mean_confidence: number;
 }
 
 export interface DocumentDetail extends DocumentSummary {
@@ -400,15 +416,28 @@ export interface DocumentListParams extends PageParams {
 
 // --- entities ---------------------------------------------------------------------------
 
-export type EntityType = 'ip' | 'domain' | 'hash' | 'cve' | 'asn' | 'mitre';
-export const ENTITY_TYPES: readonly EntityType[] = ['ip', 'domain', 'hash', 'cve', 'asn', 'mitre'];
+export type EntityType =
+  'ip' | 'domain' | 'hash' | 'cve' | 'asn' | 'mitre' | 'url' | 'email' | 'filename';
+export const ENTITY_TYPES: readonly EntityType[] = [
+  'ip',
+  'domain',
+  'hash',
+  'cve',
+  'asn',
+  'mitre',
+  'url',
+  'email',
+  'filename',
+];
 
 export interface Entity {
   type: EntityType | string;
   value: string;
   /** `detected` by the extractor or `manual`. */
-  origin: 'detected' | 'manual' | string;
+  origin: 'detected' | 'manual' | 'import' | string;
   occurrences: number | null;
+  /** Other readable documents holding it. Missing in older responses. */
+  seen_elsewhere?: number;
 }
 
 export interface RemovedEntity {
@@ -435,6 +464,75 @@ export interface EntityOverride {
   type: string;
   value: string;
   action: string;
+}
+
+export interface EntityTypeCount {
+  type: EntityType | string;
+  count: number;
+}
+
+export interface EntitySearchItem {
+  type: EntityType | string;
+  value: string;
+  documents: number;
+}
+
+export interface EntitySearchPage {
+  items: EntitySearchItem[];
+  total: number;
+}
+
+export interface EntitySearchParams extends PageParams {
+  q?: string;
+  type?: string;
+}
+
+export type EntitySource = 'regex' | 'manual' | 'import';
+
+export interface EntityDocumentRow {
+  document_id: Uuid;
+  title: string;
+  doc_type: string;
+  collection_id: Uuid;
+  collection_name: string;
+  tlp: string;
+  visibility: string;
+  updated_at: IsoDateTime;
+  occurrences: number;
+  source: EntitySource | string;
+}
+
+export interface EntitySessionRef {
+  session_id: Uuid;
+  title: string;
+  last_cited_at: IsoDateTime;
+}
+
+export interface EntityDetail {
+  type: EntityType | string;
+  value: string;
+  documents: number;
+  first_seen: IsoDateTime | null;
+  last_seen: IsoDateTime | null;
+  items: EntityDocumentRow[];
+  total: number;
+  cooccurring: EntitySearchItem[];
+  sessions: EntitySessionRef[];
+}
+
+export interface RelatedDocument {
+  document_id: Uuid;
+  title: string;
+  doc_type: string;
+  collection_name: string;
+  tlp: string;
+  updated_at: IsoDateTime;
+  score: number;
+  shared: EntitySearchItem[];
+}
+
+export interface RelatedDocuments {
+  items: RelatedDocument[];
 }
 
 // --- search -----------------------------------------------------------------------------

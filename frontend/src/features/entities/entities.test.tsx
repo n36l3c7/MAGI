@@ -1,0 +1,256 @@
+import { screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { describe, expect, it, vi } from 'vitest';
+import { errorBody } from '../../test/fixtures';
+import { D_RUNBOOK, READER_ONLY } from '../../test/resources/fixtures';
+import { renderResources } from '../../test/resources/render';
+import { server } from '../../test/server';
+
+const IP = '10.0.0.5';
+const URL_VALUE = 'http://evil.example.com/a/b?x=1';
+
+const detail = (type: string, value: string) => ({
+  type,
+  value,
+  documents: 2,
+  first_seen: '2026-03-01T10:00:00Z',
+  last_seen: '2026-06-01T10:00:00Z',
+  items: [
+    {
+      document_id: D_RUNBOOK,
+      title: 'Runbook ransomware',
+      doc_type: 'runbook',
+      collection_id: 'c1',
+      collection_name: 'Incident response',
+      tlp: 'amber',
+      visibility: 'shared',
+      updated_at: '2026-06-01T10:00:00Z',
+      occurrences: 3,
+      source: 'regex',
+    },
+  ],
+  total: 2,
+  cooccurring: [{ type: 'domain', value: 'evil.example.com', documents: 2 }],
+  sessions: [{ session_id: 's1', title: 'Triage beacon', last_cited_at: '2026-06-02T09:00:00Z' }],
+});
+
+const searchItems = [
+  { type: 'ip', value: IP, documents: 3 },
+  { type: 'domain', value: 'evil.example.com', documents: 2 },
+  { type: 'url', value: URL_VALUE, documents: 1 },
+];
+
+function mockEntities(calls: string[] = []) {
+  server.use(
+    http.get('/api/v1/entities/types', () =>
+      HttpResponse.json([
+        { type: 'ip', count: 1 },
+        { type: 'domain', count: 1 },
+        { type: 'url', count: 1 },
+      ]),
+    ),
+    http.get('/api/v1/entities/search', ({ request }) => {
+      calls.push(new URL(request.url).search);
+      const params = new URL(request.url).searchParams;
+      const q = params.get('q') ?? '';
+      const type = params.get('type') ?? '';
+      const items = searchItems.filter(
+        (e) => (!q || e.value.includes(q)) && (!type || e.type === type),
+      );
+      return HttpResponse.json({ items, total: items.length });
+    }),
+    http.get('/api/v1/entities/:type/detail', ({ params, request }) => {
+      const value = new URL(request.url).searchParams.get('value') ?? '';
+      if (value === 'missing') {
+        return HttpResponse.json(errorBody('entity_not_found', 'nope'), { status: 404 });
+      }
+      return HttpResponse.json(detail(String(params.type), value));
+    }),
+  );
+}
+
+describe('entity search page', () => {
+  it('lists entities with type tabs and counts, and filters by type and by text', async () => {
+    const calls: string[] = [];
+    const { user } = renderResources('/entita', undefined, () => mockEntities(calls));
+    expect(await screen.findByRole('heading', { name: 'Entità', level: 1 })).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Entità trovate' });
+    expect(within(table).getByRole('link', { name: IP })).toHaveAttribute(
+      'href',
+      `/entita/ip?v=${encodeURIComponent(IP)}`,
+    );
+    expect(within(table).getAllByRole('row')).toHaveLength(4);
+    // The URL has slashes: it travels encoded, in the query string.
+    expect(within(table).getByRole('link', { name: URL_VALUE })).toHaveAttribute(
+      'href',
+      `/entita/url?v=${encodeURIComponent(URL_VALUE)}`,
+    );
+
+    const tabs = screen.getByRole('tablist', { name: 'Tipi di entità' });
+    expect(within(tabs).getByRole('tab', { name: /Tutte/ })).toHaveTextContent('3');
+    await user.click(within(tabs).getByRole('tab', { name: /Domini/ }));
+    await waitFor(() => expect(calls.at(-1)).toContain('type=domain'));
+    await waitFor(() =>
+      expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(2),
+    );
+
+    await user.click(within(tabs).getByRole('tab', { name: /Tutte/ }));
+    await user.type(screen.getByRole('searchbox', { name: 'Cerca un valore' }), 'nomatch');
+    await waitFor(() => expect(calls.at(-1)).toContain('q=nomatch'));
+    expect(await screen.findByText('Nessuna entità corrisponde alla ricerca.')).toBeInTheDocument();
+  });
+
+  it('shows an error with a retry', async () => {
+    renderResources('/entita', undefined, () => {
+      mockEntities();
+      server.use(
+        http.get('/api/v1/entities/search', () =>
+          HttpResponse.json(errorBody('internal_error', 'boom'), { status: 500 }),
+        ),
+      );
+    });
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Riprova' })).toBeInTheDocument();
+  });
+
+  it('opens a row menu with the entity actions', async () => {
+    const { user, router } = renderResources('/entita', undefined, () => mockEntities());
+    const row = (await screen.findByRole('link', { name: 'evil.example.com' })).closest('tr')!;
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    const menu = await screen.findByRole('menu', { name: 'Azioni sull’entità' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Cerca nei documenti' }));
+    await waitFor(() =>
+      expect(router.state.location.pathname + router.state.location.search).toBe(
+        '/risorse?s=evil.example.com',
+      ),
+    );
+  });
+});
+
+describe('entity page', () => {
+  it('shows the summary, the documents, the co-occurring entities and the sessions', async () => {
+    renderResources(`/entita/ip?v=${encodeURIComponent(IP)}`, undefined, () => mockEntities());
+    expect(await screen.findByRole('heading', { name: IP, level: 1 })).toBeInTheDocument();
+    const summary = screen.getByRole('region', { name: 'Riepilogo' });
+    expect(within(summary).getByText('Prima comparsa')).toBeInTheDocument();
+
+    const docs = screen.getByRole('region', { name: 'Documenti' });
+    const row = within(docs).getByRole('link', { name: 'Runbook ransomware' }).closest('tr')!;
+    expect(within(row).getByText('Incident response')).toBeInTheDocument();
+    expect(within(row).getByText('TLP:AMBER')).toBeInTheDocument();
+    expect(within(row).getByText('rilevata')).toBeInTheDocument();
+    expect(within(docs).getByText('Mostrati 1 documenti su 2.')).toBeInTheDocument();
+
+    const together = screen.getByRole('region', { name: 'Compare insieme a' });
+    expect(within(together).getByRole('link', { name: 'evil.example.com' })).toHaveAttribute(
+      'href',
+      '/entita/domain?v=evil.example.com',
+    );
+    const sessions = screen.getByRole('region', { name: 'Sessioni' });
+    expect(within(sessions).getByRole('link', { name: 'Triage beacon' })).toHaveAttribute(
+      'href',
+      '/sessioni/s1',
+    );
+  });
+
+  it('answers 404 with a plain not-found page', async () => {
+    renderResources('/entita/ip?v=missing', undefined, () => mockEntities());
+    expect(await screen.findByText('Entità non trovata')).toBeInTheDocument();
+    expect(screen.getByText('Nessuna entità corrisponde a questo valore.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Tutte le entità' })).toBeInTheDocument();
+  });
+
+  it('carries a value with slashes in the query string', async () => {
+    let seen = '';
+    renderResources(`/entita/url?v=${encodeURIComponent(URL_VALUE)}`, undefined, () => {
+      mockEntities();
+      server.use(
+        http.get('/api/v1/entities/url/detail', ({ request }) => {
+          seen = new URL(request.url).searchParams.get('value') ?? '';
+          return HttpResponse.json(detail('url', seen));
+        }),
+      );
+    });
+    expect(await screen.findByRole('heading', { name: URL_VALUE, level: 1 })).toBeInTheDocument();
+    expect(seen).toBe(URL_VALUE);
+  });
+});
+
+describe('entity chip menu', () => {
+  async function chipOnPage() {
+    const app = renderResources(`/entita/ip?v=${encodeURIComponent(IP)}`, undefined, () =>
+      mockEntities(),
+    );
+    const together = await screen.findByRole('region', { name: 'Compare insieme a' });
+    const chip = within(together).getByRole('link', { name: 'evil.example.com' });
+    return { ...app, chip };
+  }
+
+  it('opens with right click and with Shift+F10, with the five actions', async () => {
+    const { user, chip } = await chipOnPage();
+    await user.pointer({ keys: '[MouseRight]', target: chip });
+    let menu = await screen.findByRole('menu', { name: 'Azioni sull’entità' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual([
+      'Apri la pagina dell’entità',
+      'Copia il valore',
+      'Copia in forma neutralizzata',
+      'Cerca nei documenti',
+      'Nuova sessione su questa entità',
+    ]);
+    await user.keyboard('{Escape}');
+    chip.focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    menu = await screen.findByRole('menu', { name: 'Azioni sull’entità' });
+    expect(menu).toBeInTheDocument();
+  });
+
+  it('copies the value in neutralised form', async () => {
+    const { user, chip } = await chipOnPage();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await user.pointer({ keys: '[MouseRight]', target: chip });
+    await user.click(await screen.findByRole('menuitem', { name: 'Copia in forma neutralizzata' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('evil[.]example[.]com'));
+  });
+
+  it('starts a new session with the composer pre-filled', async () => {
+    const { user, chip, router } = await chipOnPage();
+    await user.pointer({ keys: '[MouseRight]', target: chip });
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Nuova sessione su questa entità' }),
+    );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sessioni/nuova'));
+    expect(router.state.location.search).toBe('?q=evil.example.com');
+  });
+});
+
+describe('navigation and palette', () => {
+  it('has the sidebar entry and opens with g e', async () => {
+    const { user, router } = renderResources('/risorse', undefined, () => mockEntities());
+    expect(await screen.findByRole('link', { name: 'Entità' })).toHaveAttribute('href', '/entita');
+    await user.keyboard('ge');
+    await waitFor(() => expect(router.state.location.pathname).toBe('/entita'));
+  });
+
+  it('hides the entry and the route without document permissions', async () => {
+    renderResources('/entita', ['sessions.use'], () => mockEntities());
+    await screen.findByRole('navigation', { name: 'Navigazione principale' });
+    expect(screen.queryByRole('link', { name: 'Entità' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Entità trovate' })).not.toBeInTheDocument();
+  });
+
+  it('searches entities from the palette', async () => {
+    const { user, router } = renderResources('/risorse', READER_ONLY, () => mockEntities());
+    await screen.findByRole('navigation', { name: 'Navigazione principale' });
+    await user.keyboard('{Control>}k{/Control}');
+    await user.type(screen.getByRole('combobox', { name: /Cerca un comando/ }), 'evil');
+    const option = await screen.findByRole('option', { name: /^evil\.example\.com/ });
+    await user.click(option);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/entita/domain'));
+    expect(router.state.location.search).toBe('?v=evil.example.com');
+  });
+});

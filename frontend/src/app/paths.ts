@@ -7,6 +7,7 @@ export const paths = {
   forcedMfa: '/forced/mfa',
   sessions: '/sessioni',
   resources: '/risorse',
+  entities: '/entita',
   models: '/modelli',
   team: '/team',
   status: '/stato',

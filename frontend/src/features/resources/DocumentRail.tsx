@@ -6,6 +6,7 @@ import { AtFieldMark, Card, KeyValue, StatusLabel, TlpBadge } from '../../compon
 import { formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Document.module.css';
+import { RelatedCard } from './RelatedCard';
 import { useCollections, useProviderNames } from './hooks';
 import { docTypeLabel, entityTypeLabel, indexStatus, visibilityLabel } from './labels';
 
@@ -92,6 +93,7 @@ export function DocumentRail({
           </button>
         </Card>
       ) : null}
+      <RelatedCard doc={doc} />
     </div>
   );
 }

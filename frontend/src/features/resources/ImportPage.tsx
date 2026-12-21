@@ -25,7 +25,16 @@ import { resourcePaths } from './paths';
 
 /** Default server limit (MAGI_MAX_UPLOAD_MB). The server decides: a lower limit answers 413. */
 export const IMPORT_LIMIT_MB = 50;
-export const ACCEPTED_EXTENSIONS = ['.pdf', '.md', '.markdown', '.txt', '.text'] as const;
+export const ACCEPTED_EXTENSIONS = [
+  '.pdf',
+  '.md',
+  '.markdown',
+  '.txt',
+  '.text',
+  '.json',
+  '.csv',
+  '.stix',
+] as const;
 
 export function extensionOf(name: string): string {
   const dot = name.lastIndexOf('.');
@@ -61,7 +70,7 @@ export function ImportPage() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ collection?: string }>({});
   const [dragging, setDragging] = useState(false);
-  const [imported, setImported] = useState<DocumentSummary | null>(null);
+  const [imported, setImported] = useState<(DocumentSummary & { warnings?: string[] }) | null>(null);
 
   const send = useMutation({
     mutationFn: (selected: File) =>
@@ -135,6 +144,16 @@ export function ImportPage() {
           ) : (
             <p className={doc.muted}>{t('resources.import.indexing')}</p>
           )}
+          {imported.warnings && imported.warnings.length > 0 ? (
+            <div role="note" className={doc.notice}>
+              <strong>{t('resources.import.warnings')}</strong>
+              <ul>
+                {imported.warnings.map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <div className={doc.actionsRow}>
             <LinkButton to={resourcePaths.document(imported.id)} variant="primary">
               {t('resources.import.open')}
@@ -179,10 +198,11 @@ export function ImportPage() {
           <p className={styles.dropTitle}>{t('resources.import.drop')}</p>
           <p className={doc.muted}>
             {t('resources.import.accepted', {
-              types: 'PDF, Markdown, TXT',
+              types: 'PDF, Markdown, TXT, JSON, CSV, STIX',
               limit: IMPORT_LIMIT_MB,
             })}
           </p>
+          <p className={doc.muted}>{t('resources.import.formatsHelp')}</p>
           <label htmlFor="import-file" className={styles.fileLabel}>
             {t('resources.import.choose')}
           </label>

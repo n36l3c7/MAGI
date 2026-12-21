@@ -28,7 +28,7 @@ import { DocumentRail } from './DocumentRail';
 import { EditorTab } from './EditorTab';
 import { EntitiesTab } from './EntitiesTab';
 import { useCollections, useDocument, useInvalidateDocuments } from './hooks';
-import { docTypeLabel, visibilityLabel } from './labels';
+import { docTypeLabel, importFormatLabel, visibilityLabel } from './labels';
 import { isUnavailable, resourceErrorMessage } from './messages';
 import { MetadataTab } from './MetadataTab';
 import { resourcePaths } from './paths';
@@ -177,6 +177,26 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
       <li>
         <Badge>{visibilityLabel(doc.visibility)}</Badge>
       </li>
+      {doc.text_source === 'ocr' || doc.text_source === 'mixed' ? (
+        <li>
+          <Badge>{t('resources.rail.ocr')}</Badge>
+          {doc.ocr ? (
+            <span className={styles.ocrDetail}>
+              {' '}
+              {t('resources.rail.ocrDetail', {
+                confidence: Math.round(doc.ocr.mean_confidence),
+                ocr: doc.ocr.ocr_pages,
+                pages: doc.ocr.pages,
+              })}
+            </span>
+          ) : null}
+        </li>
+      ) : null}
+      {doc.import_format ? (
+        <li>
+          <Badge>{importFormatLabel(doc.import_format)}</Badge>
+        </li>
+      ) : null}
       {doc.text_modified ? (
         <li>
           <Badge tone="solid">{t('resources.doc.textModified')}</Badge>

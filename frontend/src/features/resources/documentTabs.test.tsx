@@ -246,7 +246,7 @@ describe('entities', () => {
     });
     const ip = await screen.findByRole('heading', { name: /Indirizzi IP/ });
     const list = ip.closest('section')!;
-    expect(within(list).getByText('10.0.0.5')).toHaveClass('value');
+    expect(within(list).getByRole('link', { name: '10.0.0.5' }).parentElement).toHaveClass('value');
     expect(within(list).getByText('3 occorrenze')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /CVE/ })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Domini/ }).closest('section')).toHaveTextContent(
