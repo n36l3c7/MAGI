@@ -92,6 +92,8 @@ export const statusStrings = {
     shortcutEsc: 'Torna a Stato',
     shortcutRefresh: 'Aggiorna lo stato',
     critical: 'Avviso critico',
+    noAlert: 'Nessun avviso attivo',
+    votes: 'Voti',
   },
   modulesLabel: 'Moduli del sistema',
   verdictLabel: 'Verdetto del sistema',
