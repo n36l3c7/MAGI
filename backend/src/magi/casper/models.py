@@ -53,6 +53,19 @@ class SessionVisibility(enum.StrEnum):
     SHARED = "shared"
 
 
+class TeamAccess(enum.StrEnum):
+    """What the whole team may do in a session, besides its named members."""
+
+    NONE = "none"
+    READ = "read"
+    WRITE = "write"
+
+
+class MemberLevel(enum.StrEnum):
+    READ = "read"
+    WRITE = "write"
+
+
 class Role(Base):
     __tablename__ = "roles"
     __table_args__ = (
@@ -161,11 +174,16 @@ class InstanceSetting(Base):
 
 
 class ChatSession(Base):
-    """A chat session. Private to its owner unless explicitly shared."""
+    """A chat session. Private to its owner unless explicitly shared.
+
+    ``visibility`` is derived and kept in the same transaction as the sharing settings:
+    ``shared`` iff ``team_access`` is not ``none`` or the session has a member.
+    """
 
     __tablename__ = "sessions"
     __table_args__ = (
         CheckConstraint("visibility IN ('private', 'shared')", name="ck_sessions_visibility"),
+        CheckConstraint("team_access IN ('none', 'read', 'write')", name="ck_sessions_team_access"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -180,9 +198,44 @@ class ChatSession(Base):
     visibility: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=SessionVisibility.PRIVATE.value
     )
+    team_access: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=TeamAccess.NONE.value
+    )
+    # The participant allowed to write now, and until when. Stored so the check made
+    # when a message is posted (under the session row lock) is authoritative.
+    floor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    floor_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SessionMember(Base):
+    """A user invited to a session by its owner, with a level. The owner is never a row."""
+
+    __tablename__ = "session_members"
+    __table_args__ = (
+        CheckConstraint("level IN ('read', 'write')", name="ck_session_members_level"),
+    )
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    level: Mapped[str] = mapped_column(String(16), nullable=False)
+    added_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class MessageStatus(enum.StrEnum):
@@ -216,6 +269,11 @@ class Message(Base):
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Who asked: set on user messages (the session owner or a participant). Users are
+    # deactivated, never deleted, so who asked is never lost.
+    author_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
+    )
     content: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     provider: Mapped[str | None] = mapped_column(String(64))

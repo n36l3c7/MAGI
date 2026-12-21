@@ -1,20 +1,36 @@
-"""Chat sessions: ``sessions.use``. Private to the owner unless explicitly shared."""
+"""Chat sessions: ``sessions.use``. Private to the owner unless explicitly shared.
+
+A session is shared with the whole team (``team_access``), with named members, or
+both; who may read it and at which level is decided by ``magi.casper.session_access``.
+Everything about a session except asking (model, collections, pins, title, archive,
+sharing) stays with its owner.
+"""
 
 import uuid
 from datetime import timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import service as provider_service
 from magi.balthasar.registry import ProviderUnavailable, registry
-from magi.casper import audit, permissions
+from magi.casper import audit, live, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
-from magi.casper.models import ChatSession, SessionVisibility, User
+from magi.casper.models import ChatSession, SessionMember, SessionVisibility, TeamAccess, User
 from magi.casper.routes.common import Pagination
-from magi.casper.schemas import ChatSessionCreate, ChatSessionOut, ChatSessionUpdate, Page
+from magi.casper.schemas import (
+    ChatSessionCreate,
+    ChatSessionOut,
+    ChatSessionUpdate,
+    MemberCandidateOut,
+    Page,
+    SessionMemberOut,
+    SessionMemberPut,
+)
+from magi.casper.session_access import Level, effective_level, raw_level, require_owner
 from magi.config import get_settings
 from magi.orchestrator import store
 from magi.orchestrator.queries import personal_source_count
@@ -23,53 +39,27 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 
-
-def _not_found() -> Exception:
-    return api_error(status.HTTP_404_NOT_FOUND, "session_not_found", "Session not found")
-
-
-def _visible(user_id: uuid.UUID) -> object:
-    """Own sessions plus shared ones. Applied in the query, never after it."""
-    return or_(
-        ChatSession.owner_id == user_id,
-        ChatSession.visibility == SessionVisibility.SHARED.value,
-    )
+CODE_MEMBER_IS_OWNER = "member_is_owner"
+CODE_USER_NOT_FOUND = "user_not_found"
+CODE_MEMBER_NOT_FOUND = "member_not_found"
 
 
-def _out(chat: ChatSession, owner_name: str, me: uuid.UUID) -> ChatSessionOut:
+def _out(chat: ChatSession, owner_name: str, level: Level) -> ChatSessionOut:
     return ChatSessionOut(
         id=chat.id,
         owner_id=chat.owner_id,
         owner_display_name=owner_name,
-        owned=chat.owner_id == me,
+        owned=level is Level.OWNER,
         title=chat.title,
         provider=chat.provider,
         model=chat.model,
         visibility=SessionVisibility(chat.visibility).value,
+        team_access=TeamAccess(chat.team_access).value,
+        my_level=level.value,  # type: ignore[arg-type]  # never NONE: the session was read
         created_at=chat.created_at,
         updated_at=chat.updated_at,
         archived_at=chat.archived_at,
     )
-
-
-async def _owner_name(db: DbSession, owner_id: uuid.UUID) -> str:
-    return (await db.execute(select(User.display_name).where(User.id == owner_id))).scalar_one()
-
-
-async def get_visible_session(
-    db: DbSession, ctx: AuthContext, session_id: uuid.UUID, *, lock: bool = False
-) -> tuple[ChatSession, str]:
-    stmt = (
-        select(ChatSession, User.display_name)
-        .join(User, User.id == ChatSession.owner_id)
-        .where(ChatSession.id == session_id, _visible(ctx.user.id))  # type: ignore[arg-type]
-    )
-    if lock:
-        stmt = stmt.with_for_update(of=ChatSession)
-    row = (await db.execute(stmt)).one_or_none()
-    if row is None:
-        raise _not_found()
-    return row[0], row[1]
 
 
 def private(chat: ChatSession) -> bool:
@@ -78,11 +68,86 @@ def private(chat: ChatSession) -> bool:
     return chat.visibility != SessionVisibility.SHARED.value
 
 
-def require_owner(chat: ChatSession, ctx: AuthContext) -> None:
-    if chat.owner_id != ctx.user.id:
+# --- sharing transitions -------------------------------------------------------------
+
+
+async def _check_first_share(
+    db: AsyncSession, ctx: AuthContext, chat: ChatSession, acknowledged: bool
+) -> None:
+    """Checks before a private session is opened to anybody (team or first member).
+    The caller holds the session row lock, as the start of an answer does."""
+    # An answer streaming now was built for a private session and may be using
+    # personal documents.
+    await store.expire_stale(
+        db,
+        now=ctx.now,
+        cutoff=ctx.now - timedelta(seconds=get_settings().chat_stream_stale_seconds),
+        session_id=chat.id,
+    )
+    if await store.has_streaming(db, chat.id):
         raise api_error(
-            status.HTTP_403_FORBIDDEN, "not_session_owner", "Only the owner can change this session"
+            status.HTTP_409_CONFLICT,
+            "stream_in_progress",
+            "An answer is streaming in this session; share it once the answer is done",
         )
+    # The answers may quote documents that are personal to the owner.
+    personal = await personal_source_count(db, chat.id, chat.owner_id)
+    if personal and not acknowledged:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "personal_sources_require_acknowledgement",
+                "message": (
+                    "Answers in this session used personal documents; "
+                    "set acknowledge_personal_sources to share it anyway"
+                ),
+                "personal_sources": personal,
+            },
+        )
+
+
+async def _sync_visibility(
+    db: AsyncSession, ctx: AuthContext, chat: ChatSession, *, acknowledged: bool
+) -> None:
+    """Derive ``visibility`` from team access and members, in the caller's transaction,
+    and record the transition. Opening a private session must have passed
+    ``_check_first_share`` first."""
+    await db.flush()
+    shared = chat.team_access != TeamAccess.NONE.value or await session_access.has_members(
+        db, chat.id
+    )
+    wanted = SessionVisibility.SHARED.value if shared else SessionVisibility.PRIVATE.value
+    if wanted == chat.visibility:
+        return
+    chat.visibility = wanted
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.SESSION_SHARED if shared else AuditAction.SESSION_UNSHARED,
+        AuditTarget.SESSION,
+        chat.id,
+        {"acknowledged": acknowledged} if shared else None,
+        at=ctx.now,
+        # Sharing and unsharing are shown to every auditor.
+        personal=False,
+    )
+
+
+def _audit_membership(
+    db: AsyncSession,
+    ctx: AuthContext,
+    chat: ChatSession,
+    action: AuditAction,
+    details: dict[str, str],
+) -> None:
+    # Levels and the user id only: never titles or message text. Shown to every auditor,
+    # like sharing.
+    audit.record(
+        db, ctx.user, action, AuditTarget.SESSION, chat.id, details, at=ctx.now, personal=False
+    )
+
+
+# --- provider check ------------------------------------------------------------------
 
 
 async def validate_selection(db: DbSession, provider_id: str, model: str) -> None:
@@ -105,6 +170,9 @@ async def validate_selection(db: DbSession, provider_id: str, model: str) -> Non
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
 
 
+# --- sessions ------------------------------------------------------------------------
+
+
 @router.get("")
 async def list_sessions(
     ctx: Member,
@@ -113,11 +181,13 @@ async def list_sessions(
     scope: Annotated[Literal["mine", "shared", "all"], Query()] = "all",
     include_archived: bool = False,
 ) -> Page[ChatSessionOut]:
-    conditions: list[object] = [_visible(ctx.user.id)]
+    me = ctx.user.id
+    conditions: list[object] = [session_access.readable_by(me)]
     if scope == "mine":
-        conditions.append(ChatSession.owner_id == ctx.user.id)
+        conditions.append(session_access.owned_by(me))
     elif scope == "shared":
-        conditions.append(ChatSession.visibility == SessionVisibility.SHARED.value)
+        # Sessions of others the caller may read.
+        conditions.append(session_access.shared_with(me))
     if not include_archived:
         conditions.append(ChatSession.archived_at.is_(None))
     total = (
@@ -125,7 +195,7 @@ async def list_sessions(
     ).scalar_one()
     rows = (
         await db.execute(
-            select(ChatSession, User.display_name)
+            select(ChatSession, User.display_name, raw_level(me))
             .join(User, User.id == ChatSession.owner_id)
             .where(*conditions)  # type: ignore[arg-type]
             .order_by(ChatSession.updated_at.desc(), ChatSession.id)
@@ -134,7 +204,7 @@ async def list_sessions(
         )
     ).all()
     return Page(
-        items=[_out(chat, name, ctx.user.id) for chat, name in rows],
+        items=[_out(chat, name, effective_level(raw, ctx.permissions)) for chat, name, raw in rows],
         total=total,
         limit=page.limit,
         offset=page.offset,
@@ -150,6 +220,7 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
         provider=body.provider,
         model=body.model,
         visibility=SessionVisibility.PRIVATE.value,
+        team_access=TeamAccess.NONE.value,
     )
     db.add(chat)
     await db.flush()
@@ -165,13 +236,13 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
     )
     await db.commit()
     await db.refresh(chat)
-    return _out(chat, ctx.user.display_name, ctx.user.id)
+    return _out(chat, ctx.user.display_name, Level.OWNER)
 
 
 @router.get("/{session_id}")
 async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ChatSessionOut:
-    chat, name = await get_visible_session(db, ctx, session_id)
-    return _out(chat, name, ctx.user.id)
+    found = await session_access.load(db, ctx, session_id)
+    return _out(found.chat, found.owner_name, found.level)
 
 
 @router.patch("/{session_id}")
@@ -180,51 +251,34 @@ async def update_session(
 ) -> ChatSessionOut:
     fields = body.model_fields_set
     if fields & {"provider", "model"}:
-        current, _ = await get_visible_session(db, ctx, session_id)
+        current = (await session_access.load(db, ctx, session_id)).chat
         require_owner(current, ctx)
         await validate_selection(
             db,
             body.provider if body.provider is not None else current.provider,
             body.model if body.model is not None else current.model,
         )
-    chat, name = await get_visible_session(db, ctx, session_id, lock=True)
+    found = await session_access.load(db, ctx, session_id, lock=True)
+    chat = found.chat
     require_owner(chat, ctx)
-    sharing = (
-        "visibility" in fields
-        and body.visibility == SessionVisibility.SHARED.value
-        and chat.visibility != SessionVisibility.SHARED.value
-    )
+
+    # Sharing wanted after this request. ``visibility`` is the legacy switch.
+    team_access = chat.team_access
+    clear_members = False
+    if "team_access" in fields and body.team_access is not None:
+        team_access = body.team_access
+    elif "visibility" in fields and body.visibility is not None:
+        if body.visibility == SessionVisibility.SHARED.value:
+            if team_access == TeamAccess.NONE.value:
+                team_access = TeamAccess.READ.value
+        else:
+            team_access = TeamAccess.NONE.value
+            clear_members = True
     acknowledged = False
-    if sharing:
-        # The same row lock as the start of an answer: an answer streaming now was
-        # built for a private session and may be using personal documents.
-        await store.expire_stale(
-            db,
-            now=ctx.now,
-            cutoff=ctx.now - timedelta(seconds=get_settings().chat_stream_stale_seconds),
-            session_id=chat.id,
-        )
-        if await store.has_streaming(db, chat.id):
-            raise api_error(
-                status.HTTP_409_CONFLICT,
-                "stream_in_progress",
-                "An answer is streaming in this session; share it once the answer is done",
-            )
-        # The answers may quote documents that are personal to the owner.
-        personal = await personal_source_count(db, chat.id, chat.owner_id)
+    if chat.visibility == SessionVisibility.PRIVATE.value and team_access != TeamAccess.NONE.value:
+        await _check_first_share(db, ctx, chat, body.acknowledge_personal_sources)
         acknowledged = body.acknowledge_personal_sources
-        if personal and not acknowledged:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "personal_sources_require_acknowledgement",
-                    "message": (
-                        "Answers in this session used personal documents; "
-                        "set acknowledge_personal_sources to share it anyway"
-                    ),
-                    "personal_sources": personal,
-                },
-            )
+
     # Titles are not written to the log: they may describe private work.
     updated: list[str] = []
     if "title" in fields and body.title is not None and body.title != chat.title:
@@ -265,36 +319,47 @@ async def update_session(
             at=ctx.now,
             personal=private(chat),
         )
-    if (
-        "visibility" in fields
-        and body.visibility is not None
-        and body.visibility != chat.visibility
-    ):
-        chat.visibility = body.visibility
-        action = (
-            AuditAction.SESSION_SHARED
-            if body.visibility == "shared"
-            else AuditAction.SESSION_UNSHARED
-        )
-        audit.record(
+
+    sharing_changed = team_access != chat.team_access or clear_members
+    if team_access != chat.team_access:
+        _audit_membership(
             db,
-            ctx.user,
-            action,
-            AuditTarget.SESSION,
-            chat.id,
-            {"acknowledged": acknowledged} if sharing else None,
-            at=ctx.now,
-            # Sharing and unsharing are shown to every auditor.
-            personal=False,
+            ctx,
+            chat,
+            AuditAction.SESSION_TEAM_ACCESS_CHANGED,
+            {"before": chat.team_access, "after": team_access},
         )
+        chat.team_access = team_access
+    if clear_members:
+        removed = (
+            await db.execute(
+                delete(SessionMember)
+                .where(SessionMember.session_id == chat.id)
+                .returning(SessionMember.user_id, SessionMember.level)
+            )
+        ).all()
+        for user_id, level in sorted(removed, key=lambda r: str(r[0])):
+            _audit_membership(
+                db,
+                ctx,
+                chat,
+                AuditAction.SESSION_MEMBER_REMOVED,
+                {"user_id": str(user_id), "level": level},
+            )
+    await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
     await db.commit()
+    # Live listeners refetch; a sharing change re-checks each of them at once.
+    live.hub.session_changed(chat.id, members=sharing_changed)
+    if sharing_changed:
+        # Unsharing or lowering the team level stops an answer its asker may no longer ask.
+        await live.enforce_asker(chat.id)
     await db.refresh(chat)
-    return _out(chat, name, ctx.user.id)
+    return _out(chat, found.owner_name, found.level)
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Response:
-    chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
+    chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
     require_owner(chat, ctx)
     audit.record(
         db,
@@ -307,4 +372,175 @@ async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> R
     )
     await db.delete(chat)
     await db.commit()
+    live.hub.session_deleted(session_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- members -------------------------------------------------------------------------
+
+
+@router.get("/{session_id}/members")
+async def list_members(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list[SessionMemberOut]:
+    chat = (await session_access.load(db, ctx, session_id)).chat
+    require_owner(chat, ctx)
+    rows = (
+        await db.execute(
+            select(SessionMember, User.display_name)
+            .join(User, User.id == SessionMember.user_id)
+            .where(SessionMember.session_id == chat.id)
+            .order_by(func.lower(User.display_name), User.id)
+        )
+    ).all()
+    return [
+        SessionMemberOut(
+            user_id=m.user_id,
+            display_name=name,
+            level=m.level,  # type: ignore[arg-type]
+            added_at=m.added_at,
+        )
+        for m, name in rows
+    ]
+
+
+@router.put("/{session_id}/members/{user_id}")
+async def put_member(
+    session_id: uuid.UUID,
+    user_id: uuid.UUID,
+    body: SessionMemberPut,
+    ctx: Member,
+    db: DbSession,
+) -> SessionMemberOut:
+    """Invite a user with a level, or change the level of a member."""
+    chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
+    require_owner(chat, ctx)
+    if user_id == chat.owner_id:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            CODE_MEMBER_IS_OWNER,
+            "The owner always has access to their session",
+        )
+    target = (
+        await db.execute(
+            select(User.display_name).where(User.id == user_id, User.is_active.is_(True))
+        )
+    ).one_or_none()
+    if target is None:
+        # Missing and deactivated accounts get the same answer.
+        raise api_error(status.HTTP_404_NOT_FOUND, CODE_USER_NOT_FOUND, "User not found")
+    member = (
+        await db.execute(
+            select(SessionMember).where(
+                SessionMember.session_id == chat.id, SessionMember.user_id == user_id
+            )
+        )
+    ).scalar_one_or_none()
+    acknowledged = False
+    if member is None:
+        if chat.visibility == SessionVisibility.PRIVATE.value:
+            await _check_first_share(db, ctx, chat, body.acknowledge_personal_sources)
+            acknowledged = body.acknowledge_personal_sources
+        member = SessionMember(
+            session_id=chat.id,
+            user_id=user_id,
+            level=body.level,
+            added_by=ctx.user.id,
+            added_at=ctx.now,
+        )
+        db.add(member)
+        _audit_membership(
+            db,
+            ctx,
+            chat,
+            AuditAction.SESSION_MEMBER_ADDED,
+            {"user_id": str(user_id), "level": body.level},
+        )
+    elif member.level != body.level:
+        _audit_membership(
+            db,
+            ctx,
+            chat,
+            AuditAction.SESSION_MEMBER_LEVEL_CHANGED,
+            {"user_id": str(user_id), "before": member.level, "after": body.level},
+        )
+        member.level = body.level
+    await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
+    out = SessionMemberOut(
+        user_id=user_id,
+        display_name=target[0],
+        level=body.level,
+        added_at=member.added_at,
+    )
+    await db.commit()
+    live.hub.session_changed(chat.id, members=True)
+    # Lowered to read: a running answer of theirs stops (as cancelled).
+    await live.enforce_asker(chat.id)
+    return out
+
+
+@router.delete("/{session_id}/members/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_member(
+    session_id: uuid.UUID, user_id: uuid.UUID, ctx: Member, db: DbSession
+) -> Response:
+    chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
+    require_owner(chat, ctx)
+    level = (
+        await db.execute(
+            delete(SessionMember)
+            .where(SessionMember.session_id == chat.id, SessionMember.user_id == user_id)
+            .returning(SessionMember.level)
+        )
+    ).scalar_one_or_none()
+    if level is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, CODE_MEMBER_NOT_FOUND, "Member not found")
+    _audit_membership(
+        db,
+        ctx,
+        chat,
+        AuditAction.SESSION_MEMBER_REMOVED,
+        {"user_id": str(user_id), "level": level},
+    )
+    await _sync_visibility(db, ctx, chat, acknowledged=False)
+    await db.commit()
+    live.hub.session_changed(chat.id, members=True)
+    # Removed: a running answer of theirs stops (as cancelled).
+    await live.enforce_asker(chat.id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _like_pattern(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+@router.get("/{session_id}/member-candidates")
+async def member_candidates(
+    session_id: uuid.UUID,
+    ctx: Member,
+    db: DbSession,
+    page: Pagination,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+) -> Page[MemberCandidateOut]:
+    """Active users the owner of this session may invite, by display name."""
+    chat = (await session_access.load(db, ctx, session_id)).chat
+    require_owner(chat, ctx)
+    conditions = [User.is_active.is_(True), User.id != chat.owner_id]
+    if q is not None and q.strip():
+        conditions.append(User.display_name.ilike(_like_pattern(q.strip()), escape="\\"))
+    total = (
+        await db.execute(select(func.count()).select_from(User).where(*conditions))
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            select(User.id, User.display_name)
+            .where(*conditions)
+            .order_by(func.lower(User.display_name), User.id)
+            .limit(page.limit)
+            .offset(page.offset)
+        )
+    ).all()
+    return Page(
+        items=[MemberCandidateOut(id=row[0], display_name=row[1]) for row in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )

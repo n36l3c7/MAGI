@@ -153,3 +153,22 @@ class MessageContextItem(Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     cited: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+
+
+class MessageProvenance(Base):
+    """A document whose text may have reached the model for one answer: one of its own
+    context items, or a document in the provenance of an earlier answer sent with it as
+    history. Who may read an answer is decided on this closure, never on the items
+    alone: an answer that restates an earlier one carries the earlier one's sources."""
+
+    __tablename__ = "message_provenance"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )

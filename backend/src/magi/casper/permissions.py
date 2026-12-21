@@ -8,6 +8,7 @@ from collections.abc import Iterable
 from typing import Final
 
 SESSIONS_USE: Final = "sessions.use"
+SESSIONS_COLLABORATE: Final = "sessions.collaborate"
 DOCUMENTS_READ_SHARED: Final = "documents.read_shared"
 DOCUMENTS_WRITE_OWN: Final = "documents.write_own"
 DOCUMENTS_EDIT_SHARED: Final = "documents.edit_shared"
@@ -22,6 +23,7 @@ SETTINGS_MANAGE: Final = "settings.manage"
 
 PERMISSIONS: Final[dict[str, str]] = {
     SESSIONS_USE: "Create and use chat sessions",
+    SESSIONS_COLLABORATE: "Ask questions in sessions shared with write access",
     DOCUMENTS_READ_SHARED: "Read shared documents",
     DOCUMENTS_WRITE_OWN: "Create and edit own documents",
     DOCUMENTS_EDIT_SHARED: "Edit shared documents",
@@ -38,7 +40,7 @@ PERMISSIONS: Final[dict[str, str]] = {
 ALL_PERMISSIONS: Final[frozenset[str]] = frozenset(PERMISSIONS)
 
 READER_PERMISSIONS: Final[frozenset[str]] = frozenset(
-    {SESSIONS_USE, DOCUMENTS_READ_SHARED, DOCUMENTS_WRITE_OWN}
+    {SESSIONS_USE, SESSIONS_COLLABORATE, DOCUMENTS_READ_SHARED, DOCUMENTS_WRITE_OWN}
 )
 EDITOR_PERMISSIONS: Final[frozenset[str]] = READER_PERMISSIONS | {
     DOCUMENTS_EDIT_SHARED,

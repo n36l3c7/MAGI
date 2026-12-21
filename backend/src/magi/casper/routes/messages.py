@@ -1,25 +1,28 @@
 """Chat messages: read a session's history, send a message and stream the answer.
 
-Reading follows the session rule (owner, or anyone when shared). Sending is for
-the owner only. The request's database session is closed before streaming starts.
+Reading follows the session rule (``magi.casper.session_access``). Asking needs the
+``write`` level (the owner, or a participant with ``sessions.collaborate``) and the
+floor: retrieval then acts with the identity and permissions of whoever asks. The answer
+runs on the server (``magi.casper.live``): the asker's stream is one more listener, and
+closing it does not stop the answer; only ``stop`` does. The request's database session
+is closed before streaming starts.
 """
 
 import uuid
 from datetime import timedelta
-from functools import partial
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select
 
 from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
-from magi.casper import permissions
+from magi.casper import floor, live, permissions, session_access
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
 from magi.casper.models import Message, MessageStatus, SessionVisibility, User
-from magi.casper.routes.chat_sessions import get_visible_session, require_owner
 from magi.casper.routes.common import Pagination
+from magi.casper.routes.live import AccessMark
 from magi.casper.schemas import CitationOut, MessageCreate, MessageOut, Page
-from magi.casper.sse import EventStreamResponse
+from magi.casper.sse import Emit, EventStreamResponse
 from magi.config import get_settings
 from magi.orchestrator import store
 from magi.orchestrator.pipeline import PastMessage, TurnInput
@@ -28,20 +31,23 @@ from magi.orchestrator.queries import (
     answers_with_unreadable_sources,
     message_citations,
 )
-from magi.orchestrator.turn import Turn, abort_turn, run_turn
+from magi.orchestrator.turn import Turn, abort_turn
 
 router = APIRouter(prefix="/sessions", tags=["messages"])
 
 Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 
 CODE_STREAM_IN_PROGRESS = "stream_in_progress"
+CODE_NOT_STREAMING = "not_streaming"
+CODE_STOP_NOT_ALLOWED = "stop_not_allowed"
+CODE_MESSAGE_NOT_FOUND = "message_not_found"
 
 
 @router.get("/{session_id}/messages")
 async def list_messages(
     session_id: uuid.UUID, ctx: Member, db: DbSession, page: Pagination
 ) -> Page[MessageOut]:
-    chat, _ = await get_visible_session(db, ctx, session_id)
+    chat = (await session_access.load(db, ctx, session_id)).chat
     total = (
         await db.execute(
             select(func.count()).select_from(Message).where(Message.session_id == session_id)
@@ -49,14 +55,16 @@ async def list_messages(
     ).scalar_one()
     rows = (
         await db.execute(
-            select(Message)
+            select(Message, User.display_name)
+            .outerjoin(User, User.id == Message.author_id)
             .where(Message.session_id == session_id)
             .order_by(Message.seq)
             .limit(page.limit)
             .offset(page.offset)
         )
-    ).scalars()
-    messages = list(rows)
+    ).all()
+    messages = [m for m, _ in rows]
+    authors = {m.id: name for m, name in rows}
     viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
     answers = [m.id for m in messages if m.role == "assistant"]
     # Citations come back filtered for the caller in SQL: a personal source of the
@@ -75,13 +83,39 @@ async def list_messages(
             for m in messages
             if m.role == "assistant" and m.status == MessageStatus.STREAMING.value
         }
+    else:
+        # The owner reads their own answers as before. An answer a participant asked may
+        # hold material the owner may not read (shared documents without
+        # ``documents.read_shared``): the same rule as for any other reader. An answer
+        # whose asker is unknown is not taken for the owner's.
+        askers = await store.answer_askers(db, answers)
+        others = [a for a in answers if askers.get(a) != chat.owner_id]
+        redacted = await answers_with_unreadable_sources(db, others, viewer)
+        redacted |= {
+            m.id for m in messages if m.id in others and m.status == MessageStatus.STREAMING.value
+        }
 
     def out(m: Message) -> MessageOut:
+        base = MessageOut.model_validate(m).model_copy(
+            update={"author_display_name": authors.get(m.id)}
+        )
         if m.id in redacted:
-            return MessageOut.model_validate(m).model_copy(
-                update={"content": "", "citations": [], "redacted": True}
+            # Nothing that tells the size, timing or ending of the withheld text.
+            return base.model_copy(
+                update={
+                    "content": "",
+                    "citations": [],
+                    "redacted": True,
+                    "input_tokens": None,
+                    "output_tokens": None,
+                    "stop_reason": None,
+                    "error_kind": None,
+                    "completed_at": None,
+                    "provider": None,
+                    "model": None,
+                }
             )
-        return MessageOut.model_validate(m).model_copy(
+        return base.model_copy(
             update={
                 "citations": [
                     CitationOut(
@@ -110,13 +144,19 @@ async def list_messages(
     responses={200: {"content": {"text/event-stream": {}}, "description": "Answer stream"}},
 )
 async def post_message(
-    session_id: uuid.UUID, body: MessageCreate, ctx: Member, db: DbSession, clock: ClockDep
+    session_id: uuid.UUID,
+    body: MessageCreate,
+    mark: AccessMark,
+    ctx: Member,
+    db: DbSession,
+    clock: ClockDep,
 ) -> Response:
     settings = get_settings()
     lease: ProviderLease | None = None
     try:
-        chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
-        require_owner(chat, ctx)
+        found = await session_access.load(db, ctx, session_id, lock=True)
+        session_access.require_write(found)
+        chat = found.chat
         if chat.archived_at is not None:
             raise api_error(status.HTTP_409_CONFLICT, "session_archived", "The session is archived")
         try:
@@ -132,7 +172,7 @@ async def post_message(
             cutoff=now - timedelta(seconds=settings.chat_stream_stale_seconds),
             session_id=chat.id,
         )
-        # One streaming answer per session and a cap per user. The user row lock
+        # One streaming answer per session and a cap per asking user. The user row lock
         # serializes concurrent starts of the same user across sessions.
         await db.execute(select(User.id).where(User.id == ctx.user.id).with_for_update())
         if await store.count_user_streaming(db, ctx.user.id) >= settings.chat_max_streams_per_user:
@@ -145,18 +185,31 @@ async def post_message(
             db, chat.id, budget=settings.chat_history_token_budget
         )
         try:
-            opened = await store.open_turn(db, chat, body.content, now)
+            opened = await store.open_turn(db, chat, body.content, now, author_id=ctx.user.id)
         except store.StreamInProgress:
             raise api_error(
                 status.HTTP_409_CONFLICT,
                 CODE_STREAM_IN_PROGRESS,
                 "An answer is already streaming in this session",
             ) from None
+        # One writer at a time: the floor is taken if free, and kept for the answer.
+        try:
+            held, _ = await floor.claim(db, chat, ctx.user.id, now, until=None)
+        except floor.FloorTaken as exc:
+            raise exc.http() from None
+        question = await db.get(Message, opened.user_message_id)
+        assert question is not None  # noqa: S101 - flushed by open_turn
+        message = live.message_payload(
+            MessageOut.model_validate(question).model_copy(
+                update={"author_display_name": ctx.user.display_name}
+            )
+        )
         await db.commit()
         turn_input = TurnInput(
             session_id=chat.id,
             owner_id=chat.owner_id,
-            # Retrieval acts as the session owner (the only one who may send).
+            # Retrieval acts as whoever asks, with their own permissions.
+            asker_id=ctx.user.id,
             include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED),
             provider_id=chat.provider,
             model=chat.model,
@@ -184,4 +237,70 @@ async def post_message(
         clock=clock,
         heartbeat_seconds=settings.chat_heartbeat_seconds,
     )
-    return EventStreamResponse(partial(run_turn, turn), on_abort=partial(abort_turn, turn))
+    answer = live.LiveTurn(
+        hub=live.hub,
+        session_id=session_id,
+        message_id=opened.assistant_message_id,
+        asker_id=ctx.user.id,
+        owner_id=turn_input.owner_id,
+        clock=clock,
+    )
+    mine = live.Subscriber(
+        session_id=session_id,
+        user_id=ctx.user.id,
+        display_name=ctx.user.display_name,
+        login_session_id=ctx.login_session.id,
+        clock=clock,
+        kind=live.Kind.DIRECT,
+        level=found.level,
+        include_shared=turn_input.include_shared,
+        mark=mark,
+    )
+    answer.direct.append(mine)
+    try:
+        live.hub.turn_started(answer, message, held)
+        live.manager.start(turn, answer)
+    except BaseException:
+        if not live.manager.running(turn.message_id):
+            live.hub.turn_ended(answer)
+            await abort_turn(turn)
+        raise
+
+    async def stream(emit: Emit) -> None:
+        await live.pump(mine, emit)
+
+    async def gone() -> None:
+        live.hub.detach(mine)
+
+    return EventStreamResponse(stream, on_abort=gone)
+
+
+@router.post("/{session_id}/messages/{message_id}/stop", status_code=status.HTTP_204_NO_CONTENT)
+async def stop_message(
+    session_id: uuid.UUID, message_id: uuid.UUID, ctx: Member, db: DbSession
+) -> Response:
+    """Stop a running answer: its asker or the session owner. It ends as cancelled."""
+    try:
+        found = await session_access.load(db, ctx, session_id)
+        role = (
+            await db.execute(
+                select(Message.role).where(
+                    Message.id == message_id, Message.session_id == session_id
+                )
+            )
+        ).scalar_one_or_none()
+        if role != "assistant":
+            raise api_error(status.HTTP_404_NOT_FOUND, CODE_MESSAGE_NOT_FOUND, "Message not found")
+        if not found.owned:
+            askers = await store.answer_askers(db, [message_id])
+            if askers.get(message_id) != ctx.user.id:
+                raise api_error(
+                    status.HTTP_403_FORBIDDEN,
+                    CODE_STOP_NOT_ALLOWED,
+                    "Only who asked or the session owner can stop this answer",
+                )
+    finally:
+        await db.close()
+    if not await live.manager.stop(message_id):
+        raise api_error(status.HTTP_409_CONFLICT, CODE_NOT_STREAMING, "The answer is not running")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

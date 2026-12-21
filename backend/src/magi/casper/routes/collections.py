@@ -17,7 +17,7 @@ from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import audit, permissions
+from magi.casper import audit, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
 from magi.casper.schemas import StrictModel
@@ -261,6 +261,8 @@ async def update_collection(
         except IntegrityError:
             await db.rollback()
             raise _name_taken() from None
+        # Running answers are checked again against the collection's new state.
+        live.hub.recheck_answers()
         await db.refresh(row)
     return _out(row, await _count(db, ctx, row.id))
 
