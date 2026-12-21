@@ -1,17 +1,29 @@
+/* The thread is the page's own scroll area, not a box: it fills the space between the top
+   bar and the dock, and the column inside is centred. */
 .thread {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-3) var(--space-1);
+  padding: 26px clamp(var(--space-4), 3vw, 28px) var(--space-4);
+}
+
+.thread:focus-visible {
+  outline-offset: -2px;
+}
+
+.col {
+  max-width: 760px;
+  margin: 0 auto;
 }
 
 .empty {
   color: var(--color-text-muted);
+  text-align: center;
 }
 
 .list {
   display: grid;
-  gap: var(--space-5);
+  gap: 22px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -21,29 +33,26 @@
   min-width: 0;
 }
 
-.who {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-
-.model {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  font-weight: 400;
-}
-
+/* Questions: right-aligned bubble with the author's name. */
 .user {
-  margin-left: auto;
-  max-width: 42rem;
-  padding: var(--space-3) var(--space-4);
+  display: flex;
+  justify-content: flex-end;
+  border-radius: var(--radius-md);
+}
+
+.bubble {
+  max-width: 78%;
+  padding: 10px 14px;
   background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius);
+  border-radius: 12px 12px 2px 12px;
+}
+
+.who {
+  margin: 0 0 2px;
+  color: var(--color-text-faint);
+  font-size: 0.71875rem;
+  font-weight: 500;
+  text-align: right;
 }
 
 .question {
@@ -52,26 +61,106 @@
   overflow-wrap: anywhere;
 }
 
+/* Answers: the full column, no bubble. */
 .assistant {
-  max-width: 52rem;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+  font-size: 0.90625rem;
+  line-height: 1.65;
+}
+
+.user:focus-visible,
+.assistant:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.answerWho {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.brand {
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: var(--color-orange);
+}
+
+.model {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: var(--color-text-faint);
 }
 
 .status {
   margin: var(--space-2) 0 0;
 }
 
-.foot {
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.source {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 6px 10px;
+  background: transparent;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+  font-size: 0.78125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.source:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.source b {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--color-orange);
+}
+
+.sourceTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-1);
   margin-top: var(--space-2);
 }
 
 .cites {
-  margin: 0;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  margin-left: var(--space-2);
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
 }
 
 .phases {
@@ -83,9 +172,10 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-sm);
+  gap: var(--space-3);
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-muted);
+  font-size: 0.78125rem;
 }
 
 .notice {
@@ -101,7 +191,7 @@
 }
 
 .liveWrap {
-  max-width: 52rem;
+  min-width: 0;
 }
 
 .liveText {
@@ -113,8 +203,18 @@
   overflow: hidden;
 }
 
+/* An answer the reader may not see: a dashed box, never any text of the answer. */
 .redacted {
   margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--color-control);
+  border-radius: var(--radius);
   color: var(--color-text-muted);
-  font-style: italic;
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 600px) {
+  .bubble {
+    max-width: 92%;
+  }
 }

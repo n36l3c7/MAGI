@@ -1,7 +1,6 @@
 .grid {
   display: grid;
-  gap: var(--space-5);
-  max-width: 44rem;
+  gap: var(--space-4);
 }
 
 .facts {

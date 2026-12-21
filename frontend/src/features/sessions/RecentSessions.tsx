@@ -1,0 +1,46 @@
+import { useQuery } from '@tanstack/react-query';
+import { queryKeys } from '../../api/keys';
+import { sessionsApi } from '../../api/resources';
+import type { ChatSession, SessionListParams } from '../../api/types';
+import { ContextMenu, useContextMenu } from '../../components';
+import { paths } from '../../app/paths';
+import { t } from '../../i18n';
+import { SidebarSlot, SidebarSlotLink, SidebarSlotList } from '../shell/SidebarSlot';
+import { sessionPath } from './links';
+import { useSessionMenu } from './useSessionMenu';
+
+const RECENT = 8;
+const PARAMS: SessionListParams = {
+  scope: 'all',
+  include_archived: false,
+  limit: RECENT,
+  offset: 0,
+};
+
+/** The latest sessions in the sidebar, with the same context menu as the list rows. */
+export function RecentSessions() {
+  const menu = useContextMenu<ChatSession>();
+  const actions = useSessionMenu();
+  const recent = useQuery({
+    queryKey: queryKeys.sessionList(PARAMS),
+    queryFn: ({ signal }) => sessionsApi.list(PARAMS, { signal }),
+  });
+  return (
+    <>
+      <SidebarSlot label={t('sessions.recent.title')}>
+        <SidebarSlotList>
+          {(recent.data?.items ?? []).map((session) => (
+            <li key={session.id} {...menu.bind(session)}>
+              <SidebarSlotLink to={sessionPath(session.id)}>{session.title}</SidebarSlotLink>
+            </li>
+          ))}
+          <li>
+            <SidebarSlotLink to={paths.sessions}>{t('sessions.recent.all')}</SidebarSlotLink>
+          </li>
+        </SidebarSlotList>
+      </SidebarSlot>
+      <ContextMenu menu={menu} label={t('sessions.menu.label')} items={(s) => actions.items(s)} />
+      {actions.dialogs}
+    </>
+  );
+}

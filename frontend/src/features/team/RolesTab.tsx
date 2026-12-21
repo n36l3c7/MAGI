@@ -5,18 +5,23 @@ import type { Role } from '../../api/types';
 import {
   Badge,
   Button,
+  Card,
   ConfirmDialog,
+  ContextMenu,
   DataTable,
   Icon,
   Menu,
   Skeleton,
+  useContextMenu,
   useToast,
   type Column,
+  type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { usePermissionCatalogue, useRoleList } from './hooks';
 import { teamErrorMessage } from './messages';
+import { PermissionMatrix } from './PermissionMatrix';
 import { RoleDialog } from './RoleDialog';
 import styles from './Team.module.css';
 
@@ -30,6 +35,25 @@ export function RolesTab() {
   const roles = listed as Role[] | undefined;
   const catalogue = usePermissionCatalogue();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const menu = useContextMenu<Role>();
+
+  const roleItems = (r: Role): MenuItem[] => [
+    {
+      id: 'edit',
+      label: t('team.roles.edit'),
+      onSelect: () => setDialog({ kind: 'edit', role: r }),
+    },
+    {
+      id: 'delete',
+      label: t('team.roles.delete'),
+      separated: true,
+      danger: true,
+      disabled: r.is_system || r.user_count > 0,
+      onSelect: () => setDialog({ kind: 'delete', role: r }),
+    },
+  ];
+  const selected = roles?.find((r) => r.id === selectedId) ?? null;
 
   const columns: Column<Role>[] = [
     {
@@ -72,20 +96,7 @@ export function RolesTab() {
           label={t('team.roles.actionsFor', { name: r.name })}
           alignEnd
           trigger={<Icon name="more" />}
-          items={[
-            {
-              id: 'edit',
-              label: t('team.roles.edit'),
-              onSelect: () => setDialog({ kind: 'edit', role: r }),
-            },
-            {
-              id: 'delete',
-              label: t('team.roles.delete'),
-              separated: true,
-              disabled: r.is_system || r.user_count > 0,
-              onSelect: () => setDialog({ kind: 'delete', role: r }),
-            },
-          ]}
+          items={roleItems(r)}
         />
       ),
     },
@@ -124,14 +135,50 @@ export function RolesTab() {
         </div>
       ) : null}
       {roles ? (
-        <DataTable
-          caption={t('team.roles.caption')}
-          columns={columns}
-          rows={roles}
-          getRowKey={(r) => r.id}
-          empty={t('team.roles.empty')}
-        />
+        <div className={styles.split}>
+          <DataTable
+            caption={t('team.roles.caption')}
+            columns={columns}
+            rows={roles}
+            getRowKey={(r) => r.id}
+            empty={t('team.roles.empty')}
+            getRowProps={(r) => ({
+              ...menu.bind(r),
+              tabIndex: 0,
+              'aria-selected': selectedId === r.id || undefined,
+              onClick: (event) => {
+                if ((event.target as Element).closest('a, button, [role="menu"]')) return;
+                setSelectedId(r.id);
+              },
+              onKeyDown: (event) => {
+                menu.bind(r).onKeyDown(event);
+                if (event.key === 'Enter' && event.target === event.currentTarget) {
+                  setSelectedId(r.id);
+                }
+              },
+            })}
+          />
+          <div className={styles.rail}>
+            {selected && catalogue.data ? (
+              <Card
+                title={t('team.members.permissionsOf', { role: selected.name })}
+                aria-label={t('team.roles.checklist')}
+              >
+                <PermissionMatrix
+                  catalogue={catalogue.data.items}
+                  selected={selected.permissions}
+                  held={catalogue.data.items.map((p) => p.name)}
+                  readOnly
+                  onChange={() => undefined}
+                />
+              </Card>
+            ) : (
+              <p className={styles.muted}>{t('team.roles.pickOne')}</p>
+            )}
+          </div>
+        </div>
       ) : null}
+      <ContextMenu menu={menu} label={t('team.roles.menuLabel')} items={roleItems} />
 
       {dialog?.kind === 'edit' && catalogue.data ? (
         <RoleDialog

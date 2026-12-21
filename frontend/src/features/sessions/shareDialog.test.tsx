@@ -5,6 +5,7 @@ import { errorBody } from '../../test/fixtures';
 import { frame, makeMessage, makeSession, OTHER_USER } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
 import { server } from '../../test/server';
+import { chooseOption } from '../../test/select';
 
 const CARLA = '44444444-4444-4444-8444-444444444444';
 const candidates = [
@@ -35,12 +36,12 @@ describe('share dialog', () => {
     const dialog = await openDialog(user);
     const select = within(dialog).getByLabelText('Accesso del team');
     expect(select).toHaveValue('none');
-    await user.selectOptions(select, 'read');
+    await chooseOption(user, select, 'read');
     await waitFor(() => expect(patches(backend)[0]?.body).toEqual({ team_access: 'read' }));
     await waitFor(() =>
       expect(within(dialog).getByLabelText('Accesso del team')).toHaveValue('read'),
     );
-    await user.selectOptions(within(dialog).getByLabelText('Accesso del team'), 'write');
+    await chooseOption(user, within(dialog).getByLabelText('Accesso del team'), 'write');
     await waitFor(() => expect(patches(backend)[1]?.body).toEqual({ team_access: 'write' }));
   });
 
@@ -58,7 +59,7 @@ describe('share dialog', () => {
     await waitFor(() =>
       expect(within(dialog).queryByRole('button', { name: 'Aggiungi Bruno Verdi' })).toBeNull(),
     );
-    await user.selectOptions(within(dialog).getByLabelText('Livello da assegnare'), 'write');
+    await chooseOption(user, within(dialog).getByLabelText('Livello da assegnare'), 'write');
     await user.click(await within(dialog).findByRole('button', { name: 'Aggiungi Carla Neri' }));
     await waitFor(() =>
       expect(backend.calls.find((c) => c.method === 'PUT')?.body).toEqual({ level: 'write' }),
@@ -70,7 +71,7 @@ describe('share dialog', () => {
       expect(within(dialog).queryByRole('button', { name: 'Aggiungi Carla Neri' })).toBeNull(),
     );
 
-    await user.selectOptions(level, 'read');
+    await chooseOption(user, level, 'read');
     await waitFor(() =>
       expect(backend.calls.filter((c) => c.method === 'PUT')[1]?.body).toEqual({ level: 'read' }),
     );
@@ -114,7 +115,7 @@ describe('share dialog', () => {
       }),
     );
     const dialog = await openDialog(user);
-    await user.selectOptions(within(dialog).getByLabelText('Accesso del team'), 'read');
+    await chooseOption(user, within(dialog).getByLabelText('Accesso del team'), 'read');
     const ack = await screen.findByRole('dialog', {
       name: 'Condividere anche le fonti personali?',
     });
@@ -168,7 +169,7 @@ describe('share dialog', () => {
       ),
     );
     const dialog = await openDialog(user);
-    await user.selectOptions(within(dialog).getByLabelText('Accesso del team'), 'write');
+    await chooseOption(user, within(dialog).getByLabelText('Accesso del team'), 'write');
     const ack = await screen.findByRole('dialog', {
       name: 'Condividere anche le fonti personali?',
     });
@@ -187,7 +188,7 @@ describe('share dialog', () => {
       ),
     );
     const dialog = await openDialog(user);
-    await user.selectOptions(within(dialog).getByLabelText('Accesso del team'), 'read');
+    await chooseOption(user, within(dialog).getByLabelText('Accesso del team'), 'read');
     expect(await within(dialog).findByText(/sta già arrivando una risposta/)).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Accesso del team')).toHaveValue('none');
   });

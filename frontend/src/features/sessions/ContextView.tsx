@@ -6,6 +6,7 @@ import {
   AtFieldMark,
   Badge,
   Button,
+  Card,
   DataTable,
   Dialog,
   Skeleton,
@@ -181,10 +182,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
         })}
       </p>
 
-      <section aria-labelledby="context-composition" className={styles.stack}>
-        <h3 id="context-composition" className={styles.heading}>
-          {t('sessions.context.composition')}
-        </h3>
+      <Card title={t('sessions.context.composition')} className={styles.card}>
         <div className={styles.bar} aria-hidden="true">
           {PARTS.map((key) => (
             <span
@@ -221,38 +219,32 @@ function ContextDetails({ context }: { context: MessageContext }) {
           rows={rows}
           getRowKey={(r) => r.key}
         />
-      </section>
+      </Card>
 
       {context.at_field_excluded.length > 0 ? (
-        <section aria-labelledby="context-atfield" className={styles.stack}>
-          <h3 id="context-atfield" className={styles.heading}>
-            <AtFieldMark>{t('sessions.context.atField')}</AtFieldMark>
-          </h3>
+        <Card
+          title={<AtFieldMark>{t('sessions.context.atField')}</AtFieldMark>}
+          className={styles.card}
+        >
           <ul className={styles.plainList}>
             {context.at_field_excluded.map((c) => (
               <li key={c.id}>{c.name}</li>
             ))}
           </ul>
-        </section>
+        </Card>
       ) : null}
 
       {warnings.length > 0 ? (
-        <section aria-labelledby="context-warnings" className={styles.stack}>
-          <h3 id="context-warnings" className={styles.heading}>
-            {t('sessions.context.warnings')}
-          </h3>
+        <Card title={t('sessions.context.warnings')} className={styles.card}>
           <ul className={styles.plainList}>
             {warnings.map((w) => (
               <li key={w}>{w}</li>
             ))}
           </ul>
-        </section>
+        </Card>
       ) : null}
 
-      <section aria-labelledby="context-items" className={styles.stack}>
-        <h3 id="context-items" className={styles.heading}>
-          {t('sessions.context.itemsTitle')}
-        </h3>
+      <Card title={t('sessions.context.itemsTitle')} className={styles.card}>
         <DataTable
           caption={t('sessions.context.itemsCaption')}
           columns={columns}
@@ -260,7 +252,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
           getRowKey={(i) => `${i.ordinal}`}
           empty={t('sessions.context.noItems')}
         />
-      </section>
+      </Card>
 
       {context.prompt_withheld && context.system_prompt === null && context.user_turn === null ? (
         <p className={styles.note}>{t('sessions.context.promptWithheld')}</p>

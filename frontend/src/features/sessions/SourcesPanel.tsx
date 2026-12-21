@@ -1,16 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type HTMLAttributes } from 'react';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
-import type { ChatSession, Collection, SessionSource, SourceState } from '../../api/types';
+import type { ChatSession, Collection, SessionSource } from '../../api/types';
 import {
   AtFieldMark,
   Badge,
   Button,
+  Card,
   Checkbox,
+  ContextMenu,
   Drawer,
   FormError,
   Skeleton,
+  Tabs,
+  useContextMenu,
   useToast,
 } from '../../components';
 import { t } from '../../i18n';
@@ -19,6 +23,7 @@ import { apiErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
 import { useCollections, useSources } from './queries';
 import { SourceReader } from './SourceReader';
+import { useSourceChange, useSourceItems } from './sourceActions';
 import styles from './SourcesPanel.module.css';
 
 export interface ReaderTarget {
@@ -38,6 +43,11 @@ interface Props {
 
 /** Side panel: documents used in the session, the reader of a cited version, collections. */
 export function SourcesPanel({ session, open, onClose, reader, onReader, citedVersions }: Props) {
+  const list = (
+    <PanelBoundary name={t('sessions.sources.listName')}>
+      <SourceList session={session} citedVersions={citedVersions} onReader={onReader} />
+    </PanelBoundary>
+  );
   return (
     <Drawer open={open} onClose={onClose} title={t('sessions.sources.title')}>
       {reader ? (
@@ -49,17 +59,24 @@ export function SourcesPanel({ session, open, onClose, reader, onReader, citedVe
             onBack={() => onReader(null)}
           />
         </PanelBoundary>
+      ) : session.owned ? (
+        <Tabs
+          label={t('sessions.sources.title')}
+          items={[
+            { id: 'documents', label: t('sessions.sources.listName'), content: list },
+            {
+              id: 'collections',
+              label: t('sessions.collections.title'),
+              content: (
+                <PanelBoundary name={t('sessions.collections.title')}>
+                  <CollectionsEditor session={session} />
+                </PanelBoundary>
+              ),
+            },
+          ]}
+        />
       ) : (
-        <div className={styles.stack}>
-          <PanelBoundary name={t('sessions.sources.listName')}>
-            <SourceList session={session} citedVersions={citedVersions} onReader={onReader} />
-          </PanelBoundary>
-          {session.owned ? (
-            <PanelBoundary name={t('sessions.collections.title')}>
-              <CollectionsEditor session={session} />
-            </PanelBoundary>
-          ) : null}
-        </div>
+        list
       )}
     </Drawer>
   );
@@ -74,21 +91,24 @@ function SourceList({
   citedVersions: ReadonlyMap<string, number>;
   onReader: (target: ReaderTarget) => void;
 }) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
   const sources = useSources(session.id);
-  const change = useMutation({
-    mutationFn: ({ source, state }: { source: SessionSource; state: SourceState | 'none' }) =>
-      sessionsApi.setSource(session.id, source.document_id, state),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.sources(session.id) }),
-    onError: (error) => toast.show(apiErrorText(error)),
+  const change = useSourceChange(session);
+  const menu = useContextMenu<SessionSource>();
+  const itemsFor = useSourceItems(session, onReader);
+  const refOf = (source: SessionSource) => ({
+    documentId: source.document_id,
+    title: source.title,
+    state: source.state,
+    deleted: source.deleted,
+    version: citedVersions.get(source.document_id),
+  });
+  const rowProps = (source: SessionSource): HTMLAttributes<HTMLElement> => ({
+    ...menu.bind(source),
+    tabIndex: 0,
   });
 
   return (
-    <section aria-labelledby="sources-list-title" className={styles.section}>
-      <h3 id="sources-list-title" className={styles.heading}>
-        {t('sessions.sources.listName')}
-      </h3>
+    <section aria-label={t('sessions.sources.listName')} className={styles.section}>
       {sources.isPending ? (
         <div aria-busy="true" className={styles.stack}>
           <Skeleton className={styles.skeleton} />
@@ -105,104 +125,125 @@ function SourceList({
         <ul className={styles.list}>
           {sources.data.map((source) => {
             const version = citedVersions.get(source.document_id);
-            const busy =
-              change.isPending && change.variables?.source.document_id === source.document_id;
+            const busy = change.isPending && change.variables?.documentId === source.document_id;
             return (
-              <li key={source.document_id} className={styles.item}>
-                <div className={styles.itemHead}>
-                  <span className={styles.docTitle}>{source.title}</span>
-                  {source.deleted ? (
-                    <Badge tone="solid">{t('sessions.reader.deleted')}</Badge>
-                  ) : null}
-                  {source.state === 'pinned' ? <Badge>{t('sessions.sources.pinned')}</Badge> : null}
-                  {source.state === 'excluded' ? (
-                    <Badge tone="muted">{t('sessions.sources.excluded')}</Badge>
-                  ) : null}
-                </div>
-                <p className={styles.counts}>
-                  <span>{t('sessions.sources.retrieved', { count: source.times_retrieved })}</span>
-                  {' · '}
-                  <span>{t('sessions.sources.cited', { count: source.times_cited })}</span>
-                  {source.last_used_at ? (
-                    <>
-                      {' · '}
-                      <span>
-                        {t('sessions.sources.lastUsed', {
-                          when: formatDateTime(source.last_used_at),
-                        })}
-                      </span>
-                    </>
-                  ) : null}
-                </p>
-                <div className={styles.actions}>
-                  {session.owned ? (
-                    <>
-                      <Button
-                        loading={busy}
-                        aria-label={t(
-                          source.state === 'pinned'
-                            ? 'sessions.sources.unpinFor'
-                            : 'sessions.sources.pinFor',
-                          { title: source.title },
-                        )}
-                        aria-pressed={source.state === 'pinned'}
-                        onClick={() =>
-                          change.mutate({
-                            source,
-                            state: source.state === 'pinned' ? 'none' : 'pinned',
-                          })
-                        }
-                      >
-                        {t(
-                          source.state === 'pinned'
-                            ? 'sessions.sources.unpin'
-                            : 'sessions.sources.pin',
-                        )}
-                      </Button>
-                      <Button
-                        loading={busy}
-                        aria-label={t(
-                          source.state === 'excluded'
-                            ? 'sessions.sources.includeFor'
-                            : 'sessions.sources.excludeFor',
-                          { title: source.title },
-                        )}
-                        aria-pressed={source.state === 'excluded'}
-                        onClick={() =>
-                          change.mutate({
-                            source,
-                            state: source.state === 'excluded' ? 'none' : 'excluded',
-                          })
-                        }
-                      >
-                        {t(
-                          source.state === 'excluded'
-                            ? 'sessions.sources.include'
-                            : 'sessions.sources.exclude',
-                        )}
-                      </Button>
-                    </>
-                  ) : null}
-                  {version !== undefined ? (
-                    <Button
-                      variant="ghost"
-                      aria-label={t('sessions.sources.openFor', {
-                        title: source.title,
-                        number: version,
-                      })}
-                      onClick={() => onReader({ documentId: source.document_id, version })}
-                    >
-                      {t('sessions.sources.open', { number: version })}
-                    </Button>
-                  ) : (
-                    <span className={styles.muted}>{t('sessions.sources.notCitedYet')}</span>
-                  )}
-                </div>
+              <li key={source.document_id}>
+                <Card
+                  headingLevel={4}
+                  title={source.title}
+                  className={styles.item}
+                  {...rowProps(source)}
+                  actions={
+                    <span className={styles.badges}>
+                      {source.deleted ? (
+                        <Badge tone="solid">{t('sessions.reader.deleted')}</Badge>
+                      ) : null}
+                      {source.state === 'pinned' ? (
+                        <Badge>{t('sessions.sources.pinned')}</Badge>
+                      ) : null}
+                      {source.state === 'excluded' ? (
+                        <Badge tone="muted">{t('sessions.sources.excluded')}</Badge>
+                      ) : null}
+                    </span>
+                  }
+                  footer={
+                    <div className={styles.actions}>
+                      {session.owned ? (
+                        <>
+                          <Button
+                            size="sm"
+                            loading={busy}
+                            aria-label={t(
+                              source.state === 'pinned'
+                                ? 'sessions.sources.unpinFor'
+                                : 'sessions.sources.pinFor',
+                              { title: source.title },
+                            )}
+                            aria-pressed={source.state === 'pinned'}
+                            onClick={() =>
+                              change.mutate({
+                                documentId: source.document_id,
+                                state: source.state === 'pinned' ? 'none' : 'pinned',
+                              })
+                            }
+                          >
+                            {t(
+                              source.state === 'pinned'
+                                ? 'sessions.sources.unpin'
+                                : 'sessions.sources.pin',
+                            )}
+                          </Button>
+                          <Button
+                            size="sm"
+                            loading={busy}
+                            aria-label={t(
+                              source.state === 'excluded'
+                                ? 'sessions.sources.includeFor'
+                                : 'sessions.sources.excludeFor',
+                              { title: source.title },
+                            )}
+                            aria-pressed={source.state === 'excluded'}
+                            onClick={() =>
+                              change.mutate({
+                                documentId: source.document_id,
+                                state: source.state === 'excluded' ? 'none' : 'excluded',
+                              })
+                            }
+                          >
+                            {t(
+                              source.state === 'excluded'
+                                ? 'sessions.sources.include'
+                                : 'sessions.sources.exclude',
+                            )}
+                          </Button>
+                        </>
+                      ) : null}
+                      {version !== undefined ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={t('sessions.sources.openFor', {
+                            title: source.title,
+                            number: version,
+                          })}
+                          onClick={() => onReader({ documentId: source.document_id, version })}
+                        >
+                          {t('sessions.sources.open', { number: version })}
+                        </Button>
+                      ) : (
+                        <span className={styles.muted}>{t('sessions.sources.notCitedYet')}</span>
+                      )}
+                    </div>
+                  }
+                >
+                  <p className={styles.counts}>
+                    <span>
+                      {t('sessions.sources.retrieved', { count: source.times_retrieved })}
+                    </span>
+                    {' · '}
+                    <span>{t('sessions.sources.cited', { count: source.times_cited })}</span>
+                    {source.last_used_at ? (
+                      <>
+                        {' · '}
+                        <span>
+                          {t('sessions.sources.lastUsed', {
+                            when: formatDateTime(source.last_used_at),
+                          })}
+                        </span>
+                      </>
+                    ) : null}
+                  </p>
+                </Card>
               </li>
             );
           })}
         </ul>
       )}
+      <ContextMenu
+        menu={menu}
+        label={t('sessions.menu.sourceLabel')}
+        items={(source) => itemsFor(refOf(source))}
+      />
     </section>
   );
 }
@@ -214,10 +255,7 @@ function CollectionsEditor({ session }: { session: ChatSession }) {
     queryFn: ({ signal }) => sessionsApi.collections(session.id, { signal }),
   });
   return (
-    <section aria-labelledby="collections-title" className={styles.section}>
-      <h3 id="collections-title" className={styles.heading}>
-        {t('sessions.collections.title')}
-      </h3>
+    <section aria-label={t('sessions.collections.title')} className={styles.section}>
       {collections.isPending || selection.isPending ? (
         <Skeleton className={styles.skeleton} />
       ) : collections.isError || selection.isError ? (

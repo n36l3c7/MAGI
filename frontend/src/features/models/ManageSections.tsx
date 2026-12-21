@@ -1,8 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { isApiError } from '../../api/errors';
-import { queryKeys } from '../../api/keys';
-import { providersApi } from '../../api/resources';
 import type { Provider, ProviderTestResult } from '../../api/types';
 import {
   Button,
@@ -14,13 +10,13 @@ import {
   TextArea,
   TextField,
   useToast,
-  type StatusLevel,
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { useSubmit } from '../auth/useSubmit';
 import { modelsErrorMessage } from './messages';
 import styles from './Models.module.css';
+import { TEST_LEVEL, useEnableToggle, useProviderTest } from './providerActions';
 import { useProviderWriter } from './useProviderWriter';
 
 interface SectionProps {
@@ -30,14 +26,7 @@ interface SectionProps {
 // --- enable / disable -------------------------------------------------------------------
 
 export function EnabledSection({ provider }: SectionProps) {
-  const write = useProviderWriter(provider.id);
-  const toast = useToast();
-  const [confirming, setConfirming] = useState(false);
-  const toggle = useSubmit(async (enabled: boolean) => {
-    await write({ enabled });
-    toast.show(t(enabled ? 'models.enabled.enabledToast' : 'models.enabled.disabledToast'));
-  });
-
+  const toggle = useEnableToggle(provider);
   return (
     <Panel title={t('models.enabled.title')} headingLevel={3}>
       <Switch
@@ -45,27 +34,10 @@ export function EnabledSection({ provider }: SectionProps) {
         hint={t('models.enabled.hint')}
         checked={provider.enabled}
         disabled={toggle.pending}
-        onChange={(event) => {
-          if (event.target.checked) void toggle.run(true);
-          else setConfirming(true);
-        }}
+        onChange={(event) => toggle.set(event.target.checked)}
       />
       <FormError>{toggle.error ? modelsErrorMessage(toggle.error) : null}</FormError>
-      {confirming ? (
-        <ConfirmDialog
-          title={t('models.enabled.disableTitle', { name: provider.display_name })}
-          confirmLabel={t('models.enabled.disableConfirm')}
-          danger
-          errorMessage={modelsErrorMessage}
-          onClose={() => setConfirming(false)}
-          onConfirm={async () => {
-            await write({ enabled: false });
-            toast.show(t('models.enabled.disabledToast'));
-          }}
-        >
-          <p>{t('models.enabled.disableBody')}</p>
-        </ConfirmDialog>
-      ) : null}
+      {toggle.dialog}
     </Panel>
   );
 }
@@ -341,66 +313,44 @@ export function BaseUrlSection({ provider }: SectionProps) {
 
 // --- test connection --------------------------------------------------------------------
 
-const TEST_LEVEL: Record<string, StatusLevel> = {
-  ok: 'operational',
-  degraded: 'degraded',
-  down: 'down',
-  unknown: 'unknown',
-};
-
 export function TestSection({ provider }: SectionProps) {
-  const client = useQueryClient();
-  const [result, setResult] = useState<ProviderTestResult | null>(null);
-  const [throttled, setThrottled] = useState(false);
-  const test = useSubmit(async () => {
-    setResult(null);
-    setThrottled(false);
-    let outcome: ProviderTestResult;
-    try {
-      outcome = await providersApi.test(provider.id);
-    } catch (caught) {
-      const last = isApiError(caught) && caught.status === 429 ? caught.details?.['last'] : null;
-      if (!last || typeof last !== 'object') throw caught;
-      // Tested a moment ago: show the result that is already on record.
-      setThrottled(true);
-      setResult(last as ProviderTestResult);
-      return;
-    }
-    setResult(outcome);
-    void client.invalidateQueries({ queryKey: queryKeys.providers });
-    void client.invalidateQueries({ queryKey: queryKeys.status });
-  });
-  const usable = provider.enabled && provider.configured;
+  const test = useProviderTest(provider);
+  const { result } = test;
 
   return (
     <Panel title={t('models.test.title')} headingLevel={3}>
-      {usable ? null : <p>{t('models.test.unusable')}</p>}
+      {test.usable ? null : <p>{t('models.test.unusable')}</p>}
       <div className={styles.row}>
-        <Button loading={test.pending} disabled={!usable} onClick={() => void test.run()}>
+        <Button loading={test.pending} disabled={!test.usable} onClick={test.run}>
           {t('models.test.button')}
         </Button>
       </div>
       <FormError>{test.error ? modelsErrorMessage(test.error) : null}</FormError>
-      {throttled ? <p role="status">{t('models.test.tooMany')}</p> : null}
-      {result ? (
-        <div role="status" className="stack" aria-label={t('models.test.result')}>
-          <StatusLabel
-            status={TEST_LEVEL[result.status] ?? 'unknown'}
-            text={t(`statusLevel.${TEST_LEVEL[result.status] ?? 'unknown'}`)}
-          />
-          {result.checked_at ? (
-            <p className={styles.muted}>
-              {t('models.test.checkedAt', { time: formatDateTime(result.checked_at) })}
-            </p>
-          ) : null}
-          {result.detail ? (
-            <p className={styles.mono}>
-              <span className={styles.muted}>{t('models.test.detail')}: </span>
-              {result.detail}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      {test.throttled ? <p role="status">{t('models.test.tooMany')}</p> : null}
+      {result ? <TestResult result={result} /> : null}
     </Panel>
+  );
+}
+
+/** The outcome of a connection test: state in words, time and detail. */
+export function TestResult({ result }: { result: ProviderTestResult }) {
+  return (
+    <div role="status" className="stack" aria-label={t('models.test.result')}>
+      <StatusLabel
+        status={TEST_LEVEL[result.status] ?? 'unknown'}
+        text={t(`statusLevel.${TEST_LEVEL[result.status] ?? 'unknown'}`)}
+      />
+      {result.checked_at ? (
+        <p className={styles.muted}>
+          {t('models.test.checkedAt', { time: formatDateTime(result.checked_at) })}
+        </p>
+      ) : null}
+      {result.detail ? (
+        <p className={styles.mono}>
+          <span className={styles.muted}>{t('models.test.detail')}: </span>
+          {result.detail}
+        </p>
+      ) : null}
+    </div>
   );
 }

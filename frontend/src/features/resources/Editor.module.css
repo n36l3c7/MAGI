@@ -35,8 +35,8 @@
   min-height: 26rem;
   padding: var(--space-3);
   background: var(--color-surface);
-  border: 1px solid var(--color-control);
-  border-radius: var(--radius);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -47,11 +47,16 @@
 .preview {
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   min-height: 26rem;
   overflow: auto;
 }
 
 .empty {
   color: var(--color-text-muted);
+}
+
+.textarea:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }

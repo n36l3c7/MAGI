@@ -1,0 +1,97 @@
+import { useQuery } from '@tanstack/react-query';
+import { queryKeys } from '../../api/keys';
+import { entitiesApi } from '../../api/resources';
+import type { DocumentDetail } from '../../api/types';
+import { AtFieldMark, Card, KeyValue, StatusLabel, TlpBadge } from '../../components';
+import { formatDateTime } from '../../lib/format';
+import { t } from '../../i18n';
+import styles from './Document.module.css';
+import { useCollections, useProviderNames } from './hooks';
+import { docTypeLabel, entityTypeLabel, indexStatus, visibilityLabel } from './labels';
+
+/** Metadata, AT FIELD and entities of a document, as cards in the right rail. */
+export function DocumentRail({
+  doc,
+  onShowEntities,
+}: {
+  doc: DocumentDetail;
+  onShowEntities: () => void;
+}) {
+  const collections = useCollections();
+  const { providers, name: providerName } = useProviderNames();
+  const entities = useQuery({
+    queryKey: queryKeys.documentEntities(doc.id),
+    queryFn: ({ signal }) => entitiesApi.ofDocument(doc.id, { signal }),
+    retry: false,
+  });
+  const collection = collections.data?.find((c) => c.id === doc.collection_id);
+  const status = indexStatus(doc.index_status);
+
+  // The document's own list wins; without one the collection's list applies.
+  const allowed = doc.allowed_providers ?? collection?.allowed_providers ?? [];
+  const known = providers?.map((p) => p.id) ?? allowed;
+  const providerIds = [...new Set([...known, ...allowed])];
+
+  const counts = new Map<string, number>();
+  for (const entity of entities.data?.items ?? []) {
+    counts.set(entity.type, (counts.get(entity.type) ?? 0) + 1);
+  }
+
+  return (
+    <div className={styles.rail}>
+      <Card title={t('resources.rail.meta')} aria-label={t('resources.rail.meta')}>
+        <KeyValue
+          plain
+          items={[
+            { label: t('resources.fields.collection'), value: collection?.name ?? '—' },
+            { label: t('resources.fields.type'), value: docTypeLabel(doc.doc_type) },
+            { label: t('resources.fields.tlp'), value: <TlpBadge tlp={doc.tlp} /> },
+            { label: t('resources.filters.visibility'), value: visibilityLabel(doc.visibility) },
+            { label: t('resources.table.author'), value: doc.author_display_name },
+            {
+              label: t('resources.rail.origin'),
+              value:
+                doc.kind === 'imported' ? t('resources.doc.imported') : t('resources.doc.native'),
+            },
+            {
+              label: t('resources.table.indexName'),
+              value: <StatusLabel status={status.level} text={status.text} />,
+            },
+            { label: t('resources.table.updated'), value: formatDateTime(doc.updated_at) },
+          ]}
+        />
+      </Card>
+      <Card title={<AtFieldMark />} aria-label={t('resources.rail.atField')}>
+        {providerIds.length === 0 ? (
+          <p className={styles.muted}>{t('resources.providers.none')}</p>
+        ) : (
+          <KeyValue
+            plain
+            items={providerIds.map((id) => ({
+              label: providerName(id),
+              value: allowed.includes(id) ? (
+                t('resources.rail.allowed')
+              ) : (
+                <span className={styles.excluded}>{t('resources.rail.excluded')}</span>
+              ),
+            }))}
+          />
+        )}
+      </Card>
+      {counts.size > 0 ? (
+        <Card title={t('resources.rail.entities')} aria-label={t('resources.rail.entities')}>
+          <KeyValue
+            plain
+            items={[...counts].map(([type, count]) => ({
+              label: entityTypeLabel(type),
+              value: String(count),
+            }))}
+          />
+          <button type="button" className={styles.railLink} onClick={onShowEntities}>
+            {t('resources.rail.showEntities')}
+          </button>
+        </Card>
+      ) : null}
+    </div>
+  );
+}

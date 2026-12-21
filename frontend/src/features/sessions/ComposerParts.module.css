@@ -1,0 +1,112 @@
+.surface {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+}
+
+.surface:focus-within {
+  border-color: var(--color-control);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.spacer {
+  flex: 1 1 0;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 5px;
+  color: var(--color-text-muted);
+  font-size: 0.78125rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+button.chip:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.plain {
+  cursor: default;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.chipText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  background: var(--color-orange);
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--color-on-accent);
+  cursor: pointer;
+}
+
+.send svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.stop svg {
+  fill: currentColor;
+}
+
+.send:disabled,
+.send[aria-disabled='true'] {
+  background: var(--color-surface-2);
+  color: var(--color-text-faint);
+  cursor: not-allowed;
+}
+
+.send:not([aria-disabled='true']):hover {
+  filter: brightness(1.08);
+}
+
+@media (pointer: coarse) {
+  .send {
+    width: 44px;
+    height: 44px;
+  }
+
+  .chip {
+    min-height: 44px;
+  }
+}

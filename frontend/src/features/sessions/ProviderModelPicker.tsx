@@ -30,6 +30,31 @@ interface Props {
 }
 
 /**
+ * Starts from the first usable provider and, once its models are known, its first model.
+ * Also used by the new-session page, where the picker itself stays closed.
+ */
+export function useAutoSelect({
+  providerId,
+  modelId,
+  onProviderChange,
+  onModelChange,
+}: Pick<Props, 'providerId' | 'modelId' | 'onProviderChange' | 'onModelChange'>) {
+  const providers = useUsableProviders();
+  const models = useProviderModels(providerId || null);
+
+  useEffect(() => {
+    const first = providers.data?.[0];
+    if (!providerId && first) onProviderChange(first.id);
+  }, [providers.data, providerId, onProviderChange]);
+
+  useEffect(() => {
+    const list = models.data;
+    if (!list || list.length === 0) return;
+    if (!list.some((m) => m.id === modelId)) onModelChange(list[0]!.id);
+  }, [models.data, modelId, onModelChange]);
+}
+
+/**
  * Provider and model pickers fed by the API: only enabled and configured providers, models
  * loaded per provider. An unreachable provider shows a clear state with a retry.
  */
@@ -42,18 +67,7 @@ export function ProviderModelPicker({
 }: Props) {
   const providers = useUsableProviders();
   const models = useProviderModels(providerId || null);
-
-  // Start from the first usable provider and, once its models are known, its first model.
-  useEffect(() => {
-    const first = providers.data?.[0];
-    if (!providerId && first) onProviderChange(first.id);
-  }, [providers.data, providerId, onProviderChange]);
-
-  useEffect(() => {
-    const list = models.data;
-    if (!list || list.length === 0) return;
-    if (!list.some((m) => m.id === modelId)) onModelChange(list[0]!.id);
-  }, [models.data, modelId, onModelChange]);
+  useAutoSelect({ providerId, modelId, onProviderChange, onModelChange });
 
   if (providers.isPending) return <Spinner label={t('sessions.picker.loadingProviders')} />;
   if (providers.isError) {

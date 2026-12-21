@@ -184,6 +184,14 @@ describe('Modelli: member view', () => {
     expect(g.getByText('mai')).toBeInTheDocument();
   });
 
+  it('shows the switch disabled and no menu to a reader', async () => {
+    const { user } = renderApp('/modelli');
+    const article = (await screen.findByRole('heading', { name: 'Claude' })).closest('section')!;
+    expect(within(article).getByRole('switch', { name: 'Attivo' })).toBeDisabled();
+    await user.pointer({ keys: '[MouseRight]', target: article });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
   it('offers no configuration to a reader', async () => {
     renderApp('/modelli');
     await screen.findByRole('heading', { name: 'Claude' });
@@ -408,6 +416,56 @@ describe('Modelli: manager view', () => {
     expect(setup.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
       settings: { strip_reasoning: false },
     });
+  });
+
+  it('switches a provider on the card, asking before turning it off', async () => {
+    const { user } = renderApp('/modelli');
+    await screen.findByRole('heading', { name: 'Claude' });
+    const toggle = card('Claude').getByRole('switch', { name: 'Attivo' });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    const confirm = within(await screen.findByRole('dialog'));
+    expect(setup.calls.filter((c) => c.method === 'PATCH')).toHaveLength(0);
+    await user.click(confirm.getByRole('button', { name: 'Disattiva' }));
+    await waitFor(() =>
+      expect(setup.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ enabled: false }),
+    );
+    await waitFor(() =>
+      expect(card('Claude').getByRole('switch', { name: 'Non attivo' })).not.toBeChecked(),
+    );
+    await user.click(card('Claude').getByRole('switch', { name: 'Non attivo' }));
+    await waitFor(() =>
+      expect(setup.calls.filter((c) => c.method === 'PATCH').pop()?.body).toEqual({
+        enabled: true,
+      }),
+    );
+  });
+
+  it('tests the connection from the card', async () => {
+    const { user } = renderApp('/modelli');
+    await screen.findByRole('heading', { name: 'Claude' });
+    await user.click(card('Claude').getByRole('button', { name: 'Prova Claude' }));
+    expect(await card('Claude').findByRole('status', { name: 'Esito' })).toBeInTheDocument();
+    expect(
+      setup.calls.some((c) => c.method === 'POST' && c.path === '/providers/claude/test'),
+    ).toBe(true);
+  });
+
+  it('opens the provider menu with right click and Shift+F10, and configures from it', async () => {
+    const { user } = renderApp('/modelli');
+    const article = (await screen.findByRole('heading', { name: 'Claude' })).closest('section')!;
+    await user.pointer({ keys: '[MouseRight]', target: article });
+    const menu = await screen.findByRole('menu', { name: 'Azioni sul provider' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Configura', 'Prova', 'Disattiva']);
+    await user.keyboard('{Escape}');
+    article.focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    await user.click(await screen.findByRole('menuitem', { name: 'Configura' }));
+    expect(await screen.findByRole('dialog', { name: 'Configura Claude' })).toBeInTheDocument();
   });
 
   it('runs the connection test and shows the result', async () => {

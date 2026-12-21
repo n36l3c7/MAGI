@@ -1,4 +1,5 @@
 import { useCallback, useMemo } from 'react';
+import type { ContextMenuHandlers } from '../../components';
 import { Markdown, Tooltip } from '../../components';
 import { t } from '../../i18n';
 import styles from './AnswerMarkdown.module.css';
@@ -18,6 +19,8 @@ interface AnswerMarkdownProps {
   children: string;
   citations?: readonly CitationInfo[];
   onOpenCitation?: (citation: CitationInfo) => void;
+  /** Context-menu handlers for a chip (right click, Shift+F10). */
+  bindCitation?: (citation: CitationInfo) => ContextMenuHandlers;
 }
 
 /**
@@ -25,7 +28,12 @@ interface AnswerMarkdownProps {
  * markers as chips tied to that answer's citations. A marker without a matching
  * citation stays plain text.
  */
-export function AnswerMarkdown({ children, citations = [], onOpenCitation }: AnswerMarkdownProps) {
+export function AnswerMarkdown({
+  children,
+  citations = [],
+  onOpenCitation,
+  bindCitation,
+}: AnswerMarkdownProps) {
   const byLabel = useMemo(() => new Map(citations.map((c) => [c.label, c])), [citations]);
   const labels = useMemo(() => [...byLabel.keys()], [byLabel]);
   const render = useCallback(
@@ -43,13 +51,14 @@ export function AnswerMarkdown({ children, citations = [], onOpenCitation }: Ans
               title: citation.title,
             })}
             onClick={() => onOpenCitation?.(citation)}
+            {...bindCitation?.(citation)}
           >
             [{citation.label}]
           </button>
         </Tooltip>
       );
     },
-    [byLabel, onOpenCitation],
+    [byLabel, onOpenCitation, bindCitation],
   );
   return <Markdown citations={{ labels, render }}>{children}</Markdown>;
 }

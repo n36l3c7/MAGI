@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { isApiError } from '../../api/errors';
 import { sessionsApi } from '../../api/resources';
@@ -10,12 +10,13 @@ import {
   EmptyState,
   FormError,
   PageHeader,
+  PageLayout,
   Skeleton,
   StripeBand,
   LinkButton,
+  useShortcut,
 } from '../../components';
 import { t } from '../../i18n';
-import type { CitationInfo } from './AnswerMarkdown';
 import { ChatHeader } from './ChatHeader';
 import { Composer, type Writer } from './Composer';
 import { ContextView } from './ContextView';
@@ -24,7 +25,7 @@ import { PanelBoundary } from './PanelBoundary';
 import { useChatSession, useMessages } from './queries';
 import { SaveAsResearchDialog } from './SaveAsResearchDialog';
 import { SourcesPanel, type ReaderTarget } from './SourcesPanel';
-import { Thread } from './Thread';
+import { Thread, useCopy, type OpenCitation } from './Thread';
 import { useChatStream } from './useChatStream';
 import { holderFromError, useDraftSync, type FloorHolder } from './useDraftSync';
 import { useSessionEvents } from './useSessionEvents';
@@ -46,7 +47,7 @@ export function ChatPage() {
   if (session.isError) {
     const missing = isApiError(session.error) && session.error.status === 404;
     return (
-      <>
+      <PageLayout>
         <PageHeader
           title={t(missing ? 'sessions.chat.missingTitle' : 'sessions.chat.errorTitle')}
         />
@@ -62,7 +63,7 @@ export function ChatPage() {
         >
           {missing ? t('sessions.chat.missingBody') : apiErrorText(session.error)}
         </EmptyState>
-      </>
+      </PageLayout>
     );
   }
   // A new key per session: the draft, panels and live turn never leak between sessions.
@@ -88,6 +89,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const [reader, setReader] = useState<ReaderTarget | null>(null);
   const [contextFor, setContextFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [modelDialog, setModelDialog] = useState(false);
   const [takingFloor, setTakingFloor] = useState(false);
   // A 409 `floor_taken` is valid until the next floor event says otherwise.
   const [refused, setRefused] = useState<{ holder: FloorHolder; floor: Floor | null } | null>(null);
@@ -121,7 +123,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const sync = useDraftSync({ sessionId, text: draft, active: canType, onFloorTaken });
 
   // Stable: a new function per render would remount the citation chips (and drop their tooltip).
-  const openCitation = useCallback((citation: CitationInfo) => {
+  const openCitation = useCallback<OpenCitation>((citation) => {
     setReader({ documentId: citation.documentId, version: citation.version });
     setSourcesOpen(true);
   }, []);
@@ -135,6 +137,36 @@ function ChatView({ sessionId }: { sessionId: string }) {
     }
     return latest;
   }, [messages.data]);
+
+  // A session started from the empty state carries its first question: send it once.
+  const location = useLocation();
+  const navigate = useNavigate();
+  const copy = useCopy();
+  const firstMessage = useRef<string | null>(
+    (location.state as { firstMessage?: string } | null)?.firstMessage ?? null,
+  );
+  const sendFirst = stream.send;
+  useEffect(() => {
+    const question = firstMessage.current;
+    if (!question) return;
+    firstMessage.current = null;
+    void navigate(location.pathname, { replace: true, state: null });
+    void sendFirst(question);
+  }, [navigate, location.pathname, sendFirst]);
+
+  const lastAnswer = [...(messages.data ?? [])]
+    .reverse()
+    .find((m) => m.role === 'assistant' && !m.redacted && m.content !== '');
+  useShortcut('f', () => setSourcesOpen(true), {
+    description: t('sessions.shortcuts.sources'),
+    scope: t('shell.shortcuts.scopePage'),
+    enabled: !sourcesOpen,
+  });
+  useShortcut('c', () => lastAnswer && copy(lastAnswer.content), {
+    description: t('sessions.shortcuts.copyLast'),
+    scope: t('shell.shortcuts.scopePage'),
+    enabled: lastAnswer !== undefined,
+  });
 
   const data = session.data;
   if (!data) return null;
@@ -176,7 +208,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
 
   if (events.status === 'revoked') {
     return (
-      <>
+      <PageLayout>
         <PageHeader title={t('sessions.chat.revokedTitle')} />
         <EmptyState
           title={t('sessions.chat.revokedTitle')}
@@ -184,7 +216,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
         >
           {t('sessions.chat.revokedBody')}
         </EmptyState>
-      </>
+      </PageLayout>
     );
   }
 
@@ -194,12 +226,14 @@ function ChatView({ sessionId }: { sessionId: string }) {
         session={data}
         streaming={streaming}
         participants={events.participants}
-        canSave={has(PERMISSIONS.documentsWriteOwn)}
+        canSave={data.owned && has(PERMISSIONS.documentsWriteOwn)}
         onOpenSources={() => {
           setReader(null);
           setSourcesOpen(true);
         }}
         onSave={() => setSaving(true)}
+        modelDialogOpen={modelDialog}
+        onModelDialog={setModelDialog}
       />
 
       <PanelBoundary name={t('sessions.chat.thread')}>
@@ -214,11 +248,14 @@ function ChatView({ sessionId }: { sessionId: string }) {
           </div>
         ) : (
           <Thread
+            session={data}
             messages={messages.data}
             live={live}
             meId={meId}
             participantCount={events.participants.length}
             waiting={stream.sending && live === null}
+            canStop={canStop}
+            onStop={stop}
             onOpenCitation={openCitation}
             onOpenContext={setContextFor}
           />
@@ -250,9 +287,11 @@ function ChatView({ sessionId }: { sessionId: string }) {
         </p>
       ) : (
         <>
-          <FormError>{sendError}</FormError>
+          <div className={styles.errors}>
+            <FormError>{sendError}</FormError>
+          </div>
           <Composer
-            level={level}
+            session={data}
             value={draft}
             onChange={setDraft}
             onSend={send}
@@ -260,10 +299,13 @@ function ChatView({ sessionId }: { sessionId: string }) {
             streaming={streaming}
             canStop={canStop}
             writer={writer}
-            isOwner={isOwner}
             onTakeFloor={takeFloor}
             takingFloor={takingFloor}
-            ownerName={data.owner_display_name}
+            onChangeModel={isOwner && !streaming ? () => setModelDialog(true) : null}
+            onOpenSources={() => {
+              setReader(null);
+              setSourcesOpen(true);
+            }}
           />
         </>
       )}

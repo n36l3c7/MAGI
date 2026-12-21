@@ -10,12 +10,13 @@ import {
   READER_ONLY,
 } from '../../test/resources/fixtures';
 import { renderResources } from '../../test/resources/render';
+import { chooseOption, openSelect } from '../../test/select';
 
 describe('new document', () => {
   it('creates a personal document by default and opens it', async () => {
     const { user, state, router } = renderResources('/risorse/nuovo');
     await user.type(await screen.findByLabelText('Titolo'), 'Nuova procedura');
-    await user.selectOptions(screen.getByLabelText('Collezione'), 'Incident response');
+    await chooseOption(user, screen.getByLabelText('Collezione'), 'Incident response');
     expect(screen.getByLabelText('Visibilità')).toHaveValue('personal');
     await user.type(screen.getByLabelText('Testo in Markdown'), '# Procedura');
     await user.type(screen.getByLabelText('Tag'), 'nuovo{Enter}');
@@ -48,13 +49,16 @@ describe('new document', () => {
   });
 
   it('does not offer sharing without documents.share_own', async () => {
-    renderResources('/risorse/nuovo', [
+    const { user } = renderResources('/risorse/nuovo', [
       'sessions.use',
       'documents.read_shared',
       'documents.write_own',
     ]);
-    const select = await screen.findByLabelText('Visibilità');
-    expect(within(select).getByRole('option', { name: 'Condiviso' })).toBeDisabled();
+    const options = await openSelect(user, await screen.findByLabelText('Visibilità'));
+    expect(options.find((o) => o.textContent === 'Condiviso')).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     expect(screen.getByText(/il documento resta personale/)).toBeInTheDocument();
   });
 

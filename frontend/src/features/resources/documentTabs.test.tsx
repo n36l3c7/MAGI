@@ -13,6 +13,7 @@ import {
 } from '../../test/resources/fixtures';
 import { renderResources } from '../../test/resources/render';
 import { server } from '../../test/server';
+import { chooseOption } from '../../test/select';
 
 const open = (id: string, tab: string) => `/risorse/documenti/${id}?tab=${tab}`;
 const patches = (calls: { method: string; path: string; body: unknown }[]) =>
@@ -27,7 +28,7 @@ describe('metadata', () => {
     await user.clear(title);
     await user.type(title, 'Runbook ransomware v2');
     await user.type(screen.getByLabelText('Tag'), 'urgente{Enter}');
-    await user.selectOptions(screen.getByLabelText('Classificazione TLP'), 'red');
+    await chooseOption(user, screen.getByLabelText('Classificazione TLP'), 'red');
     await user.click(screen.getByRole('button', { name: 'Salva i metadati' }));
 
     expect(await screen.findByText(/Il documento non è stato reindicizzato/)).toBeInTheDocument();
@@ -68,7 +69,7 @@ describe('metadata', () => {
     });
     const select = await screen.findByLabelText('Collezione');
     await waitFor(() => expect(select).toHaveValue(C1));
-    await user.selectOptions(select, 'Tecnologie');
+    await chooseOption(user, select, 'Tecnologie');
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('solo provider ammessi anche dalla sua collezione');
     expect(screen.getByRole('button', { name: 'Salva i metadati' })).toBeDisabled();

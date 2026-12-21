@@ -1,16 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { queryKeys } from '../../api/keys';
 import { auditApi } from '../../api/resources';
 import type { AuditEvent, AuditListParams } from '../../api/types';
 import {
   Button,
+  ContextMenu,
   DataTable,
+  FilterBar,
   FormError,
   Pagination,
   Select,
   Skeleton,
   TextField,
+  useContextMenu,
+  useToast,
+  type ActiveFilter,
   type Column,
 } from '../../components';
 import { t } from '../../i18n';
@@ -95,10 +100,12 @@ const columns: Column<AuditEvent>[] = [
 ];
 
 export function AuditTab() {
-  const [draft, setDraft] = useState<Filters>(EMPTY);
+  const toast = useToast();
   const [applied, setApplied] = useState<Filters>(EMPTY);
+  const [actorDraft, setActorDraft] = useState('');
   const [offset, setOffset] = useState(0);
   const [rangeError, setRangeError] = useState(false);
+  const menu = useContextMenu<AuditEvent>();
 
   const catalogue = useQuery({
     queryKey: queryKeys.auditCatalogue,
@@ -114,22 +121,21 @@ export function AuditTab() {
     retry: false,
   });
 
-  const set = (key: keyof Filters) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
-
-  const apply = (event: FormEvent) => {
-    event.preventDefault();
-    if (draft.from && draft.to && draft.from > draft.to) {
+  /** Changes the applied filters, refusing an inverted date range before asking the server. */
+  const update = (patch: Partial<Filters>) => {
+    const next = { ...applied, ...patch };
+    if (next.from && next.to && next.from > next.to) {
       setRangeError(true);
       return;
     }
     setRangeError(false);
     setOffset(0);
-    setApplied(draft);
+    setApplied(next);
   };
 
   const reset = () => {
-    setDraft(EMPTY);
     setApplied(EMPTY);
+    setActorDraft('');
     setRangeError(false);
     setOffset(0);
   };
@@ -137,50 +143,98 @@ export function AuditTab() {
   const options = (values: readonly string[] | undefined) =>
     (values ?? []).map((v) => ({ value: v, label: v }));
 
+  const active: ActiveFilter[] = [];
+  if (applied.actor) {
+    active.push({
+      id: 'actor',
+      label: `${t('team.audit.actor')}: ${applied.actor}`,
+      onRemove: () => {
+        setActorDraft('');
+        update({ actor: '' });
+      },
+    });
+  }
+  if (applied.action) {
+    active.push({
+      id: 'action',
+      label: `${t('team.audit.action')}: ${applied.action}`,
+      onRemove: () => update({ action: '' }),
+    });
+  }
+  if (applied.targetType) {
+    active.push({
+      id: 'targetType',
+      label: `${t('team.audit.targetType')}: ${applied.targetType}`,
+      onRemove: () => update({ targetType: '' }),
+    });
+  }
+  if (applied.from) {
+    active.push({
+      id: 'from',
+      label: `${t('team.audit.from')}: ${applied.from}`,
+      onRemove: () => update({ from: '' }),
+    });
+  }
+  if (applied.to) {
+    active.push({
+      id: 'to',
+      label: `${t('team.audit.to')}: ${applied.to}`,
+      onRemove: () => update({ to: '' }),
+    });
+  }
+
+  const copyId = async (event: AuditEvent) => {
+    try {
+      await navigator.clipboard.writeText(event.id);
+      toast.show(t('team.audit.copied'));
+    } catch {
+      toast.show(t('team.audit.copyFailed'));
+    }
+  };
+
   return (
     <div className="stack">
-      <form className={styles.filters} onSubmit={apply} aria-label={t('team.audit.filters')}>
-        <TextField
-          label={t('team.audit.actor')}
-          value={draft.actor}
-          autoComplete="off"
-          onChange={(e) => set('actor')(e.target.value)}
-        />
-        <Select
-          label={t('team.audit.action')}
-          placeholder={t('team.audit.any')}
-          options={options(catalogue.data?.actions)}
-          value={draft.action}
-          disabled={!catalogue.data}
-          onChange={(e) => set('action')(e.target.value)}
-        />
-        <Select
-          label={t('team.audit.targetType')}
-          placeholder={t('team.audit.any')}
-          options={options(catalogue.data?.target_types)}
-          value={draft.targetType}
-          disabled={!catalogue.data}
-          onChange={(e) => set('targetType')(e.target.value)}
-        />
-        <TextField
-          label={t('team.audit.from')}
-          type="date"
-          value={draft.from}
-          onChange={(e) => set('from')(e.target.value)}
-        />
-        <TextField
-          label={t('team.audit.to')}
-          type="date"
-          value={draft.to}
-          onChange={(e) => set('to')(e.target.value)}
-        />
-        <div className={styles.row}>
-          <Button type="submit" variant="primary">
-            {t('team.audit.apply')}
-          </Button>
-          <Button onClick={reset}>{t('team.audit.reset')}</Button>
-        </div>
-      </form>
+      <FilterBar
+        searchLabel={t('team.audit.actor')}
+        placeholder={t('team.audit.actorPlaceholder')}
+        search={actorDraft}
+        onSearchChange={setActorDraft}
+        onSubmit={() => update({ actor: actorDraft.trim() })}
+        active={active}
+        onClear={reset}
+        filters={
+          <div className={styles.filterFields}>
+            <Select
+              label={t('team.audit.action')}
+              placeholder={t('team.audit.any')}
+              options={options(catalogue.data?.actions)}
+              value={applied.action}
+              disabled={!catalogue.data}
+              onChange={(e) => update({ action: e.target.value })}
+            />
+            <Select
+              label={t('team.audit.targetType')}
+              placeholder={t('team.audit.any')}
+              options={options(catalogue.data?.target_types)}
+              value={applied.targetType}
+              disabled={!catalogue.data}
+              onChange={(e) => update({ targetType: e.target.value })}
+            />
+            <TextField
+              label={t('team.audit.from')}
+              type="date"
+              value={applied.from}
+              onChange={(e) => update({ from: e.target.value })}
+            />
+            <TextField
+              label={t('team.audit.to')}
+              type="date"
+              value={applied.to}
+              onChange={(e) => update({ to: e.target.value })}
+            />
+          </div>
+        }
+      />
       <FormError>{rangeError ? t('team.audit.rangeInvalid') : null}</FormError>
       {catalogue.isError ? <p className={styles.muted}>{t('team.audit.catalogueFailed')}</p> : null}
 
@@ -201,6 +255,11 @@ export function AuditTab() {
             rows={events.data.items}
             getRowKey={(e) => e.id}
             empty={t('team.audit.empty')}
+            getRowProps={(e) => ({
+              ...menu.bind(e),
+              tabIndex: 0,
+              'aria-selected': menu.state?.target.id === e.id || undefined,
+            })}
           />
           <Pagination
             total={events.data.total}
@@ -210,6 +269,32 @@ export function AuditTab() {
           />
         </>
       ) : null}
+      <ContextMenu
+        menu={menu}
+        label={t('team.audit.menuLabel')}
+        items={(e) => [
+          { id: 'copy', label: t('team.audit.copyId'), onSelect: () => void copyId(e) },
+          ...(e.actor_username
+            ? [
+                {
+                  id: 'actor',
+                  label: t('team.audit.filterActor'),
+                  separated: true,
+                  onSelect: () => {
+                    setActorDraft(e.actor_username ?? '');
+                    update({ actor: e.actor_username ?? '' });
+                  },
+                },
+              ]
+            : []),
+          {
+            id: 'target',
+            label: t('team.audit.filterTarget'),
+            separated: !e.actor_username,
+            onSelect: () => update({ targetType: e.target_type }),
+          },
+        ]}
+      />
     </div>
   );
 }

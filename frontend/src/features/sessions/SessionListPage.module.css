@@ -1,26 +1,25 @@
 .filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-5);
-  margin-bottom: var(--space-4);
-}
-
-.filters > :first-child {
+  display: grid;
+  gap: var(--space-4);
   min-width: 14rem;
 }
 
+/* One line per row, badges inline: the rows keep the same height. */
 .titleCell {
-  display: inline-flex;
-  flex-wrap: wrap;
+  display: flex;
   align-items: center;
   gap: var(--space-2);
+  min-width: 0;
+  white-space: nowrap;
 }
 
 .titleLink {
   display: inline-flex;
   align-items: center;
   min-height: var(--target);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 500;
   color: var(--color-text);
   text-underline-offset: 3px;
@@ -33,7 +32,7 @@
 
 .skeletonRow {
   display: block;
-  height: 3.25rem;
+  height: 3rem;
 }
 
 .error {
@@ -42,16 +41,5 @@
   justify-items: start;
   padding: var(--space-5);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius);
-}
-
-.form {
-  display: grid;
-  gap: var(--space-4);
-}
-
-.buttons {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  border-radius: var(--radius-md);
 }

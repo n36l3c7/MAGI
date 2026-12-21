@@ -4,7 +4,7 @@ import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { providersApi } from '../../api/resources';
 import { PERMISSIONS } from '../../api/types';
-import { Button, EmptyState, PageHeader, Skeleton } from '../../components';
+import { Button, EmptyState, PageHeader, PageLayout, Skeleton } from '../../components';
 import { t } from '../../i18n';
 import { useCollections } from '../resources/hooks';
 import { ManageDrawer } from './ManageDrawer';
@@ -28,9 +28,8 @@ export function ModelsPage() {
   const selected = list.find((p) => p.id === managing) ?? null;
 
   return (
-    <>
-      <PageHeader title={t('models.title')} />
-      <p className={styles.intro}>{t('models.intro')}</p>
+    <PageLayout width="wide">
+      <PageHeader title={t('models.title')} description={t('models.intro')} />
 
       {providers.isLoading ? (
         <div aria-hidden="true">
@@ -68,6 +67,6 @@ export function ModelsPage() {
       {selected && canManage ? (
         <ManageDrawer provider={selected} onClose={() => setManaging(null)} />
       ) : null}
-    </>
+    </PageLayout>
   );
 }

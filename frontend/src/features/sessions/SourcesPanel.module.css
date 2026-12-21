@@ -22,24 +22,13 @@
 }
 
 .item {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3);
   background: var(--color-bg);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius);
 }
 
-.itemHead {
-  display: flex;
+.badges {
+  display: inline-flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.docTitle {
-  font-weight: 500;
-  overflow-wrap: anywhere;
+  gap: var(--space-1);
 }
 
 .counts {

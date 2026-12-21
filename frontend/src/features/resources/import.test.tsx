@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { C1, READER_ONLY } from '../../test/resources/fixtures';
 import { renderResources } from '../../test/resources/render';
 import { makeUpload, installNodeMultipart } from '../../test/resources/upload';
+import { chooseOption } from '../../test/select';
 
 const file = makeUpload;
 installNodeMultipart();
@@ -18,9 +19,8 @@ describe('import', () => {
     choose(input, file('manuale.md', '# Manuale'));
     expect(screen.getByText(/manuale\.md/)).toBeInTheDocument();
     const collection = await screen.findByLabelText('Collezione');
-    await within(collection).findByRole('option', { name: 'Incident response' });
-    await user.selectOptions(collection, 'Incident response');
-    await user.selectOptions(screen.getByLabelText('Tipo di documento'), 'manual');
+    await chooseOption(user, collection, 'Incident response');
+    await chooseOption(user, screen.getByLabelText('Tipo di documento'), 'manual');
     await user.type(screen.getByLabelText('Tag'), 'fw{Enter}');
     await user.click(screen.getByRole('button', { name: 'Importa' }));
 
@@ -51,7 +51,7 @@ describe('import', () => {
       await screen.findByLabelText('Oppure scegli un file dal computer'),
       file('scansione.pdf', '%PDF-', 'application/pdf'),
     );
-    await user.selectOptions(screen.getByLabelText('Collezione'), 'Tecnologie');
+    await chooseOption(user, screen.getByLabelText('Collezione'), 'Tecnologie');
     await user.click(screen.getByRole('button', { name: 'Importa' }));
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent('non è stato trovato testo estraibile');
@@ -64,7 +64,7 @@ describe('import', () => {
     Object.defineProperty(big, 'size', { value: 60 * 1024 * 1024 });
     choose(await screen.findByLabelText('Oppure scegli un file dal computer'), big);
     expect(await screen.findByRole('alert')).toHaveTextContent('supera il limite di 50 MB');
-    await user.selectOptions(screen.getByLabelText('Collezione'), 'Tecnologie');
+    await chooseOption(user, screen.getByLabelText('Collezione'), 'Tecnologie');
     await user.click(screen.getByRole('button', { name: 'Importa' }));
     expect(state.calls.some((c) => c.path === '/documents/import')).toBe(false);
   });
@@ -108,7 +108,7 @@ describe('import', () => {
       await screen.findByLabelText('Oppure scegli un file dal computer'),
       file('a.pdf', '%PDF-', 'application/pdf'),
     );
-    await user.selectOptions(screen.getByLabelText('Collezione'), 'Tecnologie');
+    await chooseOption(user, screen.getByLabelText('Collezione'), 'Tecnologie');
     await user.click(screen.getByRole('button', { name: 'Importa' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     // The form stays as it was so the user can fix it.

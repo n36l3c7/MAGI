@@ -1,6 +1,6 @@
 import { usePermissions } from '../../api/auth';
 import { PERMISSIONS } from '../../api/types';
-import { EmptyState, PageHeader, Tabs, type TabItem } from '../../components';
+import { EmptyState, PageHeader, PageLayout, Tabs, type TabItem } from '../../components';
 import { t } from '../../i18n';
 import { AuditTab } from './AuditTab';
 import { MembersTab } from './MembersTab';
@@ -25,13 +25,13 @@ export function TeamPage() {
   }
 
   return (
-    <>
-      <PageHeader title={t('team.title')} />
+    <PageLayout width="wide">
+      <PageHeader title={t('team.title')} description={t('team.description')} />
       {items.length === 0 ? (
         <EmptyState title={t('team.title')}>{t('pages.forbiddenBody')}</EmptyState>
       ) : (
         <Tabs label={t('team.tabsLabel')} items={items} />
       )}
-    </>
+    </PageLayout>
   );
 }

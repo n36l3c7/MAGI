@@ -5,6 +5,16 @@ export const modelsStrings = {
   listLabel: 'Provider di modelli',
   loadFailed: 'Impossibile caricare i provider.',
   empty: 'Nessun provider disponibile.',
+  card: { on: 'Attivo', off: 'Non attivo' },
+  menu: {
+    provider: 'Azioni sul provider',
+    model: 'Azioni sul modello',
+    copyId: 'Copia l’identificativo',
+    copied: 'Identificativo copiato.',
+    copyFailed: 'Non è stato possibile copiare.',
+    enable: 'Attiva',
+    disable: 'Disattiva',
+  },
   kind: {
     claude: 'Claude',
     openai: 'OpenAI',
@@ -23,6 +33,7 @@ export const modelsStrings = {
     detail: 'Dettaglio del controllo',
     keySource: 'Credenziale',
     never: 'mai',
+    models: 'Modelli',
     yes: 'Sì',
     no: 'No',
   },
@@ -130,6 +141,8 @@ export const modelsStrings = {
   test: {
     title: 'Verifica',
     button: 'Verifica connessione',
+    cardButton: 'Prova',
+    cardFor: 'Prova {name}',
     running: 'Verifica in corso…',
     result: 'Esito',
     checkedAt: 'Controllato alle {time}',

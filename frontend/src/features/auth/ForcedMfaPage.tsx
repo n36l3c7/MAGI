@@ -1,5 +1,5 @@
 import { useAuthActions } from '../../api/auth';
-import { FullBleedPage } from '../../components';
+import { AuthLayout } from './AuthLayout';
 import { t } from '../../i18n';
 import { MfaEnrollment } from './MfaEnrollment';
 
@@ -10,8 +10,8 @@ import { MfaEnrollment } from './MfaEnrollment';
 export function ForcedMfaPage() {
   const actions = useAuthActions();
   return (
-    <FullBleedPage title={t('auth.forcedMfa.title')} subtitle={t('auth.forcedMfa.subtitle')} wide>
+    <AuthLayout title={t('auth.forcedMfa.title')} subtitle={t('auth.forcedMfa.subtitle')} wide>
       <MfaEnrollment onCompleted={() => void actions.refresh()} />
-    </FullBleedPage>
+    </AuthLayout>
   );
 }

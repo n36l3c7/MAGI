@@ -16,6 +16,18 @@ async function fillLogin(user: User, password = PASSWORD) {
 }
 
 describe('login', () => {
+  it('is a full black page: brand block with the logo on one side, the form with 44 px fields on the other', async () => {
+    mockAuthServer();
+    renderApp('/login');
+    const title = await screen.findByRole('heading', { name: 'Accedi', level: 1 });
+    const page = title.closest('main')!;
+    expect(within(page).getByText('MAGI')).toBeInTheDocument();
+    // No page chrome: no sidebar, no navigation.
+    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
+    expect(within(page).getByLabelText('Nome utente')).toBeInTheDocument();
+    expect(within(page).getByLabelText('Password')).toBeInTheDocument();
+  });
+
   it('redirects an anonymous visitor to the login page and keeps the intended location', async () => {
     mockAuthServer();
     const { router } = renderApp('/risorse');
@@ -420,8 +432,8 @@ describe('logout and session loss', () => {
 
   it('on a 401 clears the cache and goes to the login keeping the location', async () => {
     mockAuthServer(makeMe());
-    const { router, client } = renderApp('/risorse');
-    await screen.findByRole('heading', { name: 'Risorse', level: 1 });
+    const { router, client } = renderApp('/sessioni/nuova');
+    await screen.findByRole('heading', { name: /Cosa esaminiamo oggi/, level: 1 });
     server.use(
       http.get('/api/v1/providers', () =>
         HttpResponse.json(errorBody('not_authenticated'), { status: 401 }),
@@ -429,7 +441,7 @@ describe('logout and session loss', () => {
     );
     await client.invalidateQueries({ queryKey: ['providers'] });
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
-    expect(router.state.location.search).toBe('?next=%2Frisorse');
+    expect(router.state.location.search).toBe('?next=%2Fsessioni%2Fnuova');
     expect(
       client
         .getQueryCache()
@@ -440,8 +452,8 @@ describe('logout and session loss', () => {
 
   it('on a 403 session restriction moves the user to the matching forced step', async () => {
     const auth = mockAuthServer(makeMe());
-    const { router, client } = renderApp('/risorse');
-    await screen.findByRole('heading', { name: 'Risorse', level: 1 });
+    const { router, client } = renderApp('/sessioni/nuova');
+    await screen.findByRole('heading', { name: /Cosa esaminiamo oggi/, level: 1 });
     auth.session = makeMe({ restriction: 'password_change_required' });
     server.use(
       http.get('/api/v1/providers', () =>

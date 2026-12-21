@@ -4,14 +4,18 @@ import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession, MemberLevel, SessionMember, TeamAccess, Uuid } from '../../api/types';
 import {
+  Avatar,
   Badge,
   Button,
+  ContextMenu,
   Dialog,
   FormError,
   Select,
   Skeleton,
   TextField,
+  useContextMenu,
   useToast,
+  type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { apiErrorText, isCode } from './errors';
@@ -54,6 +58,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [newLevel, setNewLevel] = useState<MemberLevel>('read');
+  const memberMenu = useContextMenu<SessionMember>();
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_PAUSE_MS);
@@ -129,6 +134,33 @@ export function ShareDialog({ open, onClose, session }: Props) {
   const available = (candidates.data?.items ?? []).filter((c) => !memberIds.has(c.id));
   const busy = apply.isPending || remove.isPending;
 
+  /** Same actions as the row's select and button, from the context menu. */
+  const memberItems = (member: SessionMember): MenuItem[] => [
+    ...(['read', 'write'] as const)
+      .filter((level) => level !== member.level)
+      .map((level) => ({
+        id: `level-${level}`,
+        label: t('sessions.share.setLevel', { level: t(`sessions.share.levelOptions.${level}`) }),
+        disabled: busy,
+        onSelect: () =>
+          run({
+            kind: 'member',
+            userId: member.user_id,
+            name: member.display_name,
+            level,
+            added: false,
+          }),
+      })),
+    {
+      id: 'remove',
+      label: t('sessions.share.remove'),
+      separated: true,
+      danger: true,
+      disabled: busy,
+      onSelect: () => remove.mutate(member),
+    },
+  ];
+
   return (
     <>
       <Dialog
@@ -161,7 +193,14 @@ export function ShareDialog({ open, onClose, session }: Props) {
             ) : (
               <ul className={styles.list}>
                 {members.data.map((member) => (
-                  <li key={member.user_id} className={styles.row}>
+                  <li
+                    key={member.user_id}
+                    className={styles.row}
+                    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+                    tabIndex={0}
+                    {...memberMenu.bind(member)}
+                  >
+                    <Avatar name={member.display_name} size="sm" />
                     <span className={styles.name}>{member.display_name}</span>
                     <Select
                       label={t('sessions.share.levelFor', { name: member.display_name })}
@@ -218,6 +257,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
               <ul className={styles.list} aria-label={t('sessions.share.candidates')}>
                 {available.map((candidate) => (
                   <li key={candidate.id} className={styles.row}>
+                    <Avatar name={candidate.display_name} size="sm" />
                     <span className={styles.name}>{candidate.display_name}</span>
                     <Badge>{t(`sessions.share.levelOptions.${newLevel}`)}</Badge>
                     <Button
@@ -243,6 +283,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
 
           <FormError>{error}</FormError>
         </div>
+        <ContextMenu menu={memberMenu} label={t('sessions.share.memberMenu')} items={memberItems} />
       </Dialog>
 
       <Dialog

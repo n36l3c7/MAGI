@@ -1,13 +1,17 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { paths } from '../../app/paths';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession, Participant } from '../../api/types';
-import { Badge, Button, Dialog, FormError, PageHeader, TextField } from '../../components';
+import { Avatar, Badge, Button, Dialog, Icon, Menu, type MenuItem } from '../../components';
 import { t } from '../../i18n';
+import { useMediaQuery } from '../shell/useMediaQuery';
 import { apiErrorText } from './errors';
 import { ProviderModelPicker } from './ProviderModelPicker';
-import { ShareDialog } from './ShareDialog';
+import { useSources } from './queries';
+import { useSessionMenu } from './useSessionMenu';
 import styles from './ChatHeader.module.css';
 
 interface Props {
@@ -18,9 +22,18 @@ interface Props {
   canSave: boolean;
   onOpenSources: () => void;
   onSave: () => void;
+  /** Opens the model dialog (also from the composer's chip). */
+  modelDialogOpen: boolean;
+  onModelDialog: (open: boolean) => void;
 }
 
-/** Title (inline rename), model, sharing, who is connected and the panel actions. */
+/** Under this width Condividi and Fonti move into the overflow menu. */
+const COMPACT_QUERY = '(max-width: 640px)';
+
+/**
+ * Top bar of the chat: title, sharing pill, who is connected, Condividi, Fonti and one overflow
+ * menu with the rest (rename, change model, save as research, archive, delete).
+ */
 export function ChatHeader({
   session,
   streaming,
@@ -28,11 +41,14 @@ export function ChatHeader({
   canSave,
   onOpenSources,
   onSave,
+  modelDialogOpen,
+  onModelDialog,
 }: Props) {
   const queryClient = useQueryClient();
-  const [renaming, setRenaming] = useState(false);
-  const [changingModel, setChangingModel] = useState(false);
-  const [sharing, setSharing] = useState(false);
+  const navigate = useNavigate();
+  const compact = useMediaQuery(COMPACT_QUERY);
+  const sources = useSources(session.id);
+  const actions = useSessionMenu({ onDeleted: () => void navigate(paths.sessions) });
 
   const update = useMutation({
     mutationFn: (body: Parameters<typeof sessionsApi.update>[1]) =>
@@ -43,155 +59,142 @@ export function ChatHeader({
     },
   });
 
+  const owner = session.owned;
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // Same as the page headers: the title takes the focus on arrival, so the move is announced.
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true });
+    document.title = `${session.title} \u00b7 MAGI`;
+  }, [session.title]);
+  const sourcesCount = sources.data?.length;
+
+  const before: MenuItem[] = compact
+    ? [
+        ...(owner
+          ? [
+              {
+                id: 'share-compact',
+                label: t('sessions.share.button'),
+                disabled: streaming,
+                onSelect: () => actions.share(session),
+              },
+            ]
+          : []),
+        { id: 'sources-compact', label: t('sessions.chat.sources'), onSelect: onOpenSources },
+      ]
+    : [];
+  const afterRename: MenuItem[] = [
+    {
+      id: 'model',
+      label: t('sessions.chat.changeModel'),
+      disabled: streaming,
+      onSelect: () => onModelDialog(true),
+    },
+    ...(canSave
+      ? [{ id: 'save', label: t('sessions.chat.saveAsResearch'), onSelect: onSave }]
+      : []),
+  ];
+  const items = owner
+    ? actions.items(session, { withoutOpen: true, withoutShare: !compact, before, afterRename })
+    : before;
+
   return (
-    <div className={styles.header}>
-      <PageHeader
-        title={session.title}
-        actions={
-          session.owned ? (
+    <div className={styles.top} role="toolbar" aria-label={t('shell.layout.topBar')}>
+      <div className={styles.titles}>
+        <h1 ref={titleRef} tabIndex={-1} className={styles.title}>
+          {session.title}
+        </h1>
+        <p className={styles.meta}>
+          <span className={styles.model}>
+            {session.provider} · {session.model}
+          </span>
+          {!owner ? (
             <>
-              <Button onClick={() => setRenaming(true)}>{t('sessions.chat.rename')}</Button>
-              {canSave ? (
-                <Button onClick={onSave}>{t('sessions.chat.saveAsResearch')}</Button>
-              ) : null}
-              <Button onClick={onOpenSources}>{t('sessions.chat.sources')}</Button>
+              <span>{t('sessions.chat.sharedBy', { owner: session.owner_display_name })}</span>
+              <span>
+                {t('sessions.chat.myLevel', {
+                  level: t(`sessions.chat.levels.${session.my_level}`),
+                })}
+              </span>
             </>
-          ) : (
-            <Button onClick={onOpenSources}>{t('sessions.chat.sources')}</Button>
-          )
-        }
-      />
-      <div className={styles.meta}>
-        <span className={styles.model}>
-          {session.provider} · {session.model}
-        </span>
-        {session.owned ? (
-          <Button
-            variant="ghost"
-            disabled={streaming}
-            onClick={() => setChangingModel(true)}
-            aria-describedby={streaming ? 'model-locked' : undefined}
-          >
-            {t('sessions.chat.changeModel')}
-          </Button>
-        ) : null}
-        {session.archived_at ? <Badge tone="muted">{t('sessions.list.archived')}</Badge> : null}
-        {session.owned ? (
-          <div className={styles.share}>
-            <Button
-              disabled={streaming}
-              aria-describedby={streaming ? 'share-hint' : undefined}
-              onClick={() => setSharing(true)}
-            >
-              {t('sessions.share.button')}
-            </Button>
-            {session.visibility === 'shared' ? <Badge>{t('sessions.list.shared')}</Badge> : null}
-            {streaming ? (
-              <p id="share-hint" className={styles.hint}>
-                {t('sessions.share.blockedWhileStreaming')}
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <p className={styles.readOnly}>
-            <Badge>{t('sessions.list.shared')}</Badge>{' '}
-            {t('sessions.chat.sharedBy', { owner: session.owner_display_name })}{' '}
-            <Badge tone="muted">
-              {t('sessions.chat.myLevel', { level: t(`sessions.chat.levels.${session.my_level}`) })}
-            </Badge>
-          </p>
-        )}
-        {participants.length > 0 ? (
-          <div className={styles.presence}>
-            <span className={styles.hint}>
-              {t('sessions.chat.participantsCount', { count: participants.length })}
-            </span>
-            <ul className={styles.people} aria-label={t('sessions.chat.participantsLabel')}>
-              {participants.map((p) => (
-                <li key={p.user_id} className={styles.person}>
-                  {t('sessions.chat.participantLevel', {
-                    name: p.display_name,
-                    level: t(`sessions.chat.levels.${p.level}`),
-                  })}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : null}
-      </div>
-      {streaming ? (
-        <p id="model-locked" className="sr-only">
-          {t('sessions.chat.modelLockedWhileStreaming')}
+          ) : null}
         </p>
+      </div>
+      {session.visibility === 'shared' ? (
+        <Badge className={styles.pill}>
+          {t('sessions.list.shared')}
+          {participants.length > 0 ? ` · ${participants.length}` : ''}
+        </Badge>
       ) : null}
-
-      <RenameDialog
-        key={`rename-${renaming}`}
-        open={renaming}
-        session={session}
-        onClose={() => setRenaming(false)}
-        onSave={(title) => update.mutate({ title }, { onSuccess: () => setRenaming(false) })}
-        pending={update.isPending}
-        error={update.isError && renaming ? apiErrorText(update.error) : undefined}
-      />
+      {session.archived_at ? <Badge tone="muted">{t('sessions.list.archived')}</Badge> : null}
+      {participants.length > 0 ? (
+        <span className="sr-only">
+          {t('sessions.chat.participantsCount', { count: participants.length })}
+        </span>
+      ) : null}
+      {participants.length > 0 ? (
+        <ul className={styles.people} aria-label={t('sessions.chat.participantsLabel')}>
+          {participants.map((p) => (
+            <li key={p.user_id} className={styles.person}>
+              <Avatar name={p.display_name} size="sm" stacked />
+              <span className="sr-only">
+                {t('sessions.chat.participantLevel', {
+                  name: p.display_name,
+                  level: t(`sessions.chat.levels.${p.level}`),
+                })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <span className={styles.spacer} />
+      {owner && !compact ? (
+        <Button
+          size="sm"
+          disabled={streaming}
+          aria-describedby={streaming ? 'share-hint' : undefined}
+          onClick={() => actions.share(session)}
+        >
+          {t('sessions.share.button')}
+        </Button>
+      ) : null}
+      {!compact ? (
+        <Button size="sm" aria-label={t('sessions.chat.sources')} onClick={onOpenSources}>
+          {t('sessions.chat.sources')}
+          {sourcesCount ? ` · ${sourcesCount}` : ''}
+        </Button>
+      ) : null}
+      {items.length > 0 ? (
+        <Menu
+          label={t('sessions.chat.moreActions')}
+          trigger={<Icon name="more" size={20} />}
+          triggerClassName={styles.more}
+          alignEnd
+          items={items}
+        />
+      ) : null}
+      {streaming ? (
+        <>
+          <p id="share-hint" className="sr-only">
+            {t('sessions.share.blockedWhileStreaming')}
+          </p>
+          <p id="model-locked" className="sr-only">
+            {t('sessions.chat.modelLockedWhileStreaming')}
+          </p>
+        </>
+      ) : null}
+      {actions.dialogs}
       <ModelDialog
-        open={changingModel}
+        open={modelDialogOpen}
         session={session}
-        onClose={() => setChangingModel(false)}
+        onClose={() => onModelDialog(false)}
         onSave={(provider, model) =>
-          update.mutate({ provider, model }, { onSuccess: () => setChangingModel(false) })
+          update.mutate({ provider, model }, { onSuccess: () => onModelDialog(false) })
         }
         pending={update.isPending}
-        error={update.isError && changingModel ? apiErrorText(update.error) : undefined}
+        error={update.isError && modelDialogOpen ? apiErrorText(update.error) : undefined}
       />
-      {session.owned ? (
-        <ShareDialog open={sharing} onClose={() => setSharing(false)} session={session} />
-      ) : null}
     </div>
-  );
-}
-
-function RenameDialog({
-  open,
-  session,
-  onClose,
-  onSave,
-  pending,
-  error,
-}: {
-  open: boolean;
-  session: ChatSession;
-  onClose: () => void;
-  onSave: (title: string) => void;
-  pending: boolean;
-  error: string | undefined;
-}) {
-  const [title, setTitle] = useState(session.title);
-  const empty = title.trim() === '';
-  return (
-    <Dialog open={open} onClose={onClose} title={t('sessions.list.renameTitle')}>
-      <form
-        className={styles.dialogBody}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!empty) onSave(title.trim());
-        }}
-      >
-        <TextField
-          label={t('sessions.list.titleField')}
-          value={title}
-          maxLength={300}
-          onChange={(event) => setTitle(event.target.value)}
-        />
-        <FormError>{error}</FormError>
-        <div className={styles.buttons}>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button type="submit" variant="primary" loading={pending} disabled={empty}>
-            {t('common.save')}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
   );
 }
 

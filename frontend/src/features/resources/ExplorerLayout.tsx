@@ -1,15 +1,14 @@
 import { Outlet } from 'react-router-dom';
-import { CollectionsPanel } from './CollectionsPanel';
+import { PageLayout } from '../../components';
 import styles from './Explorer.module.css';
 
-/** Two columns: the collections and, beside them, the routed page (documents or trash). */
+/** The page frame of the explorer and the trash. The collections live in the sidebar slot. */
 export function ExplorerLayout() {
   return (
-    <div className={styles.layout}>
-      <CollectionsPanel />
+    <PageLayout width="wide">
       <div className={styles.main}>
         <Outlet />
       </div>
-    </div>
+    </PageLayout>
   );
 }

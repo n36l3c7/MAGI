@@ -4,6 +4,20 @@ import { describe, expect, it } from 'vitest';
 import { makeSession, OTHER_USER } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
 import { server } from '../../test/server';
+import { chooseOption, openSelect } from '../../test/select';
+
+/** The table of the list page: the sidebar repeats the titles as links. */
+/** Labels of the open menu's rows (without the key hints). */
+const menuLabels = () =>
+  screen.getAllByRole('menuitem').map((i) => i.firstElementChild?.textContent);
+
+const table = async () => within(await screen.findByRole('table'));
+
+/** Opens the "Filtri" popover and returns it. */
+async function openFilters(user: ReturnType<typeof renderSessions>['user']) {
+  await user.click(screen.getByRole('button', { name: /^Filtri/ }));
+  return within(await screen.findByRole('dialog', { name: 'Filtri di ricerca' }));
+}
 
 const sessions = () => [
   makeSession({ id: 's1', title: 'Analisi del phishing' }),
@@ -20,18 +34,20 @@ const sessions = () => [
 
 describe('session list', () => {
   it('shows own and shared sessions with owner and shared badge, archived hidden by default', async () => {
-    renderSessions('/sessioni', { backend: { sessions: sessions() } });
-    expect(await screen.findByRole('link', { name: 'Analisi del phishing' })).toBeInTheDocument();
-    const shared = screen.getByRole('link', { name: 'Incidente DNS' }).closest('tr')!;
+    const { user } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
+    const rows = await table();
+    expect(await rows.findByRole('link', { name: 'Analisi del phishing' })).toBeInTheDocument();
+    const shared = rows.getByRole('link', { name: 'Incidente DNS' }).closest('tr')!;
     expect(within(shared).getByText('Condivisa')).toBeInTheDocument();
     expect(within(shared).getByText('Bruno Verdi')).toBeInTheDocument();
-    expect(screen.queryByText('Vecchia indagine')).not.toBeInTheDocument();
-    // Only the owner has actions.
-    expect(within(shared).queryByRole('button')).not.toBeInTheDocument();
+    expect(rows.queryByText('Vecchia indagine')).not.toBeInTheDocument();
+    // Someone else's session can only be opened: the owner's actions are not offered.
+    await user.click(within(shared).getByRole('button'));
+    expect(menuLabels()).toEqual(['Apri']);
   });
 
   it('shows my level on sessions of other people, under the scope «Condivise con me»', async () => {
-    renderSessions('/sessioni', {
+    const { user } = renderSessions('/sessioni', {
       backend: {
         sessions: [
           makeSession({ id: 's1', title: 'Mia' }),
@@ -48,29 +64,40 @@ describe('session list', () => {
         ],
       },
     });
-    const shared = (await screen.findByRole('link', { name: 'Incidente DNS' })).closest('tr')!;
+    const rows = await table();
+    const shared = (await rows.findByRole('link', { name: 'Incidente DNS' })).closest('tr')!;
     expect(within(shared).getByText('Il tuo livello: scrittura')).toBeInTheDocument();
-    const own = screen.getByRole('link', { name: 'Mia' }).closest('tr')!;
+    const own = rows.getByRole('link', { name: 'Mia' }).closest('tr')!;
     expect(within(own).queryByText(/Il tuo livello/)).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Condivise con me' })).toBeInTheDocument();
+    const filters = await openFilters(user);
+    const scopes = await openSelect(user, filters.getByLabelText('Mostra'));
+    expect(scopes.map((o) => o.textContent)).toContain('Condivise con me');
+    await user.keyboard('{Escape}');
   });
 
   it('filters by scope and by archived, sending the filters to the API', async () => {
     const { user, backend } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
-    await screen.findByRole('link', { name: 'Analisi del phishing' });
+    await table();
+    const filters = await openFilters(user);
 
-    await user.selectOptions(screen.getByLabelText('Mostra'), 'shared');
-    await waitFor(() =>
-      expect(screen.queryByRole('link', { name: 'Analisi del phishing' })).not.toBeInTheDocument(),
+    await chooseOption(user, filters.getByLabelText('Mostra'), 'shared');
+    await waitFor(async () =>
+      expect(
+        (await table()).queryByRole('link', { name: 'Analisi del phishing' }),
+      ).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole('link', { name: 'Incidente DNS' })).toBeInTheDocument();
+    expect((await table()).getByRole('link', { name: 'Incidente DNS' })).toBeInTheDocument();
     expect(backend.calls.some((c) => c.search.includes('scope=shared'))).toBe(true);
+    // The active filter stays visible as a chip.
+    expect(screen.getByText('Mostra: Condivise con me')).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText('Mostra'), 'mine');
-    await user.click(screen.getByRole('switch', { name: 'Mostra le archiviate' }));
-    expect(await screen.findByRole('link', { name: 'Vecchia indagine' })).toBeInTheDocument();
+    await chooseOption(user, filters.getByLabelText('Mostra'), 'mine');
+    await user.click(filters.getByRole('switch', { name: 'Mostra le archiviate' }));
+    expect(
+      await (await table()).findByRole('link', { name: 'Vecchia indagine' }),
+    ).toBeInTheDocument();
     expect(backend.calls.some((c) => c.search.includes('include_archived=true'))).toBe(true);
-    expect(screen.getByText('Archiviata')).toBeInTheDocument();
+    expect(screen.getAllByText('Archiviata').length).toBeGreaterThan(0);
   });
 
   it('renames a session', async () => {
@@ -102,8 +129,10 @@ describe('session list', () => {
     await waitFor(() =>
       expect(backend.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ archived: true }),
     );
-    await waitFor(() =>
-      expect(screen.queryByRole('link', { name: 'Analisi del phishing' })).not.toBeInTheDocument(),
+    await waitFor(async () =>
+      expect(
+        (await table()).queryByRole('link', { name: 'Analisi del phishing' }),
+      ).not.toBeInTheDocument(),
     );
   });
 
@@ -118,9 +147,90 @@ describe('session list', () => {
     expect(backend.calls.some((c) => c.method === 'DELETE')).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Elimina la sessione' }));
     await waitFor(() => expect(backend.calls.some((c) => c.method === 'DELETE')).toBe(true));
-    await waitFor(() =>
-      expect(screen.queryByRole('link', { name: 'Analisi del phishing' })).not.toBeInTheDocument(),
+    await waitFor(async () =>
+      expect(
+        (await table()).queryByRole('link', { name: 'Analisi del phishing' }),
+      ).not.toBeInTheDocument(),
     );
+  });
+
+  it('opens a context menu on a row by right click and by Shift+F10, and runs the action', async () => {
+    const { user, backend } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
+    const rows = await table();
+    const own = (await rows.findByRole('link', { name: 'Analisi del phishing' })).closest('tr')!;
+    expect(own).toHaveAttribute('tabindex', '0');
+
+    await user.pointer({ keys: '[MouseRight]', target: own });
+    await screen.findByRole('menu', { name: 'Azioni sulla sessione' });
+    expect(menuLabels()).toEqual(['Apri', 'Rinomina', 'Condividi', 'Archivia', 'Elimina']);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    own.focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    expect(await screen.findByRole('menu', { name: 'Azioni sulla sessione' })).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Archivia' }));
+    await waitFor(() =>
+      expect(backend.calls.find((c) => c.method === 'PATCH')?.body).toEqual({ archived: true }),
+    );
+  });
+
+  it('hides the owner actions on a session of someone else', async () => {
+    const { user } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
+    const rows = await table();
+    const shared = (await rows.findByRole('link', { name: 'Incidente DNS' })).closest('tr')!;
+    await user.pointer({ keys: '[MouseRight]', target: shared });
+    const menu = await screen.findByRole('menu');
+    expect(menuLabels()).toEqual(['Apri']);
+    expect(menu).toBeInTheDocument();
+  });
+
+  it('lists the latest sessions in the sidebar, marks the open one and has a menu', async () => {
+    const { user, backend } = renderSessions('/sessioni/s1', {
+      backend: { sessions: sessions() },
+    });
+    const side = await screen.findByRole('region', { name: 'Sessioni recenti' });
+    const current = await within(side).findByRole('link', { name: 'Analisi del phishing' });
+    expect(current).toHaveAttribute('aria-current', 'page');
+    expect(within(side).getByRole('link', { name: 'Incidente DNS' })).not.toHaveAttribute(
+      'aria-current',
+    );
+    // The archived session is not among the recent ones.
+    expect(within(side).queryByRole('link', { name: 'Vecchia indagine' })).not.toBeInTheDocument();
+    expect(within(side).getByRole('link', { name: 'Tutte le sessioni…' })).toHaveAttribute(
+      'href',
+      '/sessioni',
+    );
+
+    await user.pointer({ keys: '[MouseRight]', target: current });
+    const menu = await screen.findByRole('menu', { name: 'Azioni sulla sessione' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Elimina' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Eliminare la sessione?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Elimina la sessione' }));
+    await waitFor(() => expect(backend.calls.some((c) => c.method === 'DELETE')).toBe(true));
+  });
+
+  it('filters the list by title with the search field', async () => {
+    const { user } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
+    await table();
+    await user.type(screen.getByRole('searchbox', { name: 'Cerca nei titoli' }), 'dns');
+    await waitFor(async () =>
+      expect(
+        (await table()).queryByRole('link', { name: 'Analisi del phishing' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect((await table()).getByRole('link', { name: 'Incidente DNS' })).toBeInTheDocument();
+  });
+
+  it('finds sessions from the command palette and opens the chosen one', async () => {
+    const { user, router } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
+    await table();
+    await user.keyboard('{Control>}k{/Control}');
+    const dialog = await screen.findByRole('dialog', { name: 'Comandi' });
+    await user.type(within(dialog).getByRole('combobox'), 'dns');
+    const option = await within(dialog).findByRole('option', { name: /Incidente DNS/ });
+    await user.click(option);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sessioni/s2'));
   });
 
   it('shows the empty state with a call to action', async () => {
