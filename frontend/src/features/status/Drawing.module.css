@@ -49,6 +49,57 @@
   fill: var(--color-status-down);
 }
 
+/* The same three colours as a line, for the rim of a panel. */
+.okStroke {
+  stroke: var(--color-status-ok);
+}
+
+.degradedStroke {
+  stroke: var(--color-status-degraded);
+}
+
+.downStroke {
+  stroke: var(--color-status-down);
+}
+
+.rimDark {
+  stroke: var(--color-on-accent);
+  opacity: 0.55;
+}
+
+/* Thin dark rules and the large faint number inside a panel. */
+.panelRule {
+  stroke: currentcolor;
+  color: var(--color-on-accent);
+  opacity: 0.45;
+  fill: none;
+}
+
+.ghost {
+  opacity: 0.16;
+}
+
+.light {
+  fill: var(--color-text);
+}
+
+/* A stopped module flashes, unless the reader asked for no motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .alarm {
+    animation: alarm 1.4s steps(2, jump-none) infinite;
+  }
+}
+
+@keyframes alarm {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.72;
+  }
+}
+
 /* No answer: an outlined, empty shape, never a colour. */
 .unknown {
   fill: transparent;

@@ -1,5 +1,7 @@
 .board {
-  margin-bottom: var(--space-5);
+  /* As wide as the page, but never taller than the window: the drawing is 1000 by 640. */
+  max-width: calc((100dvh - 9rem) * 1000 / 640);
+  margin: 0 auto var(--space-5);
   border: 1px solid var(--color-line);
   border-radius: var(--radius);
   overflow: hidden;

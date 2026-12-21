@@ -19,6 +19,9 @@ export const statusStrings = {
     altProviders: 'Provider di modelli',
     altIndicators: 'Controlli',
     moduleHint: 'Tasto destro per le azioni',
+    smallLeft: 'Sistema a tre moduli',
+    smallRight: 'Un verdetto per tre voti',
+    checks: 'Controlli {ok}/{total} operativi',
   },
   facts: {
     databaseOk: 'Database raggiungibile',
