@@ -59,6 +59,20 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    image: magi-web:local
+    environment:
+      MAGI_API_UPSTREAM: http://api:8000
+      MAGI_MAX_UPLOAD_MB: ${MAGI_MAX_UPLOAD_MB:-50}
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${MAGI_WEB_BIND:-127.0.0.1}:${MAGI_WEB_PORT:-8080}:8080"
+    restart: unless-stopped
 
 volumes:
   magi-db:
