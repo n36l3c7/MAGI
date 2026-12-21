@@ -1,0 +1,72 @@
+/** In-app notifications: the contract of wave 12 (`/notifications`). */
+import { api } from './client';
+import type { PageParams, Uuid } from './types';
+
+export const NOTIFICATION_KINDS = [
+  'session.invited',
+  'session.level_changed',
+  'document.changed',
+  'document.index_failed',
+  'feedback.received',
+  'provider.down',
+  'evaluation.run_finished',
+] as const;
+
+export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+export interface NotificationParams {
+  session_title?: string;
+  document_title?: string;
+  actor_name?: string;
+  level?: string;
+  provider_name?: string;
+  run_label?: string;
+}
+
+export interface NotificationLink {
+  type: 'session' | 'document' | 'run' | 'provider';
+  id: string;
+  message_id?: string;
+}
+
+export interface NotificationItem {
+  id: Uuid;
+  /** A kind this client does not know is shown with a generic sentence. */
+  kind: NotificationKind | (string & {});
+  created_at: string;
+  read_at: string | null;
+  /** Computed when read; empty when the target is not readable any more. */
+  params: NotificationParams;
+  link: NotificationLink | null;
+}
+
+export interface NotificationPage {
+  items: NotificationItem[];
+  total: number;
+  unread: number;
+}
+
+export interface NotificationListParams extends PageParams {
+  unread?: boolean;
+}
+
+export type NotificationPreferences = Record<NotificationKind, boolean>;
+
+type Signal = { signal?: AbortSignal };
+const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
+
+export const notificationsApi = {
+  list: (params: NotificationListParams = {}, o?: Signal) =>
+    api.get<NotificationPage>('/notifications', { ...params }, withSignal(o)),
+  read: (id: Uuid) => api.post<void>(`/notifications/${id}/read`),
+  readAll: () => api.post<void>('/notifications/read-all'),
+  remove: (id: Uuid) => api.delete(`/notifications/${id}`),
+  preferences: (o?: Signal) =>
+    api.get<Partial<NotificationPreferences>>(
+      '/notifications/preferences',
+      undefined,
+      withSignal(o),
+    ),
+  savePreferences: (body: NotificationPreferences) =>
+    api.put<Partial<NotificationPreferences>>('/notifications/preferences', body),
+};

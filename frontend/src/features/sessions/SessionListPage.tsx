@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type HTMLAttributes } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession, SessionListParams } from '../../api/types';
@@ -25,8 +25,10 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
+import { ContentSearch } from './ContentSearch';
 import { apiErrorText } from './errors';
 import { newSessionPath, sessionPath } from './links';
+import { SearchModeSwitch, type SearchMode } from './SearchModeSwitch';
 import { useSessionMenu } from './useSessionMenu';
 import styles from './SessionListPage.module.css';
 
@@ -46,10 +48,24 @@ export function SessionListPage() {
   const navigate = useNavigate();
   const [scope, setScope] = useState<Scope>('all');
   const [archived, setArchived] = useState(false);
-  const [search, setSearch] = useState('');
+  // `?q=` (from the palette) opens the content search with that text.
+  const [urlParams] = useSearchParams();
+  const urlQuery = urlParams.get('q');
+  const [mode, setMode] = useState<SearchMode>(urlQuery !== null ? 'content' : 'titles');
+  const [search, setSearch] = useState(urlQuery ?? '');
   const [offset, setOffset] = useState(0);
   const rowMenu = useContextMenu<ChatSession>();
   const actions = useSessionMenu();
+
+  // A new `?q=` while the page is open (the palette again) takes over the bar.
+  const [seenQuery, setSeenQuery] = useState(urlQuery);
+  if (urlQuery !== seenQuery) {
+    setSeenQuery(urlQuery);
+    if (urlQuery !== null) {
+      setMode('content');
+      setSearch(urlQuery);
+    }
+  }
 
   const needle = search.trim().toLowerCase();
   const params: SessionListParams = {
@@ -62,6 +78,7 @@ export function SessionListPage() {
     queryKey: queryKeys.sessionList(params),
     queryFn: ({ signal }) => sessionsApi.list(params, { signal }),
     placeholderData: (previous) => previous,
+    enabled: mode === 'titles',
   });
 
   const filtered = scope !== 'all' || archived || needle !== '';
@@ -163,6 +180,16 @@ export function SessionListPage() {
     />
   );
 
+  const modeSwitch = <SearchModeSwitch mode={mode} onChange={setMode} />;
+  if (mode === 'content') {
+    return (
+      <PageLayout>
+        {header}
+        <ContentSearch search={search} onSearchChange={setSearch} modeSwitch={modeSwitch} />
+      </PageLayout>
+    );
+  }
+
   if (list.isPending) {
     return (
       <PageLayout>
@@ -213,6 +240,7 @@ export function SessionListPage() {
   return (
     <PageLayout>
       {header}
+      {modeSwitch}
       <FilterBar
         searchLabel={t('sessions.list.search')}
         placeholder={t('sessions.list.searchPlaceholder')}

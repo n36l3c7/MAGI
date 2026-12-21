@@ -2,6 +2,8 @@ import { useNavigate } from 'react-router-dom';
 import { sessionsApi } from '../../api/resources';
 import { useCommandItems } from '../../components';
 import { t } from '../../i18n';
+import { paths } from '../../app/paths';
+import { SessionExportCommands } from '../export/SessionExportCommands';
 import { sessionPath } from './links';
 
 /** How many sessions the palette looks through, and how many it shows. */
@@ -43,8 +45,31 @@ export function useSessionCommands() {
   });
 }
 
+/**
+ * "Cerca nelle sessioni: «q»": one item that appears once the palette query has two characters
+ * and opens the Sessioni page in content mode with the text.
+ */
+export function useSessionContentSearchCommand() {
+  const navigate = useNavigate();
+  useCommandItems({
+    id: 'sessions-content-search',
+    group: t('sessionSearch.paletteGroup'),
+    minLength: 2,
+    debounceMs: 200,
+    search: async (query) => [
+      {
+        id: 'sessions-content-search-item',
+        label: t('sessionSearch.paletteItem', { q: query }),
+        icon: 'search' as const,
+        onSelect: () => void navigate(`${paths.sessions}?q=${encodeURIComponent(query)}`),
+      },
+    ],
+  });
+}
+
 /** Mounted by the shell, so the group is there on every page. */
 export function SessionCommands() {
   useSessionCommands();
-  return null;
+  useSessionContentSearchCommand();
+  return <SessionExportCommands />;
 }

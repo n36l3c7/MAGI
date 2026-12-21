@@ -4,6 +4,7 @@ import { canAccessRoute, visibleNavItems } from '../../app/navigation';
 import { paths } from '../../app/paths';
 import { useCommandItems, useShortcut, type CommandItem } from '../../components';
 import { t } from '../../i18n';
+import { NOTIFICATIONS_PATH } from '../notifications/labels';
 import { EntitiesCommands } from '../entities/EntitiesCommands';
 import { ResourcesCommands } from '../resources/ResourcesCommands';
 import { SessionCommands } from '../sessions/useSessionCommands';
@@ -98,11 +99,24 @@ export function ShellCommands() {
       ]
     : [];
 
+  useShortcut('g n', () => void navigate(NOTIFICATIONS_PATH), {
+    description: t('notifications.goShortcut'),
+    scope: t('shell.shortcuts.scopeNavigation'),
+  });
+  const notifications: CommandItem = {
+    id: NOTIFICATIONS_PATH,
+    label: t('notifications.title'),
+    icon: 'bell',
+    shortcut: 'g n',
+    keywords: ['campanello', 'avvisi', 'notifiche'],
+    onSelect: () => void navigate(NOTIFICATIONS_PATH),
+  };
+
   useCommandItems({ id: 'shell-actions', group: t('shell.palette.groupActions'), items: actions });
   useCommandItems({
     id: 'shell-navigation',
     group: t('shell.palette.groupNavigation'),
-    items: [...navigation, ...qualityTabs],
+    items: [...navigation, ...qualityTabs, notifications],
   });
 
   return (

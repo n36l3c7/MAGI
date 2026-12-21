@@ -1,0 +1,14 @@
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.hint {
+  color: var(--color-text-muted);
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}

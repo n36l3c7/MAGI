@@ -31,6 +31,15 @@ const StatusPage = lazy(() =>
 const ConsolePage = lazy(() =>
   import('../features/status').then((m) => ({ default: m.ConsolePage })),
 );
+const NotificationsPage = lazy(() =>
+  import('../features/notifications').then((m) => ({ default: m.NotificationsPage })),
+);
+const SessionPrintPage = lazy(() =>
+  import('../features/export').then((m) => ({ default: m.SessionPrintPage })),
+);
+const DocumentPrintPage = lazy(() =>
+  import('../features/export').then((m) => ({ default: m.DocumentPrintPage })),
+);
 const TeamPage = lazy(() => import('../features/team').then((m) => ({ default: m.TeamPage })));
 
 /** Waits for a section's chunk inside the shell, which stays on screen. */
@@ -69,6 +78,27 @@ export const routes: RouteObject[] = [
           <RequireRoute path={paths.status}>
             <Lazy>
               <ConsolePage />
+            </Lazy>
+          </RequireRoute>
+        ),
+      },
+      // Print pages: no sidebar, light sheet. The more specific path wins over `sessioni/*`.
+      {
+        path: `${paths.sessions.slice(1)}/:id/stampa`,
+        element: (
+          <RequireRoute path={paths.sessions}>
+            <Lazy>
+              <SessionPrintPage />
+            </Lazy>
+          </RequireRoute>
+        ),
+      },
+      {
+        path: `${paths.resources.slice(1)}/documenti/:id/stampa`,
+        element: (
+          <RequireRoute path={paths.resources}>
+            <Lazy>
+              <DocumentPrintPage />
             </Lazy>
           </RequireRoute>
         ),
@@ -135,6 +165,14 @@ export const routes: RouteObject[] = [
                   <StatusPage />
                 </Lazy>
               </RequireRoute>
+            ),
+          },
+          {
+            path: paths.notifications.slice(1),
+            element: (
+              <Lazy>
+                <NotificationsPage />
+              </Lazy>
             ),
           },
           { path: paths.account.slice(1), element: <AccountPage /> },

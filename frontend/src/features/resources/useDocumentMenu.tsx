@@ -4,6 +4,7 @@ import { usePermissions } from '../../api/auth';
 import type { DocumentSummary } from '../../api/types';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../components';
 import { t } from '../../i18n';
+import { useDocumentExport } from '../export/useDocumentExport';
 import { documentCapabilities } from './capabilities';
 import { resourcePaths } from './paths';
 import { TrashDialog } from './TrashDialog';
@@ -16,6 +17,7 @@ export function useDocumentMenu() {
   const { has } = usePermissions();
   const navigate = useNavigate();
   const menu = useContextMenu<DocumentSummary>();
+  const exporter = useDocumentExport();
   const [trashing, setTrashing] = useState<DocumentSummary | null>(null);
 
   const open = (doc: DocumentSummary, tab?: string) =>
@@ -35,6 +37,13 @@ export function useDocumentMenu() {
         label: t('resources.tabs.versions'),
         onSelect: () => open(doc, 'versions'),
       },
+      {
+        id: 'export',
+        label: t('exports.action'),
+        disabled: exporter.pending,
+        onSelect: () => exporter.exportDocument(doc),
+      },
+      { id: 'print', label: t('exports.print'), onSelect: () => exporter.printDocument(doc) },
     ];
     if (caps.edit) {
       rows.push(

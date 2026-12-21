@@ -1,0 +1,203 @@
+/*
+ * Print pages: outside the shell, always light. The shared Markdown styles read the colour
+ * tokens, so they are redefined here for a white sheet.
+ */
+.page {
+  --color-bg: #fff;
+  --color-text: #000;
+  --color-text-muted: #333;
+  --color-text-faint: #333;
+  --color-line: #888;
+  --color-surface: #f2f2f2;
+  --color-surface-hover: #e8e8e8;
+  --color-black: #f2f2f2;
+  --color-control: #555;
+  min-height: 100vh;
+  padding: 4.25rem var(--space-6) var(--space-7);
+  background: #fff;
+  color: #000;
+  color-scheme: light;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11pt;
+  line-height: 1.5;
+}
+
+.banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  padding: 0.5rem var(--space-4);
+  background: #fff;
+  border-bottom: 2px solid #000;
+  color: #000;
+  font-family: var(--font-mono);
+  font-size: 11pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.sheet {
+  max-width: 48rem;
+  margin: 0 auto;
+  display: grid;
+  gap: var(--space-5);
+}
+
+.head {
+  display: grid;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid #000;
+}
+
+.title {
+  font-size: 20pt;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.15rem var(--space-4);
+  margin: 0;
+}
+
+.metaRow {
+  display: contents;
+}
+
+.meta dt {
+  font-weight: 700;
+}
+
+.meta dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.exported {
+  font-size: 9.5pt;
+  color: #333;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.printButton {
+  min-height: var(--control-lg);
+  padding: 0 var(--space-5);
+  border: 2px solid #000;
+  border-radius: var(--radius);
+  background: #000;
+  color: #fff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.printButton:disabled {
+  background: #fff;
+  color: #333;
+  cursor: not-allowed;
+}
+
+.printButton:focus-visible {
+  outline: 3px solid #000;
+  outline-offset: 3px;
+}
+
+.hint {
+  font-size: 9.5pt;
+  color: #333;
+}
+
+.thread {
+  display: grid;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.who {
+  font-size: 10pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.question {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-left: var(--space-3);
+  border-left: 3px solid #000;
+}
+
+.withheld {
+  padding: var(--space-3);
+  border: 1px dashed #000;
+  font-style: italic;
+}
+
+.sources {
+  margin: 0;
+  padding: var(--space-2) 0 0 1.25rem;
+  font-size: 9.5pt;
+  color: #333;
+}
+
+.sourcesTitle {
+  margin-top: var(--space-2);
+  font-size: 9.5pt;
+  font-weight: 700;
+}
+
+.status {
+  max-width: 48rem;
+  margin: 0 auto;
+}
+
+.noPrint {
+  display: flex;
+}
+
+@media print {
+  .page {
+    min-height: auto;
+    padding: 3rem 0 0;
+    font-size: 10.5pt;
+  }
+
+  .noPrint {
+    display: none !important;
+  }
+
+  .question,
+  .withheld {
+    break-inside: avoid;
+  }
+
+  .who {
+    break-after: avoid;
+  }
+
+  :global(html),
+  :global(body),
+  :global(#root) {
+    height: auto !important;
+    background: #fff !important;
+  }
+}
