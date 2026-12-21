@@ -1,0 +1,3 @@
+This is a normal note about a meeting.
+The address 192.0.2.1 appeared once in the log.
+Nothing else to report here, really.

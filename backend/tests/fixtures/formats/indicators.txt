@@ -1,0 +1,7 @@
+# Fictional blocklist for tests
+# one indicator per line
+198.51.100.7
+203.0.113.77
+evil[.]example[.]net
+CVE-2099-4242
+d41d8cd98f00b204e9800998ecf8427e

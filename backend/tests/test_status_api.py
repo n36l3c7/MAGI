@@ -101,7 +101,7 @@ async def test_everybody_gets_modules_and_labels_but_no_details(
         assert module["details"] is None and module["label"]
         assert not re.search(r"\d", module["label"]), "labels carry no counts"
     assert body["verdict"] == "operational" and body["critical"] is False
-    assert_no_secrets(body, "claude", "local", "http://x:1", "alembic", "0009")
+    assert_no_secrets(body, "claude", "local", "http://x:1", "alembic", "0010")
 
 
 @pytest.mark.parametrize("permission", ["providers.manage", "settings.manage"])
@@ -140,7 +140,7 @@ async def test_detail_shape(boss: AsyncClient, db_session: AsyncSession) -> None
     body = await get(boss)
     casper = body["casper"]["details"]
     assert casper["migrations"]["up_to_date"] is True
-    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0009"
+    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0010"
     melchior = body["melchior"]["details"]
     assert melchior["embedding"]["state"] == "loaded"
     assert melchior["indexer"] == {"enabled": False, "alive": False}

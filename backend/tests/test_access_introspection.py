@@ -91,6 +91,8 @@ AUTHORIZING_HELPERS: frozenset[tuple[str, str]] = frozenset(
         ("melchior/search.py", "documents"),
         ("melchior/search.py", "chunks"),
         ("melchior/search.py", "select_chunks"),
+        ("melchior/entity_queries.py", "effective"),
+        ("melchior/entity_queries.py", "_related_statement"),
         ("orchestrator/queries.py", "_readable"),
         ("orchestrator/queries.py", "_hidden"),
         ("orchestrator/queries.py", "_session_items"),

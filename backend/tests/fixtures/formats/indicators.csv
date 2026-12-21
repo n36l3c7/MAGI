@@ -1,0 +1,6 @@
+type,value,comment
+ip,192.0.2.10,scanner seen in March
+domain,evil.example.org,
+url,hxxp://evil[.]example[.]org/payload.bin,dropper
+hash,2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae,sample A
+email,"bad.actor@evil.example.org","sender, spoofed"
