@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import {
@@ -40,7 +40,9 @@ export function NewSessionPage() {
   const toast = useToast();
   const collections = useCollections();
   const providers = useUsableProviders();
-  const [text, setText] = useState('');
+  // `?q=` pre-fills the field (used by "Nuova sessione su questa entità"); nothing is sent.
+  const [params] = useSearchParams();
+  const [text, setText] = useState(() => params.get('q') ?? '');
   const [providerId, setProviderId] = useState('');
   const [modelId, setModelId] = useState('');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());

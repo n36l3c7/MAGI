@@ -6,6 +6,8 @@ import { entitiesApi } from '../../api/resources';
 import { ENTITY_TYPES, type DocumentDetail, type Entity, type EntityType } from '../../api/types';
 import { Badge, Button, FormError, Select, Skeleton, TextField, useToast } from '../../components';
 import { t } from '../../i18n';
+import { EntityChip } from '../entities/EntityChip';
+import { useEntityMenu } from '../entities/useEntityMenu';
 import styles from './Entities.module.css';
 import { entityTypeLabel } from './labels';
 import { resourceErrorMessage } from './messages';
@@ -54,10 +56,25 @@ interface RowProps {
 function EntityRow({ entity, docId, canEdit, onRemove, busy }: RowProps) {
   const [open, setOpen] = useState(false);
   const manual = entity.origin === 'manual';
+  const menu = useEntityMenu();
+  const elsewhere = entity.seen_elsewhere ?? 0;
   return (
-    <li className={styles.entity}>
+    // The row is the object: right-click or Shift+F10 on any of its buttons opens the menu.
+    <li className={styles.entity} {...menu.bind({ type: entity.type, value: entity.value })}>
       <div className={styles.entityLine}>
-        <span className={styles.value}>{entity.value}</span>
+        <span className={styles.value}>
+          <EntityChip type={entity.type} value={entity.value} />
+        </span>
+        {elsewhere > 0 ? (
+          <span className={styles.muted}>
+            {elsewhere === 1
+              ? t('resources.entities.seenElsewhereOne')
+              : t('resources.entities.seenElsewhere', { count: elsewhere })}
+          </span>
+        ) : null}
+        {entity.origin === 'import' ? (
+          <Badge tone="muted">{t('resources.entities.sourceImport')}</Badge>
+        ) : null}
         <span className={styles.muted}>
           {entity.occurrences !== null
             ? t('resources.entities.occurrences', { count: entity.occurrences })
@@ -85,6 +102,7 @@ function EntityRow({ entity, docId, canEdit, onRemove, busy }: RowProps) {
         ) : null}
       </div>
       {open ? <RelatedDocuments type={entity.type} value={entity.value} currentId={docId} /> : null}
+      {menu.node}
     </li>
   );
 }

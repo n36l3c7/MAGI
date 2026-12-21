@@ -53,6 +53,9 @@ const ENTITY_LABEL: Record<EntityType, StringKey> = {
   cve: 'resources.entityType.cve',
   asn: 'resources.entityType.asn',
   mitre: 'resources.entityType.mitre',
+  url: 'resources.entityType.url',
+  email: 'resources.entityType.email',
+  filename: 'resources.entityType.filename',
 };
 
 export function entityTypeLabel(value: string): string {
@@ -62,3 +65,15 @@ export function entityTypeLabel(value: string): string {
 
 export const isDeleted = (doc: Pick<DocumentSummary, 'deleted_at'>): boolean =>
   doc.deleted_at !== null;
+
+const FORMAT_LABEL: Record<string, StringKey> = {
+  stix: 'resources.rail.formatStix',
+  misp: 'resources.rail.formatMisp',
+  ioc_list: 'resources.rail.formatIocList',
+};
+
+/** Name of a structured indicator format ("STIX 2.1"). */
+export function importFormatLabel(value: string): string {
+  const key = FORMAT_LABEL[value];
+  return key ? t(key) : value;
+}

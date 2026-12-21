@@ -1,4 +1,5 @@
 import { modelsStrings } from './models';
+import { entitiesStrings } from './entities';
 import { resourcesStrings } from './resources';
 import { sessionsStrings } from './sessions';
 import { shellStrings } from './shell';
@@ -73,6 +74,7 @@ export const it = {
     main: 'Navigazione principale',
     sessions: 'Sessioni',
     resources: 'Risorse',
+    entities: 'Entità',
     models: 'Modelli',
     team: 'Team',
     status: 'Stato',
@@ -103,6 +105,7 @@ export const it = {
   team: teamStrings,
   status: statusStrings,
   resources: resourcesStrings,
+  entities: entitiesStrings,
   auth: {
     login: {
       title: 'Accedi',

@@ -120,13 +120,14 @@ describe('navigation by permission', () => {
     expect(labels(['sessions.use', 'documents.read_shared', 'documents.write_own'])).toEqual([
       '/sessioni',
       '/risorse',
+      '/entita',
       '/modelli',
       '/stato',
     ]);
   });
 
   it('hides Sessioni and Modelli without sessions.use', () => {
-    expect(labels(['documents.read_shared'])).toEqual(['/risorse', '/stato']);
+    expect(labels(['documents.read_shared'])).toEqual(['/risorse', '/entita', '/stato']);
   });
 
   it.each(['users.manage', 'roles.manage', 'audit.read', 'settings.manage'])(

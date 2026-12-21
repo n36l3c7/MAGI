@@ -27,6 +27,15 @@
   color: var(--color-orange);
 }
 
+.mono {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-size: var(--text-xl);
+  line-height: 1.2;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
 .title:focus {
   outline: none;
 }

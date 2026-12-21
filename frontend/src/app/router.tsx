@@ -13,6 +13,9 @@ import { NotFoundPage } from './pages';
 import { paths } from './paths';
 
 // The sections are separate chunks: the login screens do not pay for them.
+const EntitiesPage = lazy(() =>
+  import('../features/entities').then((m) => ({ default: m.EntitiesPage })),
+);
 const ModelsPage = lazy(() =>
   import('../features/models').then((m) => ({ default: m.ModelsPage })),
 );
@@ -90,6 +93,16 @@ export const routes: RouteObject[] = [
               <RequireRoute path={paths.resources}>
                 <Lazy>
                   <ResourcesPage />
+                </Lazy>
+              </RequireRoute>
+            ),
+          },
+          {
+            path: `${paths.entities.slice(1)}/*`,
+            element: (
+              <RequireRoute path={paths.entities}>
+                <Lazy>
+                  <EntitiesPage />
                 </Lazy>
               </RequireRoute>
             ),

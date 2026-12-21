@@ -33,6 +33,7 @@ export const shellStrings = {
     newSession: 'Nuova sessione',
     goSessions: 'Vai a Sessioni',
     goResources: 'Vai a Risorse',
+    goEntities: 'Vai a Entità',
     goModels: 'Vai a Modelli',
     goTeam: 'Vai a Team',
     goStatus: 'Vai a Stato',

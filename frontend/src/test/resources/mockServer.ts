@@ -358,6 +358,10 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
     }),
 
     // --- entities ------------------------------------------------------------------
+    http.get(`${BASE}/documents/:id/related`, async ({ request }) => {
+      await record(request);
+      return HttpResponse.json({ items: [] });
+    }),
     http.get(`${BASE}/documents/:id/entities`, async ({ request, params }) => {
       await record(request);
       const id = String(params['id']);

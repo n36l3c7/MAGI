@@ -20,14 +20,14 @@ describe('navigation', () => {
     );
     renderApp('/stato');
     await screen.findByRole('navigation', { name: 'Navigazione principale' });
-    expect(navLabels()).toEqual(['Sessioni', 'Risorse', 'Modelli', 'Team', 'Stato']);
+    expect(navLabels()).toEqual(['Sessioni', 'Risorse', 'Entità', 'Modelli', 'Team', 'Stato']);
   });
 
   it('hides Sessioni, Modelli and Team from someone who only reads documents', async () => {
     mockAuthServer(makeMe({ permissions: ['documents.read_shared'] }));
     renderApp('/risorse');
     await screen.findByRole('navigation', { name: 'Navigazione principale' });
-    expect(navLabels()).toEqual(['Risorse', 'Stato']);
+    expect(navLabels()).toEqual(['Risorse', 'Entità', 'Stato']);
   });
 
   it('hides Team without any administrative permission', async () => {

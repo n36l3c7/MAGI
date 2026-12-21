@@ -54,7 +54,8 @@ describe('search', () => {
     );
     await user.type(screen.getByLabelText('Cerca nei documenti'), '{Enter}');
     expect(await screen.findByText('3 sezioni trovate')).toBeInTheDocument();
-    expect(screen.getByText('Entità')).toBeInTheDocument();
+    // The sidebar has an "Entità" link too: the hit's label is the one that is not a link.
+    expect(screen.getAllByText('Entità').some((el) => el.closest('a') === null)).toBe(true);
     expect(lastSearch(state.calls)).toMatchObject({ group_by_document: true });
   });
 
