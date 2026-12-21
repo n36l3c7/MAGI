@@ -384,7 +384,7 @@ async def test_chat_through_the_local_adapter(
         r = await c.post(f"/api/v1/sessions/{sid}/messages", json={"content": "Hello"})
         assert r.status_code == 200
         events = parse_sse(r.content)
-        assert [e for e, _ in events] == ["phase", "delta", "delta", "done"]
+        assert [e for e, _ in events] == ["phase", "phase", "phase", "delta", "delta", "done"]
         assert "".join(d["text"] for e, d in events if e == "delta") == "Ciao mondo"
         assert events[-1][1]["usage"] == {"input_tokens": 12, "output_tokens": 7}
         listing = (await c.get(f"/api/v1/sessions/{sid}/messages")).json()["items"]
@@ -431,7 +431,7 @@ async def test_chat_through_the_claude_adapter_with_a_key_set_by_the_api(
         assert bad.status_code == 422
         r = await c.post(f"/api/v1/sessions/{sid}/messages", json={"content": "Hello"})
         events = parse_sse(r.content)
-        assert [e for e, _ in events] == ["phase", "delta", "delta", "done"]
+        assert [e for e, _ in events] == ["phase", "phase", "phase", "delta", "delta", "done"]
         assert events[-1][1]["stop_reason"] == "end_turn"
         assert SECRET not in r.text
     stream_calls = [r for r in seen if r.url.path == "/v1/messages"]

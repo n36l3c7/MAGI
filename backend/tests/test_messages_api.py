@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi import db as magi_db
 from magi.balthasar import at_field
-from magi.balthasar.types import ChatMessage, ChatRequest, ProviderError
+from magi.balthasar.types import ChatMessage, ProviderError
 from magi.casper.clock import FakeClock, SystemClock
 from magi.casper.deps import CSRF_HEADER
 from magi.casper.models import Message, User
@@ -84,13 +84,19 @@ async def test_stream_and_persist(
     assert "content-length" not in r.headers
     events = parse_sse(r.content)
     rows = await messages(db_session, sid)
-    assert [e for e, _ in events] == ["phase", "delta", "delta", "delta", "done"]
-    assert events[0][1] == {"phase": "balthasar"}
+    assert [e for e, _ in events] == ["phase", "phase", "phase", "delta", "delta", "delta", "done"]
+    assert [d["phase"] for e, d in events if e == "phase"] == ["melchior", "at_field", "balthasar"]
     assert "".join(d["text"] for e, d in events if e == "delta") == "Hello, world"
     assert events[-1][1] == {
         "message_id": str(rows[1].id),
         "stop_reason": "end_turn",
         "usage": {"input_tokens": 12, "output_tokens": 3},
+        "citations": [],
+        "context": {
+            "total_tokens": events[-1][1]["context"]["total_tokens"],
+            "items": 0,
+            "cited": 0,
+        },
     }
     assert r.content.endswith(b"\n\n")
 
@@ -167,7 +173,7 @@ async def test_provider_error_mid_stream_keeps_partial_text(
     r = await c.post(f"/api/v1/sessions/{sid}/messages", json={"content": "Hi"})
     assert r.status_code == 200
     events = parse_sse(r.content)
-    assert [e for e, _ in events] == ["phase", "delta", "delta", "error"]
+    assert [e for e, _ in events] == ["phase", "phase", "phase", "delta", "delta", "error"]
     assert events[-1][1]["kind"] == "auth"
     assert SECRET not in r.text
     answer = (await messages(db_session, sid))[1]
@@ -734,6 +740,7 @@ async def _opened_turn(
     from magi.balthasar.registry import registry
     from magi.casper.models import ChatSession
     from magi.orchestrator import store
+    from magi.orchestrator.pipeline import TurnInput
     from magi.orchestrator.turn import Turn
 
     c = await client_for(owner)
@@ -747,7 +754,16 @@ async def _opened_turn(
         session_id=sid,
         message_id=opened.assistant_message_id,
         lease=lease,
-        request=ChatRequest("llama3", None, [ChatMessage("user", "Hi")], 10),
+        input=TurnInput(
+            session_id=sid,
+            owner_id=owner.id,
+            include_shared=True,
+            provider_id="local",
+            model="llama3",
+            max_tokens=10,
+            question="Hi",
+            question_message_id=opened.user_message_id,
+        ),
         clock=clock,
         heartbeat_seconds=15.0,
     )
