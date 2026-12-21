@@ -500,6 +500,32 @@ personal pins are ignored and personal documents cannot be pinned
 is streaming (`409 stream_in_progress`). Changes of a session's provider or model are
 audited (`session.model_changed`).
 
+## Collaborative sessions
+
+The owner of a session shares it with the whole team and/or with named people, at level
+`read` or `write`. Writing in a session someone else owns also needs the
+`sessions.collaborate` permission.
+
+- One person writes at a time. The floor is taken by typing and released when the
+  message is sent, when the draft is cleared, or after `MAGI_FLOOR_IDLE_SECONDS` of
+  inactivity.
+- Participants see drafts, phases and the answer live.
+- Drafts are never stored or logged.
+- Each question searches with the permissions of whoever asks it. An answer built from
+  documents a participant cannot read is withheld from that participant, including an
+  answer that only builds on an earlier one made from such documents.
+- Answers run on the server and continue when the browser is closed. They stop only
+  with the stop button.
+- The live view ends when the login session expires for inactivity; reload the page
+  after signing in again.
+- The API must run as a single process, because live state is kept in memory. Do not
+  start it with more than one worker.
+
+Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
+`MAGI_DRAFT_MIN_INTERVAL_MS`, `MAGI_DRAFT_MAX_CHARS` (longer drafts are refused with
+`422 draft_too_long`) and `MAGI_LIVE_MAX_STREAMS_PER_USER` (more open live views get
+`429 too_many_live_streams`).
+
 ## Security model
 
 These rules are enforced by the backend; the interface only shows their effect.
