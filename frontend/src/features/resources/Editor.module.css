@@ -1,13 +1,44 @@
+/* The editor measures its own width: side by side when there is room, one pane otherwise. */
 .editor {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.switch {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: var(--space-1);
+}
+
+.panes {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   align-items: start;
 }
 
-@media (max-width: 900px) {
-  .editor {
-    grid-template-columns: minmax(0, 1fr);
+.switch button[aria-pressed='true'] {
+  border-color: var(--color-orange-dim);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+@container (min-width: 56rem) {
+  .switch {
+    display: none;
+  }
+
+  .panes {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 55.99rem) {
+  .panes[data-view='source'] > .preview,
+  .panes[data-view='preview'] > .source {
+    display: none;
   }
 }
 

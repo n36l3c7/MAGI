@@ -1,4 +1,4 @@
-import { useDeferredValue, useId, useRef, type ReactNode } from 'react';
+import { useDeferredValue, useId, useRef, useState, type ReactNode } from 'react';
 import { Button, Icon, Markdown } from '../../components';
 import { t, type StringKey } from '../../i18n';
 import styles from './Editor.module.css';
@@ -22,11 +22,15 @@ const TOOLS: { kind: FormatKind; glyph: ReactNode; label: StringKey }[] = [
   { kind: 'quote', glyph: <Icon name="quote" size={16} />, label: 'resources.editor.quote' },
 ];
 
-/** Markdown source with a syntax toolbar and a live preview beside it (below on narrow screens). */
+/**
+ * Markdown source with a syntax toolbar and a live preview. The preview sits beside the
+ * source when the editor is wide enough; otherwise a switch shows one of the two.
+ */
 export function MarkdownEditor({ value, onChange, disabled, describedBy }: MarkdownEditorProps) {
   const id = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
   const preview = useDeferredValue(value);
+  const [view, setView] = useState<'source' | 'preview'>('source');
 
   const format = (kind: FormatKind) => {
     const area = ref.current;
@@ -51,48 +55,58 @@ export function MarkdownEditor({ value, onChange, disabled, describedBy }: Markd
 
   return (
     <div className={styles.editor}>
-      <div className={styles.source}>
-        <div
-          role="toolbar"
-          aria-label={t('resources.editor.toolbar')}
-          aria-controls={id}
-          className={styles.toolbar}
-        >
-          {TOOLS.map((tool) => (
-            <Button
-              key={tool.kind}
-              size="sm"
-              aria-label={t(tool.label)}
-              title={t(tool.label)}
-              disabled={disabled}
-              onClick={() => format(tool.kind)}
-            >
-              <span aria-hidden="true">{tool.glyph}</span>
-            </Button>
-          ))}
-        </div>
-        <label htmlFor={id} className={styles.label}>
-          {t('resources.editor.source')}
-        </label>
-        <textarea
-          id={id}
-          ref={ref}
-          className={styles.textarea}
-          value={value}
-          disabled={disabled}
-          spellCheck={false}
-          aria-describedby={describedBy}
-          onChange={(e) => onChange(e.target.value)}
-        />
+      <div role="group" aria-label={t('resources.editor.view')} className={styles.switch}>
+        <Button size="sm" aria-pressed={view === 'source'} onClick={() => setView('source')}>
+          {t('resources.editor.viewSource')}
+        </Button>
+        <Button size="sm" aria-pressed={view === 'preview'} onClick={() => setView('preview')}>
+          {t('resources.editor.preview')}
+        </Button>
       </div>
-      <section className={styles.preview} aria-label={t('resources.editor.preview')}>
-        <h3 className={styles.label}>{t('resources.editor.preview')}</h3>
-        {preview.trim() ? (
-          <Markdown>{preview}</Markdown>
-        ) : (
-          <p className={styles.empty}>{t('resources.editor.previewEmpty')}</p>
-        )}
-      </section>
+      <div className={styles.panes} data-view={view}>
+        <div className={styles.source}>
+          <div
+            role="toolbar"
+            aria-label={t('resources.editor.toolbar')}
+            aria-controls={id}
+            className={styles.toolbar}
+          >
+            {TOOLS.map((tool) => (
+              <Button
+                key={tool.kind}
+                size="sm"
+                aria-label={t(tool.label)}
+                title={t(tool.label)}
+                disabled={disabled}
+                onClick={() => format(tool.kind)}
+              >
+                <span aria-hidden="true">{tool.glyph}</span>
+              </Button>
+            ))}
+          </div>
+          <label htmlFor={id} className={styles.label}>
+            {t('resources.editor.source')}
+          </label>
+          <textarea
+            id={id}
+            ref={ref}
+            className={styles.textarea}
+            value={value}
+            disabled={disabled}
+            spellCheck={false}
+            aria-describedby={describedBy}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
+        <section className={styles.preview} aria-label={t('resources.editor.preview')}>
+          <h3 className={styles.label}>{t('resources.editor.preview')}</h3>
+          {preview.trim() ? (
+            <Markdown>{preview}</Markdown>
+          ) : (
+            <p className={styles.empty}>{t('resources.editor.previewEmpty')}</p>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

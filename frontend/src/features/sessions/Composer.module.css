@@ -2,7 +2,7 @@
 .dock {
   flex: none;
   width: 100%;
-  max-width: calc(760px + 2 * clamp(var(--space-4), 3vw, 28px));
+  max-width: calc(60rem + 2 * clamp(var(--space-4), 3vw, 28px));
   margin: 0 auto;
   padding: var(--space-2) clamp(var(--space-4), 3vw, 28px) var(--space-4);
 }

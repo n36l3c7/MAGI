@@ -214,6 +214,8 @@ export const resourcesStrings = {
     placeholder: { bold: 'testo', italic: 'testo', link: 'testo del collegamento', code: 'codice' },
     source: 'Testo in Markdown',
     preview: 'Anteprima',
+    view: 'Vista dell’editor',
+    viewSource: 'Testo',
     previewEmpty: 'L’anteprima apparirà qui.',
     note: 'Nota della versione',
     noteHint: 'Una riga che spiega cosa è cambiato. Compare nell’elenco delle versioni.',
