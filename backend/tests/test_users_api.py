@@ -14,7 +14,7 @@ pytestmark = pytest.mark.integration
 
 TEMP_PASSWORD = "temporary passphrase 1"  # noqa: S105
 NEW_TEMP = "another temporary phrase"  # noqa: S105
-READER = ["sessions.use", "documents.read_shared", "documents.write_own"]
+READER = ["sessions.use", "sessions.collaborate", "documents.read_shared", "documents.write_own"]
 
 
 async def new_user_body(db: AsyncSession, **extra: object) -> dict[str, object]:

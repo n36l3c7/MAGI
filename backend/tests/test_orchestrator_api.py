@@ -497,7 +497,15 @@ async def test_context_saved_on_cancel(
         with anyio.fail_after(10):
             await call.first_delta.wait()
             await fake_provider.started.wait()
-        call.disconnect.set()
+        answer_id = (
+            await db_session.execute(
+                text("SELECT id FROM messages WHERE session_id = :s AND role = 'assistant'"),
+                {"s": sid},
+            )
+        ).scalar_one()
+        await db_session.commit()
+        r = await ac.post(f"{API}/sessions/{sid}/messages/{answer_id}/stop")
+        assert r.status_code == 204, r.text
         with anyio.fail_after(10):
             await call.finished.wait()
     status = (
@@ -590,13 +598,14 @@ async def test_history_follows_the_at_field_after_a_provider_switch(
     await shared_doc(ac, local_only, "Zebra protocol LOCALMARKER.", title="L")
     await shared_doc(ac, both, "Walrus procedure BOTHMARKER.", title="B")
     sid = await new_session(ac)
-    await ask(ac, sid, "please describe the zebra protocol LOCALMARKER now")
+    # Walrus first: the zebra answer carries the walrus one as history, not the reverse.
     await ask(ac, sid, "please describe the walrus procedure BOTHMARKER now")
+    await ask(ac, sid, "please describe the zebra protocol LOCALMARKER now")
     contexts_before = await contexts(db_session, sid)
     docs_per_answer = [
         {i.title for i in await items_of(db_session, c.message_id)} for c in contexts_before
     ]
-    assert docs_per_answer == [{"L"}, {"B"}]
+    assert docs_per_answer == [{"B"}, {"L"}]
 
     await db_session.execute(
         text("UPDATE sessions SET provider = 'claude' WHERE id = :s"), {"s": sid}

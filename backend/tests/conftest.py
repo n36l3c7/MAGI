@@ -48,6 +48,8 @@ os.environ["GOOGLE_CLOUD_LOCATION"] = ""
 # No background health checks (tests record results themselves), no status caching.
 os.environ["MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS"] = "0"
 os.environ["MAGI_STATUS_CACHE_SECONDS"] = "0"
+# Tests publish drafts back to back; the rate limit has its own test.
+os.environ["MAGI_DRAFT_MIN_INTERVAL_MS"] = "0"
 # Without a root .env (which Settings reads as a fallback) point at a local default.
 if not (BACKEND_DIR.parent / ".env").exists():
     os.environ.setdefault("DATABASE_URL", "postgresql://magi:magi@127.0.0.1:5432/magi")
@@ -202,7 +204,19 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-def app(clean_db: None, clock: FakeClock) -> Any:
+async def live_runtime(clean_db: None) -> AsyncIterator[None]:
+    """Fresh live hub and turn manager; running answers are stopped at teardown, as on
+    application shutdown (the test client does not run the lifespan)."""
+    from magi.casper import live
+
+    live.reset()
+    yield
+    await live.shutdown()
+    live.reset()
+
+
+@pytest.fixture
+def app(clean_db: None, clock: FakeClock, live_runtime: None) -> Any:
     application = create_app()
     application.dependency_overrides[get_clock] = lambda: clock
     return application

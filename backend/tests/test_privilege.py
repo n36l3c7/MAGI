@@ -19,7 +19,7 @@ from tests.helpers import audit_events, role_id
 
 pytestmark = pytest.mark.integration
 
-READER = ["sessions.use", "documents.read_shared", "documents.write_own"]
+READER = ["sessions.use", "sessions.collaborate", "documents.read_shared", "documents.write_own"]
 TEMP_PASSWORD = "temporary passphrase 1"  # noqa: S105
 
 

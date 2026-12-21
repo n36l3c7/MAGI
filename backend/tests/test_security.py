@@ -195,6 +195,7 @@ def test_audit_record_fields() -> None:
 def test_permission_catalogue() -> None:
     assert permissions.ALL_PERMISSIONS == {
         "sessions.use",
+        "sessions.collaborate",
         "documents.read_shared",
         "documents.write_own",
         "documents.edit_shared",

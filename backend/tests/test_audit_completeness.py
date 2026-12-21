@@ -40,6 +40,12 @@ NOT_AUDITED: dict[str, str] = {
     "POST /api/v1/auth/mfa/enroll": "starts an enrolment; the change is audited at confirm",
     "POST /api/v1/search": "a read with a body",
     "POST /api/v1/sessions/{session_id}/messages": "a chat turn: stored as session history",
+    "POST /api/v1/sessions/{session_id}/messages/{message_id}/stop": (
+        "ends a chat turn: the answer is stored as cancelled in the session history"
+    ),
+    "PUT /api/v1/sessions/{session_id}/draft": "drafts are never stored, logged or audited",
+    "DELETE /api/v1/sessions/{session_id}/draft": "drafts are never stored, logged or audited",
+    "POST /api/v1/sessions/{session_id}/floor/take": "the floor is not audited (wave 8 design)",
 }
 
 
@@ -168,6 +174,19 @@ async def _delete_session(e: Env) -> httpx.Response:
     return await e.c.delete(f"{API}/sessions/{await e.session()}")
 
 
+async def _put_member(e: Env) -> httpx.Response:
+    peer = await e.make_user()
+    body = {"level": "write"}
+    return await e.c.put(f"{API}/sessions/{await e.session()}/members/{peer.id}", json=body)
+
+
+async def _delete_member(e: Env) -> httpx.Response:
+    sid, peer = await e.session(), await e.make_user()
+    url = f"{API}/sessions/{sid}/members/{peer.id}"
+    await e.ok(await e.c.put(url, json={"level": "read"}))
+    return await e.c.delete(url)
+
+
 async def _set_source(e: Env) -> httpx.Response:
     sid, did = await e.session(), await e.doc()
     return await e.c.put(f"{API}/sessions/{sid}/sources/{did}", json={"state": "excluded"})
@@ -286,6 +305,8 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/sessions": _create_session,
     "PATCH /api/v1/sessions/{session_id}": _update_session,
     "DELETE /api/v1/sessions/{session_id}": _delete_session,
+    "PUT /api/v1/sessions/{session_id}/members/{user_id}": _put_member,
+    "DELETE /api/v1/sessions/{session_id}/members/{user_id}": _delete_member,
     "PUT /api/v1/sessions/{session_id}/sources/{document_id}": _set_source,
     "PUT /api/v1/sessions/{session_id}/collections": _session_collections,
     "POST /api/v1/sessions/{session_id}/save-as-document": _save_as_document,
