@@ -64,6 +64,36 @@ uv run python -m magi.cli reset-password --username alice
 The HTTP API lives under `/api/v1`. Interactive documentation is served at
 `/docs` (OpenAPI schema at `/openapi.json`).
 
+## Web application
+
+`docker compose up` also starts the web application at <http://127.0.0.1:8080>
+(`MAGI_WEB_BIND` and `MAGI_WEB_PORT` change the address). It is a single-page
+application served by nginx, which forwards `/api` and `/health` to the API
+container, so the browser talks to one origin only.
+
+- Sign in with a local account. A temporary password must be changed at first
+  sign-in, and MFA enrolment is requested when the administrator requires it.
+- **Sessioni**: chat with the chosen model. While an answer arrives the three
+  phases (Melchior, AT Field, Balthasar) are shown; each answer lists the sources
+  it cites and the exact context that was sent.
+- **Risorse**: collections, document table, search, Markdown editor, versions
+  with comparison, entities, import of PDF and text files, trash.
+
+The page sets a strict Content-Security-Policy: no inline scripts or styles, no
+third-party origins, fonts are bundled. Document text and model answers are
+rendered as Markdown without raw HTML.
+
+For development, run the API on the host and start the dev server, which proxies
+`/api` to `http://127.0.0.1:8000`:
+
+```sh
+cd frontend
+npm ci
+npm run dev
+```
+
+Checks: `npm run lint`, `npm run typecheck`, `npm run test`, `npm run build`.
+
 ## Network exposure
 
 Compose publishes Postgres and the API on `127.0.0.1` only. To make the API reachable
