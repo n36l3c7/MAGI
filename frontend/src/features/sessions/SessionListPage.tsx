@@ -77,6 +77,11 @@ export function SessionListPage() {
             {s.title}
           </Link>
           {s.visibility === 'shared' ? <Badge>{t('sessions.list.shared')}</Badge> : null}
+          {!s.owned ? (
+            <Badge tone="muted">
+              {t('sessions.list.levelBadge', { level: t(`sessions.chat.levels.${s.my_level}`) })}
+            </Badge>
+          ) : null}
           {s.archived_at ? <Badge tone="muted">{t('sessions.list.archived')}</Badge> : null}
         </span>
       ),

@@ -2,9 +2,11 @@ import { http, HttpResponse } from 'msw';
 import type {
   ChatSession,
   Collection,
+  MemberCandidate,
   Message,
   MessageContext,
   ProviderModel,
+  SessionMember,
   SessionSource,
   UsedVersion,
 } from '../../api/types';
@@ -16,15 +18,18 @@ export const OTHER_USER = '99999999-9999-4999-8999-999999999999';
 const BASE = '/api/v1';
 
 export function makeSession(overrides: Partial<ChatSession> = {}): ChatSession {
+  const owned = overrides.owned ?? true;
   return {
     id: 's1',
     owner_id: ME.id,
     owner_display_name: ME.display_name,
-    owned: true,
+    owned,
     title: 'Analisi del phishing',
     provider: 'claude',
     model: 'claude-test',
     visibility: 'private',
+    team_access: overrides.visibility === 'shared' ? 'read' : 'none',
+    my_level: owned ? 'owner' : 'read',
     created_at: '2026-12-20T10:00:00Z',
     updated_at: '2026-12-20T11:00:00Z',
     archived_at: null,
@@ -148,6 +153,32 @@ export interface StreamScript {
 export const frame = (event: string, data: unknown) =>
   `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
+/** One recorded SSE frame back into its event name and payload. */
+function parseFrame(raw: string): [string, Record<string, unknown>] {
+  const name = /^event: (.*)$/m.exec(raw)?.[1] ?? 'message';
+  const data = /^data: (.*)$/m.exec(raw)?.[1] ?? '{}';
+  return [name, JSON.parse(data) as Record<string, unknown>];
+}
+
+/** The live-channel events that correspond to a script of the answer stream. */
+function answerEvents(
+  script: StreamScript,
+  messageId: string,
+  status: string,
+): Array<[string, Record<string, unknown>]> {
+  const events: Array<[string, Record<string, unknown>]> = [];
+  for (const raw of script.frames) {
+    const [name, data] = parseFrame(raw);
+    if (name === 'phase') events.push(['answer.phase', { message_id: messageId, ...data }]);
+    else if (name === 'delta') events.push(['answer.delta', { message_id: messageId, ...data }]);
+    else if (name === 'reset') events.push(['answer.reset', { message_id: messageId }]);
+    else if (name === 'done') events.push(['answer.done', { message_id: messageId, status }]);
+    else if (name === 'error')
+      events.push(['answer.error', { message_id: messageId, code: data['kind'] }]);
+  }
+  return events;
+}
+
 function sseBody(script: StreamScript, signal: AbortSignal): ReadableStream<Uint8Array> {
   const bytes = new TextEncoder().encode(script.frames.join(''));
   const size = script.chunk ?? 7;
@@ -199,8 +230,30 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
     versions: {},
     stream: null,
     calls: [],
+    members: {},
+    candidates: [],
+    eventsInitial: {},
+    eventsDenied: {},
+    pending: {},
+    emit: (sessionId, event, data) => {
+      const bytes = encoder.encode(frame(event, data));
+      for (const controller of connections.get(sessionId) ?? []) controller.enqueue(bytes);
+    },
+    endEvents: (sessionId) => {
+      for (const controller of connections.get(sessionId) ?? []) {
+        try {
+          controller.close();
+        } catch {
+          /* already closed */
+        }
+      }
+      connections.delete(sessionId);
+    },
+    eventConnections: (sessionId) => connections.get(sessionId)?.size ?? 0,
     ...initial,
   };
+  const encoder = new TextEncoder();
+  const connections = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>();
 
   const record = async (request: Request) => {
     let body: unknown = null;
@@ -229,7 +282,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       const archived = url.searchParams.get('include_archived') === 'true';
       const items = backend.sessions.filter(
         (s) =>
-          (scope === 'all' || (scope === 'mine' ? s.owned : s.visibility === 'shared')) &&
+          (scope === 'all' || (scope === 'mine' ? s.owned : !s.owned)) &&
           (archived || !s.archived_at),
       );
       return HttpResponse.json({ items, total: items.length, limit: 20, offset: 0 });
@@ -250,6 +303,9 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       if (!session) return notFound();
       const { archived, ...rest } = body;
       Object.assign(session, rest);
+      if (body.team_access !== undefined) {
+        session.visibility = body.team_access === 'none' ? 'private' : 'shared';
+      }
       if (archived !== undefined) session.archived_at = archived ? '2026-12-21T00:00:00Z' : null;
       return HttpResponse.json(session);
     }),
@@ -268,21 +324,123 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       if (!script) return HttpResponse.json(errorBody('internal'), { status: 500 });
       const id = String(params['id']);
       const list = (backend.messages[id] ??= []);
-      list.push(
-        makeMessage({ id: `u${list.length + 1}`, seq: list.length + 1, content: body.content }),
-      );
-      list.push(
-        makeMessage({
-          id: `m${list.length + 1}`,
-          seq: list.length + 1,
-          role: 'assistant',
-          content: '',
-          ...script.saved,
-        }),
-      );
-      return new HttpResponse(sseBody(script, request.signal), {
+      const question = makeMessage({
+        id: `u${list.length + 1}`,
+        seq: list.length + 1,
+        content: body.content,
+        author_id: ME.id,
+        author_display_name: ME.display_name,
+      });
+      list.push(question);
+      const answer = makeMessage({
+        id: `m${list.length + 1}`,
+        seq: list.length + 1,
+        role: 'assistant',
+        content: '',
+        ...script.saved,
+      });
+      list.push(answer);
+      // The same turn on the live channel, as the server fans it out to every participant.
+      const ender = new AbortController();
+      backend.pending[id] = { messageId: answer.id, end: () => ender.abort() };
+      const status = script.saved?.status ?? 'complete';
+      queueMicrotask(() => {
+        backend.emit(id, 'message', { message: question });
+        backend.emit(id, 'answer.started', { message_id: answer.id, asker_id: ME.id });
+        for (const [name, data] of answerEvents(script, answer.id, status)) {
+          backend.emit(id, name, data);
+        }
+      });
+      return new HttpResponse(sseBody(script, AbortSignal.any([request.signal, ender.signal])), {
         headers: { 'Content-Type': 'text/event-stream' },
       });
+    }),
+    http.post(`${BASE}/sessions/:id/messages/:message/stop`, async ({ params, request }) => {
+      await record(request);
+      const id = String(params['id']);
+      const pending = backend.pending[id];
+      if (!pending || pending.messageId !== params['message']) {
+        return HttpResponse.json(errorBody('not_streaming'), { status: 409 });
+      }
+      delete backend.pending[id];
+      backend.emit(id, 'answer.done', { message_id: pending.messageId, status: 'cancelled' });
+      pending.end();
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get(`${BASE}/sessions/:id/events`, ({ params, request }) => {
+      const id = String(params['id']);
+      const denied = backend.eventsDenied[id];
+      if (denied) return HttpResponse.json(errorBody('session_not_found'), { status: denied });
+      const session = find(id);
+      const initial = backend.eventsInitial[id] ?? [
+        frame('presence', {
+          participants: session
+            ? [{ user_id: ME.id, display_name: ME.display_name, level: session.my_level }]
+            : [],
+        }),
+        frame('floor', { holder_id: null, holder_display_name: null, expires_at: null }),
+      ];
+      let self: ReadableStreamDefaultController<Uint8Array> | null = null;
+      const leave = () => {
+        if (self) connections.get(id)?.delete(self);
+      };
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          self = controller;
+          if (!connections.has(id)) connections.set(id, new Set());
+          connections.get(id)?.add(controller);
+          for (const piece of initial) controller.enqueue(encoder.encode(piece));
+        },
+        cancel: leave,
+      });
+      request.signal.addEventListener('abort', leave);
+      return new HttpResponse(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+    }),
+    http.put(`${BASE}/sessions/:id/draft`, async ({ request }) => {
+      await record(request);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.delete(`${BASE}/sessions/:id/draft`, async ({ request }) => {
+      await record(request);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.post(`${BASE}/sessions/:id/floor/take`, async ({ request }) => {
+      await record(request);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get(`${BASE}/sessions/:id/members`, ({ params }) =>
+      HttpResponse.json(backend.members[String(params['id'])] ?? []),
+    ),
+    http.put(`${BASE}/sessions/:id/members/:user`, async ({ params, request }) => {
+      const body = (await record(request)) as { level: SessionMember['level'] };
+      const id = String(params['id']);
+      const list = (backend.members[id] ??= []);
+      const existing = list.find((m) => m.user_id === params['user']);
+      const name =
+        existing?.display_name ??
+        backend.candidates.find((c) => c.id === params['user'])?.display_name ??
+        'Sconosciuto';
+      const member: SessionMember = {
+        user_id: String(params['user']),
+        display_name: name,
+        level: body.level,
+        added_at: '2026-12-21T09:00:00Z',
+      };
+      backend.members[id] = [...list.filter((m) => m.user_id !== member.user_id), member];
+      const session = find(id);
+      if (session) session.visibility = 'shared';
+      return HttpResponse.json(member);
+    }),
+    http.delete(`${BASE}/sessions/:id/members/:user`, async ({ params, request }) => {
+      await record(request);
+      const id = String(params['id']);
+      backend.members[id] = (backend.members[id] ?? []).filter((m) => m.user_id !== params['user']);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get(`${BASE}/sessions/:id/member-candidates`, ({ request }) => {
+      const q = (new URL(request.url).searchParams.get('q') ?? '').toLowerCase();
+      const items = backend.candidates.filter((c) => c.display_name.toLowerCase().includes(q));
+      return HttpResponse.json({ items, total: items.length, limit: 10, offset: 0 });
     }),
     http.get(`${BASE}/sessions/:id/sources`, ({ params }) =>
       HttpResponse.json(backend.sources[String(params['id'])] ?? []),
@@ -343,4 +501,19 @@ export interface Backend {
   versions: Record<string, UsedVersion>;
   stream: StreamScript | null;
   calls: Call[];
+  /** Named participants of each session. */
+  members: Record<string, SessionMember[]>;
+  /** People the owner may invite. */
+  candidates: MemberCandidate[];
+  /** SSE frames sent first on each connection to `/events` (default: presence and a free floor). */
+  eventsInitial: Record<string, string[]>;
+  /** Makes `/events` answer with this status (403 or 404) for a session. */
+  eventsDenied: Record<string, number>;
+  /** The answer that a POST started and that is still running, by session. */
+  pending: Record<string, { messageId: string; end: () => void }>;
+  /** Sends an event to everyone connected to the session's `/events`. */
+  emit: (sessionId: string, event: string, data: unknown) => void;
+  /** Closes the connections of a session, as a dropped network would. */
+  endEvents: (sessionId: string) => void;
+  eventConnections: (sessionId: string) => number;
 }

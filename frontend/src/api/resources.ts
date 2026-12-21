@@ -27,6 +27,8 @@ import type {
   EntityOverride,
   EntityOverrideIn,
   EntityType,
+  MemberCandidate,
+  MemberLevel,
   Message,
   MessageContext,
   Page,
@@ -45,6 +47,7 @@ import type {
   SearchResponse,
   SecuritySettings,
   SessionListParams,
+  SessionMember,
   SessionSource,
   SourceState,
   SourceStateOut,
@@ -159,6 +162,26 @@ export const sessionsApi = {
     ),
   saveAsDocument: (id: Uuid, body: SaveAsDocumentBody) =>
     api.post<DocumentSummary>(`/sessions/${id}/save-as-document`, body),
+  // Collaboration: members, draft, floor, stop.
+  members: (id: Uuid, o?: Signal) =>
+    api.get<SessionMember[]>(`/sessions/${id}/members`, undefined, withSignal(o)),
+  putMember: (
+    id: Uuid,
+    userId: Uuid,
+    body: { level: MemberLevel; acknowledge_personal_sources?: boolean },
+  ) => api.put<SessionMember>(`/sessions/${id}/members/${userId}`, body),
+  removeMember: (id: Uuid, userId: Uuid) => api.delete(`/sessions/${id}/members/${userId}`),
+  memberCandidates: (id: Uuid, params: { q?: string } & PageParams = {}, o?: Signal) =>
+    api.get<Page<MemberCandidate>>(
+      `/sessions/${id}/member-candidates`,
+      { ...params },
+      withSignal(o),
+    ),
+  putDraft: (id: Uuid, text: string) =>
+    api.put<void>(`/sessions/${id}/draft`, { text }, { silent: true }),
+  deleteDraft: (id: Uuid) => api.delete(`/sessions/${id}/draft`, undefined, { silent: true }),
+  takeFloor: (id: Uuid) => api.post<void>(`/sessions/${id}/floor/take`),
+  stop: (id: Uuid, messageId: Uuid) => api.post<void>(`/sessions/${id}/messages/${messageId}/stop`),
 };
 
 // --- users, roles, settings, audit ------------------------------------------------------

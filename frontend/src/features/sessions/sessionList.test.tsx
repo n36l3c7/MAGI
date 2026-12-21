@@ -30,6 +30,31 @@ describe('session list', () => {
     expect(within(shared).queryByRole('button')).not.toBeInTheDocument();
   });
 
+  it('shows my level on sessions of other people, under the scope «Condivise con me»', async () => {
+    renderSessions('/sessioni', {
+      backend: {
+        sessions: [
+          makeSession({ id: 's1', title: 'Mia' }),
+          makeSession({
+            id: 's2',
+            title: 'Incidente DNS',
+            owned: false,
+            owner_id: OTHER_USER,
+            owner_display_name: 'Bruno Verdi',
+            visibility: 'shared',
+            team_access: 'write',
+            my_level: 'write',
+          }),
+        ],
+      },
+    });
+    const shared = (await screen.findByRole('link', { name: 'Incidente DNS' })).closest('tr')!;
+    expect(within(shared).getByText('Il tuo livello: scrittura')).toBeInTheDocument();
+    const own = screen.getByRole('link', { name: 'Mia' }).closest('tr')!;
+    expect(within(own).queryByText(/Il tuo livello/)).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Condivise con me' })).toBeInTheDocument();
+  });
+
   it('filters by scope and by archived, sending the filters to the API', async () => {
     const { user, backend } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
     await screen.findByRole('link', { name: 'Analisi del phishing' });

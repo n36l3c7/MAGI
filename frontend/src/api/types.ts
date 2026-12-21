@@ -476,6 +476,12 @@ export interface SearchResponse {
 // --- chat sessions and messages ---------------------------------------------------------
 
 export type SessionVisibility = 'private' | 'shared';
+/** What the whole team may do in a session. */
+export type TeamAccess = 'none' | 'read' | 'write';
+/** A named participant's level. */
+export type MemberLevel = 'read' | 'write';
+/** The caller's effective level in a session. */
+export type SessionLevel = 'owner' | MemberLevel;
 
 export interface ChatSession {
   id: Uuid;
@@ -486,9 +492,23 @@ export interface ChatSession {
   provider: string;
   model: string;
   visibility: SessionVisibility;
+  team_access: TeamAccess;
+  my_level: SessionLevel;
   created_at: IsoDateTime;
   updated_at: IsoDateTime;
   archived_at: IsoDateTime | null;
+}
+
+export interface SessionMember {
+  user_id: Uuid;
+  display_name: string;
+  level: MemberLevel;
+  added_at: IsoDateTime;
+}
+
+export interface MemberCandidate {
+  id: Uuid;
+  display_name: string;
 }
 
 export interface ChatSessionCreate {
@@ -502,6 +522,7 @@ export interface ChatSessionUpdate {
   provider?: string;
   model?: string;
   visibility?: SessionVisibility;
+  team_access?: TeamAccess;
   archived?: boolean;
   /** Needed to share a session whose answers used documents that are still personal. */
   acknowledge_personal_sources?: boolean;
@@ -527,6 +548,9 @@ export interface Message {
   id: Uuid;
   seq: number;
   role: 'user' | 'assistant';
+  /** Who asked (user messages); null for answers. */
+  author_id?: Uuid | null;
+  author_display_name?: string | null;
   content: string;
   status: MessageStatus;
   provider: string | null;
@@ -706,4 +730,18 @@ export interface SystemStatusResponse {
   casper: ModuleStatusOut;
   melchior: ModuleStatusOut;
   balthasar: ModuleStatusOut;
+}
+
+// --- live channel (`GET /sessions/{id}/events`) ------------------------------------------
+
+export interface Participant {
+  user_id: Uuid;
+  display_name: string;
+  level: SessionLevel;
+}
+
+export interface Floor {
+  holder_id: Uuid | null;
+  holder_display_name: string | null;
+  expires_at: IsoDateTime | null;
 }

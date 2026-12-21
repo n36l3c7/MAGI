@@ -1,0 +1,225 @@
+import type {
+  AtFieldExcluded,
+  Floor,
+  Participant,
+  PhaseEvent,
+  StreamPhase,
+  Uuid,
+} from '../../api/types';
+
+/** The answer being written, as every participant sees it (from `/events`). */
+export interface LiveAnswer {
+  messageId: Uuid;
+  askerId: Uuid | null;
+  phase: StreamPhase | null;
+  warnings: string[];
+  personalSourcesDisabled: boolean;
+  excluded: AtFieldExcluded[];
+  text: string;
+  /** This reader may not see the answer: no text is ever shown. */
+  withheld: boolean;
+  /** An `answer.error` code, or null. */
+  errorKind: string | null;
+  /** The answer ended (done or error); the saved message replaces it once reloaded. */
+  finished: boolean;
+}
+
+/** How the last answer ended when it did not complete. */
+export interface Outcome {
+  messageId: Uuid;
+  askerId: Uuid | null;
+  errorKind: string | null;
+  cancelled: boolean;
+}
+
+export interface RemoteDraft {
+  authorId: Uuid;
+  text: string;
+}
+
+export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'revoked';
+
+export interface LiveState {
+  status: ConnectionStatus;
+  participants: Participant[];
+  floor: Floor | null;
+  draft: RemoteDraft | null;
+  live: LiveAnswer | null;
+  outcome: Outcome | null;
+}
+
+export const INITIAL_LIVE_STATE: LiveState = {
+  status: 'connecting',
+  participants: [],
+  floor: null,
+  draft: null,
+  live: null,
+  outcome: null,
+};
+
+export type LiveAction =
+  | { type: 'event'; name: string; data: Record<string, unknown> }
+  | { type: 'open' }
+  | { type: 'lost' }
+  | { type: 'revoked' }
+  | { type: 'clearLive'; messageId: Uuid }
+  | { type: 'dismissOutcome' };
+
+const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+function freshAnswer(messageId: Uuid, askerId: Uuid | null): LiveAnswer {
+  return {
+    messageId,
+    askerId,
+    phase: null,
+    warnings: [],
+    personalSourcesDisabled: false,
+    excluded: [],
+    text: '',
+    withheld: false,
+    errorKind: null,
+    finished: false,
+  };
+}
+
+/** The answer an event refers to; a different message id starts a new one. */
+function answerFor(state: LiveState, messageId: Uuid): LiveAnswer {
+  return state.live?.messageId === messageId ? state.live : freshAnswer(messageId, null);
+}
+
+function isPhase(value: unknown): value is StreamPhase {
+  return value === 'melchior' || value === 'at_field' || value === 'balthasar';
+}
+
+function applyAnswerEvent(
+  state: LiveState,
+  name: string,
+  data: Record<string, unknown>,
+): LiveState {
+  const messageId = str(data['message_id']);
+  if (!messageId) return state;
+  const current = answerFor(state, messageId);
+  switch (name) {
+    case 'answer.started':
+      return {
+        ...state,
+        outcome: null,
+        live: freshAnswer(messageId, str(data['asker_id'])),
+      };
+    case 'answer.snapshot':
+      return {
+        ...state,
+        live: {
+          ...freshAnswer(messageId, str(data['asker_id'])),
+          phase: isPhase(data['phase']) ? data['phase'] : null,
+          text: current.withheld ? '' : (str(data['text']) ?? ''),
+          withheld: current.withheld,
+        },
+      };
+    case 'answer.phase': {
+      const event = data as unknown as PhaseEvent;
+      if (event.phase === 'melchior') {
+        return {
+          ...state,
+          live: {
+            ...current,
+            phase: 'melchior',
+            warnings: event.warnings ?? [],
+            personalSourcesDisabled: Boolean(event.personal_sources_disabled),
+          },
+        };
+      }
+      if (event.phase === 'at_field') {
+        return {
+          ...state,
+          live: { ...current, phase: 'at_field', excluded: event.excluded ?? [] },
+        };
+      }
+      if (event.phase === 'balthasar') {
+        return { ...state, live: { ...current, phase: 'balthasar' } };
+      }
+      return state;
+    }
+    case 'answer.delta': {
+      const text = str(data['text']);
+      // A withheld answer never shows text, whatever arrives.
+      if (text === null || current.withheld) return { ...state, live: current };
+      return { ...state, live: { ...current, text: current.text + text } };
+    }
+    case 'answer.reset':
+      return { ...state, live: { ...current, text: '' } };
+    case 'answer.withheld':
+      return { ...state, live: { ...current, withheld: true, text: '' } };
+    case 'answer.error': {
+      const errorKind = str(data['code']) ?? 'internal';
+      return {
+        ...state,
+        live: { ...current, errorKind, finished: true },
+        outcome: {
+          messageId,
+          askerId: current.askerId,
+          errorKind,
+          cancelled: false,
+        },
+      };
+    }
+    case 'answer.done': {
+      const cancelled = str(data['status']) === 'cancelled';
+      return {
+        ...state,
+        live: { ...current, finished: true },
+        outcome: cancelled
+          ? { messageId, askerId: current.askerId, errorKind: null, cancelled: true }
+          : state.outcome,
+      };
+    }
+    default:
+      return state;
+  }
+}
+
+function applyEvent(state: LiveState, name: string, data: Record<string, unknown>): LiveState {
+  switch (name) {
+    case 'presence': {
+      const list = Array.isArray(data['participants']) ? data['participants'] : [];
+      return { ...state, participants: list as Participant[] };
+    }
+    case 'floor': {
+      const floor: Floor = {
+        holder_id: str(data['holder_id']),
+        holder_display_name: str(data['holder_display_name']),
+        expires_at: str(data['expires_at']),
+      };
+      // A draft belongs to the floor holder: a new holder (or none) clears it.
+      const keepDraft = state.draft && floor.holder_id === state.draft.authorId;
+      return { ...state, floor, draft: keepDraft ? state.draft : null };
+    }
+    case 'draft': {
+      const authorId = str(data['author_id']);
+      const text = str(data['text']) ?? '';
+      if (!authorId) return state;
+      return { ...state, draft: text === '' ? null : { authorId, text } };
+    }
+    default:
+      if (name.startsWith('answer.')) return applyAnswerEvent(state, name, data);
+      return state;
+  }
+}
+
+export function liveReducer(state: LiveState, action: LiveAction): LiveState {
+  switch (action.type) {
+    case 'event':
+      return applyEvent(state, action.name, action.data);
+    case 'open':
+      // The server re-sends presence, floor, draft and snapshot on every connection.
+      return { ...state, status: 'open', draft: null, live: null };
+    case 'lost':
+      return state.status === 'revoked' ? state : { ...state, status: 'reconnecting' };
+    case 'revoked':
+      return { ...INITIAL_LIVE_STATE, status: 'revoked' };
+    case 'clearLive':
+      return state.live?.messageId === action.messageId ? { ...state, live: null } : state;
+    case 'dismissOutcome':
+      return { ...state, outcome: null };
+  }
+}
