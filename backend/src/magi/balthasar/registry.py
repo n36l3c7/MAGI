@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 ProviderFactory = Callable[[ResolvedProvider], Provider]
 
 MODELS_CACHE_SECONDS = 300.0
+FAILED_LIST_CACHE_SECONDS = 10.0
 
 
 @dataclass(frozen=True)
@@ -36,11 +37,24 @@ class KindSpec:
     # Whether an administrator may point this kind at another server. Cloud kinds keep
     # False so a stored key can never be sent to a host chosen through the API.
     allows_custom_base_url: bool = False
+    # Needs a Google Cloud project and location (settings or environment).
+    requires_project: bool = False
+    # May authenticate with Application Default Credentials when the provider's
+    # ``use_adc`` setting is on and no key is stored.
+    allows_adc: bool = False
 
 
 # Requirements of the built-in kinds. Adapters supply the factories.
 DEFAULT_KINDS: dict[str, KindSpec] = {
     "claude": KindSpec(factory=None, requires_key=True, requires_base_url=False),
+    "openai": KindSpec(factory=None, requires_key=True, requires_base_url=False),
+    "gemini": KindSpec(
+        factory=None,
+        requires_key=True,
+        requires_base_url=False,
+        requires_project=True,
+        allows_adc=True,
+    ),
     "openai_compatible": KindSpec(
         factory=None, requires_key=False, requires_base_url=True, allows_custom_base_url=True
     ),
@@ -106,6 +120,8 @@ class ProviderRegistry:
         self._entries: dict[str, _Entry] = {}
         self._models: dict[tuple[str, str], tuple[float, list[ModelInfo]]] = {}
         # Serializes rebuilds so concurrent requests after a change build one adapter.
+        self._failures: dict[tuple[str, str], tuple[float, Exception]] = {}
+        self._locks: dict[str, anyio.Lock] = {}
         self._build_lock = anyio.Lock()
 
     # --- kinds -----------------------------------------------------------------------
@@ -118,10 +134,17 @@ class ProviderRegistry:
         requires_key: bool,
         requires_base_url: bool,
         allows_custom_base_url: bool = False,
+        requires_project: bool = False,
+        allows_adc: bool = False,
     ) -> None:
         """Register (or replace) the adapter factory for ``kind``."""
         self._kinds[kind] = KindSpec(
-            factory, requires_key, requires_base_url, allows_custom_base_url
+            factory,
+            requires_key,
+            requires_base_url,
+            allows_custom_base_url,
+            requires_project,
+            allows_adc,
         )
 
     def kind_spec(self, kind: str) -> KindSpec | None:
@@ -145,7 +168,12 @@ class ProviderRegistry:
         if allows_custom_base_url is None:
             allows_custom_base_url = previous.allows_custom_base_url if previous else False
         self._kinds[kind] = KindSpec(
-            factory, requires_key, requires_base_url, allows_custom_base_url
+            factory,
+            requires_key,
+            requires_base_url,
+            allows_custom_base_url,
+            previous.requires_project if previous else False,
+            previous.allows_adc if previous else False,
         )
         await self.invalidate()
         try:
@@ -163,7 +191,9 @@ class ProviderRegistry:
         spec = self._kinds.get(config.kind)
         if spec is None or config.key_unreadable:
             return False
-        if spec.requires_key and not config.has_key:
+        if spec.requires_key and not config.has_key and not (spec.allows_adc and config.use_adc):
+            return False
+        if spec.requires_project and not (config.project and config.location):
             return False
         return not (spec.requires_base_url and not config.has_base_url)
 
@@ -232,11 +262,37 @@ class ProviderRegistry:
         now = time.monotonic()
         if cached is not None and cached[0] > now:
             return list(cached[1])
-        async with self.lease(config) as provider:
-            models = await provider.list_models()
+        failed = self._failures.get(key)
+        if failed is not None and failed[0] > now:
+            raise failed[1]
+        async with self.outbound_lock(config.id):
+            # Another caller may have fetched while this one waited for the lock.
+            cached = self._models.get(key)
+            if cached is not None and cached[0] > time.monotonic():
+                return list(cached[1])
+            failed = self._failures.get(key)
+            if failed is not None and failed[0] > time.monotonic():
+                raise failed[1]
+            try:
+                async with self.lease(config) as provider:
+                    models = await provider.list_models()
+            except Exception as exc:
+                # A failing list is remembered briefly: callers must not hammer a
+                # provider that is down (or that is rejecting the credentials).
+                self._failures = {k: v for k, v in self._failures.items() if k[0] != config.id}
+                self._failures[key] = (time.monotonic() + FAILED_LIST_CACHE_SECONDS, exc)
+                raise
+        self._failures = {k: v for k, v in self._failures.items() if k[0] != config.id}
         self._models = {k: v for k, v in self._models.items() if k[0] != config.id}
         self._models[key] = (now + ttl, list(models))
         return list(models)
+
+    def outbound_lock(self, provider_id: str) -> anyio.Lock:
+        """The lock that serializes health checks and model listings of one provider."""
+        lock = self._locks.get(provider_id)
+        if lock is None:
+            lock = self._locks[provider_id] = anyio.Lock()
+        return lock
 
     async def invalidate(self, provider_id: str | None = None) -> None:
         """Drop cached adapters and model lists (all, or one provider's)."""
@@ -247,8 +303,10 @@ class ProviderRegistry:
                 await self._retire(entry)
         if provider_id is None:
             self._models = {}
+            self._failures = {}
         else:
             self._models = {k: v for k, v in self._models.items() if k[0] != provider_id}
+            self._failures = {k: v for k, v in self._failures.items() if k[0] != provider_id}
 
     async def aclose(self) -> None:
         await self.invalidate()

@@ -1,7 +1,11 @@
-"""Adapter for OpenAI-compatible chat endpoints (Ollama, and later OpenAI itself)."""
+"""Adapter for OpenAI-compatible chat endpoints (Ollama and similar servers).
+
+The official OpenAI adapter reuses this class with a fixed base URL.
+"""
 
 import logging
 from collections.abc import AsyncIterator, Callable
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
@@ -9,6 +13,7 @@ import openai
 from openai import AsyncOpenAI
 
 from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reason, provider_error
+from magi.balthasar.adapters._reasoning import ReasoningStripper
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.types import (
     ChatRequest,
@@ -20,6 +25,7 @@ from magi.balthasar.types import (
     ProviderHealth,
     StreamEvent,
     TextDelta,
+    TextReset,
     Usage,
 )
 
@@ -31,6 +37,10 @@ PLACEHOLDER_KEY = "not-needed"  # noqa: S105
 # Local models can take a while to load before the first token.
 TIMEOUT = openai.Timeout(connect=5.0, read=120.0, write=30.0, pool=10.0)
 MAX_RETRIES = 1
+# Asks servers that support it (Ollama) not to think at all: without it some reasoning
+# models answer with an unopened reasoning block. Servers that reject it get the request
+# again without it.
+NO_REASONING = {"reasoning_effort": "none"}
 
 
 def normalize_base_url(url: str) -> str:
@@ -55,17 +65,27 @@ def map_error(exc: BaseException) -> ProviderError:
 class OpenAICompatibleProvider:
     """Reusable for any server speaking the chat completions API.
 
-    A subclass or factory may change ``kind``, the default base URL and the name of
-    the token-limit parameter.
+    A subclass may change ``kind``, the default base URL, the name of the token-limit
+    parameter and which listed models are offered.
+
+    Model reasoning is never passed on: ``<think>`` blocks are removed from the text
+    (unless the ``strip_reasoning`` setting is off), and the separate reasoning fields
+    some servers send (``reasoning_content``, ``reasoning``) are never read.
     """
 
     kind = KIND
     default_base_url: str | None = None
     max_tokens_param = "max_tokens"
 
+    @staticmethod
+    def accepts_model(model_id: str) -> bool:
+        return True
+
     def __init__(
         self, config: ResolvedProvider, *, transport: httpx2.AsyncBaseTransport | None = None
     ) -> None:
+        # Only for local servers: the hosted OpenAI API does not offer the setting.
+        self._strip_reasoning = config.strip_reasoning and config.kind == KIND
         base_url = config.base_url.get_secret_value() if config.base_url else self.default_base_url
         self._client = AsyncOpenAI(
             api_key=config.api_key.get_secret_value() if config.api_key else PLACEHOLDER_KEY,
@@ -78,7 +98,11 @@ class OpenAICompatibleProvider:
 
     async def list_models(self) -> list[ModelInfo]:
         try:
-            return [ModelInfo(id=m.id, display_name=m.id) async for m in self._client.models.list()]
+            return [
+                ModelInfo(id=m.id, display_name=m.id)
+                async for m in self._client.models.list()
+                if self.accepts_model(m.id)
+            ]
         except Exception as exc:
             log.info("Model listing failed: %s", type(exc).__name__)
             raise map_error(exc) from None
@@ -100,23 +124,45 @@ class OpenAICompatibleProvider:
 
         usage: Usage | None = None
         finish_reason: str | None = None
+        stripper = ReasoningStripper() if self._strip_reasoning else None
         try:
-            raw = await self._client.chat.completions.create(**params)  # type: ignore[call-overload]
+            raw = await self._open(params)
             async with raw:
                 async for chunk in raw:
                     if chunk.usage is not None:
                         usage = Usage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
                     for choice in chunk.choices:
                         if choice.delta.content:
-                            yield TextDelta(choice.delta.content)
+                            if stripper is None:
+                                yield TextDelta(choice.delta.content)
+                                continue
+                            fed = stripper.feed(choice.delta.content)
+                            if fed.reset:
+                                yield TextReset()
+                            if fed.text:
+                                yield TextDelta(fed.text)
                         if choice.finish_reason:
                             finish_reason = choice.finish_reason
         except Exception as exc:
             log.info("Stream failed: %s", type(exc).__name__)
             raise map_error(exc) from None
+        if stripper is not None and (tail := stripper.finish()):
+            yield TextDelta(tail)
         if usage is not None:
             yield usage
         yield Done(normalize_stop_reason(finish_reason))
+
+    async def _open(self, params: dict[str, object]) -> Any:
+        """Open the stream; with ``strip_reasoning`` first ask for no reasoning, and on a
+        rejection (400 or 422) ask again without that option."""
+        if not self._strip_reasoning:
+            return await self._client.chat.completions.create(**params)  # type: ignore[call-overload]
+        try:
+            return await self._client.chat.completions.create(**params, **NO_REASONING)  # type: ignore[call-overload]
+        except openai.APIStatusError as exc:
+            if exc.status_code not in (400, 422):
+                raise
+        return await self._client.chat.completions.create(**params)  # type: ignore[call-overload]
 
     async def health(self) -> ProviderHealth:
         try:

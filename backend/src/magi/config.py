@@ -37,6 +37,22 @@ class Settings(BaseSettings):
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
     # May embed credentials (user:pass@host), so it is handled as a secret too.
     ollama_base_url: SecretStr | None = Field(default=None, validation_alias="OLLAMA_BASE_URL")
+    openai_api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
+    # Gemini through a Google Cloud project (Vertex AI). Credentials are never read from
+    # the environment here: a stored service account, or Application Default
+    # Credentials when the provider is explicitly set to use them.
+    google_cloud_project: str | None = Field(default=None, validation_alias="GOOGLE_CLOUD_PROJECT")
+    google_cloud_location: str | None = Field(
+        default=None, validation_alias="GOOGLE_CLOUD_LOCATION"
+    )
+    # Background health checks of the enabled providers; 0 switches them off.
+    provider_health_interval_seconds: float = Field(
+        default=60.0, ge=0, validation_alias="MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS"
+    )
+    # How long the status endpoint reuses its answer.
+    status_cache_seconds: float = Field(
+        default=5.0, ge=0, validation_alias="MAGI_STATUS_CACHE_SECONDS"
+    )
 
     # Chat turns.
     chat_max_tokens: int = Field(default=2048, ge=1, validation_alias="MAGI_CHAT_MAX_TOKENS")
@@ -183,7 +199,14 @@ class Settings(BaseSettings):
             )
         return self
 
-    @field_validator("anthropic_api_key", "ollama_base_url", mode="before")
+    @field_validator(
+        "anthropic_api_key",
+        "ollama_base_url",
+        "openai_api_key",
+        "google_cloud_project",
+        "google_cloud_location",
+        mode="before",
+    )
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

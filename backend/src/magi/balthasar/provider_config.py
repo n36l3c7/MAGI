@@ -15,6 +15,7 @@ from typing import Any, Literal
 from cryptography.fernet import Fernet, InvalidToken
 from pydantic import SecretStr
 
+from magi.balthasar import provider_settings
 from magi.balthasar.models import ProviderRow
 from magi.casper import security
 from magi.casper.security import SecretDecryptionError
@@ -27,6 +28,7 @@ _HKDF_INFO_PREFIX = b"magi/provider-api-key/v1/"
 # Environment fallbacks, by provider id.
 ENV_API_KEYS: dict[str, Callable[[Settings], SecretStr | None]] = {
     "claude": lambda s: s.anthropic_api_key,
+    "openai": lambda s: s.openai_api_key,
 }
 ENV_BASE_URLS: dict[str, Callable[[Settings], SecretStr | None]] = {
     "local": lambda s: s.ollama_base_url,
@@ -66,6 +68,13 @@ class ResolvedProvider:
     base_url_source: KeySource | None = None
     api_key: SecretStr | None = field(default=None, repr=False)
     base_url: SecretStr | None = field(default=None, repr=False)
+    # Gemini: the Google Cloud project and location (settings, else environment).
+    project: str | None = None
+    location: str | None = None
+    # Last recorded health check (never a provider call at read time).
+    health_status: str | None = None
+    health_detail: str = ""
+    health_checked_at: datetime | None = None
 
     @property
     def has_key(self) -> bool:
@@ -75,6 +84,15 @@ class ResolvedProvider:
     def has_base_url(self) -> bool:
         return self.base_url is not None
 
+    @property
+    def use_adc(self) -> bool:
+        """Gemini only: use Application Default Credentials when no key is stored."""
+        return self.settings.get("use_adc") is True
+
+    @property
+    def strip_reasoning(self) -> bool:
+        return provider_settings.strip_reasoning_enabled(self.settings)
+
     def fingerprint(self) -> str:
         """Changes whenever anything an adapter is built from changes."""
         material = json.dumps(
@@ -82,6 +100,8 @@ class ResolvedProvider:
                 self.kind,
                 self.api_key.get_secret_value() if self.api_key else None,
                 self.base_url.get_secret_value() if self.base_url else None,
+                self.project,
+                self.location,
                 dict(self.settings),
             ],
             sort_keys=True,
@@ -117,6 +137,19 @@ def resolve(row: ProviderRow, settings: Settings | None = None) -> ResolvedProvi
         if env_url is not None:
             base_url, base_url_source = env_url, "environment"
 
+    project: str | None = None
+    location: str | None = None
+    if row.kind == "gemini":
+        stored = row.settings or {}
+        project = _first_valid(
+            provider_settings.is_valid_project, stored.get("project"), settings.google_cloud_project
+        )
+        location = _first_valid(
+            provider_settings.is_valid_location,
+            stored.get("location"),
+            settings.google_cloud_location,
+        )
+
     return ResolvedProvider(
         id=row.id,
         kind=row.kind,
@@ -129,4 +162,18 @@ def resolve(row: ProviderRow, settings: Settings | None = None) -> ResolvedProvi
         base_url_source=base_url_source,
         api_key=api_key,
         base_url=base_url,
+        project=project,
+        location=location,
+        health_status=row.health_status,
+        health_detail=row.health_detail or "",
+        health_checked_at=row.health_checked_at,
     )
+
+
+def _first_valid(check: Callable[[object], bool], *candidates: object) -> str | None:
+    """The first candidate that passes ``check`` (a stored value wins over the environment;
+    an invalid stored value is not silently replaced)."""
+    for value in candidates:
+        if value is not None and value != "":
+            return str(value) if check(value) else None
+    return None

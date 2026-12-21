@@ -1,6 +1,6 @@
 [project]
 name = "magi"
-version = "0.6.0"
+version = "0.8.0"
 description = "Knowledge and LLM engine for a cybersecurity team"
 requires-python = ">=3.13"
 dependencies = [
@@ -23,6 +23,8 @@ dependencies = [
     "tokenizers>=1.0.0",
     "huggingface-hub>=2.8.0",
     "numpy>=2.5.5",
+    "google-genai>=3.12.0",
+    "httpx2>=2.18.1",
 ]
 
 [dependency-groups]
@@ -32,7 +34,6 @@ dev = [
     "httpx",
     "ruff",
     "mypy",
-    "httpx2>=2.18.1",
 ]
 
 [build-system]

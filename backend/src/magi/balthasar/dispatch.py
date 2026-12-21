@@ -8,7 +8,7 @@ Field check immediately before the call and normalizes failures into
 import logging
 from collections.abc import AsyncIterator, Sequence
 
-from magi.balthasar import at_field
+from magi.balthasar import at_field, model_ids
 from magi.balthasar.types import ChatRequest, ContextItem, Provider, ProviderError, StreamEvent
 
 log = logging.getLogger(__name__)
@@ -26,6 +26,8 @@ async def dispatch(
     provider failure. Cancellation propagates and closes the provider stream.
     """
     at_field.check(provider_id, items)
+    if not model_ids.is_valid(provider.kind, request.model):
+        raise ProviderError("bad_request", "The model id is not acceptable")
     events: AsyncIterator[StreamEvent] | None = None
     try:
         events = provider.stream(request)
