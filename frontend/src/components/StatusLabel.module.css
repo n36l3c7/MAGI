@@ -2,23 +2,23 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
   font-weight: 500;
-}
-
-.label {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--color-text);
 }
 
 /* The written word stays in the text colour: the "down" red does not reach 4.5:1 as text
-   on the lighter surfaces. Colour lives on the shape next to it. */
+   on the lighter surfaces. Colour lives on the hexagon bullet next to it. */
 .dot {
   flex: none;
+  width: 8px;
+  height: 8px;
   color: var(--dot-color);
-  width: 0.6rem;
-  height: 0.6rem;
-  border-radius: 50%;
   background: currentColor;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
 }
 
 .operational {
@@ -31,18 +31,18 @@
   --dot-color: var(--color-status-down);
 }
 .unknown {
-  --dot-color: var(--color-text-muted);
+  --dot-color: var(--color-text-faint);
 }
 
-/* The dot changes shape too, so the state never relies on colour alone. */
+/* The bullet changes shape too, so the state never relies on colour alone. */
 .degraded .dot {
-  border-radius: 2px 50% 50% 2px;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 50% 50%, 0 25%);
 }
 .down .dot {
-  border-radius: 1px;
-  transform: rotate(45deg);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
+  transform: rotate(45deg) scale(0.8);
 }
 .unknown .dot {
   background: transparent;
-  border: 2px dotted currentColor;
+  border: 1px dotted currentColor;
 }

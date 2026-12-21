@@ -25,8 +25,8 @@
   width: min(100%, 34rem);
   max-height: 100%;
   background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-overlay);
 }
 
@@ -49,7 +49,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-4) var(--space-3) var(--space-5);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--color-line);
 }
 
@@ -57,6 +57,7 @@
   font-family: var(--font-display);
   font-weight: 800;
   font-size: var(--text-lg);
+  letter-spacing: 0.02em;
 }
 
 .body {
@@ -70,7 +71,23 @@
 .footer {
   display: flex;
   justify-content: flex-end;
-  gap: var(--space-3);
+  gap: var(--space-2);
   padding: var(--space-3) var(--space-5) var(--space-4);
   border-top: 1px solid var(--color-line);
+}
+
+.backdropPalette {
+  align-items: flex-start;
+  padding-top: min(14vh, 8rem);
+}
+
+.palette {
+  width: min(100%, 40rem);
+  max-height: min(32rem, 100%);
+  background: #1b1b1b;
+}
+
+.bodyBare {
+  padding: 0;
+  gap: 0;
 }

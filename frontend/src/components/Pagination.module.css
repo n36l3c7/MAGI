@@ -4,11 +4,12 @@
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
+  margin-top: var(--space-3);
 }
 
 .range {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
+  font-size: 0.8rem;
+  color: var(--color-text-faint);
 }
 
 .buttons {

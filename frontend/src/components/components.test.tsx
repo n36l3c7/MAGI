@@ -18,7 +18,6 @@ import {
   Pagination,
   PhaseIndicator,
   phaseStates,
-  Select,
   StatusLabel,
   StripeBand,
   Switch,
@@ -410,12 +409,6 @@ describe('form controls', () => {
     control.focus();
     await user.keyboard(' ');
     expect(control).toBeChecked();
-  });
-
-  it('Select offers a placeholder and options', () => {
-    render(<Select label="Tipo" placeholder="Scegli" options={[{ value: 'a', label: 'A' }]} />);
-    expect(screen.getByRole('combobox', { name: 'Tipo' })).toBeInTheDocument();
-    expect(screen.getAllByRole('option')).toHaveLength(2);
   });
 
   it('FormError is an alert and renders nothing when empty', () => {

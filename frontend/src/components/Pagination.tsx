@@ -22,10 +22,14 @@ export function Pagination({ total, limit, offset, onChange }: PaginationProps) 
         {t('common.pageRange', { from, to, total })}
       </p>
       <div className={styles.buttons}>
-        <Button disabled={!hasPrevious} onClick={() => onChange(Math.max(0, offset - limit))}>
+        <Button
+          size="sm"
+          disabled={!hasPrevious}
+          onClick={() => onChange(Math.max(0, offset - limit))}
+        >
           {t('common.previousPage')}
         </Button>
-        <Button disabled={!hasNext} onClick={() => onChange(offset + limit)}>
+        <Button size="sm" disabled={!hasNext} onClick={() => onChange(offset + limit)}>
           {t('common.nextPage')}
         </Button>
       </div>

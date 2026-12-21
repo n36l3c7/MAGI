@@ -1,0 +1,93 @@
+import { useNavigate } from 'react-router-dom';
+import { useMe } from '../../api/auth';
+import { canAccessRoute, visibleNavItems } from '../../app/navigation';
+import { paths } from '../../app/paths';
+import { useCommandItems, useShortcut, type CommandItem } from '../../components';
+import { t } from '../../i18n';
+import { ResourcesCommands } from '../resources/ResourcesCommands';
+import { SessionCommands } from '../sessions/useSessionCommands';
+
+export const NEW_SESSION_PATH = `${paths.sessions}/nuova`;
+
+/** Navigation chord for each section: `g` then the letter. */
+const CHORDS: Readonly<Record<string, string>> = {
+  [paths.sessions]: 'g s',
+  [paths.resources]: 'g r',
+  [paths.models]: 'g m',
+  [paths.team]: 'g t',
+  [paths.status]: 'g x',
+};
+
+const CHORD_LABEL: Readonly<
+  Record<string, 'goSessions' | 'goResources' | 'goModels' | 'goTeam' | 'goStatus'>
+> = {
+  [paths.sessions]: 'goSessions',
+  [paths.resources]: 'goResources',
+  [paths.models]: 'goModels',
+  [paths.team]: 'goTeam',
+  [paths.status]: 'goStatus',
+};
+
+function GoShortcut({ path }: { path: string }) {
+  const navigate = useNavigate();
+  useShortcut(CHORDS[path]!, () => void navigate(path), {
+    description: t(`shell.shortcuts.${CHORD_LABEL[path]!}`),
+    scope: t('shell.shortcuts.scopeNavigation'),
+  });
+  return null;
+}
+
+/**
+ * The shell's own shortcuts and palette items: sections the role may open, and a new
+ * session. Everything is filtered by the same permissions as the sidebar.
+ */
+export function ShellCommands() {
+  const me = useMe();
+  const navigate = useNavigate();
+  const permissions = me?.permissions ?? [];
+  const sections = visibleNavItems(permissions);
+  const canChat = canAccessRoute(paths.sessions, permissions);
+
+  useShortcut('n', () => void navigate(NEW_SESSION_PATH), {
+    description: t('shell.shortcuts.newSession'),
+    scope: t('shell.shortcuts.scopeGeneral'),
+    enabled: canChat,
+  });
+
+  const navigation: CommandItem[] = sections.map((item) => ({
+    id: item.path,
+    label: t(item.label),
+    icon: item.icon,
+    shortcut: CHORDS[item.path],
+    onSelect: () => void navigate(item.path),
+  }));
+  const actions: CommandItem[] = canChat
+    ? [
+        {
+          id: 'new-session',
+          label: t('shell.sidebar.newSession'),
+          icon: 'plus',
+          shortcut: 'n',
+          keywords: ['chat', 'nuova', 'conversazione'],
+          onSelect: () => void navigate(NEW_SESSION_PATH),
+        },
+      ]
+    : [];
+
+  useCommandItems({ id: 'shell-actions', group: t('shell.palette.groupActions'), items: actions });
+  useCommandItems({
+    id: 'shell-navigation',
+    group: t('shell.palette.groupNavigation'),
+    items: navigation,
+  });
+
+  return (
+    <>
+      {canChat ? <SessionCommands /> : null}
+      {canAccessRoute(paths.resources, permissions) ? <ResourcesCommands /> : null}
+      {sections.map((item) =>
+        CHORDS[item.path] ? <GoShortcut key={item.path} path={item.path} /> : null,
+      )}
+    </>
+  );
+}

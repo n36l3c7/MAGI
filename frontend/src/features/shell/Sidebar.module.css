@@ -1,15 +1,13 @@
 .sidebar {
-  position: sticky;
-  top: 0;
-  height: 100vh;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  flex: none;
   width: var(--sidebar-width);
-  padding: var(--space-4) var(--space-3);
+  height: 100%;
+  min-height: 0;
+  padding: 18px var(--space-3) var(--space-3);
   background: var(--color-sidebar);
   border-right: 1px solid var(--color-line);
-  overflow-y: auto;
 }
 
 .collapsed {
@@ -18,53 +16,126 @@
   padding-inline: var(--space-2);
 }
 
-.top {
+.head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-}
-
-.collapsed .top {
-  flex-direction: column;
-}
-
-.brand {
   padding-left: var(--space-2);
-  text-decoration: none;
-  min-width: 0;
-  overflow: hidden;
 }
 
-.collapsed .brand {
+.collapsed .head {
+  flex-direction: column;
   padding-left: 0;
 }
 
-.nav {
+.brand {
+  min-width: 0;
+  overflow: hidden;
+  text-decoration: none;
+}
+
+/* The double teal rule under the logo. */
+.rule {
+  align-self: stretch;
+  height: 6px;
+  margin: 10px var(--space-2) 14px;
+  border-top: 2px solid var(--color-teal);
+  border-bottom: 2px solid var(--color-teal);
+  opacity: 0.6;
+}
+
+.new {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  align-self: stretch;
+  height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-orange-dim);
+  border-radius: var(--radius);
+  color: var(--color-orange);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.new:hover {
+  background: var(--color-surface);
+}
+
+.new .hint {
+  margin-left: auto;
+}
+
+.collapsed .new {
+  justify-content: center;
+  width: 40px;
+  align-self: center;
+  padding: 0;
+}
+
+.palette {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  align-self: stretch;
+  height: var(--control);
+  margin-top: var(--space-2);
+  padding: 0 var(--space-3);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.palette:hover {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.palette .hint {
+  margin-left: auto;
+  display: inline-flex;
   gap: var(--space-1);
-  margin: 0;
+}
+
+.collapsed .palette {
+  justify-content: center;
+  width: var(--control);
+  align-self: center;
+  padding: 0;
+}
+
+.nav {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-3) 0 0;
   padding: 0;
   list-style: none;
-  width: 100%;
+}
+
+.collapsed .nav {
+  justify-items: center;
 }
 
 .link {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: var(--target);
+  gap: 10px;
+  height: var(--control);
   padding: 0 var(--space-3);
-  border-radius: var(--radius);
   border-left: 3px solid transparent;
+  border-radius: var(--radius);
   color: var(--color-text-muted);
-  text-decoration: none;
   font-weight: 500;
+  text-decoration: none;
 }
 
 .collapsed .link {
   justify-content: center;
+  width: var(--control);
   padding: 0;
 }
 
@@ -75,57 +146,102 @@
 
 .link[aria-current='page'] {
   background: var(--color-surface);
+  border-left-color: var(--color-orange);
   color: var(--color-text);
-  border-left-color: var(--color-text);
 }
 
-.hexes {
+/* The contextual list of the page: recent sessions, collections. */
+.slot {
+  flex: 1;
+  min-height: 0;
+  margin-top: var(--space-2);
+  overflow-y: auto;
+  align-self: stretch;
+}
+
+.collapsed .slot {
+  display: none;
+}
+
+.slotSection {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-line);
-  width: 100%;
 }
 
-.hexTitle {
-  padding: 0 var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+.label {
+  margin: 0;
+  padding: 18px var(--space-3) 6px;
+  font-family: var(--font-mono);
+  font-size: 0.656rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
+  color: var(--color-text-faint);
 }
 
-.hexLink {
-  display: flex;
-  align-items: center;
-  min-height: var(--target);
-  padding: var(--space-1) var(--space-2);
+.slotList {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slotLink {
+  display: block;
+  min-height: var(--control-sm);
+  padding: 0 var(--space-3);
+  overflow: hidden;
   border-radius: var(--radius);
-  color: var(--color-text);
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  line-height: var(--control-sm);
   text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.collapsed .hexLink {
-  justify-content: center;
-  padding: var(--space-1) 0;
-}
-
-.hexLink:hover {
+.slotLink:hover,
+.slotLink[aria-current='page'] {
   background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .spacer {
   flex: 1;
 }
 
+.plates {
+  display: grid;
+  gap: var(--space-1);
+  align-self: stretch;
+  margin-top: var(--space-2);
+}
+
+.collapsed .plates {
+  justify-items: center;
+}
+
+.collapsed .plates a {
+  width: 30px;
+}
+
 .user {
-  width: 100%;
+  align-self: stretch;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-line);
 }
 
 .userTrigger {
   width: 100%;
   justify-content: flex-start;
+  padding: 0 var(--space-2);
+}
+
+.collapsed .userTrigger {
+  justify-content: center;
+  padding: 0;
 }
 
 .userText {
@@ -143,6 +259,50 @@
 }
 
 .userRole {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  font-size: 0.6875rem;
+  color: var(--color-text-faint);
+}
+
+/* Drawer under 900 px. */
+.mobileBar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 52px;
+  padding: 0 var(--space-3);
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-drawer) - 1);
+  background: rgb(0 0 0 / 0.6);
+}
+
+.drawer {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--z-drawer);
+  width: min(var(--sidebar-width), 86vw);
+  height: 100%;
+  transform: translateX(-100%);
+  transition: transform 160ms ease-out;
+  box-shadow: var(--shadow-overlay);
+}
+
+.drawerOpen {
+  transform: translateX(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    transition: none;
+  }
 }

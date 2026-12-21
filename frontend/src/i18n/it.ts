@@ -1,6 +1,7 @@
 import { modelsStrings } from './models';
 import { resourcesStrings } from './resources';
 import { sessionsStrings } from './sessions';
+import { shellStrings } from './shell';
 import { statusStrings } from './status';
 import { teamStrings } from './team';
 
@@ -96,6 +97,7 @@ export const it = {
     noAccessBody: 'Il tuo ruolo non dà accesso a nessuna sezione. Chiedi a un amministratore.',
     loadFailed: 'Impossibile caricare la pagina.',
   },
+  shell: shellStrings,
   sessions: sessionsStrings,
   models: modelsStrings,
   team: teamStrings,

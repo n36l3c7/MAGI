@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { HTMLAttributes, ReactNode } from 'react';
 import { t } from '../i18n';
 import { cx } from './cx';
 import { Icon } from './icons';
@@ -32,6 +32,11 @@ interface DataTableProps<T> {
   onSortChange?: (sort: SortState) => void;
   /** Shown when there are no rows. */
   empty?: ReactNode;
+  /**
+   * Extra attributes for a row: `onContextMenu` from `useContextMenu`, `onClick`, a `data-*`
+   * marker. A row with `aria-selected` is drawn as the selected one (orange bar).
+   */
+  getRowProps?: (row: T) => HTMLAttributes<HTMLTableRowElement> | undefined;
 }
 
 export function DataTable<T>({
@@ -42,6 +47,7 @@ export function DataTable<T>({
   sort,
   onSortChange,
   empty,
+  getRowProps,
 }: DataTableProps<T>) {
   return (
     <div className={styles.scroll}>
@@ -102,21 +108,32 @@ export function DataTable<T>({
               </td>
             </tr>
           ) : (
-            rows.map((row) => (
-              <tr key={getRowKey(row)}>
-                {columns.map((column) => (
-                  <td
-                    key={column.key}
-                    className={cx(
-                      column.align === 'right' && styles.right,
-                      column.mono && styles.mono,
-                    )}
-                  >
-                    {column.render(row)}
-                  </td>
-                ))}
-              </tr>
-            ))
+            rows.map((row) => {
+              const rowProps = getRowProps?.(row);
+              return (
+                <tr
+                  key={getRowKey(row)}
+                  {...rowProps}
+                  className={cx(
+                    styles.row,
+                    rowProps?.onClick && styles.clickable,
+                    rowProps?.className,
+                  )}
+                >
+                  {columns.map((column) => (
+                    <td
+                      key={column.key}
+                      className={cx(
+                        column.align === 'right' && styles.right,
+                        column.mono && styles.mono,
+                      )}
+                    >
+                      {column.render(row)}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })
           )}
         </tbody>
       </table>

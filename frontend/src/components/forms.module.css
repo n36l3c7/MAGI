@@ -6,8 +6,9 @@
 }
 
 .label {
-  font-size: var(--text-sm);
+  font-size: 0.8125rem;
   font-weight: 500;
+  color: var(--color-text-muted);
 }
 
 .optional {
@@ -17,7 +18,7 @@
 
 .hint {
   font-size: var(--text-xs);
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
 }
 
 .error {
@@ -31,14 +32,18 @@
   width: 100%;
   min-height: var(--target);
   padding: var(--space-2) var(--space-3);
-  background: var(--color-surface);
+  background: #0d0d0d;
   border: 1px solid var(--color-control);
   border-radius: var(--radius);
   color: var(--color-text);
 }
 
+.control:hover:not(:disabled) {
+  border-color: var(--color-text-muted);
+}
+
 .control::placeholder {
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
 }
 
 .control:disabled {
@@ -82,7 +87,7 @@ textarea.control {
   width: 1.25rem;
   height: 1.25rem;
   margin: 0;
-  accent-color: var(--color-text);
+  accent-color: var(--color-orange);
   flex: none;
 }
 
@@ -94,10 +99,10 @@ textarea.control {
 .choice .switch {
   appearance: none;
   position: relative;
-  width: 2.75rem;
-  height: 1.5rem;
+  width: 2.5rem;
+  height: 1.4rem;
   border-radius: 999px;
-  background: var(--color-surface-hover);
+  background: var(--color-line-strong);
   border: 1px solid var(--color-control);
   cursor: pointer;
 }
@@ -107,33 +112,30 @@ textarea.control {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 1.1rem;
-  height: 1.1rem;
+  width: 1rem;
+  height: 1rem;
   border-radius: 50%;
-  background: var(--color-text-muted);
+  background: #bbb;
   transition: transform 120ms;
 }
 
 .switch:checked {
-  background: var(--color-text);
+  background: var(--color-orange);
+  border-color: var(--color-orange);
 }
 
 .switch:checked::after {
-  transform: translateX(1.25rem);
-  background: var(--color-text-inverse);
+  transform: translateX(1.1rem);
+  background: var(--color-on-accent);
 }
 
 .formError {
   padding: var(--space-3) var(--space-4);
   background: var(--color-surface);
-  border: 1px solid var(--color-control);
-  border-left: 4px solid var(--color-text);
+  border: 1px solid var(--color-line-strong);
+  border-left: 3px solid var(--color-text);
   border-radius: var(--radius);
   font-size: var(--text-sm);
-}
-
-.selectWrap {
-  position: relative;
 }
 
 .passwordWrap .toggle {

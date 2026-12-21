@@ -3,52 +3,61 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: var(--target);
-  min-width: var(--target);
-  padding: 0 var(--space-4);
+  height: var(--control);
+  min-width: var(--control);
+  padding: 0 var(--space-3);
   border: 1px solid transparent;
   border-radius: var(--radius);
   font-weight: 500;
   font-size: var(--text-sm);
   line-height: 1;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 120ms;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
 }
 
 .primary {
-  background: var(--color-text);
-  color: var(--color-text-inverse);
+  background: var(--color-orange);
+  border-color: var(--color-orange);
+  color: var(--color-on-accent);
+  font-weight: 600;
 }
-.primary:hover:not(:disabled) {
-  background: #ffffff;
+.primary:hover:not(:disabled):not([aria-disabled='true']) {
+  background: #ff9c42;
+  border-color: #ff9c42;
 }
 
 .secondary {
-  background: var(--color-surface);
-  border-color: var(--color-control);
+  background: transparent;
+  border-color: var(--color-line-strong);
   color: var(--color-text);
 }
-.secondary:hover:not(:disabled) {
-  background: var(--color-surface-hover);
+.secondary:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--color-surface);
+  border-color: var(--color-control);
 }
 
 .ghost {
   background: transparent;
-  color: var(--color-text);
+  color: var(--color-text-muted);
 }
-.ghost:hover:not(:disabled) {
-  background: var(--color-surface-hover);
+.ghost:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
-/* Destructive actions stay monochrome: a double border and the written label mark them. */
+/* Destructive actions: the written label does the work; a double border and the soft red
+   text mark them without turning the interface red. */
 .danger {
   background: transparent;
-  border: 3px double var(--color-text);
-  color: var(--color-text);
+  border: 3px double var(--color-danger-text);
+  color: var(--color-danger-text);
 }
-.danger:hover:not(:disabled) {
-  background: var(--color-surface-hover);
+.danger:hover:not(:disabled):not([aria-disabled='true']) {
+  background: var(--color-surface);
 }
 
 .button:disabled,
@@ -58,7 +67,10 @@
 }
 
 .small {
-  font-size: var(--text-xs);
+  height: var(--control-sm);
+  min-width: var(--control-sm);
+  padding: 0 var(--space-3);
+  font-size: 0.78rem;
 }
 
 .block {
@@ -67,5 +79,9 @@
 
 .icon {
   padding: 0;
-  width: var(--target);
+  width: var(--control);
+}
+
+.icon.small {
+  width: var(--control-sm);
 }

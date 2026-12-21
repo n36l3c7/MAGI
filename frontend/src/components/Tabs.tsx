@@ -1,6 +1,11 @@
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import styles from './Tabs.module.css';
 
+/** Small mono count shown after a tab label. */
+export function TabCount({ children }: { children: ReactNode }) {
+  return <em className={styles.count}>{children}</em>;
+}
+
 export interface TabItem {
   id: string;
   label: ReactNode;

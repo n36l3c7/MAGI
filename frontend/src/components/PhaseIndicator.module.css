@@ -1,62 +1,70 @@
+/* Three chevrons: done = orange, current = raised surface with orange text. */
 .list {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
 .step {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  color: var(--color-text-muted);
+  height: 24px;
+  margin-left: -8px;
+  padding: 0 18px 0 22px;
+  background: var(--color-surface);
+  color: var(--color-text-faint);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%);
+}
+
+.step:first-child {
+  margin-left: 0;
+  padding-left: 12px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
 }
 
 .marker {
-  flex: none;
-  width: 0.9rem;
-  height: 0.9rem;
-  border: 2px solid var(--color-control);
-  border-radius: 2px;
-  transform: rotate(45deg);
+  display: none;
 }
 
 .name {
-  font-weight: 500;
+  font-weight: 700;
 }
 
+/* The written state is part of each step, for assistive technology and for colour-blind users. */
 .state {
-  font-size: var(--text-xs);
+  font-size: 0.62rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: none;
 }
 
 .active {
-  color: var(--color-text);
-}
-.active .marker {
-  border-color: var(--color-text);
-  background: linear-gradient(90deg, var(--color-text) 50%, transparent 50%);
+  background: var(--color-surface-2);
+  color: var(--color-orange);
   animation: pulse 1.2s ease-in-out infinite;
 }
 
 .done {
-  color: var(--color-text);
-}
-.done .marker {
-  border-color: var(--color-text);
-  background: var(--color-text);
+  background: var(--color-orange);
+  color: var(--color-on-accent);
 }
 
 @keyframes pulse {
   50% {
-    opacity: 0.45;
+    opacity: 0.6;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .active .marker {
+  .active {
     animation: none;
   }
 }

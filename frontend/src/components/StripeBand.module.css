@@ -1,7 +1,7 @@
 .band {
   display: flex;
   align-items: stretch;
-  border: 1px solid var(--color-control);
+  border: 1px solid var(--color-line-strong);
   border-radius: var(--radius);
   background: var(--color-surface);
   overflow: hidden;
@@ -11,11 +11,9 @@
   flex: none;
   width: 1.5rem;
   background: repeating-linear-gradient(
-    -45deg,
-    var(--color-text) 0,
-    var(--color-text) 6px,
-    var(--color-black) 6px,
-    var(--color-black) 12px
+    135deg,
+    var(--color-status-degraded) 0 8px,
+    var(--color-black) 8px 16px
   );
 }
 
