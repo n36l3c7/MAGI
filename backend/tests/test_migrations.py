@@ -41,11 +41,13 @@ async def test_seeded_roles_have_exact_permissions(db_session: AsyncSession) -> 
     assert all(r.is_system and not r.mfa_required for r in roles.values())
     assert set(roles["reader"].permissions) == {
         "sessions.use",
+        "sessions.collaborate",
         "documents.read_shared",
         "documents.write_own",
     }
     assert set(roles["editor"].permissions) == {
         "sessions.use",
+        "sessions.collaborate",
         "documents.read_shared",
         "documents.write_own",
         "documents.edit_shared",

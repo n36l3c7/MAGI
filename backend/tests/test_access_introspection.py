@@ -63,6 +63,7 @@ PROTECTED_MODELS = frozenset(
         "DocumentEntityOverride",
         "MessageContext",
         "MessageContextItem",
+        "MessageProvenance",
         "SessionSource",
     }
 )
@@ -76,6 +77,7 @@ PROTECTED_TABLES = (
     "document_entity_overrides",
     "message_contexts",
     "message_context_items",
+    "message_provenance",
     "session_sources",
 )
 BUILDERS = frozenset({"select", "update", "delete", "exists", "insert", "pg_insert"})
@@ -90,6 +92,7 @@ AUTHORIZING_HELPERS: frozenset[tuple[str, str]] = frozenset(
         ("melchior/search.py", "chunks"),
         ("melchior/search.py", "select_chunks"),
         ("orchestrator/queries.py", "_readable"),
+        ("orchestrator/queries.py", "_hidden"),
         ("orchestrator/queries.py", "_session_items"),
         ("orchestrator/pipeline.py", "_visible"),
         ("orchestrator/pipeline.py", "fresh_access"),
@@ -667,3 +670,74 @@ async def bad(db):
     return await db.execute(select(Document))
 """
     )
+
+
+# --- chat sessions -------------------------------------------------------------------
+
+SESSION_ACCESS_MODULE = "casper/session_access.py"
+SESSION_PREDICATES = frozenset({"readable_by", "owned_by", "shared_with", "load"})
+SESSION_MODELS = frozenset({"ChatSession", "SessionMember"})
+
+
+class _SessionAnalyzer(_Analyzer):
+    """The same analysis, for statements on chat sessions in the routes: each one must
+    go through a predicate of ``magi.casper.session_access`` (or ``load``)."""
+
+    def _model_arg(self, node: ast.AST) -> bool:
+        return (isinstance(node, ast.Name) and node.id in SESSION_MODELS) or (
+            isinstance(node, ast.Attribute) and node.attr in SESSION_MODELS
+        )
+
+    def is_predicate(self, node: ast.AST) -> bool:
+        if not isinstance(node, ast.Call):
+            return False
+        target = self.resolve(node)
+        return (
+            target is not None
+            and target[0] == SESSION_ACCESS_MODULE
+            and (target[1] in SESSION_PREDICATES)
+        )
+
+
+def session_violations(source: str, module: str) -> list[str]:
+    report = _SessionAnalyzer(source, module, frozenset()).report()
+    return [
+        f"{s.module}:{s.line} {s.function}: statement on chat sessions without a "
+        "session_access predicate"
+        for s in report.statements
+        if not s.covered
+    ]
+
+
+def test_session_statements_in_routes_apply_a_session_predicate() -> None:
+    sources = dict(_sources())
+    routes = {m: s for m, s in sources.items() if m.startswith("casper/routes/")}
+    assert "casper/routes/chat_sessions.py" in routes
+    assert SESSION_ACCESS_MODULE in sources
+    problems = [p for module, source in routes.items() for p in session_violations(source, module)]
+    assert problems == []
+    statements = sum(
+        len(_SessionAnalyzer(s, m, frozenset()).report().statements) for m, s in routes.items()
+    )
+    assert statements >= 5, "the scan found too little"
+
+
+def test_session_checker_flags_unfiltered_statements() -> None:
+    prelude = (
+        "from sqlalchemy import select\n"
+        "from magi.casper import session_access\n"
+        "from magi.casper.models import ChatSession\n"
+    )
+    leak = prelude + (
+        "async def leak(db, i):\n"
+        "    return await db.execute(select(ChatSession).where(ChatSession.id == i))\n"
+    )
+    assert session_violations(leak, "sample.py")
+    assert session_violations(
+        prelude + "async def leak(db, i):\n    return await db.get(ChatSession, i)\n", "sample.py"
+    )
+    ok = prelude + (
+        "async def ok(db, user):\n"
+        "    return await db.execute(select(ChatSession).where(session_access.readable_by(user)))\n"
+    )
+    assert not session_violations(ok, "sample.py")

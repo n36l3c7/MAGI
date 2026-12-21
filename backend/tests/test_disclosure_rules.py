@@ -132,6 +132,15 @@ async def test_answers_built_from_unreadable_material_are_redacted_for_other_rea
     assert "FIRSTANSWER" not in str(limited) and team not in str(limited)
 
     # An answer still streaming has no saved context yet: withheld from other readers.
+    # (Its question, asked by the owner, comes right before it.)
+    await db_session.execute(
+        text(
+            "INSERT INTO messages (id, session_id, seq, role, author_id, content, status,"
+            " created_at, updated_at) SELECT :qid, :sid, 98, 'user', owner_id, 'q',"
+            " 'complete', now(), now() FROM sessions WHERE id = :sid"
+        ),
+        {"qid": uuid.uuid4(), "sid": sid},
+    )
     await db_session.execute(
         text(
             "INSERT INTO messages (id, session_id, seq, role, content, status, created_at,"
@@ -274,6 +283,7 @@ async def test_private_session_events_are_visible_to_their_actor_only(
     # Sharing, what happened while shared and unsharing are visible; nothing before.
     assert seen == {
         "session.shared",
+        "session.team_access_changed",
         "session.updated",
         "session.source_cleared",
         "session.unshared",

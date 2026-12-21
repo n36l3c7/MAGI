@@ -289,8 +289,10 @@ async def test_save_as_document_leaves_out_turns_with_unavailable_sources(
     gone = await shared_doc(oc, general_id, "Zebra protocol steps.", title="Zebra")
     await shared_doc(oc, general_id, "Walrus procedure steps.", title="Walrus")
     sid = await new_session(oc)
-    await ask(oc, sid, "please describe the zebra protocol in detail")
+    # Walrus first: the zebra answer is built on it, not the reverse (an answer built on
+    # one with an unavailable source is left out too).
     await ask(oc, sid, "please describe the walrus procedure in detail")
+    await ask(oc, sid, "please describe the zebra protocol in detail")
     await db_session.execute(
         text("UPDATE documents SET visibility = 'personal', author_id = :u WHERE id = :d"),
         {"u": other.id, "d": gone},

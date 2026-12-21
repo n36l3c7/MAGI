@@ -137,6 +137,12 @@ async def test_a_private_session_does_not_exist_for_anyone_else(world: World) ->
     assert await state_of(w, w.sid_private) == before
 
 
+def expected_refusal(probe: Probe) -> str:
+    # Sharing with ``visibility`` opens a session to the team for reading: asking needs
+    # the write level; everything else stays with the owner.
+    return "session_read_only" if probe.name == "post_message" else "not_session_owner"
+
+
 async def test_a_shared_session_is_readable_but_not_writable_by_others(world: World) -> None:
     w = world
     sid, mid = w.sid_shared, w.mid_shared
@@ -150,7 +156,7 @@ async def test_a_shared_session_is_readable_but_not_writable_by_others(world: Wo
             if probe.reads:
                 if r.status_code != 200:
                     failures.append(f"{tag}: read refused ({r.status_code})")
-            elif r.status_code != 403 or r.json()["detail"]["code"] != "not_session_owner":
+            elif r.status_code != 403 or r.json()["detail"]["code"] != expected_refusal(probe):
                 failures.append(f"{tag}: write not refused ({r.status_code})")
     assert not failures, failures
     assert await state_of(w, sid) == before

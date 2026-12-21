@@ -174,7 +174,8 @@ async def test_list_scopes(make_user: MakeUser, client_for: ClientFor) -> None:
 
     assert await ids(owner, "all") == {mine_private, mine_shared}
     assert await ids(owner, "mine") == {mine_private, mine_shared}
-    assert await ids(owner, "shared") == {mine_shared}
+    # Shared: sessions of others the caller may read (not the caller's own).
+    assert await ids(owner, "shared") == set()
     assert await ids(peer, "all") == {peer_own, mine_shared}
     assert await ids(peer, "mine") == {peer_own}
     assert await ids(peer, "shared") == {mine_shared}

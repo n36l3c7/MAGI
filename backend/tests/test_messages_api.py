@@ -230,7 +230,7 @@ async def test_at_field_violation_blocks_the_provider(
 # --- cancellation, concurrency, no held connections ----------------------------------
 
 
-async def test_disconnect_cancels_provider_and_saves_partial(
+async def test_disconnect_does_not_stop_the_answer(
     app: Any,
     owner: User,
     client_for: ClientFor,
@@ -238,6 +238,7 @@ async def test_disconnect_cancels_provider_and_saves_partial(
     fake_provider: FakeProvider,
     db_session: AsyncSession,
 ) -> None:
+    """The answer runs on the server: the asker closing their stream changes nothing."""
     c = await client_for(owner)
     sid = await new_session(c)
     fake_provider.hang_after = 1
@@ -268,14 +269,61 @@ async def test_disconnect_cancels_provider_and_saves_partial(
         with anyio.fail_after(5):
             await call.finished.wait()
 
+    # Still running after the asker left.
+    assert fake_provider.streams_closed == 0
+    assert (await messages(db_session, sid))[1].status == "streaming"
+    fake_provider.release.set()
+    with anyio.fail_after(5):
+        while (await messages(db_session, sid))[1].status == "streaming":  # noqa: ASYNC110
+            await anyio.sleep(0.01)
+    rows = await messages(db_session, sid)
+    assert (rows[1].status, rows[1].content) == ("complete", "Hello, world")
+    assert fake_provider.streams_closed == 1
+
+    # The session is usable again.
+    fake_provider.hang_after = None
+    status, events = await say(c, sid, "next")
+    assert status == 200 and events[-1][0] == "done"
+
+
+async def test_stop_cancels_provider_and_saves_partial(
+    app: Any,
+    owner: User,
+    client_for: ClientFor,
+    auth_headers: AuthHeaders,
+    fake_provider: FakeProvider,
+    db_session: AsyncSession,
+) -> None:
+    c = await client_for(owner)
+    sid = await new_session(c)
+    fake_provider.hang_after = 1
+    headers = await auth_headers(owner)
+    call = StreamCall()
+    path = f"/api/v1/sessions/{sid}/messages"
+
+    async with anyio.create_task_group() as tg:
+        tg.start_soon(post_message_task(app, path, headers, call))
+        with anyio.fail_after(5):
+            await fake_provider.started.wait()
+            await call.first_delta.wait()
+        answer_id = (await messages(db_session, sid))[1].id
+        r = await c.post(f"{path}/{answer_id}/stop")
+        assert r.status_code == 204, r.text
+        with anyio.fail_after(5):
+            await call.finished.wait()
+
     assert not fake_provider.release.is_set()
     assert fake_provider.streams_closed == 1
+    # The asker's stream ends with the stop.
+    assert call.events[-1] == ("error", {"kind": "cancelled", "message": "The answer was stopped"})
     rows = await messages(db_session, sid)
     assert len(rows) == 2
     assert (rows[1].status, rows[1].content) == ("cancelled", "Hello")
     assert rows[1].completed_at is not None
+    # Stopping again: not running any more.
+    r = await c.post(f"{path}/{answer_id}/stop")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "not_streaming"
 
-    # The session is usable again.
     fake_provider.hang_after = None
     status, events = await say(c, sid, "next")
     assert status == 200 and events[-1][0] == "done"
@@ -513,7 +561,7 @@ async def test_private_session_messages_hidden_from_others(
     assert len(fake_provider.requests) == 1
 
 
-async def test_shared_session_readable_but_only_owner_posts(
+async def test_shared_session_readable_but_read_level_cannot_post(
     owner: User,
     make_user: MakeUser,
     client_for: ClientFor,
@@ -528,7 +576,8 @@ async def test_shared_session_readable_but_only_owner_posts(
     r = await peer.get(f"/api/v1/sessions/{sid}/messages")
     assert r.status_code == 200 and r.json()["total"] == 2
     r = await peer.post(f"/api/v1/sessions/{sid}/messages", json={"content": "hijack"})
-    assert r.status_code == 403 and r.json()["detail"]["code"] == "not_session_owner"
+    # Sharing with ``visibility`` opens the session to the team for reading only.
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "session_read_only"
     assert len(await messages(db_session, sid)) == 2
     assert len(fake_provider.requests) == 1
 
@@ -595,7 +644,7 @@ async def test_cookie_auth_needs_csrf_header(
         assert (await c.get(path)).json()["total"] == 2
 
 
-async def test_real_server_disconnect_cancels_the_provider(
+async def test_real_server_disconnect_keeps_the_answer(
     app: Any,
     owner: User,
     client_for: ClientFor,
@@ -603,7 +652,8 @@ async def test_real_server_disconnect_cancels_the_provider(
     fake_provider: FakeProvider,
     db_session: AsyncSession,
 ) -> None:
-    """Same as above through uvicorn and a real socket: closing the connection cancels."""
+    """Through uvicorn and a real socket: closing the connection does not stop the
+    answer; the stop endpoint does."""
     c = await client_for(owner)
     sid = await new_session(c)
     fake_provider.hang_after = 1
@@ -625,6 +675,11 @@ async def test_real_server_disconnect_cancels_the_provider(
                     async for chunk in r.aiter_bytes():
                         if b"event: delta" in chunk:
                             break
+                await anyio.sleep(0.2)
+                assert fake_provider.streams_closed == 0
+                answer_id = (await messages(db_session, sid))[1].id
+                stopped = await real.post(f"{path}/{answer_id}/stop")
+                assert stopped.status_code == 204
             await wait_until(lambda: fake_provider.streams_closed == 1)
         server.should_exit = True
 
@@ -698,11 +753,23 @@ async def test_per_user_stream_cap_across_sessions(
         c = await client_for(owner)
         busy = [await new_session(c) for _ in range(2)]
         target = await new_session(c)
-        for sid in busy:  # two answers streaming elsewhere
+        for sid in busy:  # two answers to the owner's questions streaming elsewhere
             db_session.add(
                 Message(
                     session_id=uuid.UUID(sid),
                     seq=1,
+                    role="user",
+                    author_id=owner.id,
+                    content="q",
+                    status="complete",
+                    created_at=clock.now(),
+                    updated_at=clock.now(),
+                )
+            )
+            db_session.add(
+                Message(
+                    session_id=uuid.UUID(sid),
+                    seq=2,
                     role="assistant",
                     content="",
                     status="streaming",
@@ -731,85 +798,75 @@ async def test_per_user_stream_cap_across_sessions(
         get_settings.cache_clear()
 
 
-async def _opened_turn(
-    owner: User,
-    client_for: ClientFor,
-    db_session: AsyncSession,
-    clock: FakeClock,
-) -> Any:
-    from magi.balthasar.registry import registry
-    from magi.casper.models import ChatSession
-    from magi.orchestrator import store
-    from magi.orchestrator.pipeline import TurnInput
-    from magi.orchestrator.turn import Turn
-
-    c = await client_for(owner)
-    sid = uuid.UUID(await new_session(c))
-    chat = await db_session.get(ChatSession, sid)
-    assert chat is not None
-    opened = await store.open_turn(db_session, chat, "Hi", clock.now())
-    await db_session.commit()
-    lease = await registry.acquire(await registry.load(db_session, "local"))
-    turn = Turn(
-        session_id=sid,
-        message_id=opened.assistant_message_id,
-        lease=lease,
-        input=TurnInput(
-            session_id=sid,
-            owner_id=owner.id,
-            include_shared=True,
-            provider_id="local",
-            model="llama3",
-            max_tokens=10,
-            question="Hi",
-            question_message_id=opened.user_message_id,
-        ),
-        clock=clock,
-        heartbeat_seconds=15.0,
-    )
-    return sid, turn
-
-
-async def _drive(turn: Any, fail_on_send: int) -> None:
-    """Run the SSE response with a ``send`` that raises on its n-th call (1-based)."""
-    from magi.casper.sse import EventStreamResponse
-    from magi.orchestrator.turn import abort_turn, run_turn
-
+async def _post_with_failing_send(
+    app: Any, headers: dict[str, str], sid: str, fail_on: int
+) -> None:
+    """POST a message through an ASGI ``send`` that raises on its n-th call (1-based)."""
     sent = 0
 
     async def send(message: Any) -> None:
         nonlocal sent
         sent += 1
-        if sent == fail_on_send:
+        if sent == fail_on:
             raise OSError("client went away")
 
+    received = False
+
     async def receive() -> Any:
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": b'{"content": "Hi"}', "more_body": False}
         await anyio.sleep_forever()
 
-    response = EventStreamResponse(partial(run_turn, turn), on_abort=partial(abort_turn, turn))
-    scope = {"type": "http", "method": "POST", "path": "/", "headers": []}
+    path = f"/api/v1/sessions/{sid}/messages"
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", b"test"), (b"content-type", b"application/json")]
+        + [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        "client": ("127.0.0.1", 50000),
+        "server": ("test", 80),
+    }
     with anyio.move_on_after(5):
         try:
-            await response(scope, receive, send)
+            await app(scope, receive, send)
         except OSError:
             pass
 
 
 @pytest.mark.parametrize("fail_on_send", [1, 2])
-async def test_row_and_lease_are_cleaned_up_when_the_first_send_fails(
+async def test_answer_completes_and_lease_is_released_when_the_request_stream_fails(
+    app: Any,
     owner: User,
     client_for: ClientFor,
+    auth_headers: AuthHeaders,
     fake_provider: FakeProvider,
     db_session: AsyncSession,
-    clock: FakeClock,
     fail_on_send: int,
 ) -> None:
+    """Before, a stream that could not even start cancelled the answer; now the answer
+    does not depend on the request at all."""
     from magi.balthasar.registry import registry
+    from magi.casper import live
 
-    sid, turn = await _opened_turn(owner, client_for, db_session, clock)
-    await _drive(turn, fail_on_send)
-    rows = await messages(db_session, str(sid))
-    assert [m.status for m in rows] == ["complete", "cancelled"]
-    assert fake_provider.requests == []  # the provider was never contacted
+    c = await client_for(owner)
+    sid = await new_session(c)
+    await _post_with_failing_send(app, await auth_headers(owner), sid, fail_on_send)
+    with anyio.fail_after(5):
+        while live.manager._running:  # noqa: ASYNC110
+            await anyio.sleep(0.01)
+    rows = await messages(db_session, sid)
+    assert [(m.status, m.content) for m in rows] == [
+        ("complete", "Hi"),
+        ("complete", "Hello, world"),
+    ]
     await registry.invalidate("local")  # closes the adapter only if no lease is left
     assert fake_provider.aclose_calls == 1
