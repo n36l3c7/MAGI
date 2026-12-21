@@ -1,0 +1,778 @@
+"""Documents: metadata, content versions, imports, originals.
+
+Visibility is enforced in every query (``access.visible_to``): a personal document of
+another user answers 404 everywhere, for every role. Gates are the minimal permission;
+the finer rules (own vs shared, sharing) are checked against the loaded document.
+"""
+
+import re
+import uuid
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+import anyio.to_thread
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
+from sqlalchemy import Select, any_, func, literal, select
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
+
+from magi.casper import audit, permissions
+from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
+from magi.casper.models import User
+from magi.casper.routes.common import Pagination
+from magi.casper.schemas import Page, StrictModel
+from magi.config import get_settings
+from magi.melchior import access, extraction, service, storage
+from magi.melchior.models import (
+    Collection,
+    Document,
+    DocumentKind,
+    DocumentVersion,
+    DocumentVisibility,
+)
+
+router = APIRouter(prefix="/documents", tags=["documents"])
+
+Reader = Annotated[
+    AuthContext,
+    Depends(require_any(permissions.DOCUMENTS_READ_SHARED, permissions.DOCUMENTS_WRITE_OWN)),
+]
+Creator = Annotated[AuthContext, Depends(require(permissions.DOCUMENTS_WRITE_OWN))]
+Editor = Annotated[
+    AuthContext,
+    Depends(require_any(permissions.DOCUMENTS_WRITE_OWN, permissions.DOCUMENTS_EDIT_SHARED)),
+]
+
+Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+DocTypeName = Literal["manual", "runbook", "technology", "incident_report", "research", "other"]
+TlpName = Literal["clear", "green", "amber", "amber_strict", "red"]
+VisibilityName = Literal["personal", "shared"]
+Note = Annotated[str, StringConstraints(max_length=500)]
+
+
+# --- schemas -------------------------------------------------------------------------
+
+
+class DocumentOut(BaseModel):
+    id: uuid.UUID
+    collection_id: uuid.UUID
+    author_id: uuid.UUID
+    author_display_name: str
+    owned: bool
+    title: str
+    kind: str
+    doc_type: str
+    tags: list[str]
+    tlp: str
+    visibility: str
+    allowed_providers: list[str] | None
+    current_version_id: uuid.UUID | None
+    current_version: int | None
+    index_status: str
+    index_error: str | None
+    original_mime: str | None
+    original_size: int | None
+    original_sha256: str | None
+    text_modified: bool
+    # Set when an import produced no text (for example a scanned PDF).
+    import_note: str | None
+    deleted_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DocumentDetail(DocumentOut):
+    content: str
+
+
+class VersionOut(BaseModel):
+    id: uuid.UUID
+    number: int
+    content_hash: str
+    size: int
+    created_by: uuid.UUID | None
+    created_at: datetime
+    note: str | None
+
+
+class VersionDetail(VersionOut):
+    content: str
+
+
+class ContentSavedOut(BaseModel):
+    # False when the content was identical to the current version.
+    created: bool
+    version_number: int
+    document: DocumentOut
+
+
+class _Fields(StrictModel):
+    tags: list[str] | None = None
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else _tags_or_422(value)
+
+
+def _tags_or_422(tags: list[str]) -> list[str]:
+    try:
+        return service.normalize_tags(tags)
+    except service.MelchiorError as exc:
+        raise ValueError(exc.message) from None
+
+
+def _no_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("NUL characters are not allowed")
+    return value
+
+
+class DocumentCreate(_Fields):
+    title: Title
+    collection_id: uuid.UUID
+    content: Annotated[str, Field(max_length=extraction.MAX_TEXT_CHARS)] = ""
+    doc_type: DocTypeName = "other"
+    tlp: TlpName = "amber"
+    visibility: VisibilityName = "personal"
+    allowed_providers: list[str] | None = None
+
+    _content = field_validator("content")(_no_nul)
+
+
+class DocumentPatch(_Fields):
+    title: Title | None = None
+    collection_id: uuid.UUID | None = None
+    doc_type: DocTypeName | None = None
+    tlp: TlpName | None = None
+    visibility: VisibilityName | None = None
+    allowed_providers: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _no_nulls(self) -> "DocumentPatch":
+        for field in self.model_fields_set - {"allowed_providers"}:
+            if getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
+
+
+class ContentBody(StrictModel):
+    content: Annotated[str, Field(max_length=extraction.MAX_TEXT_CHARS)]
+    note: Note | None = None
+
+    _content = field_validator("content")(_no_nul)
+
+
+# --- helpers -------------------------------------------------------------------------
+
+
+def _not_found() -> Exception:
+    return api_error(status.HTTP_404_NOT_FOUND, "document_not_found", "Document not found")
+
+
+def _denied(message: str = "Permission denied") -> Exception:
+    return api_error(status.HTTP_403_FORBIDDEN, "permission_denied", message)
+
+
+def _service_error(exc: service.MelchiorError) -> Exception:
+    return api_error(exc.status_code, exc.code, exc.message)
+
+
+def _include_shared(ctx: AuthContext) -> bool:
+    return ctx.has(permissions.DOCUMENTS_READ_SHARED)
+
+
+def _can_edit(ctx: AuthContext, doc: Document) -> bool:
+    """Own documents need ``write_own`` (or ``edit_shared`` once shared); documents of
+    others are only reachable when shared and need ``edit_shared``."""
+    shared_edit = doc.visibility == DocumentVisibility.SHARED.value and ctx.has(
+        permissions.DOCUMENTS_EDIT_SHARED
+    )
+    if doc.author_id == ctx.user.id:
+        return ctx.has(permissions.DOCUMENTS_WRITE_OWN) or shared_edit
+    return shared_edit
+
+
+async def _load(
+    db: DbSession,
+    ctx: AuthContext,
+    doc_id: uuid.UUID,
+    *,
+    trash: bool = False,
+    lock: bool = False,
+) -> Document:
+    """The document if the user may see it, else 404. ``trash`` includes the user's own
+    soft-deleted documents."""
+    visible = (
+        access.visible_or_own_deleted(ctx.user.id, include_shared=_include_shared(ctx))
+        if trash
+        else access.visible_to(ctx.user.id, include_shared=_include_shared(ctx))
+    )
+    stmt = select(Document).where(Document.id == doc_id, visible)
+    if lock:
+        stmt = stmt.with_for_update()
+    doc = (await db.execute(stmt)).scalar_one_or_none()
+    if doc is None:
+        raise _not_found()
+    return doc
+
+
+async def _load_for_edit(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> Document:
+    doc = await _load(db, ctx, doc_id, lock=True)
+    if not _can_edit(ctx, doc):
+        raise _denied()
+    return doc
+
+
+def _select_out() -> Select[Any, Any, Any, Any]:
+    first = aliased(DocumentVersion)
+    first_note = (
+        select(first.note)
+        .where(first.document_id == Document.id, first.number == 1)
+        .scalar_subquery()
+    )
+    return (
+        select(Document, User.display_name, DocumentVersion.number, first_note)
+        .join(User, User.id == Document.author_id)
+        .outerjoin(DocumentVersion, DocumentVersion.id == Document.current_version_id)
+    )
+
+
+def _build(
+    doc: Document, author_name: str, version: int | None, note: str | None, me: uuid.UUID
+) -> DocumentOut:
+    return DocumentOut(
+        id=doc.id,
+        collection_id=doc.collection_id,
+        author_id=doc.author_id,
+        author_display_name=author_name,
+        owned=doc.author_id == me,
+        title=doc.title,
+        kind=doc.kind,
+        doc_type=doc.doc_type,
+        tags=list(doc.tags),
+        tlp=doc.tlp,
+        visibility=doc.visibility,
+        allowed_providers=None if doc.allowed_providers is None else list(doc.allowed_providers),
+        current_version_id=doc.current_version_id,
+        current_version=version,
+        index_status=doc.index_status,
+        index_error=doc.index_error,
+        original_mime=doc.original_mime,
+        original_size=doc.original_size,
+        original_sha256=doc.original_sha256,
+        text_modified=doc.text_modified,
+        import_note=note,
+        deleted_at=doc.deleted_at,
+        created_at=doc.created_at,
+        updated_at=doc.updated_at,
+    )
+
+
+async def document_out(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> DocumentOut:
+    """Serialize a document the caller has already been authorized for."""
+    stmt = _select_out().where(Document.id == doc_id)
+    row = (await db.execute(stmt)).one()
+    return _build(row[0], row[1], row[2], row[3], ctx.user.id)
+
+
+def _filename(title: str, mime: str | None) -> str:
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", title).strip("._")[:100] or "document"
+    return stem + extraction.FILE_EXTENSION_FOR_MIME.get(mime or "", "")
+
+
+def _personal(doc: Document) -> bool:
+    return doc.visibility == DocumentVisibility.PERSONAL.value
+
+
+def _effective_providers(collection: Collection, allowed: list[str] | None) -> set[str]:
+    """Providers that may read the document: the collection's list, narrowed by the
+    document's own list when it has one."""
+    providers = set(collection.allowed_providers)
+    return providers if allowed is None else providers & set(allowed)
+
+
+def _check_share_rights(ctx: AuthContext) -> None:
+    if not ctx.has(permissions.DOCUMENTS_SHARE_OWN):
+        raise _denied("Sharing a document needs the documents.share_own permission")
+
+
+# --- listing, creation, import -------------------------------------------------------
+
+
+@router.get("")
+async def list_documents(
+    ctx: Reader,
+    db: DbSession,
+    page: Pagination,
+    collection_id: uuid.UUID | None = None,
+    kind: Literal["native", "imported"] | None = None,
+    doc_type: DocTypeName | None = None,
+    tag: Annotated[str | None, Query(max_length=50)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    scope: Literal["all", "mine", "shared"] = "all",
+    deleted: bool = False,
+) -> Page[DocumentOut]:
+    conditions: list[ColumnElement[bool]] = [
+        access.deleted_for(ctx.user.id, edit_shared=ctx.has(permissions.DOCUMENTS_EDIT_SHARED))
+        if deleted
+        else access.visible_to(ctx.user.id, include_shared=_include_shared(ctx))
+    ]
+    if collection_id is not None:
+        conditions.append(Document.collection_id == collection_id)
+    if kind is not None:
+        conditions.append(Document.kind == kind)
+    if doc_type is not None:
+        conditions.append(Document.doc_type == doc_type)
+    if tag is not None:
+        conditions.append(literal(tag) == any_(Document.tags))
+    if q:
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        conditions.append(Document.title.ilike(f"%{escaped}%", escape="\\"))
+    if scope == "mine":
+        conditions.append(Document.author_id == ctx.user.id)
+    elif scope == "shared":
+        conditions.append(Document.visibility == DocumentVisibility.SHARED.value)
+    total = (
+        await db.execute(select(func.count()).select_from(Document).where(*conditions))
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            _select_out()
+            .where(*conditions)
+            .order_by(Document.updated_at.desc(), Document.id)
+            .limit(page.limit)
+            .offset(page.offset)
+        )
+    ).all()
+    return Page(
+        items=[_build(r[0], r[1], r[2], r[3], ctx.user.id) for r in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_document(body: DocumentCreate, ctx: Creator, db: DbSession) -> DocumentOut:
+    if body.visibility == DocumentVisibility.SHARED.value:
+        _check_share_rights(ctx)
+    try:
+        collection = await service.get_collection(db, body.collection_id)
+        providers = (
+            None
+            if body.allowed_providers is None
+            else await service.validate_provider_ids(db, body.allowed_providers)
+        )
+        service.check_document_providers(providers, collection)
+    except service.MelchiorError as exc:
+        raise _service_error(exc) from None
+    doc = Document(
+        collection_id=collection.id,
+        author_id=ctx.user.id,
+        title=body.title,
+        kind=DocumentKind.NATIVE.value,
+        doc_type=body.doc_type,
+        tags=body.tags or [],
+        tlp=body.tlp,
+        visibility=body.visibility,
+        allowed_providers=providers,
+    )
+    db.add(doc)
+    await db.flush()
+    await service.save_content(
+        db, doc, content=service.normalize_content(body.content), user_id=ctx.user.id, initial=True
+    )
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_CREATED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        {"kind": doc.kind, "visibility": doc.visibility, "collection_id": str(doc.collection_id)},
+        at=ctx.now,
+        personal=_personal(doc),
+    )
+    await db.commit()
+    return await document_out(db, ctx, doc.id)
+
+
+@router.post("/import", status_code=status.HTTP_201_CREATED)
+async def import_document(
+    ctx: Creator,
+    db: DbSession,
+    file: Annotated[UploadFile, File()],
+    collection_id: Annotated[uuid.UUID, Form()],
+    title: Annotated[Title | None, Form()] = None,
+    doc_type: Annotated[DocTypeName, Form()] = "other",
+    tlp: Annotated[TlpName, Form()] = "amber",
+    visibility: Annotated[VisibilityName, Form()] = "personal",
+    tags: Annotated[list[str] | None, Form()] = None,
+) -> DocumentOut:
+    if visibility == DocumentVisibility.SHARED.value:
+        _check_share_rights(ctx)
+    try:
+        clean_tags = service.normalize_tags(tags or [])
+        collection = await service.get_collection(db, collection_id)
+    except service.MelchiorError as exc:
+        raise _service_error(exc) from None
+
+    limit = get_settings().max_upload_mb * 1024 * 1024
+    data = await file.read(limit + 1)
+    if len(data) > limit:
+        raise api_error(
+            status.HTTP_413_CONTENT_TOO_LARGE,
+            "file_too_large",
+            f"The file exceeds the {get_settings().max_upload_mb} MB limit",
+        )
+    if not data:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, "empty_file", "The file is empty")
+    name = extraction.clean_filename(file.filename)
+    try:
+        settings = get_settings()
+        extracted = await extraction.extract_isolated(
+            name,
+            data,
+            max_pages=settings.pdf_max_pages,
+            time_limit=settings.extraction_timeout_seconds,
+            concurrency=settings.extraction_concurrency,
+        )
+    except extraction.ExtractionError as exc:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
+    digest, stored_path = await anyio.to_thread.run_sync(storage.store, data)
+
+    stem = name.rsplit(".", 1)[0].strip() if "." in name else name
+    doc = Document(
+        collection_id=collection.id,
+        author_id=ctx.user.id,
+        title=title or stem[:300] or "Untitled",
+        kind=DocumentKind.IMPORTED.value,
+        doc_type=doc_type,
+        tags=clean_tags,
+        tlp=tlp,
+        visibility=visibility,
+        original_path=stored_path,
+        original_mime=extracted.mime,
+        original_sha256=digest,
+        original_size=len(data),
+    )
+    db.add(doc)
+    await db.flush()
+    await service.save_content(
+        db, doc, content=extracted.text, user_id=ctx.user.id, note=extracted.note, initial=True
+    )
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_IMPORTED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        {
+            "mime": extracted.mime,
+            "size": len(data),
+            "visibility": doc.visibility,
+            "collection_id": str(doc.collection_id),
+        },
+        at=ctx.now,
+        personal=_personal(doc),
+    )
+    await db.commit()
+    return await document_out(db, ctx, doc.id)
+
+
+# --- one document --------------------------------------------------------------------
+
+
+@router.get("/{doc_id}")
+async def get_document(doc_id: uuid.UUID, ctx: Reader, db: DbSession) -> DocumentDetail:
+    doc = await _load(db, ctx, doc_id, trash=True)
+    out = await document_out(db, ctx, doc.id)
+    return DocumentDetail(**out.model_dump(), content=await service.current_text(db, doc))
+
+
+@router.patch("/{doc_id}")
+async def update_document(
+    doc_id: uuid.UUID, body: DocumentPatch, ctx: Editor, db: DbSession
+) -> DocumentOut:
+    doc = await _load_for_edit(db, ctx, doc_id)
+    fields = body.model_fields_set
+    changed: list[str] = []
+
+    try:
+        collection = await service.get_collection(db, doc.collection_id)
+        if body.collection_id is not None and body.collection_id != doc.collection_id:
+            collection = await service.get_collection(db, body.collection_id)
+        providers = doc.allowed_providers
+        if "allowed_providers" in fields:
+            providers = (
+                None
+                if body.allowed_providers is None
+                else await service.validate_provider_ids(db, body.allowed_providers)
+            )
+        if "allowed_providers" in fields or collection.id != doc.collection_id:
+            service.check_document_providers(providers, collection)
+        old_collection = await service.get_collection(db, doc.collection_id)
+    except service.MelchiorError as exc:
+        raise _service_error(exc) from None
+
+    # Exposing a document to more providers (AT Field) is reserved to its author and to
+    # collection managers; narrowing is open to anyone who may edit it.
+    before = _effective_providers(old_collection, doc.allowed_providers)
+    after = _effective_providers(collection, providers)
+    if not after <= before and not (
+        doc.author_id == ctx.user.id or ctx.has(permissions.COLLECTIONS_MANAGE)
+    ):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN,
+            "provider_widening_not_allowed",
+            "Only the author or a collection manager can expose the document to more providers",
+        )
+    previous = {
+        "collection_id": str(doc.collection_id),
+        "allowed_providers": None if doc.allowed_providers is None else list(doc.allowed_providers),
+        "tlp": doc.tlp,
+    }
+
+    if body.title is not None and body.title != doc.title:
+        doc.title = body.title
+        changed.append("title")
+    if collection.id != doc.collection_id:
+        doc.collection_id = collection.id
+        changed.append("collection_id")
+    if body.doc_type is not None and body.doc_type != doc.doc_type:
+        doc.doc_type = body.doc_type
+        changed.append("doc_type")
+    if body.tags is not None and body.tags != list(doc.tags):
+        doc.tags = body.tags
+        changed.append("tags")
+    if body.tlp is not None and body.tlp != doc.tlp:
+        doc.tlp = body.tlp
+        changed.append("tlp")
+    if "allowed_providers" in fields and providers != doc.allowed_providers:
+        doc.allowed_providers = providers
+        changed.append("allowed_providers")
+
+    if body.visibility is not None and body.visibility != doc.visibility:
+        if doc.author_id != ctx.user.id:
+            raise _denied("Only the author can change the visibility")
+        if body.visibility == DocumentVisibility.SHARED.value:
+            _check_share_rights(ctx)
+        audit.record(
+            db,
+            ctx.user,
+            AuditAction.DOCUMENT_VISIBILITY_CHANGED,
+            AuditTarget.DOCUMENT,
+            doc.id,
+            {"from": doc.visibility, "to": body.visibility},
+            at=ctx.now,
+            # Hidden from auditors if the document was personal before or after.
+            personal=True,
+        )
+        doc.visibility = body.visibility
+    if changed:
+        current = {
+            "collection_id": str(doc.collection_id),
+            "allowed_providers": None
+            if doc.allowed_providers is None
+            else list(doc.allowed_providers),
+            "tlp": doc.tlp,
+        }
+        tracked = [k for k in previous if k in changed]
+        details: dict[str, object] = {"changed": changed}
+        if tracked:
+            details["before"] = {k: previous[k] for k in tracked}
+            details["after"] = {k: current[k] for k in tracked}
+        audit.record(
+            db,
+            ctx.user,
+            AuditAction.DOCUMENT_METADATA_UPDATED,
+            AuditTarget.DOCUMENT,
+            doc.id,
+            details,
+            at=ctx.now,
+            personal=_personal(doc),
+        )
+    await db.commit()
+    return await document_out(db, ctx, doc.id)
+
+
+@router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Response:
+    doc = await _load_for_edit(db, ctx, doc_id)
+    doc.deleted_at = ctx.now
+    doc.deleted_by = ctx.user.id
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_DELETED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        at=ctx.now,
+        personal=_personal(doc),
+    )
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{doc_id}/restore")
+async def restore_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> DocumentOut:
+    """Undo a soft delete: the author (with ``documents.write_own``), or a holder of
+    ``documents.edit_shared`` for a shared document. Others get 404."""
+    edit_shared = ctx.has(permissions.DOCUMENTS_EDIT_SHARED)
+    doc = (
+        await db.execute(
+            select(Document)
+            .where(Document.id == doc_id, access.deleted_for(ctx.user.id, edit_shared=edit_shared))
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if doc is None:
+        raise _not_found()
+    own = doc.author_id == ctx.user.id and ctx.has(permissions.DOCUMENTS_WRITE_OWN)
+    shared = doc.visibility == DocumentVisibility.SHARED.value and edit_shared
+    if not (own or shared):
+        raise _denied()
+    doc.deleted_at = None
+    doc.deleted_by = None
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_RESTORED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        at=ctx.now,
+        personal=_personal(doc),
+    )
+    await db.commit()
+    return await document_out(db, ctx, doc.id)
+
+
+@router.put("/{doc_id}/content")
+async def put_content(
+    doc_id: uuid.UUID, body: ContentBody, ctx: Editor, db: DbSession
+) -> ContentSavedOut:
+    doc = await _load_for_edit(db, ctx, doc_id)
+    saved = await service.save_content(
+        db,
+        doc,
+        content=service.normalize_content(body.content),
+        user_id=ctx.user.id,
+        note=body.note,
+    )
+    if saved.created:
+        audit.record(
+            db,
+            ctx.user,
+            AuditAction.DOCUMENT_CONTENT_UPDATED,
+            AuditTarget.DOCUMENT,
+            doc.id,
+            {"version": saved.version.number},
+            at=ctx.now,
+            personal=_personal(doc),
+        )
+    await db.commit()
+    return ContentSavedOut(
+        created=saved.created,
+        version_number=saved.version.number,
+        document=await document_out(db, ctx, doc.id),
+    )
+
+
+@router.post("/{doc_id}/reindex", status_code=status.HTTP_202_ACCEPTED)
+async def reindex_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> DocumentOut:
+    doc = await _load_for_edit(db, ctx, doc_id)
+    service.request_reindex(doc)
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_REINDEX_REQUESTED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        at=ctx.now,
+        personal=_personal(doc),
+    )
+    await db.commit()
+    return await document_out(db, ctx, doc.id)
+
+
+@router.get("/{doc_id}/original")
+async def download_original(doc_id: uuid.UUID, ctx: Reader, db: DbSession) -> FileResponse:
+    doc = await _load(db, ctx, doc_id, trash=True)
+    if doc.original_path is None or doc.original_mime is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, "no_original", "The document has no original")
+    path = storage.resolve(doc.original_path)
+    if path is None or not path.is_file():
+        raise api_error(
+            status.HTTP_404_NOT_FOUND, "original_missing", "The original file is not available"
+        )
+    return FileResponse(
+        path,
+        media_type=doc.original_mime,
+        filename=_filename(doc.title, doc.original_mime),
+        content_disposition_type="attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+# --- versions ------------------------------------------------------------------------
+
+
+def _version_out(v: DocumentVersion, size: int) -> VersionOut:
+    return VersionOut(
+        id=v.id,
+        number=v.number,
+        content_hash=v.content_hash,
+        size=size,
+        created_by=v.created_by,
+        created_at=v.created_at,
+        note=v.note,
+    )
+
+
+@router.get("/{doc_id}/versions")
+async def list_versions(
+    doc_id: uuid.UUID, ctx: Reader, db: DbSession, page: Pagination
+) -> Page[VersionOut]:
+    doc = await _load(db, ctx, doc_id, trash=True)
+    total = (
+        await db.execute(
+            select(func.count())
+            .select_from(DocumentVersion)
+            .where(DocumentVersion.document_id == doc.id)
+        )
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            select(DocumentVersion, func.length(DocumentVersion.content))
+            .where(DocumentVersion.document_id == doc.id)
+            .order_by(DocumentVersion.number.desc())
+            .limit(page.limit)
+            .offset(page.offset)
+        )
+    ).all()
+    return Page(
+        items=[_version_out(v, size) for v, size in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
+@router.get("/{doc_id}/versions/{number}")
+async def get_version(doc_id: uuid.UUID, number: int, ctx: Reader, db: DbSession) -> VersionDetail:
+    doc = await _load(db, ctx, doc_id, trash=True)
+    version = (
+        await db.execute(
+            select(DocumentVersion).where(
+                DocumentVersion.document_id == doc.id, DocumentVersion.number == number
+            )
+        )
+    ).scalar_one_or_none()
+    if version is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, "version_not_found", "Version not found")
+    return VersionDetail(
+        **_version_out(version, len(version.content)).model_dump(), content=version.content
+    )

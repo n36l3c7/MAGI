@@ -39,6 +39,18 @@ class AuditAction(enum.StrEnum):
     SESSION_UNSHARED = "session.unshared"
     PROVIDER_UPDATED = "provider.updated"
     PROVIDER_TESTED = "provider.tested"
+    COLLECTION_CREATED = "collection.created"
+    COLLECTION_UPDATED = "collection.updated"
+    DOCUMENT_CREATED = "document.created"
+    DOCUMENT_IMPORTED = "document.imported"
+    DOCUMENT_CONTENT_UPDATED = "document.content_updated"
+    DOCUMENT_METADATA_UPDATED = "document.metadata_updated"
+    DOCUMENT_VISIBILITY_CHANGED = "document.visibility_changed"
+    DOCUMENT_DELETED = "document.deleted"
+    DOCUMENT_RESTORED = "document.restored"
+    DOCUMENT_REINDEX_REQUESTED = "document.reindex_requested"
+    ENTITY_OVERRIDE_ADDED = "entity.override_added"
+    ENTITY_OVERRIDE_REMOVED = "entity.override_removed"
 
 
 class AuditTarget(enum.StrEnum):
@@ -47,11 +59,27 @@ class AuditTarget(enum.StrEnum):
     SETTINGS = "settings"
     SESSION = "session"
     PROVIDER = "provider"
+    COLLECTION = "collection"
+    DOCUMENT = "document"
 
 
 # Keys that may never appear in audit details, at any depth.
 _FORBIDDEN_KEY_PARTS = ("password", "secret", "token", "otp", "api_key", "private_key")
-_FORBIDDEN_KEYS = frozenset({"code", "codes", "code_hash", "recovery_code", "recovery_codes"})
+_FORBIDDEN_KEYS = frozenset(
+    {
+        "code",
+        "codes",
+        "code_hash",
+        "recovery_code",
+        "recovery_codes",
+        # Identify content or indicators: would reveal personal material to auditors.
+        "sha256",
+        "entity_id",
+    }
+)
+# Set on every document event: events of personal documents are shown only to their
+# actor (``GET /audit``).
+PERSONAL_KEY = "personal"
 
 
 class AuditDetailsError(ValueError):
@@ -80,14 +108,22 @@ def record(
     *,
     actor_username: str | None = None,
     at: datetime | None = None,
+    personal: bool | None = None,
 ) -> AuditEvent:
     """Add an audit event to ``session``. The caller commits.
 
     ``actor_username`` overrides the name kept on the event (for example the
-    name typed in a failed login, or ``cli``).
+    name typed in a failed login, or ``cli``). ``personal`` is mandatory for document
+    events: whether the document was personal when the event was written.
     """
     payload = dict(details or {})
     _check_details(payload)
+    if str(target_type) == AuditTarget.DOCUMENT.value:
+        if personal is None:
+            raise AuditDetailsError("Document events must state whether they are personal")
+        payload[PERSONAL_KEY] = personal
+    elif personal is not None:
+        payload[PERSONAL_KEY] = personal
     event = AuditEvent(
         at=at or datetime.now(UTC),
         actor_id=actor.id if actor is not None else None,

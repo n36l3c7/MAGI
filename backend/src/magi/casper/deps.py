@@ -180,6 +180,26 @@ def require(permission: str) -> Callable[..., Awaitable[AuthContext]]:
     return dependency
 
 
+def require_any(*wanted: str) -> Callable[..., Awaitable[AuthContext]]:
+    """Dependency factory: a ``full`` session whose role grants at least one of ``wanted``.
+
+    For routes whose finer rules depend on the data; those are checked in the handler.
+    """
+    if not wanted or not all(permissions.is_known(p) for p in wanted):
+        raise ValueError(f"Unknown permission in: {wanted}")
+
+    async def dependency(
+        ctx: Annotated[AuthContext, Depends(current_user)],
+    ) -> AuthContext:
+        if not any(ctx.has(p) for p in wanted):
+            raise api_error(status.HTTP_403_FORBIDDEN, CODE_PERMISSION_DENIED, "Permission denied")
+        return ctx
+
+    dependency.__name__ = "require_any_" + "_".join(p.replace(".", "_") for p in wanted)
+    _PERMISSION_DEPENDENCIES[dependency] = "|".join(wanted)
+    return dependency
+
+
 def required_permission(call: Callable[..., object]) -> str | None:
     """The permission a dependency built by ``require`` checks, else None."""
     return _PERMISSION_DEPENDENCIES.get(call)
