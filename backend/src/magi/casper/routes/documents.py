@@ -26,6 +26,7 @@ from magi.casper.routes.common import Pagination
 from magi.casper.schemas import Page, StrictModel
 from magi.config import get_settings
 from magi.melchior import access, extraction, service, storage
+from magi.melchior.formats import base as base_formats
 from magi.melchior.models import (
     Collection,
     Document,
@@ -57,6 +58,26 @@ Note = Annotated[str, StringConstraints(max_length=500)]
 # --- schemas -------------------------------------------------------------------------
 
 
+class OcrOut(BaseModel):
+    pages: int
+    ocr_pages: int
+    # 0..100, NULL when the engine reported none.
+    mean_confidence: float | None
+
+
+def _ocr_out(raw: Any) -> OcrOut | None:
+    """The summary of a version's OCR record; None when absent or malformed."""
+    if not isinstance(raw, dict):
+        return None
+    pages, ocr_pages, mean = raw.get("pages"), raw.get("ocr_pages"), raw.get("mean_confidence")
+    if not isinstance(pages, int) or not isinstance(ocr_pages, int):
+        return None
+    confidence = float(mean) if isinstance(mean, int | float) else None
+    if confidence is not None:
+        confidence = min(100.0, max(0.0, confidence))
+    return OcrOut(pages=pages, ocr_pages=ocr_pages, mean_confidence=confidence)
+
+
 class DocumentOut(BaseModel):
     id: uuid.UUID
     collection_id: uuid.UUID
@@ -80,9 +101,20 @@ class DocumentOut(BaseModel):
     text_modified: bool
     # Set when an import produced no text (for example a scanned PDF).
     import_note: str | None
+    # Where the searchable text comes from: native, extracted, ocr, mixed, structured.
+    text_source: str
+    # OCR summary of the current version, when some pages went through OCR.
+    ocr: OcrOut | None
+    # Structured imports: stix, misp, ioc_list.
+    import_format: str | None
     deleted_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class ImportOut(DocumentOut):
+    # Things worth knowing about the import (a TLP raised by the file, patterns left as text).
+    warnings: list[str] = Field(default_factory=list)
 
 
 class DocumentDetail(DocumentOut):
@@ -228,7 +260,7 @@ async def _load_for_edit(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> 
     return doc
 
 
-def _select_out() -> Select[Any, Any, Any, Any]:
+def _select_out() -> Select[Any, Any, Any, Any, Any]:
     first = aliased(DocumentVersion)
     # access: fragment — callers add access.visible_to or load an authorized id first
     first_note = (
@@ -238,14 +270,19 @@ def _select_out() -> Select[Any, Any, Any, Any]:
     )
     # access: fragment — callers add access.visible_to or load an authorized id first
     return (
-        select(Document, User.display_name, DocumentVersion.number, first_note)
+        select(Document, User.display_name, DocumentVersion.number, first_note, DocumentVersion.ocr)
         .join(User, User.id == Document.author_id)
         .outerjoin(DocumentVersion, DocumentVersion.id == Document.current_version_id)
     )
 
 
 def _build(
-    doc: Document, author_name: str, version: int | None, note: str | None, me: uuid.UUID
+    doc: Document,
+    author_name: str,
+    version: int | None,
+    note: str | None,
+    me: uuid.UUID,
+    ocr: Any = None,
 ) -> DocumentOut:
     return DocumentOut(
         id=doc.id,
@@ -269,6 +306,9 @@ def _build(
         original_sha256=doc.original_sha256,
         text_modified=doc.text_modified,
         import_note=note,
+        text_source=doc.text_source,
+        ocr=_ocr_out(ocr),
+        import_format=doc.import_format,
         deleted_at=doc.deleted_at,
         created_at=doc.created_at,
         updated_at=doc.updated_at,
@@ -280,7 +320,7 @@ async def document_out(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> Do
     # access: authorized — every caller loaded or created this id through a predicate
     stmt = _select_out().where(Document.id == doc_id)
     row = (await db.execute(stmt)).one()
-    return _build(row[0], row[1], row[2], row[3], ctx.user.id)
+    return _build(row[0], row[1], row[2], row[3], ctx.user.id, row[4])
 
 
 def _filename(title: str, mime: str | None) -> str:
@@ -373,7 +413,7 @@ async def list_documents(
         )
     ).all()
     return Page(
-        items=[_build(r[0], r[1], r[2], r[3], ctx.user.id) for r in rows],
+        items=[_build(r[0], r[1], r[2], r[3], ctx.user.id, r[4]) for r in rows],
         total=total,
         limit=page.limit,
         offset=page.offset,
@@ -432,10 +472,10 @@ async def import_document(
     collection_id: Annotated[uuid.UUID, Form()],
     title: Annotated[Title | None, Form()] = None,
     doc_type: Annotated[DocTypeName, Form()] = "other",
-    tlp: Annotated[TlpName, Form()] = "amber",
+    tlp: Annotated[TlpName | None, Form()] = None,
     visibility: Annotated[VisibilityName, Form()] = "personal",
     tags: Annotated[list[str] | None, Form()] = None,
-) -> DocumentOut:
+) -> ImportOut:
     if visibility == DocumentVisibility.SHARED.value:
         _check_share_rights(ctx)
     try:
@@ -464,9 +504,30 @@ async def import_document(
             max_pages=settings.pdf_max_pages,
             time_limit=settings.extraction_timeout_seconds,
             concurrency=settings.extraction_concurrency,
+            ocr=extraction.OcrOptions(
+                enabled=settings.ocr_enabled,
+                max_pages=settings.ocr_max_pages,
+                timeout=settings.ocr_timeout_seconds,
+            ),
         )
     except extraction.ExtractionError as exc:
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
+    structured = extracted.structured
+    warnings: list[str] = list(structured.warnings) if structured is not None else []
+    # The file's own TLP is proposed when the uploader chose none; a stricter marking in
+    # the file always wins over a looser choice, never the other way round.
+    final_tlp: str = tlp or "amber"
+    if structured is not None and structured.tlp is not None:
+        if tlp is None:
+            final_tlp = structured.tlp
+        elif base_formats.is_stricter(structured.tlp, tlp):
+            final_tlp = structured.tlp
+            file_tlp = structured.tlp.replace("_", "+").upper()
+            asked_tlp = tlp.replace("_", "+").upper()
+            warnings.append(
+                f"The file is marked TLP:{file_tlp}, stricter than the TLP:{asked_tlp} "
+                "requested: the file's level was applied"
+            )
     try:
         collection = await service.get_open_collection(db, collection_id)
     except service.MelchiorError as exc:
@@ -477,22 +538,32 @@ async def import_document(
     doc = Document(
         collection_id=collection.id,
         author_id=ctx.user.id,
-        title=title or stem[:300] or "Untitled",
+        title=title or (structured.title if structured else None) or stem[:300] or "Untitled",
         kind=DocumentKind.IMPORTED.value,
         doc_type=doc_type,
         tags=clean_tags,
-        tlp=tlp,
+        tlp=final_tlp,
         visibility=visibility,
         original_path=stored_path,
         original_mime=extracted.mime,
         original_sha256=digest,
         original_size=len(data),
+        text_source=extracted.text_source,
+        import_format=structured.format if structured else None,
     )
     db.add(doc)
     await db.flush()
     await service.save_content(
-        db, doc, content=extracted.text, user_id=ctx.user.id, note=extracted.note, initial=True
+        db,
+        doc,
+        content=extracted.text,
+        user_id=ctx.user.id,
+        note=extracted.note,
+        initial=True,
+        ocr=extracted.ocr,
     )
+    if structured is not None:
+        await service.add_import_entities(db, doc, structured.entities)
     audit.record(
         db,
         ctx.user,
@@ -504,12 +575,15 @@ async def import_document(
             "size": len(data),
             "visibility": doc.visibility,
             "collection_id": str(doc.collection_id),
+            "text_source": doc.text_source,
+            **({"format": doc.import_format} if doc.import_format else {}),
         },
         at=ctx.now,
         personal=_personal(doc),
     )
     await db.commit()
-    return await document_out(db, ctx, doc.id)
+    out = await document_out(db, ctx, doc.id)
+    return ImportOut(**out.model_dump(), warnings=warnings)
 
 
 # --- one document --------------------------------------------------------------------

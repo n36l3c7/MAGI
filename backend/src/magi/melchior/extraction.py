@@ -10,13 +10,17 @@ import contextlib
 import io
 import json
 import re
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Any
 
 import anyio
 import anyio.to_thread
 from pypdf import PdfReader
+
+from magi.melchior.formats import FormatError, StructuredImport, detect_and_parse
 
 MAX_TEXT_CHARS = 2_000_000
 MAX_PDF_PAGES = 2000
@@ -24,6 +28,8 @@ MAX_PDF_PAGES = 2000
 MIME_PDF = "application/pdf"
 MIME_MARKDOWN = "text/markdown"
 MIME_TEXT = "text/plain"
+MIME_JSON = "application/json"
+MIME_CSV = "text/csv"
 
 _EXTENSIONS = {
     ".pdf": MIME_PDF,
@@ -31,10 +37,44 @@ _EXTENSIONS = {
     ".markdown": MIME_MARKDOWN,
     ".txt": MIME_TEXT,
     ".text": MIME_TEXT,
+    ".json": MIME_JSON,
+    ".csv": MIME_CSV,
 }
-FILE_EXTENSION_FOR_MIME = {MIME_PDF: ".pdf", MIME_MARKDOWN: ".md", MIME_TEXT: ".txt"}
+FILE_EXTENSION_FOR_MIME = {
+    MIME_PDF: ".pdf",
+    MIME_MARKDOWN: ".md",
+    MIME_TEXT: ".txt",
+    MIME_JSON: ".json",
+    MIME_CSV: ".csv",
+}
+# JSON and CSV files are accepted only when they turn out to be an indicator format.
+_STRUCTURED_ONLY = {MIME_JSON, MIME_CSV}
 
-NO_TEXT_NOTE = "No extractable text was found (a scanned PDF?). OCR is not supported."
+NO_TEXT_NOTE = "No extractable text was found (a scanned PDF?)."
+# Pages with fewer non-space characters than this are read with OCR.
+OCR_MIN_PAGE_CHARS = 20
+
+
+@dataclass(frozen=True, slots=True)
+class OcrOptions:
+    """Limits of the OCR pass over pages without text (see ``magi.melchior.ocr``)."""
+
+    enabled: bool = False
+    max_pages: int = 50
+    timeout: float = 120.0
+
+
+@dataclass(frozen=True, slots=True)
+class PdfText:
+    """What the PDF worker returns."""
+
+    text: str
+    text_source: str = "extracted"
+    ocr: dict[str, Any] | None = None
+    # Why OCR was unavailable, partial or found nothing; None when nothing is worth saying.
+    ocr_note: str | None = None
+    # A limit stopped OCR before every page without text was read.
+    ocr_partial: bool = False
 
 
 class ExtractionError(Exception):
@@ -51,6 +91,9 @@ class Extracted:
     mime: str
     text: str
     note: str | None = None
+    text_source: str = "extracted"
+    ocr: dict[str, Any] | None = None
+    structured: StructuredImport | None = None
 
 
 def clean_filename(raw: str | None) -> str:
@@ -74,7 +117,8 @@ def detect_mime(filename: str, data: bytes) -> str:
     expected = _EXTENSIONS.get(_extension(filename))
     if expected is None:
         raise ExtractionError(
-            "unsupported_file_type", "Only PDF, Markdown and text files are accepted"
+            "unsupported_file_type",
+            "Only PDF, Markdown, text, STIX, MISP and indicator list files are accepted",
         )
     is_pdf = data[:1024].lstrip().startswith(b"%PDF-")
     if expected == MIME_PDF and not is_pdf:
@@ -93,10 +137,11 @@ def _decode(data: bytes) -> str:
         raise ExtractionError("invalid_encoding", "Text files must be UTF-8") from None
 
 
-def extract_pdf_text(
+def extract_pdf_pages(
     data: bytes, *, max_pages: int = MAX_PDF_PAGES, max_chars: int = MAX_TEXT_CHARS
-) -> str:
-    """Text of a PDF, page by page; stops as soon as the text exceeds ``max_chars``."""
+) -> list[str]:
+    """The text of every page of a PDF (empty strings for pages without text); stops as
+    soon as the text exceeds ``max_chars``."""
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:
@@ -107,8 +152,8 @@ def extract_pdf_text(
         total = 0
         for page in reader.pages:
             text = (page.extract_text() or "").strip()
+            pages.append(text)
             if text:
-                pages.append(text)
                 total += len(text) + 2
             if total > max_chars:
                 raise ExtractionError("text_too_large", "The extracted text is too large")
@@ -116,10 +161,24 @@ def extract_pdf_text(
         raise
     except Exception:
         raise ExtractionError("pdf_invalid", "The PDF could not be read") from None
-    return "\n\n".join(pages)
+    return pages
 
 
-def worker_command(max_pages: int, max_chars: int) -> list[str]:
+def extract_pdf_text(
+    data: bytes, *, max_pages: int = MAX_PDF_PAGES, max_chars: int = MAX_TEXT_CHARS
+) -> str:
+    """Text of a PDF, page by page; stops as soon as the text exceeds ``max_chars``."""
+    pages = extract_pdf_pages(data, max_pages=max_pages, max_chars=max_chars)
+    return "\n\n".join(p for p in pages if p)
+
+
+def worker_command(
+    max_pages: int,
+    max_chars: int,
+    ocr_enabled: bool = False,
+    ocr_max_pages: int = 0,
+    ocr_timeout: float = 0.0,
+) -> list[str]:
     """Command line of the isolated PDF extraction process (replaceable in tests)."""
     return [
         sys.executable,
@@ -128,6 +187,9 @@ def worker_command(max_pages: int, max_chars: int) -> list[str]:
         "magi.melchior.extract_worker",
         str(max_pages),
         str(max_chars),
+        "1" if ocr_enabled else "0",
+        str(ocr_max_pages),
+        str(ocr_timeout),
     ]
 
 
@@ -144,12 +206,15 @@ def _get_limiter(size: int) -> anyio.CapacityLimiter:
 
 
 async def _extract_pdf_isolated(
-    data: bytes, *, max_pages: int, max_chars: int, time_limit: float
-) -> str:
-    """Run ``extract_pdf_text`` in a separate process, killed after ``time_limit`` seconds:
-    a malicious PDF can neither hang nor exhaust the API process."""
+    data: bytes, *, max_pages: int, max_chars: int, time_limit: float, ocr: OcrOptions
+) -> PdfText:
+    """Run the PDF reader (text layer, then OCR) in a separate process, killed after
+    ``time_limit`` seconds (plus the OCR budget): a malicious PDF can neither hang nor
+    exhaust the API process."""
+    if ocr.enabled and shutil.which("tesseract") and shutil.which("pdftoppm"):
+        time_limit += ocr.timeout + 10
     proc = await asyncio.create_subprocess_exec(
-        *worker_command(max_pages, max_chars),
+        *worker_command(max_pages, max_chars, ocr.enabled, ocr.max_pages, ocr.timeout),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -180,15 +245,61 @@ async def _extract_pdf_isolated(
         if code not in known:
             code = "pdf_invalid"
         raise ExtractionError(code, str(result.get("message", "The PDF could not be read")))
-    return str(result.get("text", ""))
+    source = str(result.get("text_source", "extracted"))
+    if source not in ("extracted", "ocr", "mixed"):
+        source = "extracted"
+    ocr_info = result.get("ocr")
+    note = result.get("ocr_note")
+    return PdfText(
+        text=str(result.get("text", "")),
+        text_source=source,
+        ocr=ocr_info if isinstance(ocr_info, dict) else None,
+        ocr_note=str(note) if isinstance(note, str) else None,
+        ocr_partial=result.get("ocr_partial") is True,
+    )
 
 
-def _finish(mime: str, text: str, max_chars: int) -> Extracted:
+def _finish(mime: str, text: str, max_chars: int, pdf: PdfText | None = None) -> Extracted:
     text = normalize_text(text)
     if len(text) > max_chars:
         raise ExtractionError("text_too_large", "The extracted text is too large")
-    note = NO_TEXT_NOTE if mime == MIME_PDF and not text.strip() else None
-    return Extracted(mime=mime, text=text, note=note)
+    note: str | None = None
+    if mime == MIME_PDF:
+        ocr_note = pdf.ocr_note if pdf is not None else "OCR was not used."
+        if not text.strip():
+            note = f"{NO_TEXT_NOTE} {ocr_note or 'OCR found no text on the pages.'}"
+        elif pdf is not None and pdf.ocr_partial and pdf.ocr_note:
+            note = pdf.ocr_note
+    return Extracted(
+        mime=mime,
+        text=text,
+        note=note,
+        text_source=pdf.text_source if pdf is not None else "extracted",
+        ocr=pdf.ocr if pdf is not None else None,
+    )
+
+
+def _structured(filename: str, mime: str, data: bytes) -> Extracted:
+    """Text files: an indicator format when the content says so, plain text otherwise."""
+    text = _decode(data)
+    if mime != MIME_MARKDOWN:
+        try:
+            parsed = detect_and_parse(filename, text)
+        except FormatError as exc:
+            raise ExtractionError(exc.code, exc.message) from None
+        if parsed is not None:
+            return Extracted(
+                mime=mime,
+                text=normalize_text(parsed.markdown),
+                text_source="structured",
+                structured=parsed,
+            )
+    if mime in _STRUCTURED_ONLY:
+        raise ExtractionError(
+            "unsupported_file_type",
+            "The file is not a STIX bundle, a MISP event or an indicator list",
+        )
+    return _finish(mime, text, MAX_TEXT_CHARS)
 
 
 async def extract_isolated(
@@ -198,23 +309,29 @@ async def extract_isolated(
     max_pages: int = MAX_PDF_PAGES,
     time_limit: float = 60.0,
     concurrency: int = 2,
+    ocr: OcrOptions | None = None,
 ) -> Extracted:
     """``extract`` for the API: PDFs are read in a subprocess with a wall-clock time limit,
     at most ``concurrency`` extractions at a time."""
     mime = detect_mime(filename, data)
+    options = ocr or OcrOptions()
     async with _get_limiter(concurrency):
         if mime == MIME_PDF:
-            text = await _extract_pdf_isolated(
-                data, max_pages=max_pages, max_chars=MAX_TEXT_CHARS, time_limit=time_limit
+            pdf = await _extract_pdf_isolated(
+                data,
+                max_pages=max_pages,
+                max_chars=MAX_TEXT_CHARS,
+                time_limit=time_limit,
+                ocr=options,
             )
-        else:
-            text = await anyio.to_thread.run_sync(_decode, data)
-    return _finish(mime, text, MAX_TEXT_CHARS)
+            return _finish(mime, pdf.text, MAX_TEXT_CHARS, pdf)
+        return await anyio.to_thread.run_sync(_structured, filename, mime, data)
 
 
 def extract(filename: str, data: bytes) -> Extracted:
-    """In-process extraction (synchronous; tests and tools). The API uses
+    """In-process extraction (synchronous; tests and tools, no OCR). The API uses
     ``extract_isolated``."""
     mime = detect_mime(filename, data)
-    text = extract_pdf_text(data) if mime == MIME_PDF else _decode(data)
-    return _finish(mime, text, MAX_TEXT_CHARS)
+    if mime == MIME_PDF:
+        return _finish(mime, extract_pdf_text(data), MAX_TEXT_CHARS)
+    return _structured(filename, mime, data)

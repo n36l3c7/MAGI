@@ -13,9 +13,10 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import Any
 
 import anyio.to_thread
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, tuple_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -34,6 +35,7 @@ from magi.melchior.models import (
     Entity,
     IndexStatus,
     OverrideAction,
+    OverrideOrigin,
     VersionChunk,
 )
 
@@ -168,6 +170,7 @@ async def save_content(
     user_id: uuid.UUID,
     note: str | None = None,
     initial: bool = False,
+    ocr: dict[str, Any] | None = None,
 ) -> SavedContent:
     """Store ``content`` as the next version if it differs from the current one.
 
@@ -196,6 +199,7 @@ async def save_content(
         content_hash=digest,
         created_by=user_id,
         note=note,
+        ocr=ocr,
     )
     db.add(version)
     await db.flush()
@@ -231,7 +235,7 @@ class DetectedEntities:
 
 
 def _count_entities(text: str) -> list[DetectedEntity]:
-    counts = Counter((e.type, e.value) for e in entities.extract(text))
+    counts = Counter((e.type, e.value) for e in entities.extract_all(text))
     return [DetectedEntity(t, v, n) for (t, v), n in counts.items()]
 
 
@@ -278,7 +282,7 @@ async def detected_entities(db: AsyncSession, document: Document) -> DetectedEnt
 class EffectiveEntity:
     type: str
     value: str
-    origin: str  # "detected" or "manual"
+    origin: str  # "detected", "manual" or "import"
     occurrences: int | None
 
 
@@ -297,7 +301,12 @@ async def effective_entities(db: AsyncSession, document: Document) -> EffectiveE
     # access: authorized — callers pass a document loaded through a predicate
     rows = (
         await db.execute(
-            select(Entity.type, Entity.value, DocumentEntityOverride.action)
+            select(
+                Entity.type,
+                Entity.value,
+                DocumentEntityOverride.action,
+                DocumentEntityOverride.origin,
+            )
             .join(DocumentEntityOverride, DocumentEntityOverride.entity_id == Entity.id)
             .where(DocumentEntityOverride.document_id == document.id)
         )
@@ -306,12 +315,12 @@ async def effective_entities(db: AsyncSession, document: Document) -> EffectiveE
     items: dict[tuple[str, str], EffectiveEntity] = {
         k: EffectiveEntity(d.type, d.value, "detected", d.occurrences) for k, d in detected.items()
     }
-    for etype, value, action in rows:
+    for etype, value, action, origin in rows:
         if action == OverrideAction.REMOVE.value:
             items.pop((etype, value), None)
             removed.append((etype, value))
         elif (etype, value) not in items:
-            items[(etype, value)] = EffectiveEntity(etype, value, "manual", None)
+            items[(etype, value)] = EffectiveEntity(etype, value, origin, None)
     return EffectiveEntities(
         items=sorted(items.values(), key=lambda e: (e.type, e.value)),
         removed=sorted(removed),
@@ -374,3 +383,53 @@ def contains_entity(entity_id: uuid.UUID) -> ColumnElement[bool]:
         and_(in_chunks, or_(override.is_(None), override != OverrideAction.REMOVE.value)),
         override == OverrideAction.ADD.value,
     )
+
+
+_IMPORT_BATCH = 1000
+
+
+async def add_import_entities(
+    db: AsyncSession, document: Document, items: Iterable[tuple[str, str]]
+) -> int:
+    """Store indicators taken from the structured fields of an import as ``add`` overrides
+    with origin ``import`` and no author. Values must already be normalised. The caller
+    owns the transaction. Safe to repeat."""
+    unique = list(dict.fromkeys(items))
+    for start in range(0, len(unique), _IMPORT_BATCH):
+        batch = unique[start : start + _IMPORT_BATCH]
+        # access: internal — entity vocabulary rows for a document the caller just created
+        await db.execute(
+            pg_insert(Entity)
+            .values([{"type": t, "value": v} for t, v in batch])
+            .on_conflict_do_nothing(index_elements=["type", "value"])
+        )
+        # access: internal — the vocabulary rows just ensured above
+        ids = (
+            await db.execute(
+                select(Entity.id).where(
+                    tuple_(Entity.type, Entity.value).in_([(t, v) for t, v in batch])
+                )
+            )
+        ).scalars()
+        # access: internal — overrides of the document the caller has just created
+        stmt = pg_insert(DocumentEntityOverride).values(
+            [
+                {
+                    "document_id": document.id,
+                    "entity_id": entity_id,
+                    "action": OverrideAction.ADD.value,
+                    "origin": OverrideOrigin.IMPORT.value,
+                    "imported": True,
+                    "created_by": None,
+                }
+                for entity_id in ids
+            ]
+        )
+        # A person's correction already there keeps its action and origin; it only
+        # learns that the import supplied the entity.
+        await db.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["document_id", "entity_id"], set_={"imported": True}
+            )
+        )
+    return len(unique)

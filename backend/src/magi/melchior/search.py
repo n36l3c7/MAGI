@@ -132,7 +132,7 @@ def analyze(query: str) -> _Analysis:
     """Split a query into literals, full-text terms and entities. Defanged indicators
     are restored first, as at ingest."""
     clean = entities.refang(query)
-    result = _Analysis(entities=entities.unique(entities.extract(clean)))
+    result = _Analysis(entities=entities.unique(entities.extract_all(clean)))
     rest = clean
     seen: set[str] = set()
 
