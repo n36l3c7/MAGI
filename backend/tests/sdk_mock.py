@@ -164,3 +164,51 @@ def openai_models(*ids: str) -> dict[str, Any]:
         "object": "list",
         "data": [{"id": i, "object": "model", "created": 1, "owned_by": "test"} for i in ids],
     }
+
+
+# --- Gemini (Vertex AI) --------------------------------------------------------------
+
+
+def gemini_chunk(
+    text: str | None = None,
+    *,
+    finish: str | None = None,
+    usage: dict[str, int] | None = None,
+    thought: str | None = None,
+    block_reason: str | None = None,
+) -> dict[str, Any]:
+    chunk: dict[str, Any] = {}
+    if block_reason is not None:
+        chunk["promptFeedback"] = {"blockReason": block_reason}
+    else:
+        parts: list[dict[str, Any]] = []
+        if thought is not None:
+            parts.append({"text": thought, "thought": True})
+        if text is not None:
+            parts.append({"text": text})
+        candidate: dict[str, Any] = {"content": {"role": "model", "parts": parts}}
+        if finish is not None:
+            candidate["finishReason"] = finish
+        chunk["candidates"] = [candidate]
+    if usage is not None:
+        chunk["usageMetadata"] = usage
+    return chunk
+
+
+def gemini_stream(*chunks: dict[str, Any]) -> httpx2.Response:
+    body = "".join(f"data: {json.dumps(c)}\r\n\r\n" for c in chunks)
+    return httpx2.Response(200, headers=SSE_HEADERS, content=body.encode())
+
+
+def gemini_models(*models: tuple[str, str, list[str] | None]) -> dict[str, Any]:
+    """``(id, display name, supported actions)``; actions may be None (not reported)."""
+    items: list[dict[str, Any]] = []
+    for model_id, display, actions in models:
+        item: dict[str, Any] = {
+            "name": f"publishers/google/models/{model_id}",
+            "displayName": display,
+        }
+        if actions is not None:
+            item["supportedActions"] = actions
+        items.append(item)
+    return {"publisherModels": items}

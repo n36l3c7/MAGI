@@ -14,6 +14,7 @@ from magi.balthasar.types import (
     ProviderHealth,
     StreamEvent,
     TextDelta,
+    TextReset,
     Usage,
 )
 
@@ -22,6 +23,8 @@ from magi.balthasar.types import (
 class FakeProvider:
     """Streams ``deltas``, then ``usage`` and ``Done(stop_reason)``.
 
+    A ``TextReset`` item in ``deltas`` is passed on as that event.
+
     - ``error_after=n``: raise ``error`` after ``n`` deltas.
     - ``delay``: seconds to wait before each delta.
     - ``hang_after=n``: after ``n`` deltas, wait until ``release`` is set.
@@ -29,7 +32,7 @@ class FakeProvider:
     """
 
     kind: str = "openai_compatible"
-    deltas: list[str] = field(default_factory=lambda: ["Hello", ", ", "world"])
+    deltas: list[str | TextReset] = field(default_factory=lambda: ["Hello", ", ", "world"])
     usage: Usage | None = field(default_factory=lambda: Usage(12, 3))
     stop_reason: str | None = "end_turn"
     error_after: int | None = None
@@ -70,6 +73,10 @@ class FakeProvider:
                     await self.release.wait()
                 if self.delay:
                     await anyio.sleep(self.delay)
+                if isinstance(text, TextReset):
+                    self.sent.clear()
+                    yield text
+                    continue
                 self.sent.append(text)
                 yield TextDelta(text)
             if self.error_after is not None and self.error_after >= len(self.deltas):

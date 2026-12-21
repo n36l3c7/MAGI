@@ -13,8 +13,9 @@ from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.balthasar.types import ModelInfo
-from magi.casper.models import AuditEvent, User
+from magi.balthasar.registry import registry
+from magi.balthasar.types import ModelInfo, TextReset
+from magi.casper.models import AuditEvent, Message, User
 from magi.config import get_settings
 from magi.orchestrator import pipeline, prompt
 from magi.orchestrator.models import MessageContext, MessageContextItem
@@ -357,6 +358,7 @@ async def test_oversized_pinned_document_and_model_window(
     max_tokens = get_settings().chat_max_tokens
     margin = get_settings().context_safety_margin
     fake_provider.models = [ModelInfo("llama3", "Llama", context_window=max_tokens + margin + 2000)]
+    await registry.invalidate()  # a failed listing is remembered for a few seconds
     await ask(ac, sid, "kerberoasting detection")
     (ctx,) = await contexts(db_session, sid)
     assert ctx.budget_tokens == 2000
@@ -381,6 +383,7 @@ async def test_history_dropped_when_over_budget(
             + 650,
         )
     ]
+    await registry.invalidate()  # a failed listing is remembered for a few seconds
     await ask(ac, sid, "last one please")
     ctx = (await contexts(db_session, sid))[-1]
     assert ctx.budget_tokens == 650, ctx.composition
@@ -416,6 +419,42 @@ async def test_injected_delimiters_cannot_forge_sources(
 
 
 # --- saved context on error and cancel -----------------------------------------------
+
+
+async def test_a_reset_discards_the_reasoning_streamed_before_it(
+    ac: AsyncClient, general_id: str, fake_provider: FakeProvider, db_session: AsyncSession
+) -> None:
+    await shared_doc(ac, general_id, KERBEROS, title="Kerberoasting")
+    await shared_doc(ac, general_id, "Kerberoasting in AD: SPN accounts.", title="AD")
+    sid = await new_session(ac)
+    fake_provider.deltas = [
+        "Thinking about [S2] and ",
+        "[S1]",
+        TextReset(),
+        "Look at 4769 ",
+        "[S1].",
+    ]
+    events = await ask(ac, sid, "How do I detect kerberoasting?")
+
+    names = [e for e, _ in events]
+    assert names.count("reset") == 1
+    reset_at = names.index("reset")
+    assert events[reset_at][1] == {}
+    assert [d["text"] for e, d in events[reset_at + 1 :] if e == "delta"] == [
+        "Look at 4769 ",
+        "[S1].",
+    ]
+    done = events[-1][1]
+    assert events[-1][0] == "done"
+    assert [c["label"] for c in done["citations"]] == ["S1"]
+
+    (ctx,) = await contexts(db_session, sid)
+    stored = (
+        await db_session.execute(select(Message.content).where(Message.id == ctx.message_id))
+    ).scalar_one()
+    assert stored == "Look at 4769 [S1]."
+    items = await items_of(db_session, ctx.message_id)
+    assert {i.label for i in items if i.cited} == {"S1"}
 
 
 async def test_context_saved_on_provider_error(

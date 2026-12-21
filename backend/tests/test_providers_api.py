@@ -15,7 +15,6 @@ from magi.balthasar.provider_config import decrypt_api_key, encrypt_api_key
 from magi.balthasar.registry import registry
 from magi.balthasar.types import ModelInfo
 from magi.casper.models import User
-from magi.casper.routes import providers as provider_routes
 from magi.config import get_settings
 from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
@@ -36,13 +35,6 @@ pytestmark = pytest.mark.integration
 
 SECRET = "sk-ant-THIS-MUST-NOT-LEAK"  # noqa: S105
 URL = "/api/v1/providers"
-
-
-@pytest.fixture(autouse=True)
-def fresh_health_cache() -> Iterator[None]:
-    provider_routes.clear_health_cache()
-    yield
-    provider_routes.clear_health_cache()
 
 
 @pytest.fixture
@@ -94,22 +86,25 @@ async def test_reader_sees_state_but_no_configuration(
 ) -> None:
     root = await client_for(admin)
     await root.patch(
-        f"{URL}/local", json={"base_url": "http://ollama.internal:11434", "settings": {"a": 1}}
+        f"{URL}/local",
+        json={"base_url": "http://ollama.internal:11434", "settings": {"strip_reasoning": False}},
     )
     await root.patch(f"{URL}/claude", json={"api_key": SECRET})
     c = await client_for(reader)
     r = await c.get(URL)
     assert r.status_code == 200
     providers = by_id(r.json())
-    assert set(providers) == {"claude", "local"}
+    assert set(providers) == {"claude", "local", "openai", "gemini"}
     for p in providers.values():
         assert set(p) == {
-            "id", "display_name", "kind", "enabled", "configured", "key_source", "health",
-            "base_url", "settings", "key_unreadable",
+            "id", "display_name", "kind", "enabled", "configured", "requires_key", "credential",
+            "allows_custom_base_url", "key_source", "health", "base_url", "settings",
+            "setting_keys", "key_unreadable",
         }  # fmt: skip
-        assert p["base_url"] is None and p["settings"] is None
+        assert p["base_url"] is None and p["settings"] is None and p["setting_keys"] is None
         assert p["key_unreadable"] is None
-        assert p["health"]["status"] == "ok"
+    assert providers["claude"]["health"]["status"] == "ok"
+    assert providers["local"]["health"]["status"] == "ok"
     assert providers["claude"]["configured"] is True
     assert providers["claude"]["key_source"] == "database"
     assert_no_secrets(r.json(), SECRET, "ollama.internal")
@@ -132,13 +127,25 @@ async def test_unconfigured_and_disabled_providers_are_not_probed(
     providers = by_id((await c.get(URL)).json())
     assert providers["claude"]["enabled"] is True
     assert providers["claude"]["configured"] is False
-    assert providers["claude"]["health"] == {"status": "unknown", "detail": "Not configured"}
+    kinds = {
+        pid: (p["kind"], p["requires_key"], p["credential"], p["allows_custom_base_url"])
+        for pid, p in providers.items()
+    }
+    assert kinds == {
+        "claude": ("claude", True, "api_key", False),
+        "local": ("openai_compatible", False, "api_key", True),
+        "openai": ("openai", True, "api_key", False),
+        "gemini": ("gemini", True, "service_account", False),
+    }
+    assert providers["openai"]["enabled"] is False and providers["gemini"]["enabled"] is False
+    unknown = {"status": "unknown", "detail": "Not configured", "checked_at": None}
+    assert providers["claude"]["health"] == unknown
     await c.patch(f"{URL}/claude", json={"enabled": False})
     health = by_id((await c.get(URL)).json())["claude"]["health"]
-    assert health == {"status": "unknown", "detail": "Disabled"}
+    assert health == {"status": "unknown", "detail": "Disabled", "checked_at": None}
 
 
-async def test_health_is_cached_briefly(
+async def test_listing_never_probes_a_provider(
     admin: User, client_for: ClientFor, fake_provider: FakeProvider
 ) -> None:
     calls = 0
@@ -151,14 +158,26 @@ async def test_health_is_cached_briefly(
 
     fake_provider.health = counting  # type: ignore[method-assign]
     c = await client_for(admin)
-    await c.patch(f"{URL}/local", json={"base_url": "http://x:1"})
-    await c.get(URL)
-    after_first = calls
-    assert after_first >= 1
-    await c.get(URL)
-    assert calls == after_first
+    await c.patch(f"{URL}/local", json={"base_url": "http://x:1"})  # checks the new setup
+    after_patch = calls
+    assert after_patch == 1
+    for _ in range(3):
+        local = by_id((await c.get(URL)).json())["local"]
+        assert local["health"]["status"] == "ok" and local["health"]["checked_at"] is not None
+    assert calls == after_patch
     await c.post(f"{URL}/local/test")  # an explicit test always probes
-    assert calls == after_first + 1
+    assert calls == after_patch + 1
+
+
+async def test_health_not_checked_yet(
+    admin: User, client_for: ClientFor, db_session: AsyncSession, fake_provider: FakeProvider
+) -> None:
+    await db_session.execute(
+        text("UPDATE providers SET base_url = 'http://x:1', health_status = NULL WHERE id='local'")
+    )
+    await db_session.commit()
+    local = by_id((await (await client_for(admin)).get(URL)).json())["local"]
+    assert local["health"] == {"status": "unknown", "detail": "Not checked yet", "checked_at": None}
 
 
 # --- models --------------------------------------------------------------------------
@@ -264,23 +283,23 @@ async def test_patch_other_fields_and_noop(
             "enabled": False,
             "display_name": "  Ollama box ",
             "base_url": "http://ollama.internal:11434",
-            "settings": {"keep_alive": "5m"},
+            "settings": {"strip_reasoning": False},
         },
     )
     assert r.status_code == 200
     body = r.json()
     assert (body["enabled"], body["display_name"]) == (False, "Ollama box")
     assert body["base_url"] == "http://ollama.internal:11434"
-    assert body["settings"] == {"keep_alive": "5m"}
+    assert body["settings"] == {"strip_reasoning": False}
     events = await audit_events(db_session, "provider.updated")
     assert events[-1].details == {
         "changed": ["enabled", "display_name", "base_url", "settings"],
         "enabled": {"before": True, "after": False},
         "base_url": {"before": None, "after": "http://ollama.internal:11434"},
-        "settings_keys": ["keep_alive"],
+        "settings_keys": ["strip_reasoning"],
     }
     # Setting values are not logged, only which keys changed.
-    assert_no_secrets([e.details for e in events], "5m")
+    assert "False" not in str(events[-1].details["settings_keys"])
 
     await c.patch(f"{URL}/local", json={"enabled": False})  # nothing changes
     assert len(await audit_events(db_session, "provider.updated")) == 1
@@ -301,7 +320,9 @@ async def test_patch_other_fields_and_noop(
         {"enabled": None},
         {"display_name": ""},
         {"settings": None},
-        {"api_key": "k" * 3000},
+        {"settings": {"keep_alive": "5m"}},
+        {"settings": {"strip_reasoning": "yes"}},
+        {"api_key": "k" * 9000},
         {"unknown_field": 1},
     ],
 )
@@ -346,7 +367,8 @@ async def test_test_endpoint_runs_health_and_is_audited(
     await c.patch(f"{URL}/local", json={"base_url": "http://x:1"})
     r = await c.post(f"{URL}/local/test")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "detail": "fake"}
+    body = r.json()
+    assert (body["status"], body["detail"]) == ("ok", "fake") and body["checked_at"]
     events = await audit_events(db_session, "provider.tested")
     assert len(events) == 1
     assert (events[0].target_id, events[0].details) == ("local", {"status": "ok"})
@@ -357,7 +379,7 @@ async def test_test_endpoint_reports_unconfigured(
 ) -> None:
     r = await (await client_for(admin)).post(f"{URL}/claude/test")
     assert r.status_code == 200
-    assert r.json() == {"status": "unknown", "detail": "Not configured"}
+    assert r.json() == {"status": "unknown", "detail": "Not configured", "checked_at": None}
 
 
 # --- end to end with the real adapters -----------------------------------------------

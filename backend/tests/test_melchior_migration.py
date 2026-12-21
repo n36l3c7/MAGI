@@ -56,7 +56,8 @@ async def _general(url: URL) -> list[str]:
             ).all()
             providers = set((await conn.execute(text("SELECT id FROM providers"))).scalars())
             assert [r[0] for r in row] == ["General"]
-            assert set(row[0][1]) == providers and providers
+            # Providers seeded later (openai, gemini) are never added to it.
+            assert set(row[0][1]) == {"claude", "local"} <= providers
             return sorted(row[0][1])
     finally:
         await engine.dispose()

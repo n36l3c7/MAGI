@@ -47,7 +47,9 @@ async def test_users_manage_does_not_grant_roles_manage(
     make_user: MakeUser, client_for: ClientFor
 ) -> None:
     c = await client_for(await make_user(permissions=["users.manage"]))
-    assert (await c.get("/api/v1/roles")).status_code == 403
+    # Listing (names only) is allowed so that roles can be assigned; managing is not.
+    assert (await c.get("/api/v1/roles")).status_code == 200
+    assert (await c.post("/api/v1/roles", json={"name": "x", "permissions": []})).status_code == 403
     assert (await c.get("/api/v1/settings/security")).status_code == 403
 
 

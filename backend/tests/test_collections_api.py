@@ -19,7 +19,9 @@ async def test_seeded_general_collection(
     out = (await c.get(f"{API}/collections")).json()
     assert [x["name"] for x in out] == ["General"]
     providers = set((await db_session.execute(text("SELECT id FROM providers"))).scalars())
-    assert set(out[0]["allowed_providers"]) == providers and providers
+    assert {"claude", "local", "openai", "gemini"} <= providers
+    # Providers added later are never allowed by default: only an administrator does that.
+    assert set(out[0]["allowed_providers"]) == {"claude", "local"}
     assert out[0]["document_count"] == 0
 
 

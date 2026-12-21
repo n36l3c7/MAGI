@@ -224,13 +224,13 @@ async def test_provider_audit_has_addresses_without_credentials(
     await db_session.commit()
     r = await boss.patch(
         f"{API}/providers/local",
-        json={"base_url": "http://new:2", "enabled": False, "settings": {"timeout": 9}},
+        json={"base_url": "http://new:2", "enabled": False, "settings": {"strip_reasoning": False}},
     )
     assert r.status_code == 200
     (event,) = await audit_events(db_session, "provider.updated")
     assert event.details["base_url"] == {"before": "http://old:1", "after": "http://new:2"}
     assert event.details["enabled"] == {"before": True, "after": False}
-    assert event.details["settings_keys"] == ["timeout"]
+    assert event.details["settings_keys"] == ["strip_reasoning"]
     assert "hunter2" not in str(event.details) and "user" not in str(event.details)
 
 
