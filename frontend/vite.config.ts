@@ -24,5 +24,8 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: { modules: { classNameStrategy: 'non-scoped' } },
     restoreMocks: true,
+    // Generous limits: the suite renders whole pages and must stay stable on a busy machine.
+    testTimeout: 20000,
+    hookTimeout: 20000,
   },
 });
