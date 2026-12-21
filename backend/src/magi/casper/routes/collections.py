@@ -1,13 +1,21 @@
-"""Collections: listing for any member, management for ``collections.manage``."""
+"""Collections: listing for any member, management for ``collections.manage``.
+
+An archived collection receives no new documents, cannot be chosen for a session and is
+left out of search and retrieval; its documents stay readable (lists, sources,
+citations). At least one collection always stays active. A collection can be deleted
+only when it holds no document at all, soft-deleted ones included, and no session
+selects it. Every change is audited with before and after values.
+"""
 
 import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, StringConstraints, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
@@ -15,6 +23,7 @@ from magi.casper.deps import AuthContext, DbSession, api_error, require, require
 from magi.casper.schemas import StrictModel
 from magi.melchior import access, service
 from magi.melchior.models import Collection, Document
+from magi.orchestrator.models import SessionCollection
 
 router = APIRouter(prefix="/collections", tags=["collections"])
 
@@ -41,6 +50,7 @@ class CollectionOut(BaseModel):
     allowed_providers: list[str]
     # Documents the requesting user can see; others' personal documents are not counted.
     document_count: int
+    archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -55,6 +65,7 @@ class CollectionPatch(StrictModel):
     name: Name | None = None
     description: Description | None = None
     allowed_providers: list[str] | None = None
+    archived: bool | None = None
 
     @model_validator(mode="after")
     def _no_nulls(self) -> "CollectionPatch":
@@ -71,6 +82,7 @@ def _out(row: Collection, count: int) -> CollectionOut:
         description=row.description,
         allowed_providers=list(row.allowed_providers),
         document_count=count,
+        archived_at=row.archived_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -82,6 +94,52 @@ def _service_error(exc: service.MelchiorError) -> Exception:
 
 def _name_taken() -> Exception:
     return api_error(status.HTTP_409_CONFLICT, "collection_name_taken", "The name is already used")
+
+
+def _not_found() -> Exception:
+    return api_error(status.HTTP_404_NOT_FOUND, "collection_not_found", "Collection not found")
+
+
+async def _lock_all(db: AsyncSession) -> list[Collection]:
+    """Lock every collection, in id order (so concurrent managers never deadlock), and
+    return them. Used before a change that must leave at least one active collection."""
+    return list(
+        (await db.execute(select(Collection).order_by(Collection.id).with_for_update()))
+        .scalars()
+        .all()
+    )
+
+
+def _only_active(rows: list[Collection], row: Collection) -> bool:
+    return row.archived_at is None and not any(
+        r.archived_at is None for r in rows if r.id != row.id
+    )
+
+
+def _last_active() -> Exception:
+    return api_error(
+        status.HTTP_409_CONFLICT,
+        "last_active_collection",
+        "At least one collection must stay active",
+    )
+
+
+async def _inheriting_documents(db: AsyncSession, collection_id: uuid.UUID) -> int:
+    """How many documents (any author, deleted included) follow the collection's list
+    because they have none of their own: written to the audit log as a number only."""
+    return int(
+        (
+            await db.execute(
+                # access: internal — a bare count for the audit log; no document leaves
+                select(func.count())
+                .select_from(Document)
+                .where(
+                    Document.collection_id == collection_id,
+                    Document.allowed_providers.is_(None),
+                )
+            )
+        ).scalar_one()
+    )
 
 
 async def _count(db: DbSession, ctx: AuthContext, collection_id: uuid.UUID) -> int:
@@ -147,11 +205,18 @@ async def create_collection(body: CollectionCreate, ctx: Manager, db: DbSession)
 async def update_collection(
     collection_id: uuid.UUID, body: CollectionPatch, ctx: Manager, db: DbSession
 ) -> CollectionOut:
-    row = (
-        await db.execute(select(Collection).where(Collection.id == collection_id).with_for_update())
-    ).scalar_one_or_none()
+    if body.archived:
+        rows = await _lock_all(db)
+        row = next((r for r in rows if r.id == collection_id), None)
+    else:
+        rows = []
+        row = (
+            await db.execute(
+                select(Collection).where(Collection.id == collection_id).with_for_update()
+            )
+        ).scalar_one_or_none()
     if row is None:
-        raise api_error(status.HTTP_404_NOT_FOUND, "collection_not_found", "Collection not found")
+        raise _not_found()
     changed: list[str] = []
     details: dict[str, object] = {}
     if body.name is not None and body.name != row.name:
@@ -159,6 +224,7 @@ async def update_collection(
         row.name = body.name
         changed.append("name")
     if body.description is not None and body.description != row.description:
+        details["description"] = {"before": row.description, "after": body.description}
         row.description = body.description
         changed.append("description")
     if body.allowed_providers is not None:
@@ -171,8 +237,15 @@ async def update_collection(
                 "before": list(row.allowed_providers),
                 "after": providers,
             }
+            details["documents_affected"] = await _inheriting_documents(db, row.id)
             row.allowed_providers = providers
             changed.append("allowed_providers")
+    if body.archived is not None and body.archived != (row.archived_at is not None):
+        if body.archived and _only_active(rows, row):
+            raise _last_active()
+        details["archived"] = {"before": not body.archived, "after": body.archived}
+        row.archived_at = ctx.now if body.archived else None
+        changed.append("archived")
     if changed:
         audit.record(
             db,
@@ -190,3 +263,51 @@ async def update_collection(
             raise _name_taken() from None
         await db.refresh(row)
     return _out(row, await _count(db, ctx, row.id))
+
+
+@router.delete("/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_collection(collection_id: uuid.UUID, ctx: Manager, db: DbSession) -> Response:
+    """Only an empty collection (no document at all, soft-deleted ones included) can be
+    deleted, and never the last active one."""
+    rows = await _lock_all(db)
+    row = next((r for r in rows if r.id == collection_id), None)
+    if row is None:
+        raise _not_found()
+    # access: internal — an emptiness check over every document; only a yes/no leaves,
+    # as a 409 that names no document
+    holds_documents = (
+        await db.execute(select(exists().where(Document.collection_id == row.id)))
+    ).scalar_one()
+    if holds_documents:
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "collection_not_empty",
+            "Only a collection without documents can be deleted",
+        )
+    if _only_active(rows, row):
+        raise _last_active()
+    in_use = (
+        await db.execute(select(exists().where(SessionCollection.collection_id == row.id)))
+    ).scalar_one()
+    if in_use:
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "collection_in_use",
+            "Sessions still search this collection; remove it from their selection first",
+        )
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.COLLECTION_DELETED,
+        AuditTarget.COLLECTION,
+        row.id,
+        {
+            "name": row.name,
+            "allowed_providers": list(row.allowed_providers),
+            "archived": row.archived_at is not None,
+        },
+        at=ctx.now,
+    )
+    await db.delete(row)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

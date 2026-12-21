@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
 from magi.casper import permissions
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
-from magi.casper.models import Message, SessionVisibility, User
+from magi.casper.models import Message, MessageStatus, SessionVisibility, User
 from magi.casper.routes.chat_sessions import get_visible_session, require_owner
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import CitationOut, MessageCreate, MessageOut, Page
@@ -23,7 +23,11 @@ from magi.casper.sse import EventStreamResponse
 from magi.config import get_settings
 from magi.orchestrator import store
 from magi.orchestrator.pipeline import PastMessage, TurnInput
-from magi.orchestrator.queries import Viewer, message_citations
+from magi.orchestrator.queries import (
+    Viewer,
+    answers_with_unreadable_sources,
+    message_citations,
+)
 from magi.orchestrator.turn import Turn, abort_turn, run_turn
 
 router = APIRouter(prefix="/sessions", tags=["messages"])
@@ -37,7 +41,7 @@ CODE_STREAM_IN_PROGRESS = "stream_in_progress"
 async def list_messages(
     session_id: uuid.UUID, ctx: Member, db: DbSession, page: Pagination
 ) -> Page[MessageOut]:
-    await get_visible_session(db, ctx, session_id)
+    chat, _ = await get_visible_session(db, ctx, session_id)
     total = (
         await db.execute(
             select(func.count()).select_from(Message).where(Message.session_id == session_id)
@@ -53,30 +57,47 @@ async def list_messages(
         )
     ).scalars()
     messages = list(rows)
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    answers = [m.id for m in messages if m.role == "assistant"]
     # Citations come back filtered for the caller in SQL: a personal source of the
     # owner never shows up for someone else reading a shared session.
-    cited = await message_citations(
-        db,
-        [m.id for m in messages if m.role == "assistant"],
-        Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED)),
-    )
-    return Page(
-        items=[
-            MessageOut.model_validate(m).model_copy(
-                update={
-                    "citations": [
-                        CitationOut(
-                            label=c.label,
-                            document_id=c.document_id,
-                            version=c.version,
-                            title=c.title,
-                        )
-                        for c in cited.get(m.id, [])
-                    ]
-                }
-            )
+    cited = await message_citations(db, answers, viewer)
+    redacted: set[uuid.UUID] = set()
+    if chat.owner_id != ctx.user.id:
+        # An answer built from material this reader may not read is withheld, except
+        # for the owner's personal documents (acknowledged when the session was
+        # shared); so is an answer still streaming (its sources are not saved yet).
+        redacted = await answers_with_unreadable_sources(
+            db, answers, viewer, acknowledged_author=chat.owner_id
+        )
+        redacted |= {
+            m.id
             for m in messages
-        ],
+            if m.role == "assistant" and m.status == MessageStatus.STREAMING.value
+        }
+
+    def out(m: Message) -> MessageOut:
+        if m.id in redacted:
+            return MessageOut.model_validate(m).model_copy(
+                update={"content": "", "citations": [], "redacted": True}
+            )
+        return MessageOut.model_validate(m).model_copy(
+            update={
+                "citations": [
+                    CitationOut(
+                        label=c.label,
+                        document_id=c.document_id,
+                        version=c.version,
+                        title=c.title,
+                        heading_path=c.heading_path,
+                    )
+                    for c in cited.get(m.id, [])
+                ]
+            }
+        )
+
+    return Page(
+        items=[out(m) for m in messages],
         total=total,
         limit=page.limit,
         offset=page.offset,

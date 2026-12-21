@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, distinct, func, select
+from sqlalchemy import Select, and_, distinct, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -64,6 +64,7 @@ class CitedSource:
     document_id: uuid.UUID
     version: int
     title: str
+    heading_path: str = ""
 
 
 def _readable(viewer: Viewer) -> ColumnElement[bool]:
@@ -73,7 +74,8 @@ def _readable(viewer: Viewer) -> ColumnElement[bool]:
 async def message_citations(
     db: AsyncSession, message_ids: Sequence[uuid.UUID], viewer: Viewer
 ) -> dict[uuid.UUID, list[CitedSource]]:
-    """Cited sources of the given answers that ``viewer`` may read, by label order."""
+    """Cited sources of the given answers that ``viewer`` may read, by label order. The
+    heading is the one of the label's first item, as in the ``done`` event."""
     if not message_ids:
         return {}
     rows = (
@@ -84,6 +86,7 @@ async def message_citations(
                 MessageContextItem.document_id,
                 DocumentVersion.number,
                 MessageContextItem.title,
+                MessageContextItem.heading_path,
             )
             .join(Document, Document.id == MessageContextItem.document_id)
             .join(DocumentVersion, DocumentVersion.id == MessageContextItem.version_id)
@@ -92,15 +95,58 @@ async def message_citations(
                 MessageContextItem.cited.is_(True),
                 _readable(viewer),
             )
-            .distinct()
+            .order_by(
+                MessageContextItem.message_id,
+                MessageContextItem.label,
+                MessageContextItem.ordinal,
+            )
         )
     ).all()
     result: dict[uuid.UUID, list[CitedSource]] = {}
-    for message_id, label, document_id, number, title in rows:
-        result.setdefault(message_id, []).append(CitedSource(label, document_id, number, title))
+    seen: set[tuple[uuid.UUID, str]] = set()
+    for message_id, label, document_id, number, title, heading in rows:
+        if (message_id, label) in seen:
+            continue
+        seen.add((message_id, label))
+        result.setdefault(message_id, []).append(
+            CitedSource(label, document_id, number, title, heading)
+        )
     for cited in result.values():
         cited.sort(key=lambda c: (int(c.label[1:]) if c.label[1:].isdigit() else 0, c.label))
     return result
+
+
+async def answers_with_unreadable_sources(
+    db: AsyncSession,
+    message_ids: Sequence[uuid.UUID],
+    viewer: Viewer,
+    *,
+    acknowledged_author: uuid.UUID | None = None,
+) -> set[uuid.UUID]:
+    """Of ``message_ids``, the answers whose saved context holds at least one document
+    ``viewer`` may not read, in one query. Personal documents of
+    ``acknowledged_author`` (the owner of a shared session, who acknowledged them when
+    sharing) do not count."""
+    if not message_ids:
+        return set()
+    hidden = not_(_readable(viewer))
+    if acknowledged_author is not None:
+        hidden = and_(
+            hidden,
+            not_(
+                and_(
+                    Document.author_id == acknowledged_author,
+                    Document.visibility == DocumentVisibility.PERSONAL.value,
+                )
+            ),
+        )
+    rows = await db.execute(
+        select(MessageContextItem.message_id)
+        .join(Document, Document.id == MessageContextItem.document_id)
+        .where(MessageContextItem.message_id.in_(list(message_ids)), hidden)
+        .distinct()
+    )
+    return set(rows.scalars())
 
 
 async def visible_collection_ids(
@@ -123,9 +169,12 @@ async def visible_collection_ids(
     return set(rows)
 
 
-async def personal_source_count(db: AsyncSession, session_id: uuid.UUID) -> int:
-    """Personal documents (of their author, the session owner) held by the saved
-    contexts of the session."""
+async def personal_source_count(
+    db: AsyncSession, session_id: uuid.UUID, owner_id: uuid.UUID
+) -> int:
+    """Personal documents of the session owner held by the saved contexts of the
+    session. Documents of other authors that became personal since are not counted:
+    their existence is not the owner's to know."""
     return int(
         (
             await db.execute(
@@ -134,6 +183,7 @@ async def personal_source_count(db: AsyncSession, session_id: uuid.UUID) -> int:
                 .join(Document, Document.id == MessageContextItem.document_id)
                 .where(
                     Message.session_id == session_id,
+                    access.readable_in_sessions(owner_id, include_shared=False),
                     Document.visibility == DocumentVisibility.PERSONAL.value,
                 )
             )
@@ -169,6 +219,8 @@ async def message_context(
     db: AsyncSession, message_id: uuid.UUID, viewer: Viewer
 ) -> MessageContextView | None:
     """The saved context of one answer, items filtered for ``viewer``."""
+    # access: authorized — callers pass an answer of a session the viewer may see; the
+    # row holds the composition only, its items are filtered below
     ctx = (
         await db.execute(select(MessageContext).where(MessageContext.message_id == message_id))
     ).scalar_one_or_none()

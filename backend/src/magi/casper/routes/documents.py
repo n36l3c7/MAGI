@@ -14,7 +14,7 @@ import anyio.to_thread
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
-from sqlalchemy import Select, any_, func, literal, select
+from sqlalchemy import Select, any_, case, func, literal, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -32,6 +32,7 @@ from magi.melchior.models import (
     DocumentKind,
     DocumentVersion,
     DocumentVisibility,
+    Tlp,
 )
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -229,11 +230,13 @@ async def _load_for_edit(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> 
 
 def _select_out() -> Select[Any, Any, Any, Any]:
     first = aliased(DocumentVersion)
+    # access: fragment — callers add access.visible_to or load an authorized id first
     first_note = (
         select(first.note)
         .where(first.document_id == Document.id, first.number == 1)
         .scalar_subquery()
     )
+    # access: fragment — callers add access.visible_to or load an authorized id first
     return (
         select(Document, User.display_name, DocumentVersion.number, first_note)
         .join(User, User.id == Document.author_id)
@@ -274,6 +277,7 @@ def _build(
 
 async def document_out(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> DocumentOut:
     """Serialize a document the caller has already been authorized for."""
+    # access: authorized — every caller loaded or created this id through a predicate
     stmt = _select_out().where(Document.id == doc_id)
     row = (await db.execute(stmt)).one()
     return _build(row[0], row[1], row[2], row[3], ctx.user.id)
@@ -302,6 +306,16 @@ def _check_share_rights(ctx: AuthContext) -> None:
 
 # --- listing, creation, import -------------------------------------------------------
 
+# TLP sorts by strictness (clear < green < amber < amber+strict < red), titles without
+# regard to case.
+_SORT_KEYS: dict[str, Any] = {
+    "updated_at": Document.updated_at,
+    "created_at": Document.created_at,
+    "title": func.lower(Document.title),
+    "doc_type": Document.doc_type,
+    "tlp": case({t.value: i for i, t in enumerate(Tlp)}, value=Document.tlp),
+}
+
 
 @router.get("")
 async def list_documents(
@@ -315,6 +329,10 @@ async def list_documents(
     q: Annotated[str | None, Query(max_length=200)] = None,
     scope: Literal["all", "mine", "shared"] = "all",
     deleted: bool = False,
+    tlp: TlpName | None = None,
+    visibility: VisibilityName | None = None,
+    sort: Literal["updated_at", "title", "created_at", "doc_type", "tlp"] = "updated_at",
+    order: Literal["asc", "desc"] = "desc",
 ) -> Page[DocumentOut]:
     conditions: list[ColumnElement[bool]] = [
         access.deleted_for(ctx.user.id, edit_shared=ctx.has(permissions.DOCUMENTS_EDIT_SHARED))
@@ -336,6 +354,12 @@ async def list_documents(
         conditions.append(Document.author_id == ctx.user.id)
     elif scope == "shared":
         conditions.append(Document.visibility == DocumentVisibility.SHARED.value)
+    if tlp is not None:
+        conditions.append(Document.tlp == tlp)
+    if visibility is not None:
+        conditions.append(Document.visibility == visibility)
+    key = _SORT_KEYS[sort]
+    ordering = key.asc() if order == "asc" else key.desc()
     total = (
         await db.execute(select(func.count()).select_from(Document).where(*conditions))
     ).scalar_one()
@@ -343,7 +367,7 @@ async def list_documents(
         await db.execute(
             _select_out()
             .where(*conditions)
-            .order_by(Document.updated_at.desc(), Document.id)
+            .order_by(ordering, Document.id)
             .limit(page.limit)
             .offset(page.offset)
         )
@@ -361,7 +385,7 @@ async def create_document(body: DocumentCreate, ctx: Creator, db: DbSession) -> 
     if body.visibility == DocumentVisibility.SHARED.value:
         _check_share_rights(ctx)
     try:
-        collection = await service.get_collection(db, body.collection_id)
+        collection = await service.get_open_collection(db, body.collection_id)
         providers = (
             None
             if body.allowed_providers is None
@@ -416,10 +440,11 @@ async def import_document(
         _check_share_rights(ctx)
     try:
         clean_tags = service.normalize_tags(tags or [])
-        collection = await service.get_collection(db, collection_id)
     except service.MelchiorError as exc:
         raise _service_error(exc) from None
 
+    # Reading and extracting take time: no database lock is held meanwhile. The
+    # collection is checked (and share-locked) right before the insert.
     limit = get_settings().max_upload_mb * 1024 * 1024
     data = await file.read(limit + 1)
     if len(data) > limit:
@@ -442,6 +467,10 @@ async def import_document(
         )
     except extraction.ExtractionError as exc:
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
+    try:
+        collection = await service.get_open_collection(db, collection_id)
+    except service.MelchiorError as exc:
+        raise _service_error(exc) from None
     digest, stored_path = await anyio.to_thread.run_sync(storage.store, data)
 
     stem = name.rsplit(".", 1)[0].strip() if "." in name else name
@@ -504,7 +533,7 @@ async def update_document(
     try:
         collection = await service.get_collection(db, doc.collection_id)
         if body.collection_id is not None and body.collection_id != doc.collection_id:
-            collection = await service.get_collection(db, body.collection_id)
+            collection = await service.get_open_collection(db, body.collection_id)
         providers = doc.allowed_providers
         if "allowed_providers" in fields:
             providers = (
@@ -568,8 +597,9 @@ async def update_document(
             doc.id,
             {"from": doc.visibility, "to": body.visibility},
             at=ctx.now,
-            # Hidden from auditors if the document was personal before or after.
-            personal=True,
+            # Making a document personal is the author's business; making it team-wide
+            # is visible to auditors.
+            personal=body.visibility == DocumentVisibility.PERSONAL.value,
         )
         doc.visibility = body.visibility
     if changed:

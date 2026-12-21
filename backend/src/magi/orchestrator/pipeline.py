@@ -106,8 +106,11 @@ class PreparedContext:
 @dataclass(frozen=True, slots=True)
 class DocumentAccess:
     collection_id: uuid.UUID
-    # Effective allowed providers (collection ∩ document); empty when not visible.
+    # Effective allowed providers (collection ∩ document); empty when not visible or
+    # when the collection is archived.
     effective: frozenset[str]
+    # The collection is archived (its documents are out of every answer).
+    archived: bool = False
 
 
 # --- query and embedding -------------------------------------------------------------
@@ -168,7 +171,8 @@ async def fresh_access(
     *,
     include_own_personal: bool = True,
 ) -> dict[uuid.UUID, DocumentAccess]:
-    """One query: collection, effective providers and visibility of every document."""
+    """One query: collection, effective providers, visibility and whether the collection
+    is archived, for every document."""
     ids = list(set(document_ids))
     if not ids:
         return {}
@@ -184,18 +188,20 @@ async def fresh_access(
                 Collection.allowed_providers,
                 Document.allowed_providers,
                 visible,
+                ~access.collection_active(),
             )
             .join(Collection, Collection.id == Document.collection_id)
             .where(Document.id.in_(ids))
         )
     ).all()
     result: dict[uuid.UUID, DocumentAccess] = {}
-    for doc_id, collection_id, collection_list, document_list, is_visible in rows:
+    for doc_id, collection_id, collection_list, document_list, is_visible, archived in rows:
         effective = set(collection_list or ())
         if document_list is not None:
             effective &= set(document_list)
+        usable = is_visible and not archived
         result[doc_id] = DocumentAccess(
-            collection_id, frozenset(effective) if is_visible else frozenset()
+            collection_id, frozenset(effective) if usable else frozenset(), bool(archived)
         )
     return result
 
@@ -215,6 +221,7 @@ async def _owner_permissions(db: AsyncSession, owner_id: uuid.UUID) -> frozenset
 async def _recorded_contexts(db: AsyncSession, message_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
     if not message_ids:
         return set()
+    # access: internal — which answers have a saved context; ids only, never returned
     rows = await db.execute(
         select(MessageContext.message_id).where(MessageContext.message_id.in_(list(message_ids)))
     )
@@ -226,6 +233,7 @@ async def _history_documents(
 ) -> dict[uuid.UUID, set[uuid.UUID]]:
     if not message_ids:
         return {}
+    # access: internal — document ids of saved contexts, checked by fresh_access next
     rows = (
         await db.execute(
             select(MessageContextItem.message_id, MessageContextItem.document_id)
@@ -256,9 +264,11 @@ async def _at_field_excluded(
     db: AsyncSession, inp: TurnInput, chosen: list[uuid.UUID]
 ) -> list[dict[str, str]]:
     """Chosen collections (or, with none chosen, the collections holding a document the
-    owner can see) whose AT Field does not allow the session's provider."""
+    owner can see) whose AT Field does not allow the session's provider. Archived
+    collections are out of retrieval altogether and are not reported."""
     stmt = select(Collection.id, Collection.name).where(
-        ~(literal(inp.provider_id) == any_(Collection.allowed_providers))
+        ~(literal(inp.provider_id) == any_(Collection.allowed_providers)),
+        access.collection_active(),
     )
     if chosen:
         stmt = stmt.where(Collection.id.in_(chosen))
@@ -294,6 +304,7 @@ async def _load_pinned(
                 Document.id.in_(pinned_ids),
                 Document.current_version_id.is_not(None),
                 _visible(inp),
+                access.collection_active(),
                 access.allowed_for(inp.provider_id),
             )
         )
@@ -332,6 +343,7 @@ async def _chunk_texts(
             .where(
                 Chunk.id.in_(ids),
                 _visible(inp),
+                access.collection_active(),
                 access.allowed_for(inp.provider_id),
             )
             .group_by(Chunk.id, Chunk.content)
@@ -371,6 +383,7 @@ async def _first_chunks(
                 Document.id.in_(document_ids),
                 VersionChunk.ordinal < limit,
                 _visible(inp),
+                access.collection_active(),
                 access.allowed_for(inp.provider_id),
             )
             .order_by(Document.id, VersionChunk.ordinal)
@@ -459,6 +472,8 @@ async def retrieve(
                 )
             ).scalars()
         )
+        # access: own — pin and exclude state of the session; only its owner asks, and
+        # every pinned document is loaded again through access predicates
         sources = (
             await db.execute(
                 select(SessionSource.document_id, SessionSource.state)
@@ -520,6 +535,7 @@ async def retrieve(
         personal = 0
         if missing and inp.session_shared:
             # The owner's personal pins are kept but ignored while the session is shared.
+            # access: own — a count of the asking owner's own personal pins
             personal = int(
                 (
                     await db.execute(
@@ -548,14 +564,16 @@ async def retrieve(
             include_own_personal=inp.own_personal,
         )
         with_context = [p for p in pairs if p.answer_id in recorded]
-        kept = [
-            p
-            for p in with_context
-            if all(_allowed(docs.get(d), inp.provider_id) for d in used.get(p.answer_id, ()))  # type: ignore[arg-type]
-        ]
+
+        def sources_of(pair: Pair) -> list[DocumentAccess | None]:
+            return [docs.get(d) for d in used.get(pair.answer_id, ())]  # type: ignore[arg-type]
+
+        live = [p for p in with_context if not any(e and e.archived for e in sources_of(p))]
+        kept = [p for p in live if all(_allowed(e, inp.provider_id) for e in sources_of(p))]
         result.pairs = kept
         result.dropped[context.DROP_HISTORY_NO_CONTEXT] = len(pairs) - len(with_context)
-        result.dropped[context.DROP_HISTORY_AT_FIELD] = len(with_context) - len(kept)
+        result.dropped[context.DROP_HISTORY_ARCHIVED] = len(with_context) - len(live)
+        result.dropped[context.DROP_HISTORY_AT_FIELD] = len(live) - len(kept)
     return result
 
 

@@ -19,8 +19,6 @@ router = APIRouter(tags=["roles"])
 
 Manager = Annotated[AuthContext, Depends(require(permissions.ROLES_MANAGE))]
 
-ADMIN_ROLE = "admin"
-
 
 def _not_found() -> Exception:
     return api_error(status.HTTP_404_NOT_FOUND, "role_not_found", "Role not found")
@@ -61,7 +59,7 @@ def _within(ctx: AuthContext, required: list[str]) -> None:
 
 
 def _check_admin_locked(role: Role, new_permissions: list[str]) -> None:
-    if role.is_system and role.name == ADMIN_ROLE:
+    if role.is_admin_role:
         missing = permissions.ADMIN_LOCKED_PERMISSIONS - set(new_permissions)
         if missing:
             raise api_error(
@@ -136,7 +134,7 @@ async def get_role(role_id: uuid.UUID, _: Manager, db: DbSession) -> RoleOut:
 
 @router.patch("/roles/{role_id}")
 async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: DbSession) -> RoleOut:
-    await accounts.lock_managers(db)
+    holders = await accounts.lock_managers(db)
     role = (
         await db.execute(select(Role).where(Role.id == role_id).with_for_update())
     ).scalar_one_or_none()
@@ -147,7 +145,7 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
     details: dict[str, object] = {"role": role.name}
     changed: list[str] = []
 
-    if "name" in fields and body.name != role.name:
+    if "name" in fields and body.name != role.name:  # role-name: rename, not authorization
         if role.is_system:
             raise api_error(
                 status.HTTP_409_CONFLICT, "system_role_protected", "System roles cannot be renamed"
@@ -176,7 +174,7 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
         details["changed"] = changed
         try:
             await db.flush()
-            await accounts.ensure_manager_remains(db)
+            await accounts.ensure_manager_remains(db, holders)
         except IntegrityError as exc:
             await db.rollback()
             raise _name_taken() from exc
@@ -192,7 +190,7 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
 
 @router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_role(role_id: uuid.UUID, ctx: Manager, db: DbSession) -> Response:
-    await accounts.lock_managers(db)
+    holders = await accounts.lock_managers(db)
     role = (
         await db.execute(select(Role).where(Role.id == role_id).with_for_update())
     ).scalar_one_or_none()
@@ -212,7 +210,7 @@ async def delete_role(role_id: uuid.UUID, ctx: Manager, db: DbSession) -> Respon
     await db.delete(role)
     try:
         await db.flush()
-        await accounts.ensure_manager_remains(db)
+        await accounts.ensure_manager_remains(db, holders)
     except IntegrityError as exc:
         # A user was assigned the role after the count above.
         await db.rollback()

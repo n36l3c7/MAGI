@@ -21,7 +21,7 @@ from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, Message, MessageStatus, SessionVisibility
-from magi.casper.routes.chat_sessions import get_visible_session, require_owner
+from magi.casper.routes.chat_sessions import get_visible_session, private, require_owner
 from magi.casper.routes.documents import DocumentOut, Title, document_out
 from magi.casper.schemas import StrictModel
 from magi.config import get_settings
@@ -118,10 +118,13 @@ class MessageContextOut(BaseModel):
     search_query: str
     created_at: datetime
     items: list[ContextItemOut]
-    # Exactly what was sent. Session owner only: the block may hold sources hidden from
-    # other readers.
+    # Exactly what was sent. Session owner only (the block may hold sources hidden from
+    # other readers), and only while the owner can still read every source of it.
     system_prompt: str | None = None
     user_turn: str | None = None
+    # True when the owner's saved prompt is held back because one of its sources is no
+    # longer readable by the owner. Always false for other readers (never offered).
+    prompt_withheld: bool = False
 
 
 class UsedVersionOut(BaseModel):
@@ -187,6 +190,7 @@ async def set_source(
     require_owner(chat, ctx)
     include_shared = ctx.has(permissions.DOCUMENTS_READ_SHARED)
 
+    # access: own — pin and exclude state of the caller's own session (require_owner)
     current = (
         await db.execute(
             select(SessionSource).where(
@@ -209,7 +213,11 @@ async def set_source(
         # Pinning and excluding need a live document the owner can see.
         found = (
             await db.execute(
-                select(Document.visibility, access.allowed_for(chat.provider))
+                select(
+                    Document.visibility,
+                    access.allowed_for(chat.provider),
+                    access.collection_active(),
+                )
                 .join(Collection, Collection.id == Document.collection_id)
                 .where(
                     Document.id == document_id,
@@ -222,6 +230,7 @@ async def set_source(
             raise _document_not_found()
         visibility = found[0]
         provider_allowed = bool(found[1])
+        collection_active = bool(found[2])
 
     if body.state == "pinned":
         if chat.visibility == SessionVisibility.SHARED.value and _personal(visibility):
@@ -235,6 +244,12 @@ async def set_source(
                 status.HTTP_409_CONFLICT,
                 "provider_not_allowed",
                 "The provider of this session is not allowed to read this document",
+            )
+        if not collection_active:
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                "collection_archived",
+                "The document's collection is archived",
             )
         if previous != SourceState.PINNED.value:
             # Only pins the owner can still read count against the limit.
@@ -260,6 +275,7 @@ async def set_source(
     new_state: str | None = None if body.state == "none" else body.state
     if new_state != previous:
         if new_state is None:
+            # access: own — pin and exclude state of the caller's own session (require_owner)
             await db.execute(
                 delete(SessionSource).where(
                     SessionSource.session_id == chat.id, SessionSource.document_id == document_id
@@ -290,7 +306,7 @@ async def set_source(
             chat.id,
             {"document_id": str(document_id)},
             at=ctx.now,
-            personal=_personal(visibility),
+            personal=private(chat) or _personal(visibility),
         )
         await db.commit()
     return SourceStateOut(document_id=document_id, state=new_state)  # type: ignore[arg-type]
@@ -323,17 +339,32 @@ async def put_collections(
     chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
     require_owner(chat, ctx)
     wanted = sorted(set(body.collection_ids), key=str)
+    before = await _selected(db, chat.id)
     if wanted:
-        known = set(
-            (await db.execute(select(Collection.id).where(Collection.id.in_(wanted)))).scalars()
+        archived = dict(
+            (
+                await db.execute(
+                    select(Collection.id, Collection.archived_at.is_not(None))
+                    .where(Collection.id.in_(wanted))
+                    # Share locks: a collection cannot be deleted while being chosen.
+                    .with_for_update(read=True)
+                )
+            ).all()
         )
-        if missing := [c for c in wanted if c not in known]:
+        if missing := [c for c in wanted if c not in archived]:
             raise api_error(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "collection_not_found",
                 f"Unknown collection: {missing[0]}",
             )
-    before = await _selected(db, chat.id)
+        # An archived collection cannot be chosen; one chosen before it was archived may
+        # stay in the selection (it is simply left out of retrieval).
+        if added := [c for c in wanted if archived[c] and c not in before]:
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                "collection_archived",
+                f"The collection is archived: {added[0]}",
+            )
     if before != wanted:
         await db.execute(delete(SessionCollection).where(SessionCollection.session_id == chat.id))
         db.add_all(SessionCollection(session_id=chat.id, collection_id=c) for c in wanted)
@@ -345,6 +376,7 @@ async def put_collections(
             chat.id,
             {"collection_ids": [str(c) for c in wanted]},
             at=ctx.now,
+            personal=private(chat),
         )
         await db.commit()
     return CollectionSelection(collection_ids=wanted)
@@ -375,7 +407,14 @@ async def get_message_context(
         )
     saved = view.context
     owner = chat.owner_id == ctx.user.id
+    # The verbatim prompt holds the full text of every source: withhold it as soon as
+    # one of them is no longer readable (made personal by its author, for instance).
+    withheld = owner and bool(
+        await queries.answers_with_unreadable_sources(db, [message_id], viewer)
+    )
+    show_prompt = owner and not withheld
 
+    # access: authorized — version ids of the items filtered for the viewer above
     numbers = dict(
         (
             await db.execute(
@@ -404,8 +443,9 @@ async def get_message_context(
         at_field_excluded=[AtFieldExcludedOut(id=e["id"], name=e["name"]) for e in excluded],
         search_query=saved.search_query,
         created_at=saved.created_at,
-        system_prompt=saved.system_prompt if owner else None,
-        user_turn=saved.user_turn if owner else None,
+        system_prompt=saved.system_prompt if show_prompt else None,
+        user_turn=saved.user_turn if show_prompt else None,
+        prompt_withheld=withheld,
         items=[
             ContextItemOut(
                 ordinal=i.ordinal,
@@ -499,6 +539,8 @@ async def _transcript(
         )
     answers = [m.id for m in messages if m.role == "assistant"]
     used: dict[uuid.UUID, set[uuid.UUID]] = {}
+    # access: internal — document ids of the saved contexts, checked for the owner
+    # below before any pair is kept; never returned
     for message_id, document_id in (
         await db.execute(
             select(MessageContextItem.message_id, MessageContextItem.document_id)
@@ -601,7 +643,7 @@ async def save_as_document(
     chat, _ = await get_visible_session(db, ctx, session_id, lock=True)
     require_owner(chat, ctx)
     try:
-        collection = await service.get_collection(db, body.collection_id)
+        collection = await service.get_open_collection(db, body.collection_id)
     except service.MelchiorError as exc:
         raise api_error(exc.status_code, exc.code, exc.message) from None
     transcript, limits = await _transcript(db, chat, body.title, _viewer(ctx))

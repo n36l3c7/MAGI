@@ -77,6 +77,21 @@ async def get_collection(db: AsyncSession, collection_id: uuid.UUID) -> Collecti
     return row
 
 
+async def get_open_collection(db: AsyncSession, collection_id: uuid.UUID) -> Collection:
+    """The collection, if it may receive documents (it exists and is not archived).
+    The row is share-locked until the caller commits, so archiving waits for it."""
+    row = (
+        await db.execute(
+            select(Collection).where(Collection.id == collection_id).with_for_update(read=True)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise MelchiorError(422, "collection_not_found", "The collection does not exist")
+    if row.archived_at is not None:
+        raise MelchiorError(409, "collection_archived", "The collection is archived")
+    return row
+
+
 async def validate_provider_ids(db: AsyncSession, provider_ids: Iterable[str]) -> list[str]:
     """The ids without duplicates; 422 if one is not a configured provider."""
     unique = list(dict.fromkeys(provider_ids))
@@ -115,6 +130,8 @@ def normalize_content(text: str) -> str:
 async def current_version(db: AsyncSession, document: Document) -> DocumentVersion | None:
     if document.current_version_id is None:
         return None
+    # access: authorized — callers pass a document loaded through a predicate (or the
+    # indexer's own claim)
     return (
         await db.execute(
             select(DocumentVersion).where(DocumentVersion.id == document.current_version_id)
@@ -154,6 +171,7 @@ async def save_content(
     current = await current_version(db, document)
     if current is not None and current.content_hash == digest:
         return SavedContent(current, created=False)
+    # access: authorized — the caller holds a row lock taken through a predicate
     last = (
         await db.execute(
             select(DocumentVersion.number)
@@ -217,6 +235,7 @@ async def detected_entities(db: AsyncSession, document: Document) -> DetectedEnt
     """
     if document.index_status == IndexStatus.READY.value and document.current_version_id:
         current = VersionChunk.version_id == document.current_version_id
+        # access: authorized — callers pass a document loaded through a predicate
         rows = (
             await db.execute(
                 select(Entity.type, Entity.value, func.sum(ChunkEntity.occurrences))
@@ -228,6 +247,7 @@ async def detected_entities(db: AsyncSession, document: Document) -> DetectedEnt
                 .having(func.sum(ChunkEntity.occurrences) > 0)
             )
         ).all()
+        # access: authorized — callers pass a document loaded through a predicate
         truncated = (
             await db.execute(
                 select(
@@ -265,6 +285,7 @@ async def effective_entities(db: AsyncSession, document: Document) -> EffectiveE
     """Detected entities with the manual corrections applied."""
     found = await detected_entities(db, document)
     detected = {(d.type, d.value): d for d in found.items}
+    # access: authorized — callers pass a document loaded through a predicate
     rows = (
         await db.execute(
             select(Entity.type, Entity.value, DocumentEntityOverride.action)
@@ -298,17 +319,20 @@ def normalize_entity(entity_type: str, raw: str) -> str:
 
 
 async def get_or_create_entity(db: AsyncSession, entity_type: str, value: str) -> Entity:
+    # access: internal — entity vocabulary row for a correction on an authorized document
     await db.execute(
         pg_insert(Entity)
         .values(type=entity_type, value=value)
         .on_conflict_do_nothing(index_elements=["type", "value"])
     )
+    # access: internal — the vocabulary row just ensured above
     return (
         await db.execute(select(Entity).where(Entity.type == entity_type, Entity.value == value))
     ).scalar_one()
 
 
 async def find_entity(db: AsyncSession, entity_type: str, value: str) -> Entity | None:
+    # access: internal — vocabulary lookup; callers answer the same whether it exists
     return (
         await db.execute(select(Entity).where(Entity.type == entity_type, Entity.value == value))
     ).scalar_one_or_none()
@@ -318,6 +342,7 @@ def contains_entity(entity_id: uuid.UUID) -> ColumnElement[bool]:
     """Condition on ``Document``: its current version holds the entity (through chunk
     entities), or a manual override adds it, and no override removes it. Combine with
     ``access.visible_to`` in the same query."""
+    # access: fragment — a condition on Document; callers add access.visible_to
     in_chunks = exists(
         select(1)
         .select_from(ChunkEntity)
@@ -327,6 +352,7 @@ def contains_entity(entity_id: uuid.UUID) -> ColumnElement[bool]:
             VersionChunk.version_id == Document.current_version_id,
         )
     )
+    # access: fragment — a condition on Document; callers add access.visible_to
     override = (
         select(DocumentEntityOverride.action)
         .where(
