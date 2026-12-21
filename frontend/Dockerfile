@@ -11,8 +11,10 @@ RUN npm run build
 FROM nginxinc/nginx-unprivileged:stable-alpine AS runtime
 ENV MAGI_API_UPSTREAM=http://api:8000 \
     MAGI_MAX_UPLOAD_MB=50 \
+    MAGI_WEB_TRUSTED_PROXIES= \
     NGINX_ENVSUBST_FILTER=^MAGI_
 COPY nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY --chmod=755 nginx/10-magi-trusted-proxies.sh /docker-entrypoint.d/10-magi-trusted-proxies.sh
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080

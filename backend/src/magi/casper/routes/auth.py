@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request, Response, status
 
 from magi.casper import auth_service
 from magi.casper.auth_service import AuthServiceError, LoginOutcome
+from magi.casper.client_address import resolve_client_address
 from magi.casper.deps import (
     SESSION_COOKIE,
     AuthContext,
@@ -42,7 +43,11 @@ _INVALID_LOGIN = (status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "Invalid 
 
 
 def _client_info(request: Request) -> tuple[str | None, str | None]:
-    ip = request.client.host if request.client else None
+    ip = resolve_client_address(
+        request.client.host if request.client else None,
+        request.headers.getlist("X-Forwarded-For"),
+        get_settings().trusted_proxies,
+    )
     return request.headers.get("User-Agent"), ip
 
 
