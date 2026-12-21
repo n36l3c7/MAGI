@@ -10,6 +10,7 @@ export const paths = {
   models: '/modelli',
   team: '/team',
   status: '/stato',
+  statusConsole: '/stato/console',
   account: '/account',
 } as const;
 
