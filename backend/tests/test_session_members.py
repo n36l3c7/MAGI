@@ -153,6 +153,7 @@ _BODIES: dict[tuple[str, str], Any] = {
     ("PUT", "/api/v1/sessions/{session_id}/collections"): {"collection_ids": []},
     ("POST", "/api/v1/sessions/{session_id}/messages"): {"content": "hijack"},
     ("PUT", "/api/v1/sessions/{session_id}/draft"): {"text": "hijack"},
+    ("PUT", "/api/v1/sessions/{session_id}/messages/{message_id}/feedback"): {"rating": "up"},
 }
 
 

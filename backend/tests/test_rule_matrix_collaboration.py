@@ -115,6 +115,12 @@ SPECS: dict[tuple[str, str], Spec] = {
         "write", 200, {"content": "one more question"}
     ),
     ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/stop"): Spec("stop", 409),
+    ("PUT", "/api/v1/sessions/{session_id}/messages/{message_id}/feedback"): Spec(
+        "feedback", 200, {"rating": "up"}
+    ),
+    ("DELETE", "/api/v1/sessions/{session_id}/messages/{message_id}/feedback"): Spec(
+        "feedback", 204
+    ),
     ("POST", "/api/v1/sessions/{session_id}/save-as-document"): Spec("owner", 201),
     ("GET", "/api/v1/sessions/{session_id}/sources"): Spec("read", 200),
     ("PUT", "/api/v1/sessions/{session_id}/sources/{document_id}"): Spec(
@@ -260,6 +266,10 @@ def expected(spec: Spec, name: str, template: str = "") -> tuple[int, str | None
         return (spec.ok, None) if writes else (403, "session_read_only")
     if spec.kind == "stop":
         return (spec.ok, "not_streaming") if owner else (403, "stop_not_allowed")
+    if spec.kind == "feedback":
+        # Anyone who can read the answer; the answer cites a shared document, so a member
+        # who may not read shared documents has it withheld (the 404 of an unknown message).
+        return (spec.ok, None) if actor.shared else (404, "message_not_found")
     if spec.kind == "version":
         return (spec.ok, None) if actor.shared else (404, "version_not_found")
     raise AssertionError(spec.kind)
@@ -416,7 +426,15 @@ async def test_refused_calls_change_nothing(scene: Scene) -> None:
         client = scene.clients[name]
         for method, template in session_routes():
             spec = SPECS[(method, template)]
-            if spec.kind in ("collection", "events", "read", "draft_delete", "version", "stop"):
+            if spec.kind in (
+                "collection",
+                "events",
+                "read",
+                "draft_delete",
+                "version",
+                "stop",
+                "feedback",
+            ):
                 continue
             body = spec.body
             if template.endswith("/save-as-document"):

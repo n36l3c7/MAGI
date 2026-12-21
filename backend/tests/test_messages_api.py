@@ -92,6 +92,7 @@ async def test_stream_and_persist(
         "stop_reason": "end_turn",
         "usage": {"input_tokens": 12, "output_tokens": 3},
         "citations": [],
+        "grounding": "none",
         "context": {
             "total_tokens": events[-1][1]["context"]["total_tokens"],
             "items": 0,

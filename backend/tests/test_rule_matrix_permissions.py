@@ -138,6 +138,7 @@ def test_the_table_is_complete() -> None:
     # checked inside the document handlers (and tested with the documents).
     gated = {p for r in PROTECTED for p in r.wanted}
     assert ALL_PERMISSIONS - gated <= {"documents.share_own"}
+    assert {"feedback.read", "evaluation.read", "evaluation.manage"} <= gated
 
 
 # --- necessary: without it, 403 -------------------------------------------------------
@@ -218,6 +219,7 @@ async def test_a_role_with_exactly_one_permission_can_do_that_action(
         "roles.manage": ("POST", "/roles", {"name": "no-powers", "permissions": []}, 201),
         "audit.read": ("GET", "/audit", None, 200),
         "settings.manage": ("GET", "/settings/security", None, 200),
+        "feedback.read": ("GET", "/feedback", None, 200),
     }
     for permission, (method, path, body, expected) in actions.items():
         c = await client_for(await make_user(permissions=[permission]))
