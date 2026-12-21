@@ -93,6 +93,9 @@ class Spec:
 SPECS: dict[tuple[str, str], Spec] = {
     ("GET", "/api/v1/sessions"): Spec("collection", 200),
     ("POST", "/api/v1/sessions"): Spec("collection", 201),
+    # Search over the sessions the caller may read: open to every member (the rules are
+    # in the results, see test_session_search.py).
+    ("GET", "/api/v1/sessions/search"): Spec("collection", 200),
     ("GET", "/api/v1/sessions/{session_id}"): Spec("read", 200),
     ("PATCH", "/api/v1/sessions/{session_id}"): Spec("owner", 200, {"title": "renamed"}),
     ("DELETE", "/api/v1/sessions/{session_id}"): Spec("owner", 204),
@@ -123,6 +126,7 @@ SPECS: dict[tuple[str, str], Spec] = {
     ),
     ("POST", "/api/v1/sessions/{session_id}/save-as-document"): Spec("owner", 201),
     ("GET", "/api/v1/sessions/{session_id}/sources"): Spec("read", 200),
+    ("GET", "/api/v1/sessions/{session_id}/export"): Spec("read", 200),
     ("PUT", "/api/v1/sessions/{session_id}/sources/{document_id}"): Spec(
         "owner", 200, {"state": "none"}
     ),
@@ -277,6 +281,8 @@ def expected(spec: Spec, name: str, template: str = "") -> tuple[int, str | None
 
 def url_for(template: str, scene: Scene, name: str) -> str:
     s = scene.sessions[name]
+    if template.endswith("/sessions/search"):
+        return f"{template}?q=kerberoasting"
     return (
         template.replace("{session_id}", s.sid)
         .replace("{message_id}", s.mid)
