@@ -1,13 +1,17 @@
-"""Audit log, read only: ``audit.read``. There is no write path through the API."""
+"""Audit log, read only: ``audit.read``. There is no write path through the API.
+
+Events about personal documents are shown only to the user who caused them.
+"""
 
 import uuid
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from magi.casper import permissions
+from magi.casper.audit import PERSONAL_KEY
 from magi.casper.deps import AuthContext, DbSession, require
 from magi.casper.models import AuditEvent
 from magi.casper.routes.common import Pagination
@@ -20,7 +24,7 @@ Reader = Annotated[AuthContext, Depends(require(permissions.AUDIT_READ))]
 
 @router.get("")
 async def list_audit(
-    _: Reader,
+    ctx: Reader,
     db: DbSession,
     page: Pagination,
     actor_id: uuid.UUID | None = None,
@@ -31,7 +35,11 @@ async def list_audit(
     from_: Annotated[datetime | None, Query(alias="from")] = None,
     to: datetime | None = None,
 ) -> Page[AuditEventOut]:
-    conditions = []
+    # Events about personal documents are visible to their actor only.
+    personal = AuditEvent.details[PERSONAL_KEY].as_boolean()
+    conditions = [
+        or_(func.coalesce(personal, False).is_(False), AuditEvent.actor_id == ctx.user.id)
+    ]
     if actor_id is not None:
         conditions.append(AuditEvent.actor_id == actor_id)
     if actor is not None:
