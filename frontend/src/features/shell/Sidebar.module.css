@@ -227,10 +227,27 @@
 }
 
 .user {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   align-self: stretch;
   margin-top: var(--space-3);
   padding-top: var(--space-3);
   border-top: 1px solid var(--color-line);
+}
+
+.user > div {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Narrow rail: the bell sits above the avatar. */
+.collapsed .user {
+  flex-direction: column;
+}
+
+.collapsed .user > div {
+  flex: none;
 }
 
 .userTrigger {

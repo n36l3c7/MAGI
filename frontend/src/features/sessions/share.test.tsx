@@ -33,12 +33,18 @@ describe('read-only mode', () => {
   });
 
   it('shows who shared it and offers no composer, rename, share or model change', async () => {
-    renderSessions('/sessioni/s1', { backend: shared() });
+    const { user } = renderSessions('/sessioni/s1', { backend: shared() });
     expect(await screen.findByText('Condivisa da Bruno Verdi')).toBeInTheDocument();
     expect(screen.getByText('Sola lettura')).toBeInTheDocument();
     expect(screen.queryByLabelText('La tua domanda')).not.toBeInTheDocument();
     // Rename, change model, save, archive and delete live in the overflow menu: not offered.
-    expect(screen.queryByRole('button', { name: 'Altre azioni' })).not.toBeInTheDocument();
+    // Export and print are everyone's.
+    await user.click(screen.getByRole('button', { name: 'Altre azioni' }));
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Esporta in Markdown…',
+      'Stampa / PDF',
+    ]);
+    await user.keyboard('{Escape}');
     expect(screen.queryByRole('button', { name: 'Condividi' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Cambia modello' })).not.toBeInTheDocument();
     // Reading goes on: the answer and its context are available.

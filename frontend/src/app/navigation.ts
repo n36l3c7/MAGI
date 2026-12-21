@@ -28,6 +28,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [paths.statusFeedback]: [PERMISSIONS.feedbackRead],
   [paths.statusEvaluation]: [PERMISSIONS.evaluationRead],
   [paths.account]: [],
+  // Every signed-in user has notifications.
+  [paths.notifications]: [],
 };
 
 export interface NavItem {

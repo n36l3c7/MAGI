@@ -31,6 +31,16 @@ async function chooseFromMenu(user: UserEvent, item: string) {
   await user.click(screen.getByRole('menuitem', { name: new RegExp(`^${item}`) }));
 }
 
+/** A reader (or a deleted document) is offered export and print, and nothing else. */
+async function expectOnlyExportActions(user: UserEvent) {
+  await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
+  expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+    'Esporta in Markdown',
+    'Stampa / PDF',
+  ]);
+  await user.keyboard('{Escape}');
+}
+
 describe('document view', () => {
   it('shows the title, the badges and the rendered content', async () => {
     renderResources(open(D_RUNBOOK));
@@ -254,7 +264,7 @@ describe('actions and permissions', () => {
     const { user, state } = renderResources(open(TRASHED));
     const badges = await screen.findByRole('list', { name: 'Proprietà del documento' });
     expect(within(badges).getByText('Eliminato')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Altre azioni' })).not.toBeInTheDocument();
+    await expectOnlyExportActions(user);
     await user.click(screen.getByRole('button', { name: 'Ripristina' }));
     await waitFor(() =>
       expect(state.documents.find((d) => d.id === TRASHED)!.deleted_at).toBeNull(),
@@ -264,7 +274,7 @@ describe('actions and permissions', () => {
   it('a reader sees no edit actions and read-only tabs', async () => {
     const { user } = renderResources(open(D_EDR), READER_ONLY);
     await screen.findByRole('heading', { name: 'Guida EDR', level: 1 });
-    expect(screen.queryByRole('button', { name: 'Altre azioni' })).not.toBeInTheDocument();
+    await expectOnlyExportActions(user);
     expect(screen.queryByRole('button', { name: 'Modifica' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('tab', { name: 'Modifica' }));
     expect(await screen.findByText(/Non puoi modificare il contenuto/)).toBeInTheDocument();
@@ -276,13 +286,13 @@ describe('actions and permissions', () => {
   });
 
   it('writing only your own documents does not allow editing a shared one of someone else; an editor can', async () => {
-    const { unmount } = renderResources(open(D_EDR), [
+    const { unmount, user: writer } = renderResources(open(D_EDR), [
       'sessions.use',
       'documents.read_shared',
       'documents.write_own',
     ]);
     await screen.findByRole('heading', { name: 'Guida EDR', level: 1 });
-    expect(screen.queryByRole('button', { name: 'Altre azioni' })).not.toBeInTheDocument();
+    await expectOnlyExportActions(writer);
     expect(screen.queryByRole('button', { name: 'Modifica' })).not.toBeInTheDocument();
     unmount();
     const { user } = renderResources(open(D_EDR), EDITOR_PERMISSIONS);

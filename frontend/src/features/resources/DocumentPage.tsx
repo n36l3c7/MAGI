@@ -21,6 +21,7 @@ import {
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
+import { useDocumentExport } from '../export/useDocumentExport';
 import { documentCapabilities } from './capabilities';
 import { ContentTab } from './ContentTab';
 import styles from './Document.module.css';
@@ -57,6 +58,7 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
   const toast = useToast();
   const navigate = useNavigate();
   const invalidate = useInvalidateDocuments();
+  const exporter = useDocumentExport();
   const [params, setParams] = useSearchParams();
   const collections = useCollections();
   const [draft, setDraft] = useState<string | null>(null);
@@ -97,7 +99,15 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
     enabled: caps.delete,
   });
 
-  const menuItems: MenuItem[] = [];
+  const menuItems: MenuItem[] = [
+    {
+      id: 'export',
+      label: t('exports.action'),
+      disabled: exporter.pending,
+      onSelect: () => exporter.exportDocument(doc),
+    },
+    { id: 'print', label: t('exports.print'), onSelect: () => exporter.printDocument(doc) },
+  ];
   if (caps.reindex) {
     menuItems.push({
       id: 'reindex',

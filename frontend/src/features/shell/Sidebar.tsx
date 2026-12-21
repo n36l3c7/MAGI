@@ -19,6 +19,7 @@ import { t } from '../../i18n';
 import styles from './Sidebar.module.css';
 import { useSidebarSlotTarget } from './SidebarSlot';
 import { NEW_SESSION_PATH } from './ShellCommands';
+import { NotificationBell } from '../notifications/NotificationBell';
 import { useSystemStatus, type ModuleId } from './useSystemStatus';
 
 interface SidebarProps {
@@ -171,6 +172,7 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
   if (!me) return null;
   return (
     <div className={styles.user}>
+      <NotificationBell collapsed={collapsed} />
       <Menu
         label={t('userMenu.label')}
         openUp

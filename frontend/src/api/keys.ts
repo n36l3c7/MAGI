@@ -53,6 +53,11 @@ export const queryKeys = {
   feedbackList: (params: unknown) => ['feedback', 'list', params] as const,
   feedbackSummary: (params: unknown) => ['feedback', 'summary', params] as const,
   evalCases: ['evaluation', 'cases'] as const,
+  sessionSearch: (params: unknown) => ['sessions', 'search', params] as const,
+  notifications: ['notifications'] as const,
+  notificationsUnread: ['notifications', 'unread'] as const,
+  notificationList: (params: unknown) => ['notifications', 'list', params] as const,
+  notificationPreferences: ['notifications', 'preferences'] as const,
   evalRuns: ['evaluation', 'runs'] as const,
   evalRun: (id: Uuid) => ['evaluation', 'runs', id] as const,
 };

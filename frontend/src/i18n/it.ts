@@ -1,7 +1,10 @@
+import { exportStrings } from './exports';
 import { modelsStrings } from './models';
+import { notificationsStrings } from './notifications';
 import { entitiesStrings } from './entities';
 import { qualityStrings } from './quality';
 import { resourcesStrings } from './resources';
+import { sessionSearchStrings } from './search';
 import { sessionsStrings } from './sessions';
 import { shellStrings } from './shell';
 import { statusStrings } from './status';
@@ -108,6 +111,9 @@ export const it = {
   resources: resourcesStrings,
   entities: entitiesStrings,
   quality: qualityStrings,
+  exports: exportStrings,
+  notifications: notificationsStrings,
+  sessionSearch: sessionSearchStrings,
   auth: {
     login: {
       title: 'Accedi',

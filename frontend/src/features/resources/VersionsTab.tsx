@@ -16,6 +16,7 @@ import {
   useContextMenu,
   type Column,
 } from '../../components';
+import { useDocumentExport } from '../export/useDocumentExport';
 import { formatBytes, formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
 import { DiffView } from './DiffView';
@@ -34,15 +35,17 @@ function useVersion(id: string, number: number | null) {
 }
 
 function VersionView({
-  docId,
+  doc,
   number,
   onClose,
 }: {
-  docId: string;
+  doc: DocumentDetail;
   number: number;
   onClose: () => void;
 }) {
+  const docId = doc.id;
   const version = useVersion(docId, number);
+  const exporter = useDocumentExport();
   return (
     <section className={styles.panelBox} aria-labelledby="version-view-title">
       <div className={styles.actionsRow}>
@@ -50,6 +53,19 @@ function VersionView({
           {t('resources.versions.viewTitle', { number })}
         </h3>
         <Badge tone="muted">{t('resources.versions.readOnly')}</Badge>
+        <Button
+          aria-label={t('exports.exportVersion', { number })}
+          loading={exporter.pending}
+          onClick={() => exporter.exportDocument(doc, number)}
+        >
+          {t('exports.action')}
+        </Button>
+        <Button
+          aria-label={t('exports.printVersion', { number })}
+          onClick={() => exporter.printDocument(doc, number)}
+        >
+          {t('exports.print')}
+        </Button>
         <Button onClick={onClose}>{t('common.close')}</Button>
       </div>
       {version.isPending ? (
@@ -110,6 +126,7 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
   const [picked, setPicked] = useState<number[]>([]);
   const [comparing, setComparing] = useState<[number, number] | null>(null);
   const menu = useContextMenu<DocumentVersion>();
+  const exporter = useDocumentExport();
   const view = (number: number) => {
     setComparing(null);
     setViewing(number);
@@ -253,6 +270,16 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
             shortcut: t('resources.menu.enterKey'),
             onSelect: () => view(v.number),
           },
+          {
+            id: 'export',
+            label: t('exports.exportVersion', { number: v.number }),
+            onSelect: () => exporter.exportDocument(doc, v.number),
+          },
+          {
+            id: 'print',
+            label: t('exports.printVersion', { number: v.number }),
+            onSelect: () => exporter.printDocument(doc, v.number),
+          },
           ...(doc.current_version !== null && v.number !== doc.current_version
             ? [
                 {
@@ -273,7 +300,7 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
         ]}
       />
       {viewing !== null ? (
-        <VersionView docId={doc.id} number={viewing} onClose={() => setViewing(null)} />
+        <VersionView doc={doc} number={viewing} onClose={() => setViewing(null)} />
       ) : null}
       {comparing ? (
         <Compare

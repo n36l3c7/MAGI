@@ -27,6 +27,8 @@ describe('document row menu', () => {
     ).toEqual([
       'ApriInvio',
       'Versioni',
+      'Esporta in Markdown',
+      'Stampa / PDF',
       'Modifica il testoE',
       'Modifica metadati',
       'Sposta in collezione…',
@@ -53,7 +55,7 @@ describe('document row menu', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['ApriInvio', 'Versioni']);
+    ).toEqual(['ApriInvio', 'Versioni', 'Esporta in Markdown', 'Stampa / PDF']);
   });
 
   it('asks for confirmation before moving to the trash from the menu', async () => {

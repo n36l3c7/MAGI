@@ -94,9 +94,13 @@ export function ChatHeader({
       ? [{ id: 'save', label: t('sessions.chat.saveAsResearch'), onSelect: onSave }]
       : []),
   ];
-  const items = owner
-    ? actions.items(session, { withoutOpen: true, withoutShare: !compact, before, afterRename })
-    : before;
+  // Rename, share and the rest are the owner's; export and print are everyone's.
+  const items = actions.items(session, {
+    withoutOpen: true,
+    withoutShare: !compact,
+    before,
+    afterRename,
+  });
 
   return (
     <div className={styles.top} role="toolbar" aria-label={t('shell.layout.topBar')}>

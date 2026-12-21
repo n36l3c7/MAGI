@@ -15,6 +15,7 @@ export const paths = {
   statusFeedback: '/stato/riscontri',
   statusEvaluation: '/stato/valutazione',
   account: '/account',
+  notifications: '/notifiche',
 } as const;
 
 export type AppPath = (typeof paths)[keyof typeof paths];

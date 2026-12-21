@@ -6,6 +6,8 @@ import { sessionsApi } from '../../api/resources';
 import type { ChatSession } from '../../api/types';
 import { useToast, type MenuItem } from '../../components';
 import { t } from '../../i18n';
+import { ExportSessionDialog } from '../export/ExportSessionDialog';
+import { openPrintTab, sessionPrintPath } from '../export/links';
 import { apiErrorText } from './errors';
 import { sessionPath } from './links';
 import { DeleteSessionDialog, RenameSessionDialog } from './SessionDialogs';
@@ -41,6 +43,7 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
   const [renaming, setRenaming] = useState<ChatSession | null>(null);
   const [deleting, setDeleting] = useState<ChatSession | null>(null);
   const [sharing, setSharing] = useState<ChatSession | null>(null);
+  const [exporting, setExporting] = useState<ChatSession | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
 
@@ -110,17 +113,32 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
           label: t(session.archived_at ? 'sessions.list.restore' : 'sessions.list.archive'),
           onSelect: () => archive.mutate(session),
         },
-        {
-          id: 'delete',
-          label: t('sessions.list.delete'),
-          separated: true,
-          danger: true,
-          onSelect: () => {
-            remove.reset();
-            setDeleting(session);
-          },
-        },
       );
+    }
+    // Everyone who can read the session can take it away as it reads to them.
+    list.push(
+      {
+        id: 'export',
+        label: t('exports.actionDialog'),
+        onSelect: () => setExporting(session),
+      },
+      {
+        id: 'print',
+        label: t('exports.print'),
+        onSelect: () => openPrintTab(sessionPrintPath(session.id)),
+      },
+    );
+    if (session.owned) {
+      list.push({
+        id: 'delete',
+        label: t('sessions.list.delete'),
+        separated: true,
+        danger: true,
+        onSelect: () => {
+          remove.reset();
+          setDeleting(session);
+        },
+      });
     }
     return list;
   };
@@ -141,6 +159,7 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
         pending={remove.isPending}
         error={remove.isError ? apiErrorText(remove.error) : undefined}
       />
+      <ExportSessionDialog session={exporting} onClose={() => setExporting(null)} />
       {sharing ? <ShareHost session={sharing} onClose={() => setSharing(null)} /> : null}
     </>
   );
@@ -149,6 +168,7 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
     items,
     dialogs,
     share: setSharing,
+    exportMarkdown: setExporting,
     rename: setRenaming,
     remove: setDeleting,
     toggleArchive: (session: ChatSession) => archive.mutate(session),

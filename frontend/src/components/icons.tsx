@@ -22,7 +22,8 @@ export type IconName =
   | 'edit'
   | 'more'
   | 'list'
-  | 'quote';
+  | 'quote'
+  | 'bell';
 
 const PATHS: Record<IconName, string> = {
   sessions: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
@@ -48,6 +49,7 @@ const PATHS: Record<IconName, string> = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
   quote: 'M5 6h6v6a5 5 0 0 1-5 5M14 6h6v6a5 5 0 0 1-5 5',
+  bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
 };
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {

@@ -63,6 +63,8 @@ import type {
   SecuritySettings,
   SessionListParams,
   SessionMember,
+  SessionSearchPage,
+  SessionSearchParams,
   SessionSource,
   SourceState,
   SourceStateOut,
@@ -165,6 +167,9 @@ export const sessionsApi = {
   list: (params: SessionListParams = {}, o?: Signal) =>
     api.get<Page<ChatSession>>('/sessions', { ...params }, withSignal(o)),
   get: (id: Uuid, o?: Signal) => api.get<ChatSession>(`/sessions/${id}`, undefined, withSignal(o)),
+  /** Full-text search over the question and answer text of the sessions the caller can read. */
+  search: (params: SessionSearchParams, o?: Signal) =>
+    api.get<SessionSearchPage>('/sessions/search', { ...params }, withSignal(o)),
   create: (body: ChatSessionCreate) => api.post<ChatSession>('/sessions', body),
   update: (id: Uuid, body: ChatSessionUpdate) => api.patch<ChatSession>(`/sessions/${id}`, body),
   remove: (id: Uuid) => api.delete(`/sessions/${id}`),

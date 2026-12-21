@@ -978,3 +978,31 @@ export interface Floor {
   holder_display_name: string | null;
   expires_at: IsoDateTime | null;
 }
+
+// --- session search (`GET /sessions/search`) ----------------------------------------------
+
+export type SessionSearchOwner = 'mine' | 'shared' | 'all';
+
+export interface SessionSearchParams extends PageParams {
+  q: string;
+  owner?: SessionSearchOwner;
+  /** Date (YYYY-MM-DD); the range is applied by the server. */
+  from?: string;
+  to?: string;
+}
+
+export interface SessionSearchItem {
+  session_id: Uuid;
+  title: string;
+  message_id: Uuid;
+  role: 'user' | 'assistant';
+  created_at: IsoDateTime;
+  /** Plain text; the matched terms sit between U+0001 and U+0002 (never HTML). */
+  snippet: string;
+  rank: number;
+}
+
+export interface SessionSearchPage {
+  items: SessionSearchItem[];
+  total: number;
+}
