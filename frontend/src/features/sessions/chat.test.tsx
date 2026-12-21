@@ -167,6 +167,28 @@ describe('chat streaming', () => {
     await waitFor(() => expect(screen.getByLabelText('La tua domanda')).toBeEnabled());
   });
 
+  it('clears the live answer when the server resets it (reasoning that was streamed first)', async () => {
+    const { user } = renderSessions('/sessioni/s1', {
+      backend: backendWith({
+        frames: [
+          ...PHASES,
+          frame('delta', { text: 'Ragiono sul caso </th' }),
+          frame('delta', { text: 'ink> ' }),
+          frame('reset', {}),
+          frame('delta', { text: 'Risposta ' }),
+          frame('delta', { text: 'vera' }),
+        ],
+        hang: true,
+        saved: { content: 'Risposta vera', status: 'cancelled' },
+      }),
+    });
+    await ask(user, 'Come isolo un host?');
+    const live = await screen.findByTestId('live-answer');
+    await waitFor(() => expect(live).toHaveTextContent('Risposta vera'));
+    expect(live).not.toHaveTextContent('Ragiono');
+    expect(live).not.toHaveTextContent('think');
+  });
+
   it('survives awkward chunk boundaries and finalizes with citation chips; unknown labels stay plain', async () => {
     const { user } = renderSessions('/sessioni/s1', { backend: backendWith(completeScript()) });
     await ask(user, 'Come isolo un host?');

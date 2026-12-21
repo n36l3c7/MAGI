@@ -13,6 +13,10 @@ export const ErrorCode = {
   streamInProgress: 'stream_in_progress',
   tooManyStreams: 'too_many_streams',
   validation: 'validation_error',
+  insufficientPrivilege: 'insufficient_privilege',
+  lastUserManager: 'last_user_manager',
+  lastRoleManager: 'last_role_manager',
+  invalidSettings: 'invalid_settings',
   network: 'network_error',
   badResponse: 'bad_response',
 } as const;

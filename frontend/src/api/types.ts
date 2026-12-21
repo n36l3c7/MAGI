@@ -148,6 +148,14 @@ export interface Role {
   updated_at: IsoDateTime;
 }
 
+/** What `GET /roles` returns to a holder of `users.manage` without `roles.manage`. */
+export interface RoleBrief {
+  id: Uuid;
+  name: string;
+  description: string;
+  is_system: boolean;
+}
+
 export interface RoleCreate {
   name: string;
   description?: string;
@@ -174,6 +182,11 @@ export interface AuditEvent {
   details: Record<string, unknown>;
 }
 
+export interface AuditCatalogue {
+  actions: string[];
+  target_types: string[];
+}
+
 export interface AuditListParams extends PageParams {
   actor_id?: Uuid;
   actor?: string;
@@ -191,6 +204,8 @@ export type HealthLabel = 'ok' | 'degraded' | 'down' | 'unknown';
 export interface ProviderHealth {
   status: HealthLabel;
   detail: string;
+  /** Null when no check has run yet. */
+  checked_at?: IsoDateTime | null;
 }
 
 export interface Provider {
@@ -199,11 +214,19 @@ export interface Provider {
   kind: string;
   enabled: boolean;
   configured: boolean;
+  /** The kind needs a stored or environment credential (Gemini may use ADC instead). */
+  requires_key: boolean;
+  /** What the write-only `api_key` field takes for this kind. */
+  credential: 'api_key' | 'service_account';
+  allows_custom_base_url: boolean;
   key_source: 'database' | 'environment' | null;
   health: ProviderHealth;
   /** The fields below are present only with `providers.manage`. */
   base_url?: string | null;
   settings?: Record<string, unknown> | null;
+  /** Names of the settings this kind accepts. */
+  setting_keys?: string[] | null;
+  /** A stored key exists but cannot be decrypted with the current secret key. */
   key_unreadable?: boolean | null;
 }
 
@@ -220,12 +243,14 @@ export interface ProviderPatch {
   base_url?: string | null;
   /** Write-only. Empty string clears the stored key. */
   api_key?: string;
+  /** Replaces the stored settings as a whole. */
   settings?: Record<string, unknown>;
 }
 
 export interface ProviderTestResult {
   status: HealthLabel;
   detail: string;
+  checked_at?: IsoDateTime | null;
 }
 
 // --- collections ------------------------------------------------------------------------
@@ -659,4 +684,26 @@ export interface HealthResponse {
 
 export interface ReadyResponse {
   status: string;
+}
+
+// --- status -----------------------------------------------------------------------------
+
+export type ModuleLevel = 'operational' | 'degraded' | 'down';
+
+export interface ModuleStatusOut {
+  status: ModuleLevel;
+  /** A written reason (English, from the backend). */
+  label: string;
+  /** Only for holders of `providers.manage` or `settings.manage`. */
+  details: Record<string, unknown> | null;
+}
+
+export interface SystemStatusResponse {
+  verdict: ModuleLevel;
+  critical: boolean;
+  checked_at: IsoDateTime;
+  detailed: boolean;
+  casper: ModuleStatusOut;
+  melchior: ModuleStatusOut;
+  balthasar: ModuleStatusOut;
 }

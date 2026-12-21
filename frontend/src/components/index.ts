@@ -2,6 +2,7 @@ export { AtFieldMark } from './AtFieldMark';
 export { Badge, Tag, TlpBadge } from './Badge';
 export { Button, type ButtonProps, type ButtonVariant } from './Button';
 export { cx } from './cx';
+export { ConfirmDialog } from './ConfirmDialog';
 export { Dialog, Drawer, type DialogProps } from './Dialog';
 export { EmptyState } from './EmptyState';
 export { FullBleedPage } from './FullBleedPage';

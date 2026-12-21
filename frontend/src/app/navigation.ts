@@ -11,13 +11,16 @@ import { paths } from './paths';
 export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [paths.sessions]: [PERMISSIONS.sessionsUse],
   [paths.resources]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
-  [paths.models]: [PERMISSIONS.sessionsUse, PERMISSIONS.providersManage],
+  // GET /providers needs `sessions.use`; `providers.manage` only adds the configuration.
+  [paths.models]: [PERMISSIONS.sessionsUse],
+  // One tab per permission: the page shows the tabs the role allows.
   [paths.team]: [
     PERMISSIONS.usersManage,
     PERMISSIONS.rolesManage,
     PERMISSIONS.auditRead,
     PERMISSIONS.settingsManage,
   ],
+  // GET /status answers any member; the page itself shows the details only to those who may.
   [paths.status]: [],
   [paths.account]: [],
 };

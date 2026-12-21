@@ -1,12 +1,37 @@
-import { EmptyState, PageHeader } from '../../components';
+import { usePermissions } from '../../api/auth';
+import { PERMISSIONS } from '../../api/types';
+import { EmptyState, PageHeader, Tabs, type TabItem } from '../../components';
 import { t } from '../../i18n';
+import { AuditTab } from './AuditTab';
+import { MembersTab } from './MembersTab';
+import { RolesTab } from './RolesTab';
+import { SecurityTab } from './SecurityTab';
 
-/** Placeholder: filled by a later task. */
+/** The tabs the signed-in user may open: one permission each, in this order. */
 export function TeamPage() {
+  const { has } = usePermissions();
+  const items: TabItem[] = [];
+  if (has(PERMISSIONS.usersManage)) {
+    items.push({ id: 'members', label: t('team.tabs.members'), content: <MembersTab /> });
+  }
+  if (has(PERMISSIONS.rolesManage)) {
+    items.push({ id: 'roles', label: t('team.tabs.roles'), content: <RolesTab /> });
+  }
+  if (has(PERMISSIONS.settingsManage)) {
+    items.push({ id: 'security', label: t('team.tabs.security'), content: <SecurityTab /> });
+  }
+  if (has(PERMISSIONS.auditRead)) {
+    items.push({ id: 'audit', label: t('team.tabs.audit'), content: <AuditTab /> });
+  }
+
   return (
     <>
-      <PageHeader title={t('pages.teamTitle')} />
-      <EmptyState title={t('pages.teamTitle')}>{t('pages.teamBody')}</EmptyState>
+      <PageHeader title={t('team.title')} />
+      {items.length === 0 ? (
+        <EmptyState title={t('team.title')}>{t('pages.forbiddenBody')}</EmptyState>
+      ) : (
+        <Tabs label={t('team.tabsLabel')} items={items} />
+      )}
     </>
   );
 }

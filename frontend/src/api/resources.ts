@@ -4,6 +4,7 @@
  */
 import { api } from './client';
 import type {
+  AuditCatalogue,
   AuditEvent,
   AuditListParams,
   ChatSession,
@@ -36,6 +37,7 @@ import type {
   ProviderPatch,
   ProviderTestResult,
   Role,
+  RoleBrief,
   RoleCreate,
   RoleUpdate,
   SaveAsDocumentBody,
@@ -46,6 +48,7 @@ import type {
   SessionSource,
   SourceState,
   SourceStateOut,
+  SystemStatusResponse,
   UsedVersion,
   User,
   UserCreate,
@@ -172,7 +175,7 @@ export const usersApi = {
 
 export const rolesApi = {
   list: (params: PageParams = {}, o?: Signal) =>
-    api.get<Page<Role>>('/roles', { ...params }, withSignal(o)),
+    api.get<Page<Role> | Page<RoleBrief>>('/roles', { ...params }, withSignal(o)),
   get: (id: Uuid) => api.get<Role>(`/roles/${id}`),
   create: (body: RoleCreate) => api.post<Role>('/roles', body),
   update: (id: Uuid, body: RoleUpdate) => api.patch<Role>(`/roles/${id}`, body),
@@ -190,4 +193,9 @@ export const settingsApi = {
 export const auditApi = {
   list: (params: AuditListParams = {}, o?: Signal) =>
     api.get<Page<AuditEvent>>('/audit', { ...params }, withSignal(o)),
+  catalogue: (o?: Signal) => api.get<AuditCatalogue>('/audit/actions', undefined, withSignal(o)),
+};
+
+export const statusApi = {
+  get: (o?: Signal) => api.get<SystemStatusResponse>('/status', undefined, withSignal(o)),
 };

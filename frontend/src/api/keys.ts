@@ -10,7 +10,7 @@ import type {
 /** Central query-key factory: the same key means the same data everywhere. */
 export const queryKeys = {
   session: ['auth', 'session'] as const,
-  health: ['health', 'ready'] as const,
+  status: ['status'] as const,
   providers: ['providers'] as const,
   providerModels: (id: string) => ['providers', id, 'models'] as const,
   collections: ['collections'] as const,
@@ -41,4 +41,5 @@ export const queryKeys = {
   permissions: ['permissions'] as const,
   securitySettings: ['settings', 'security'] as const,
   audit: (params: AuditListParams) => ['audit', params] as const,
+  auditCatalogue: ['audit', 'catalogue'] as const,
 };

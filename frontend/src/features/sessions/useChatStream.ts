@@ -99,6 +99,7 @@ export function useChatStream({ sessionId, onRejected }: Options) {
             }
           },
           onDelta: (text) => setTurn((c) => (c ? { ...c, text: c.text + text } : c)),
+          onReset: () => update({ text: '' }),
           onDone: (event) => {
             result.done = event;
           },
