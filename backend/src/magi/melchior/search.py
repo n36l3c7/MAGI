@@ -84,6 +84,10 @@ class SearchRequest:
     document_ids: Sequence[uuid.UUID] | None = None
     # False: the user's own personal documents are left out too (shared chat sessions).
     include_own_personal: bool = True
+    # True: a reader of live shared documents only, whoever calls: nobody's personal
+    # document matches, and ``user_id`` / ``include_shared`` are not consulted (the
+    # evaluation runner, which acts for no user).
+    shared_only: bool = False
     limit: int = 10
     # One hit per document (its best chunk) instead of one per chunk.
     group_by_document: bool = False
@@ -188,14 +192,16 @@ class _Scope:
     def documents(self) -> list[ColumnElement[bool]]:
         """Conditions on ``Document`` and ``Collection`` (joined)."""
         req = self.request
-        conditions = [
-            access.visible_to(
+        reader = (
+            access.shared_live()
+            if req.shared_only
+            else access.visible_to(
                 self.user_id,
                 include_shared=self.include_shared,
                 include_own_personal=req.include_own_personal,
-            ),
-            access.collection_active(),
-        ]
+            )
+        )
+        conditions = [reader, access.collection_active()]
         if req.collection_ids is not None:
             conditions.append(Document.collection_id.in_(list(req.collection_ids)))
         if req.provider_id is not None:

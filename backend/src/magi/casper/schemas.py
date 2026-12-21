@@ -87,6 +87,8 @@ class MeResponse(BaseModel):
     permissions: list[str]
     mfa_required: bool
     session: SessionInfo
+    # Instance default of the model knowledge switch of new sessions.
+    model_knowledge_default: bool
 
 
 class PasswordChangeRequest(BaseModel):
@@ -267,6 +269,9 @@ class ChatSessionCreate(StrictModel):
     title: SessionTitle
     provider: ProviderName
     model: ModelName
+    # Answers may add the model's general knowledge, always labelled. Omitted: the
+    # instance default (``MAGI_MODEL_KNOWLEDGE_DEFAULT``).
+    model_knowledge: bool | None = None
 
 
 class ChatSessionUpdate(StrictModel):
@@ -278,6 +283,7 @@ class ChatSessionUpdate(StrictModel):
     visibility: Literal["private", "shared"] | None = None
     team_access: Literal["none", "read", "write"] | None = None
     archived: bool | None = None
+    model_knowledge: bool | None = None
     # Needed to share a session whose answers used documents that are still personal.
     acknowledge_personal_sources: bool = False
 
@@ -306,6 +312,7 @@ class ChatSessionOut(BaseModel):
     team_access: Literal["none", "read", "write"]
     # The caller's effective level (``write`` only with ``sessions.collaborate``).
     my_level: SessionLevel
+    model_knowledge: bool
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
@@ -359,6 +366,24 @@ class CitationOut(BaseModel):
     heading_path: str = ""
 
 
+GroundingName = Literal["sourced", "partial", "none"]
+FeedbackRatingName = Literal["up", "down"]
+FeedbackReasonName = Literal["wrong_source", "missing_source", "invented", "incomplete", "other"]
+
+
+class MyFeedbackOut(BaseModel):
+    """The caller's own feedback on an answer."""
+
+    rating: FeedbackRatingName
+    reasons: list[FeedbackReasonName] = Field(default_factory=list)
+    note: str | None = None
+
+
+class FeedbackSummaryOut(BaseModel):
+    up: int
+    down: int
+
+
 class MessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -383,6 +408,14 @@ class MessageOut(BaseModel):
     # Someone else's shared session only: the answer was built from a document the
     # caller may not read (or is still streaming), so its text is withheld ("").
     redacted: bool = False
+    # Answers: how the saved text rests on its sources; None for questions, older
+    # answers, answers without text and withheld answers.
+    grounding: GroundingName | None = None
+    # Answers: the session's model knowledge switch for that turn; None when withheld.
+    model_knowledge: bool | None = None
+    # Answers the caller may read: their own feedback and the counts of all feedback.
+    my_feedback: MyFeedbackOut | None = None
+    feedback_summary: FeedbackSummaryOut | None = None
 
 
 # --- audit ---------------------------------------------------------------------------

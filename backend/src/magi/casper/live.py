@@ -318,6 +318,8 @@ class LiveTurn:
     # ``done`` or ``error`` as published by the turn, sent by ``finish`` once the floor
     # is released: when listeners learn the answer ended, the floor is free.
     terminal: tuple[str, dict[str, Any]] | None = None
+    # Grounding of the closed answer, sent with ``answer.done`` to its readers only.
+    grounding: str | None = None
 
     @property
     def text(self) -> str:
@@ -376,6 +378,8 @@ class LiveTurn:
             self.parts.clear()
             self._direct(event, data)
             self._answer("answer.reset", {}, self._readers())
+        elif event == "closed":
+            self.grounding = data.get("grounding")
         elif event in ("done", "error"):
             self.status = "complete" if event == "done" else "error"
             self.terminal = (event, data)
@@ -401,13 +405,16 @@ class LiveTurn:
         if self.terminal is None:
             self.status = "cancelled"
             self._direct("error", STOPPED)
-            self._answer("answer.done", {"status": "cancelled"}, listeners)
         else:
             event, data = self.terminal
             self._direct(event, data)
             if event == "error":
                 self._answer("answer.error", {"code": data.get("kind", "internal")}, listeners)
-            self._answer("answer.done", {"status": self.status}, listeners)
+        # The grounding says something about the text: only for those who may read it.
+        readers = set(self._readers())
+        for sub in listeners:
+            grounding = self.grounding if sub in readers else None
+            self._answer("answer.done", {"status": self.status, "grounding": grounding}, [sub])
         for sub in self.direct:
             sub.end()
 

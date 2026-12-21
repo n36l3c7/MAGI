@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     )
 
     # Chat turns.
+    # Whether new sessions let answers add the model's general knowledge (always
+    # labelled); each session can change it.
+    model_knowledge_default: bool = Field(
+        default=True, validation_alias="MAGI_MODEL_KNOWLEDGE_DEFAULT"
+    )
     chat_max_tokens: int = Field(default=2048, ge=1, validation_alias="MAGI_CHAT_MAX_TOKENS")
     chat_history_token_budget: int = Field(
         default=8000, ge=1, validation_alias="MAGI_CHAT_HISTORY_TOKEN_BUDGET"

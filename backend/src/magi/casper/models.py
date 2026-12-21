@@ -207,6 +207,8 @@ class ChatSession(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     floor_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Whether answers may add the model's general knowledge (always labelled as such).
+    model_knowledge: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -245,6 +247,31 @@ class MessageStatus(enum.StrEnum):
     CANCELLED = "cancelled"
 
 
+class Grounding(enum.StrEnum):
+    """How an answer rests on its sources (``magi.orchestrator.grounding``)."""
+
+    SOURCED = "sourced"
+    PARTIAL = "partial"
+    NONE = "none"
+
+
+class FeedbackRating(enum.StrEnum):
+    UP = "up"
+    DOWN = "down"
+
+
+class FeedbackReason(enum.StrEnum):
+    WRONG_SOURCE = "wrong_source"
+    MISSING_SOURCE = "missing_source"
+    INVENTED = "invented"
+    INCOMPLETE = "incomplete"
+    OTHER = "other"
+
+
+def _in(column: str, enum_type: type[enum.StrEnum]) -> str:
+    return f"{column} IN ({', '.join(repr(m.value) for m in enum_type)})"
+
+
 class Message(Base):
     """One turn of a chat session. At most one ``streaming`` message per session."""
 
@@ -255,6 +282,7 @@ class Message(Base):
         CheckConstraint(
             "status IN ('complete', 'streaming', 'error', 'cancelled')", name="ck_messages_status"
         ),
+        CheckConstraint(_in("grounding", Grounding), name="ck_messages_grounding"),
         Index(
             "uq_messages_one_streaming",
             "session_id",
@@ -282,10 +310,51 @@ class Message(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer)
     stop_reason: Mapped[str | None] = mapped_column(String(64))
     error_kind: Mapped[str | None] = mapped_column(String(32))
+    # Answers: computed from the saved text when the answer closes; NULL for questions,
+    # answers older than the column and answers that never produced text.
+    grounding: Mapped[str | None] = mapped_column(String(16))
+    # Answers: the session's model knowledge switch as it was for this turn.
+    model_knowledge: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Last write while streaming; a stale `streaming` row is a crashed stream.
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+FEEDBACK_NOTE_MAX_CHARS = 2000
+
+
+class AnswerFeedback(Base):
+    """A user's rating of one answer: one per user and answer. ``reasons`` only with a
+    ``down`` rating (checked by the API); the note's length is checked by the API."""
+
+    __tablename__ = "answer_feedback"
+    __table_args__ = (
+        UniqueConstraint("message_id", "user_id", name="uq_answer_feedback_message_user"),
+        CheckConstraint(_in("rating", FeedbackRating), name="ck_answer_feedback_rating"),
+        CheckConstraint(
+            f"reasons <@ ARRAY[{', '.join(repr(r.value) for r in FeedbackReason)}]::text[]",
+            name="ck_answer_feedback_reasons",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    rating: Mapped[str] = mapped_column(String(8), nullable=False)
+    reasons: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+
+Index("ix_answer_feedback_created_at", AnswerFeedback.created_at)
 
 
 class AuditEvent(Base):

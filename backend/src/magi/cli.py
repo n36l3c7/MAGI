@@ -7,6 +7,9 @@ Usage::
     python -m magi.cli unlock --username <name>
     python -m magi.cli reindex --all | --document <id>
     python -m magi.cli reindex-entities --all | --document <id>
+    python -m magi.cli eval run [--label <text>] [--provider <id>]
+    python -m magi.cli eval export <file>
+    python -m magi.cli eval import <file>
 """
 
 import argparse
@@ -18,7 +21,9 @@ import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
+import anyio
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -27,8 +32,9 @@ from magi.casper import audit, auth_service, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import Role, User
 from magi.config import ConfigurationError, get_settings
-from magi.melchior import indexer
+from magi.melchior import evaluation, indexer
 from magi.melchior.embedding import EmbeddingRunner
+from magi.melchior.eval_models import EvalCase, EvalRun, EvalRunStatus
 from magi.melchior.models import Document
 
 ADMIN_PASSWORD_ENV = "MAGI_ADMIN_PASSWORD"  # noqa: S105
@@ -242,6 +248,70 @@ async def reindex_entities(
     return report
 
 
+METRIC_COLUMNS = ("recall_at_5", "recall_at_10", "mrr", "off_topic_rejection")
+
+
+def metrics_table(metrics: dict[str, Any]) -> str:
+    """The metrics of a run as a table: one row for everything, one per kind."""
+
+    def cell(value: object) -> str:
+        return "-" if value is None else f"{float(value):.2f}"  # type: ignore[arg-type]
+
+    rows = [("overall", metrics["overall"]), *sorted(metrics.get("by_kind", {}).items())]
+    header = ["scope", "cases", *METRIC_COLUMNS]
+    body = [[name, str(m["cases"]), *(cell(m.get(c)) for c in METRIC_COLUMNS)] for name, m in rows]
+    widths = [max(len(r[i]) for r in [header, *body]) for i in range(len(header))]
+    return "\n".join(
+        "  ".join(v.ljust(w) for v, w in zip(r, widths, strict=True)).rstrip()
+        for r in [header, *body]
+    )
+
+
+async def eval_export(db: AsyncSession) -> str:
+    """Every case as YAML, expected documents limited to live shared ones."""
+    rows = list(
+        (await db.execute(select(EvalCase).order_by(EvalCase.created_at, EvalCase.id))).scalars()
+    )
+    live = await evaluation.shared_live_ids(db, [d for r in rows for d in r.expected_document_ids])
+    bodies = [
+        evaluation.CaseBody.model_construct(
+            **{
+                **evaluation.stored_fields(r),
+                "expected_document_ids": [d for d in r.expected_document_ids if d in live],
+            }
+        )
+        for r in rows
+    ]
+    return evaluation.dump_cases(bodies)
+
+
+async def eval_import(db: AsyncSession, raw: bytes) -> int:
+    """Add the cases of a YAML file, all or none. Commits; returns how many."""
+    try:
+        bodies = await evaluation.parse_cases(raw)
+        await evaluation.check_references(
+            db,
+            [c for b in bodies for c in b.collection_ids],
+            [d for b in bodies for d in b.expected_document_ids],
+        )
+    except evaluation.EvaluationError as exc:
+        raise CliError(exc.message) from exc
+    for body in bodies:
+        db.add(EvalCase(**evaluation.case_values(body)))
+    audit.record(
+        db,
+        None,
+        AuditAction.EVALUATION_CASES_IMPORTED,
+        AuditTarget.EVALUATION_CASE,
+        None,
+        {"imported": len(bodies)},
+        actor_username=CLI_ACTOR,
+        at=datetime.now(UTC),
+    )
+    await db.commit()
+    return len(bodies)
+
+
 def _read_password() -> str:
     from_env = os.environ.get(ADMIN_PASSWORD_ENV)
     if from_env:
@@ -281,6 +351,65 @@ async def _reindex_entities(document_id: uuid.UUID | None) -> None:
         )
 
 
+async def _eval_command(args: argparse.Namespace) -> int:
+    engine = create_async_engine(get_settings().async_database_url)
+    maker = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        if args.eval_command == "run":
+            # The runner opens its own sessions: point it at this engine.
+            async with maker() as db:
+                run, case_ids = await _start_eval(db, args.label, args.provider)
+            done = await evaluation.execute_run(run.id, case_ids, maker=maker)
+            if done.status != EvalRunStatus.DONE.value:
+                raise CliError(f"The run failed ({done.error})")
+            print(f"Run {done.id} done.")
+            print(metrics_table(done.metrics or {}))
+        elif args.eval_command == "export":
+            async with maker() as db:
+                text = await eval_export(db)
+            await anyio.Path(args.file).write_text(text, encoding="utf-8")
+            print(f"Cases written to {args.file}.")
+        else:
+            try:
+                raw = await anyio.Path(args.file).read_bytes()
+            except OSError as exc:
+                raise CliError(f"Cannot read {args.file}: {exc.strerror}") from exc
+            async with maker() as db:
+                count = await eval_import(db, raw)
+            print(f"{count} case(s) imported.")
+    finally:
+        await engine.dispose()
+    return 0
+
+
+async def _start_eval(
+    db: AsyncSession, label: str | None, provider: str | None
+) -> tuple[EvalRun, list[uuid.UUID]]:
+    try:
+        run, case_ids = await evaluation.create_run(
+            db,
+            label=label,
+            provider_id=provider,
+            case_ids=None,
+            started_by=None,
+            now=datetime.now(UTC),
+        )
+    except evaluation.EvaluationError as exc:
+        raise CliError(exc.message) from exc
+    audit.record(
+        db,
+        None,
+        AuditAction.EVALUATION_RUN_STARTED,
+        AuditTarget.EVALUATION_RUN,
+        run.id,
+        {"cases": len(case_ids), "provider": provider},
+        actor_username=CLI_ACTOR,
+        at=datetime.now(UTC),
+    )
+    await db.commit()
+    return run, case_ids
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m magi.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -304,6 +433,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     entities_target = entities_cmd.add_mutually_exclusive_group(required=True)
     entities_target.add_argument("--all", action="store_true", help="Every indexed document")
     entities_target.add_argument("--document", type=uuid.UUID, help="One document id")
+    eval_cmd = sub.add_parser("eval", help="Retrieval evaluation: run, export or import cases")
+    eval_sub = eval_cmd.add_subparsers(dest="eval_command", required=True)
+    eval_run_cmd = eval_sub.add_parser("run", help="Evaluate every enabled case and print metrics")
+    eval_run_cmd.add_argument("--label", default=None)
+    eval_run_cmd.add_argument("--provider", default=None, help="Apply this provider's AT Field")
+    eval_sub.add_parser("export", help="Write the cases to a YAML file").add_argument("file")
+    eval_sub.add_parser("import", help="Add the cases of a YAML file").add_argument("file")
     args = parser.parse_args(argv)
 
     try:
@@ -335,6 +471,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{box[0]} document(s) queued for indexing.")
         elif args.command == "reindex-entities":
             asyncio.run(_reindex_entities(None if args.all else args.document))
+        elif args.command == "eval":
+            return asyncio.run(_eval_command(args))
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

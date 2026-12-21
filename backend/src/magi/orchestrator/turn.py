@@ -35,6 +35,7 @@ from magi.casper.models import MessageStatus, User
 from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.orchestrator import pipeline, prompt, store
+from magi.orchestrator.grounding import grounding_of
 from magi.orchestrator.pipeline import PreparedContext, TurnInput
 
 log = logging.getLogger(__name__)
@@ -56,7 +57,8 @@ ERROR_MESSAGES: dict[str, str] = {
 
 class TurnSink(Protocol):
     """Receives the events of a turn: ``phase``, ``delta``, ``reset``, ``done`` and
-    ``error`` with today's payloads, and the assembled context before generation."""
+    ``error`` with today's payloads, ``closed`` (``{"grounding"}``) once the answer row
+    is closed, whatever the outcome, and the assembled context before generation."""
 
     async def publish(self, event: str, data: dict[str, Any]) -> None: ...
 
@@ -91,6 +93,8 @@ class _Progress:
     cited: list[str] = field(default_factory=list)
     # The context (and audit event) are written once, with the first successful close.
     saved: bool = False
+    # Computed from the text as saved when the answer closes.
+    grounding: str | None = None
 
     @property
     def text(self) -> str:
@@ -135,6 +139,16 @@ def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, asker: Use
         )
 
 
+def _grounding(progress: _Progress) -> str | None:
+    """Grounding of the text as it is saved: citations count only when they match a
+    label of the context actually sent. No text, no grounding."""
+    text = progress.text
+    if not text.strip():
+        return None
+    labels = progress.context.assembly.labels() if progress.context is not None else []
+    return grounding_of(text, prompt.parse_citations(text, labels))
+
+
 async def _close(
     turn: Turn,
     progress: _Progress,
@@ -156,6 +170,7 @@ async def _close(
             input_tokens=None if minimal or not usage else usage.input_tokens,
             output_tokens=None if minimal or not usage else usage.output_tokens,
             error_kind=(error_kind[:32] if error_kind else None) if minimal else error_kind,
+            grounding=progress.grounding,
         )
         if extras:
             # The event's actor is whoever asked: their request was blocked.
@@ -174,6 +189,7 @@ async def _finalize(
     context still in the same transaction); if even that fails, close the row alone, and
     never as ``complete`` when the context of a dispatched request was lost: such an
     answer would enter history without a record of its sources."""
+    progress.grounding = _grounding(progress)
     try:
         await _close(turn, progress, status, error_kind, minimal=False, extras=True)
         return status
@@ -293,12 +309,22 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
             else None
         ),
         "citations": pipeline.citations(assembly, progress.cited) if assembly else [],
+        "grounding": progress.grounding,
         "context": {
             "total_tokens": assembly.composition["total"] if assembly else 0,
             "items": len(assembly.items) if assembly else 0,
             "cited": cited_items,
         },
     }
+
+
+async def _announce_closed(send: Send, progress: _Progress) -> None:
+    """Tell the sink the answer row is closed, with its grounding (``closed``: internal,
+    never forwarded as is). Best effort."""
+    try:
+        await send("closed", {"grounding": progress.grounding})
+    except Exception as exc:
+        log.warning("Could not announce a closed answer: %s", type(exc).__name__)
 
 
 async def run_turn(turn: Turn, sink: TurnSink) -> None:
@@ -345,6 +371,7 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
         if failure is None and prepared is not None:
             progress.cited = prompt.parse_citations(progress.text, prepared.assembly.labels())
             closed = await _finalize(turn, progress, MessageStatus.COMPLETE)
+            await _announce_closed(send, progress)
             if closed is MessageStatus.COMPLETE:
                 await send("done", _done_payload(turn, progress))
             else:
@@ -352,18 +379,21 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
         else:
             failure = failure or "internal"
             await _finalize(turn, progress, MessageStatus.ERROR, error_kind=failure)
+            await _announce_closed(send, progress)
             message = ERROR_MESSAGES.get(failure, ERROR_MESSAGES["internal"])
             await send("error", {"kind": failure, "message": message})
     except anyio.get_cancelled_exc_class():
         with anyio.CancelScope(shield=True):
             progress.cited = []
             await _safe_finalize(turn, progress, MessageStatus.CANCELLED)
+            await _announce_closed(send, progress)
         raise
     except Exception as exc:
         log.error("Chat turn could not be saved: %s", type(exc).__name__)
         with anyio.CancelScope(shield=True):
             progress.cited = []
             await _safe_finalize(turn, progress, MessageStatus.ERROR, "internal")
+            await _announce_closed(send, progress)
     finally:
         with anyio.CancelScope(shield=True):
             await turn.lease.release()

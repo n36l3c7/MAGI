@@ -13,14 +13,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, distinct, func, not_, select, union
+from sqlalchemy import Select, and_, distinct, exists, func, not_, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from magi.casper.models import Message
+from magi.casper.models import ChatSession, Message, MessageStatus
 from magi.melchior import access
 from magi.melchior.models import Document, DocumentVersion, DocumentVisibility
-from magi.orchestrator import prompt
+from magi.orchestrator import prompt, store
 from magi.orchestrator.history import estimate_tokens
 from magi.orchestrator.models import (
     ItemOrigin,
@@ -173,6 +174,81 @@ async def answers_with_unreadable_sources(
     return set(found.scalars())
 
 
+async def withheld_answers(
+    db: AsyncSession, chat: ChatSession, viewer: Viewer, messages: Sequence[Message]
+) -> set[uuid.UUID]:
+    """Of ``messages`` (all of ``chat``), the answers withheld from ``viewer``: the rule of
+    the message list. ``answer_not_withheld`` is the same rule in SQL."""
+    answers = [m.id for m in messages if m.role == "assistant"]
+    if chat.owner_id != viewer.user_id:
+        # An answer built from material this reader may not read is withheld, except
+        # for the owner's personal documents (acknowledged when the session was
+        # shared); so is an answer still streaming (its sources are not saved yet).
+        withheld = await answers_with_unreadable_sources(
+            db, answers, viewer, acknowledged_author=chat.owner_id
+        )
+        withheld |= {
+            m.id
+            for m in messages
+            if m.role == "assistant" and m.status == MessageStatus.STREAMING.value
+        }
+        return withheld
+    # The owner reads their own answers as before. An answer a participant asked may
+    # hold material the owner may not read (shared documents without
+    # ``documents.read_shared``): the same rule as for any other reader. An answer
+    # whose asker is unknown is not taken for the owner's.
+    askers = await store.answer_askers(db, answers)
+    others = [a for a in answers if askers.get(a) != chat.owner_id]
+    withheld = await answers_with_unreadable_sources(db, others, viewer)
+    withheld |= {
+        m.id for m in messages if m.id in others and m.status == MessageStatus.STREAMING.value
+    }
+    return withheld
+
+
+def answer_not_withheld(viewer: Viewer) -> ColumnElement[bool]:
+    """``withheld_answers`` in SQL, negated: the answer (``Message``, joined with its
+    ``ChatSession``) is not withheld from ``viewer``. Does not check that the session is
+    readable (``session_access.readable_by``)."""
+    readable = _readable(viewer)
+    is_owner = ChatSession.owner_id == viewer.user_id
+    acknowledged = and_(
+        Document.author_id == ChatSession.owner_id,
+        Document.visibility == DocumentVisibility.PERSONAL.value,
+    )
+    hidden = and_(not_(readable), or_(is_owner, not_(acknowledged)))
+    item = aliased(MessageContextItem)
+    unreadable_provenance = or_(
+        exists(
+            select(MessageProvenance.document_id)
+            .join(Document, Document.id == MessageProvenance.document_id)
+            .where(MessageProvenance.message_id == Message.id, hidden)
+            .correlate(Message, ChatSession)
+        ),
+        exists(
+            select(item.document_id)
+            .join(Document, Document.id == item.document_id)
+            .where(item.message_id == Message.id, hidden)
+            .correlate(Message, ChatSession)
+        ),
+    )
+    question = aliased(Message)
+    asked_by_owner = exists(
+        select(question.id)
+        .where(
+            question.session_id == Message.session_id,
+            question.seq == Message.seq - 1,
+            question.author_id == ChatSession.owner_id,
+        )
+        .correlate(Message, ChatSession)
+    )
+    withheld = and_(
+        not_(and_(is_owner, asked_by_owner)),
+        or_(Message.status == MessageStatus.STREAMING.value, unreadable_provenance),
+    )
+    return not_(withheld)
+
+
 def _hidden(viewer: Viewer, acknowledged_author: uuid.UUID | None) -> ColumnElement[bool]:
     """Documents ``viewer`` may not read, except personal documents of
     ``acknowledged_author``: the rule that withholds an answer."""
@@ -211,7 +287,11 @@ async def documents_hidden_from(
 
 
 async def visible_collection_ids(
-    db: AsyncSession, collection_ids: Sequence[uuid.UUID], viewer: Viewer
+    db: AsyncSession,
+    collection_ids: Sequence[uuid.UUID],
+    viewer: Viewer,
+    *,
+    shared_only: bool = False,
 ) -> set[uuid.UUID]:
     """Of ``collection_ids``, those holding at least one live document ``viewer`` can see.
     A collection known only through someone else's personal documents is not returned."""
@@ -223,6 +303,7 @@ async def visible_collection_ids(
             .where(
                 Document.collection_id.in_(list(collection_ids)),
                 access.visible_to(viewer.user_id, include_shared=viewer.include_shared),
+                *([access.shared_live()] if shared_only else []),
             )
             .distinct()
         )
