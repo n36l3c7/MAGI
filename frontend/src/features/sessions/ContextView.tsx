@@ -228,7 +228,11 @@ function ContextDetails({ context }: { context: MessageContext }) {
         >
           <ul className={styles.plainList}>
             {context.at_field_excluded.map((c) => (
-              <li key={c.id}>{c.name}</li>
+              <li key={`${c.reason ?? 'collection'}-${c.id}`}>
+                {c.reason === 'tlp'
+                  ? t('sessions.chat.atFieldTlp', { names: c.name })
+                  : c.name}
+              </li>
             ))}
           </ul>
         </Card>

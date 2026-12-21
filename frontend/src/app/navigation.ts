@@ -11,6 +11,7 @@ import { paths } from './paths';
 export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [paths.sessions]: [PERMISSIONS.sessionsUse],
   [paths.resources]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
+  [paths.resourcesTlp]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
   // Same visibility rule as the documents the entities come from.
   [paths.entities]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
   // GET /providers needs `sessions.use`; `providers.manage` only adds the configuration.
@@ -27,6 +28,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   // Tabs of Stato, each behind its own permission.
   [paths.statusFeedback]: [PERMISSIONS.feedbackRead],
   [paths.statusEvaluation]: [PERMISSIONS.evaluationRead],
+  [paths.statusUsage]: [PERMISSIONS.usageRead],
+  [paths.statusSettings]: [PERMISSIONS.settingsManage],
+  // Everyone may see their own usage.
+  [paths.profileUsage]: [],
   [paths.account]: [],
   // Every signed-in user has notifications.
   [paths.notifications]: [],

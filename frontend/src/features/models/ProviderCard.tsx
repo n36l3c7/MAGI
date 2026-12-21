@@ -17,6 +17,7 @@ import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { resourcePaths } from '../resources/paths';
 import { modelsErrorMessage } from './messages';
+import { localityLabel } from './GovernanceSections';
 import { TestResult } from './ManageSections';
 import styles from './Models.module.css';
 import { useEnableToggle, useProviderTest } from './providerActions';
@@ -117,6 +118,7 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
         plain
         items={[
           { label: t('models.facts.keySource'), value: keySourceText(provider) },
+          { label: t('governance.locality.label'), value: localityLabel(provider.locality) },
           {
             label: t('models.facts.lastCheck'),
             value: provider.health.checked_at

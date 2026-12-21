@@ -10,6 +10,7 @@ export const NOTIFICATION_KINDS = [
   'feedback.received',
   'provider.down',
   'evaluation.run_finished',
+  'budget.warning',
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
@@ -21,6 +22,7 @@ export interface NotificationParams {
   level?: string;
   provider_name?: string;
   run_label?: string;
+  percent?: number | string;
 }
 
 export interface NotificationLink {

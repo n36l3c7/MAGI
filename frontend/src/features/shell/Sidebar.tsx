@@ -199,6 +199,11 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
             onSelect: () => void navigate(paths.account),
           },
           {
+            id: 'my-usage',
+            label: t('userMenu.myUsage'),
+            onSelect: () => void navigate(paths.profileUsage),
+          },
+          {
             id: 'shortcuts',
             label: t('shell.shortcuts.title'),
             shortcut: '?',

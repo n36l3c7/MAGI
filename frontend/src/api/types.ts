@@ -33,6 +33,7 @@ export const PERMISSIONS = {
   rolesManage: 'roles.manage',
   auditRead: 'audit.read',
   settingsManage: 'settings.manage',
+  usageRead: 'usage.read',
   feedbackRead: 'feedback.read',
   evaluationRead: 'evaluation.read',
   evaluationManage: 'evaluation.manage',
@@ -204,6 +205,8 @@ export interface AuditListParams extends PageParams {
 
 // --- providers --------------------------------------------------------------------------
 
+export type ProviderLocality = 'local' | 'trusted' | 'external';
+
 export type HealthLabel = 'ok' | 'degraded' | 'down' | 'unknown';
 
 export interface ProviderHealth {
@@ -226,6 +229,8 @@ export interface Provider {
   allows_custom_base_url: boolean;
   key_source: 'database' | 'environment' | null;
   health: ProviderHealth;
+  /** Where the provider runs; the TLP policy decides by it. Absent on an older server. */
+  locality?: ProviderLocality;
   /** The fields below are present only with `providers.manage`. */
   base_url?: string | null;
   settings?: Record<string, unknown> | null;
@@ -243,6 +248,7 @@ export interface ProviderModel {
 
 export interface ProviderPatch {
   enabled?: boolean;
+  locality?: ProviderLocality;
   display_name?: string;
   /** Empty string or null clears the stored value. */
   base_url?: string | null;
@@ -852,6 +858,8 @@ export interface ContextItem {
 export interface AtFieldExcluded {
   id: string;
   name: string;
+  /** Why it was left out: absent or `collection` for the collection's provider list. */
+  reason?: 'collection' | 'tlp' | (string & {});
 }
 
 export interface ContextComposition {

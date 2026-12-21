@@ -7,6 +7,7 @@ import { ExplorerPage } from './ExplorerPage';
 import { ImportPage } from './ImportPage';
 import { NewDocumentPage } from './NewDocumentPage';
 import { resourcePaths } from './paths';
+import { TlpPolicyPage } from './TlpPolicyPage';
 import { TrashPage } from './TrashPage';
 
 /** The Resources section: explorer with trash, document view, new document and import. */
@@ -19,6 +20,7 @@ export function ResourcesPage() {
           <Route index element={<ExplorerPage />} />
           <Route path="cestino" element={<TrashPage />} />
         </Route>
+        <Route path="politica-tlp" element={<TlpPolicyPage />} />
         <Route path="documenti/:id" element={<DocumentPage />} />
         <Route
           path="nuovo"

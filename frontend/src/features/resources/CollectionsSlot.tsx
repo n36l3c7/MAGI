@@ -136,6 +136,15 @@ export function CollectionsSlot() {
               <span className={styles.name}>{t('resources.collections.trash')}</span>
             </Link>
           </li>
+          <li>
+            <Link
+              to={resourcePaths.tlp}
+              className={cx(styles.link, location.pathname === resourcePaths.tlp && styles.active)}
+              aria-current={location.pathname === resourcePaths.tlp ? 'page' : undefined}
+            >
+              <span className={styles.name}>{t('governance.tlp.link')}</span>
+            </Link>
+          </li>
         </ul>
       </nav>
 

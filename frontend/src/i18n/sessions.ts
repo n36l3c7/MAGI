@@ -193,6 +193,7 @@ export const sessionsStrings = {
     cancelledNotice: 'Hai interrotto la risposta. Il testo ricevuto fin qui è stato conservato.',
     waiting: 'In attesa della risposta…',
     atFieldExcluded: 'Collezioni escluse per questo provider: {names}',
+    atFieldTlp: '{names}: escluso per classificazione TLP',
     personalDisabled:
       'Sessione condivisa: i tuoi documenti personali non vengono usati nelle risposte.',
     warnings: 'Avvisi della ricerca',
@@ -371,6 +372,7 @@ export const sessionsStrings = {
     internal: 'La risposta non ha potuto essere completata.',
   },
   errors: {
+    budgetExceeded: 'Il budget mensile di questo provider è esaurito.',
     floorTaken: 'Qualcun altro ha la parola: aspetta che abbia finito.',
     readOnly: 'Hai accesso in sola lettura: non puoi fare domande.',
     notStreaming: 'La risposta è già terminata.',

@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { RequireRoute } from '../../app/guards';
 import { paths } from '../../app/paths';
 import { t } from '../../i18n';
+import { ConsumiTab, SettingsTab } from '../governance';
 import { EvaluationTab, FeedbackTab } from '../quality';
 import { StatusBoard } from './StatusPage';
 import { StatusFrame } from './StatusFrame';
@@ -27,6 +28,26 @@ export function StatusPage() {
           <RequireRoute path={paths.statusEvaluation}>
             <StatusFrame active="evaluation" description={t('quality.evaluation.description')}>
               <EvaluationTab />
+            </StatusFrame>
+          </RequireRoute>
+        }
+      />
+      <Route
+        path="consumi"
+        element={
+          <RequireRoute path={paths.statusUsage}>
+            <StatusFrame active="usage" description={t('governance.usage.description')}>
+              <ConsumiTab />
+            </StatusFrame>
+          </RequireRoute>
+        }
+      />
+      <Route
+        path="impostazioni"
+        element={
+          <RequireRoute path={paths.statusSettings}>
+            <StatusFrame active="settings" description={t('governance.settings.description')}>
+              <SettingsTab />
             </StatusFrame>
           </RequireRoute>
         }

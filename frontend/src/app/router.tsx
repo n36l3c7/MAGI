@@ -34,6 +34,9 @@ const ConsolePage = lazy(() =>
 const NotificationsPage = lazy(() =>
   import('../features/notifications').then((m) => ({ default: m.NotificationsPage })),
 );
+const MyUsagePage = lazy(() =>
+  import('../features/governance').then((m) => ({ default: m.MyUsagePage })),
+);
 const SessionPrintPage = lazy(() =>
   import('../features/export').then((m) => ({ default: m.SessionPrintPage })),
 );
@@ -173,6 +176,16 @@ export const routes: RouteObject[] = [
               <Lazy>
                 <NotificationsPage />
               </Lazy>
+            ),
+          },
+          {
+            path: paths.profileUsage.slice(1),
+            element: (
+              <RequireRoute path={paths.profileUsage}>
+                <Lazy>
+                  <MyUsagePage />
+                </Lazy>
+              </RequireRoute>
             ),
           },
           { path: paths.account.slice(1), element: <AccountPage /> },

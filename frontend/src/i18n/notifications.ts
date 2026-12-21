@@ -51,6 +51,7 @@ export const notificationsStrings = {
     feedback_received: 'Riscontri sulle risposte delle tue sessioni',
     provider_down: 'Provider non raggiungibili',
     evaluation_run_finished: 'Esecuzioni di valutazione terminate',
+    budget_warning: 'Budget dei provider vicino al limite',
   },
   sentences: {
     someone: 'Qualcuno',
@@ -72,6 +73,8 @@ export const notificationsStrings = {
     feedbackReceived: '{actor} ha dato un riscontro a una risposta {session}.',
     providerDown: '{name} non è raggiungibile.',
     runFinished: 'L’esecuzione «{label}» è terminata.',
+    budgetWarning: 'Il budget mensile di {name} ha superato la soglia di avviso.',
+    budgetWarningPercent: 'Il budget mensile di {name} ha raggiunto il {percent}%.',
     runFinishedPlain: 'Un’esecuzione di valutazione è terminata.',
   },
   goShortcut: 'Vai alle notifiche',

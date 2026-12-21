@@ -6,12 +6,14 @@ import { PageHeader, PageLayout, Tabs, type TabItem } from '../../components';
 import { t } from '../../i18n';
 import type { ReactNode } from 'react';
 
-export type StatusTab = 'board' | 'feedback' | 'evaluation';
+export type StatusTab = 'board' | 'feedback' | 'evaluation' | 'usage' | 'settings';
 
 const TAB_PATH: Record<StatusTab, string> = {
   board: paths.status,
   feedback: paths.statusFeedback,
   evaluation: paths.statusEvaluation,
+  usage: paths.statusUsage,
+  settings: paths.statusSettings,
 };
 
 interface Props {
@@ -36,6 +38,12 @@ export function StatusFrame({ active, title, description, actions, children }: P
       : []),
     ...(has(PERMISSIONS.evaluationRead)
       ? [{ id: 'evaluation', label: t('quality.tabs.evaluation'), content: children }]
+      : []),
+    ...(has(PERMISSIONS.usageRead)
+      ? [{ id: 'usage', label: t('governance.tabs.usage'), content: children }]
+      : []),
+    ...(has(PERMISSIONS.settingsManage)
+      ? [{ id: 'settings', label: t('governance.tabs.settings'), content: children }]
       : []),
   ];
   return (

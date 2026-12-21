@@ -58,6 +58,12 @@ export const queryKeys = {
   notificationsUnread: ['notifications', 'unread'] as const,
   notificationList: (params: unknown) => ['notifications', 'list', params] as const,
   notificationPreferences: ['notifications', 'preferences'] as const,
+  usage: (params: unknown) => ['usage', 'all', params] as const,
+  usageMe: (params: unknown) => ['usage', 'me', params] as const,
+  usagePrices: ['usage', 'prices'] as const,
+  usageBudgets: ['usage', 'budgets'] as const,
+  instanceSettings: ['settings', 'instance'] as const,
+  tlpPolicy: ['tlp-policy'] as const,
   evalRuns: ['evaluation', 'runs'] as const,
   evalRun: (id: Uuid) => ['evaluation', 'runs', id] as const,
 };

@@ -2,6 +2,7 @@
 export const resourcePaths = {
   root: '/risorse',
   trash: '/risorse/cestino',
+  tlp: '/risorse/politica-tlp',
   newDocument: '/risorse/nuovo',
   import: '/risorse/importa',
   document: (id: string, tab?: string) => `/risorse/documenti/${id}${tab ? `?tab=${tab}` : ''}`,
