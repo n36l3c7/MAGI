@@ -11,6 +11,7 @@ const CODE_MESSAGES: Record<string, StringKey> = {
   provider_disabled: 'sessions.errors.providerUnavailable',
   provider_not_configured: 'sessions.errors.providerUnavailable',
   unknown_provider: 'sessions.errors.unknownProvider',
+  invalid_model: 'sessions.errors.invalidModel',
   unknown_model: 'sessions.errors.unknownModel',
   session_archived: 'sessions.errors.sessionArchived',
   not_session_owner: 'sessions.errors.notOwner',

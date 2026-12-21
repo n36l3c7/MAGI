@@ -17,3 +17,10 @@
 .lg {
   font-size: var(--text-hero);
 }
+
+/* The single letter has no tracking to compensate for and never overflows its container. */
+.compact {
+  letter-spacing: 0;
+  max-width: 100%;
+  overflow: hidden;
+}

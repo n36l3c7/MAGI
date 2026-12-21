@@ -1,5 +1,8 @@
+import { modelsStrings } from './models';
 import { resourcesStrings } from './resources';
 import { sessionsStrings } from './sessions';
+import { statusStrings } from './status';
+import { teamStrings } from './team';
 
 /** All user-visible strings, Italian. Technical names (MAGI, Casper, ...) stay as they are. */
 export const it = {
@@ -91,15 +94,12 @@ export const it = {
     backHome: 'Torna all’inizio',
     noAccessTitle: 'Nessuna sezione disponibile',
     noAccessBody: 'Il tuo ruolo non dà accesso a nessuna sezione. Chiedi a un amministratore.',
-    modelsTitle: 'Modelli',
-    modelsBody: 'Qui compariranno i provider, i modelli disponibili e il loro stato.',
-    teamTitle: 'Team',
-    teamBody: 'Qui compariranno utenti, ruoli, permessi e registro attività.',
-    statusTitle: 'Stato',
-    statusBody: 'Qui comparirà lo stato dei tre moduli e il verdetto del sistema.',
     loadFailed: 'Impossibile caricare la pagina.',
   },
   sessions: sessionsStrings,
+  models: modelsStrings,
+  team: teamStrings,
+  status: statusStrings,
   resources: resourcesStrings,
   auth: {
     login: {

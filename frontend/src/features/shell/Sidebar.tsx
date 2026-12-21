@@ -22,7 +22,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     <aside className={cx(styles.sidebar, collapsed && styles.collapsed)}>
       <div className={styles.top}>
         <Link to={paths.home} className={styles.brand} aria-label="MAGI">
-          <Logo size={collapsed ? 'sm' : 'md'} />
+          <Logo size="md" compact={collapsed} />
         </Link>
         <IconButton
           icon="menu"

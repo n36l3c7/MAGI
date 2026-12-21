@@ -123,6 +123,7 @@ function collect() {
   const calls = {
     phases: [] as PhaseEvent[],
     deltas: [] as string[],
+    resets: 0,
     done: [] as DoneEvent[],
     errors: [] as StreamError[],
   };
@@ -131,6 +132,10 @@ function collect() {
     callbacks: {
       onPhase: (e: PhaseEvent) => calls.phases.push(e),
       onDelta: (t: string) => calls.deltas.push(t),
+      onReset: () => {
+        calls.resets += 1;
+        calls.deltas.length = 0;
+      },
       onDone: (e: DoneEvent) => calls.done.push(e),
       onError: (e: StreamError) => calls.errors.push(e),
     },
@@ -203,6 +208,34 @@ describe('streamMessage', () => {
     expect(calls.done).toHaveLength(1);
   });
 
+  it('discards the text streamed so far on a reset event, whatever the chunk boundaries', async () => {
+    const stream =
+      'event: delta\ndata: {"text":"thinking "}\n\nevent: delta\ndata: {"text":"hard"}\n\n' +
+      'event: reset\ndata: {}\n\nevent: delta\ndata: {"text":"Answer"}\n\n' +
+      `event: done\ndata: ${JSON.stringify(DONE)}\n\n`;
+    for (const cut of [1, 30, 77, 100, stream.indexOf('reset') + 2, stream.length - 3]) {
+      server.use(
+        http.post('/api/v1/sessions/:id/messages', () => {
+          const encoder = new TextEncoder();
+          return sseResponse(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(encoder.encode(stream.slice(0, cut)));
+                controller.enqueue(encoder.encode(stream.slice(cut)));
+                controller.close();
+              },
+            }),
+          );
+        }),
+      );
+      const { calls, callbacks } = collect();
+      await streamMessage('s1', 'x', callbacks);
+      expect(calls.resets).toBe(1);
+      expect(calls.deltas.join('')).toBe('Answer');
+      expect(calls.done).toEqual([DONE]);
+    }
+  });
+
   it('delivers an error event once and nothing after it', async () => {
     server.use(
       http.post('/api/v1/sessions/:id/messages', () =>
@@ -244,7 +277,7 @@ describe('streamMessage', () => {
     const result = streamMessage('s1', 'x', callbacks);
     await expect(result).rejects.toMatchObject({ status, code });
     await expect(result).rejects.toBeInstanceOf(ApiError);
-    expect(calls).toEqual({ phases: [], deltas: [], done: [], errors: [] });
+    expect(calls).toEqual({ phases: [], deltas: [], resets: 0, done: [], errors: [] });
   });
 
   it('rejects with a validation ApiError carrying the fields (422)', async () => {

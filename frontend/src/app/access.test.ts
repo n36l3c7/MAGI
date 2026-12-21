@@ -136,8 +136,9 @@ describe('navigation by permission', () => {
     },
   );
 
-  it('providers.manage alone opens Modelli', () => {
-    expect(labels(['providers.manage'])).toEqual(['/modelli', '/stato']);
+  it('providers.manage alone does not open Modelli: the provider list needs sessions.use', () => {
+    expect(labels(['providers.manage'])).toEqual(['/stato']);
+    expect(labels(['sessions.use'])).toContain('/modelli');
   });
 
   it('knows nothing about unlisted routes', () => {

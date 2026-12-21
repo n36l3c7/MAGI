@@ -233,6 +233,7 @@ export const sessionsStrings = {
     providerUnavailable:
       'Il provider non è disponibile: è disattivato, non configurato o non risponde.',
     unknownProvider: 'Il provider scelto non esiste.',
+    invalidModel: 'L’identificativo del modello non è accettabile per questo provider.',
     unknownModel: 'Il modello scelto non è offerto dal provider.',
     sessionArchived: 'La sessione è archiviata: ripristinala per continuare.',
     notOwner: 'Solo l’autore può modificare questa sessione.',

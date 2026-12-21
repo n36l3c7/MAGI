@@ -108,6 +108,8 @@ export interface StreamCallbacks {
   signal?: AbortSignal;
   onPhase?: (event: PhaseEvent) => void;
   onDelta?: (text: string) => void;
+  /** The text streamed so far was not part of the answer: discard it (`reset` event). */
+  onReset?: () => void;
   onDone?: (event: DoneEvent) => void;
   /** An `error` event from the server, or `interrupted` when the stream ended without a result. */
   onError?: (error: StreamError) => void;
@@ -133,7 +135,7 @@ export async function streamMessage(
   content: string,
   callbacks: StreamCallbacks = {},
 ): Promise<void> {
-  const { signal, onPhase, onDelta, onDone, onError } = callbacks;
+  const { signal, onPhase, onDelta, onReset, onDone, onError } = callbacks;
   let response: Response;
   try {
     response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/messages`, {
@@ -183,6 +185,9 @@ export async function streamMessage(
         if (typeof text === 'string') onDelta?.(text);
         break;
       }
+      case 'reset':
+        onReset?.();
+        break;
       case 'done':
         finish(() => onDone?.(payload as DoneEvent));
         break;

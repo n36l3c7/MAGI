@@ -258,6 +258,22 @@ describe('model change', () => {
     expect(await within(dialog).findByText(/non è offerto dal provider/)).toBeInTheDocument();
 
     server.use(
+      http.patch('/api/v1/sessions/s1', () =>
+        HttpResponse.json(errorBody('invalid_model'), { status: 422 }),
+      ),
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
+    expect(await within(dialog).findByText(/non è accettabile/)).toBeInTheDocument();
+
+    server.use(
+      http.patch('/api/v1/sessions/s1', () =>
+        HttpResponse.json(errorBody('provider_unavailable'), { status: 502 }),
+      ),
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
+    expect(await within(dialog).findByText(/Il provider non è disponibile/)).toBeInTheDocument();
+
+    server.use(
       http.patch('/api/v1/sessions/s1', async ({ request }) => {
         const body = (await request.json()) as { model: string };
         backend.sessions[0]!.model = body.model;
@@ -294,6 +310,9 @@ function ALL_PROVIDER(id: string, name: string) {
     kind: 'anthropic',
     enabled: true,
     configured: true,
+    requires_key: true,
+    credential: 'api_key' as const,
+    allows_custom_base_url: false,
     key_source: 'environment' as const,
     health: { status: 'ok' as const, detail: '' },
   };
