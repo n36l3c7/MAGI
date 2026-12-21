@@ -146,7 +146,7 @@ async def test_three_participants_see_presence_draft_message_and_answer(
         mid = await answer_id(db_session, sid)
         for call in (o, w, r):
             done = await wait_for(call, "answer.done")
-            assert done == {"message_id": str(mid), "status": "complete"}
+            assert done == {"message_id": str(mid), "status": "complete", "grounding": "none"}
             (message,) = of(call, "message")
             assert message["message"]["content"] == "what about T1059?"
             assert message["message"]["author_id"] == str(writer_user.id)

@@ -46,6 +46,7 @@ NOT_AUDITED: dict[str, str] = {
     "PUT /api/v1/sessions/{session_id}/draft": "drafts are never stored, logged or audited",
     "DELETE /api/v1/sessions/{session_id}/draft": "drafts are never stored, logged or audited",
     "POST /api/v1/sessions/{session_id}/floor/take": "the floor is not audited (wave 8 design)",
+    "POST /api/v1/evaluation/cases/from-feedback": "returns an unsaved draft; nothing changes",
 }
 
 
@@ -289,7 +290,91 @@ async def _clear_override(e: Env) -> httpx.Response:
     )
 
 
+async def _answer(e: Env) -> tuple[str, str]:
+    """A session with one complete answer (saved directly: no provider involved)."""
+    sid = uuid.UUID(await e.session())
+    now = e.clock.now()
+    ids: list[uuid.UUID] = []
+    for seq, role in ((1, "user"), (2, "assistant")):
+        message = Message(
+            session_id=sid,
+            seq=seq,
+            role=role,
+            content=f"{role} text",
+            status=MessageStatus.COMPLETE.value,
+            provider="local",
+            model="llama3",
+            created_at=now,
+            updated_at=now,
+            completed_at=now,
+        )
+        e.db.add(message)
+        await e.db.flush()
+        ids.append(message.id)
+    await e.db.commit()
+    return str(sid), str(ids[1])
+
+
+def _feedback_url(sid: str, mid: str) -> str:
+    return f"{API}/sessions/{sid}/messages/{mid}/feedback"
+
+
+async def _put_feedback(e: Env) -> httpx.Response:
+    sid, mid = await _answer(e)
+    return await e.c.put(_feedback_url(sid, mid), json={"rating": "up"})
+
+
+async def _delete_feedback(e: Env) -> httpx.Response:
+    sid, mid = await _answer(e)
+    await e.ok(await e.c.put(_feedback_url(sid, mid), json={"rating": "down"}))
+    return await e.c.delete(_feedback_url(sid, mid))
+
+
+CASE = {"question": "something unrelated", "kind": "off_topic"}
+
+
+async def _case_id(e: Env) -> str:
+    return str((await e.ok(await e.c.post(f"{API}/evaluation/cases", json=CASE)))["id"])
+
+
+async def _create_case(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/evaluation/cases", json=CASE)
+
+
+async def _update_case(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/evaluation/cases/{await _case_id(e)}", json={"notes": "a note"})
+
+
+async def _delete_case(e: Env) -> httpx.Response:
+    return await e.c.delete(f"{API}/evaluation/cases/{await _case_id(e)}")
+
+
+async def _import_cases(e: Env) -> httpx.Response:
+    text = "version: 1\ncases:\n  - question: where is it\n    kind: off_topic\n"
+    return await e.c.post(
+        f"{API}/evaluation/cases/import",
+        content=text.encode(),
+        headers={"Content-Type": "application/yaml"},
+    )
+
+
+async def _start_run(e: Env) -> httpx.Response:
+    from magi.melchior import evaluation
+
+    await _case_id(e)
+    response = await e.c.post(f"{API}/evaluation/runs", json={"label": "audited"})
+    await evaluation.manager.join()
+    return response
+
+
 RECIPES: dict[str, Recipe] = {
+    "PUT /api/v1/sessions/{session_id}/messages/{message_id}/feedback": _put_feedback,
+    "DELETE /api/v1/sessions/{session_id}/messages/{message_id}/feedback": _delete_feedback,
+    "POST /api/v1/evaluation/cases": _create_case,
+    "PATCH /api/v1/evaluation/cases/{case_id}": _update_case,
+    "DELETE /api/v1/evaluation/cases/{case_id}": _delete_case,
+    "POST /api/v1/evaluation/cases/import": _import_cases,
+    "POST /api/v1/evaluation/runs": _start_run,
     "POST /api/v1/auth/password": _password,
     "POST /api/v1/auth/mfa/confirm": _mfa_confirm,
     "POST /api/v1/auth/mfa/disable": _mfa_disable,
