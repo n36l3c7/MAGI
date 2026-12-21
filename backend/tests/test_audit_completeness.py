@@ -47,6 +47,10 @@ NOT_AUDITED: dict[str, str] = {
     "DELETE /api/v1/sessions/{session_id}/draft": "drafts are never stored, logged or audited",
     "POST /api/v1/sessions/{session_id}/floor/take": "the floor is not audited (wave 8 design)",
     "POST /api/v1/evaluation/cases/from-feedback": "returns an unsaved draft; nothing changes",
+    "POST /api/v1/notifications/read-all": "the caller's own notification state",
+    "POST /api/v1/notifications/{notification_id}/read": "the caller's own notification state",
+    "DELETE /api/v1/notifications/{notification_id}": "the caller's own notification state",
+    "PUT /api/v1/notifications/preferences": "the caller's own notification switches",
 }
 
 
