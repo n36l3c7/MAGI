@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from magi import __version__
 from magi.balthasar.adapters import register_all
+from magi.balthasar.health import HealthMonitor
 from magi.balthasar.registry import registry
 from magi.casper.clock import SystemClock
 from magi.casper.errors import install_error_handlers
@@ -58,7 +59,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if get_settings().indexer_enabled:
         worker = indexer.IndexerWorker()
         worker.start()
+    monitor = HealthMonitor(get_settings().provider_health_interval_seconds)
+    monitor.start()
     yield
+    await monitor.stop()
     if worker is not None:
         await worker.stop()
     embedding.close_runner()

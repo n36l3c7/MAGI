@@ -210,6 +210,15 @@ class RoleOut(BaseModel):
     updated_at: datetime
 
 
+class RoleBriefOut(BaseModel):
+    """A role as seen by someone who assigns roles but does not manage them."""
+
+    id: uuid.UUID
+    name: str
+    description: str
+    is_system: bool
+
+
 class RoleCreate(StrictModel):
     name: RoleName
     description: RoleDescription = ""

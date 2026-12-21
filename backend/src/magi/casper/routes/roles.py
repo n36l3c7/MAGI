@@ -10,14 +10,18 @@ from sqlalchemy.exc import IntegrityError
 from magi.casper import accounts, audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
-from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination, raise_service_error
-from magi.casper.schemas import Page, PermissionOut, RoleCreate, RoleOut, RoleUpdate
+from magi.casper.schemas import Page, PermissionOut, RoleBriefOut, RoleCreate, RoleOut, RoleUpdate
 
 router = APIRouter(tags=["roles"])
 
 Manager = Annotated[AuthContext, Depends(require(permissions.ROLES_MANAGE))]
+# Whoever assigns roles to users must be able to see which roles exist.
+RoleReader = Annotated[
+    AuthContext, Depends(require_any(permissions.ROLES_MANAGE, permissions.USERS_MANAGE))
+]
 
 
 def _not_found() -> Exception:
@@ -78,7 +82,11 @@ async def list_permissions(_: Manager) -> Page[PermissionOut]:
 
 
 @router.get("/roles")
-async def list_roles(_: Manager, db: DbSession, page: Pagination) -> Page[RoleOut]:
+async def list_roles(
+    ctx: RoleReader, db: DbSession, page: Pagination
+) -> Page[RoleOut] | Page[RoleBriefOut]:
+    """Full roles (permissions, member counts) for ``roles.manage``; id, name, description
+    and ``is_system`` only for holders of ``users.manage`` alone."""
     total = int((await db.execute(select(func.count()).select_from(Role))).scalar_one())
     counts = select(User.role_id, func.count().label("n")).group_by(User.role_id).subquery()
     rows = (
@@ -90,7 +98,22 @@ async def list_roles(_: Manager, db: DbSession, page: Pagination) -> Page[RoleOu
             .offset(page.offset)
         )
     ).all()
-    return Page(
+    if not ctx.has(permissions.ROLES_MANAGE):
+        return Page[RoleBriefOut](
+            items=[
+                RoleBriefOut(
+                    id=role.id,
+                    name=role.name,
+                    description=role.description,
+                    is_system=role.is_system,
+                )
+                for role, _ in rows
+            ],
+            total=total,
+            limit=page.limit,
+            offset=page.offset,
+        )
+    return Page[RoleOut](
         items=[_out(role, int(n)) for role, n in rows],
         total=total,
         limit=page.limit,

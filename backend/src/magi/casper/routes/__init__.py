@@ -15,6 +15,7 @@ from magi.casper.routes import (
     search,
     settings,
     sources,
+    status,
     users,
 )
 
@@ -32,3 +33,4 @@ api_router.include_router(documents.router)
 api_router.include_router(entities.router)
 api_router.include_router(search.router)
 api_router.include_router(audit.router)
+api_router.include_router(status.router)

@@ -8,10 +8,11 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 
 from magi.casper import permissions
-from magi.casper.audit import PERSONAL_KEY
+from magi.casper.audit import PERSONAL_KEY, AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, require
 from magi.casper.models import AuditEvent
 from magi.casper.routes.common import Pagination
@@ -20,6 +21,21 @@ from magi.casper.schemas import AuditEventOut, Page
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 Reader = Annotated[AuthContext, Depends(require(permissions.AUDIT_READ))]
+
+
+class AuditCatalogue(BaseModel):
+    """The values the ``action`` and ``target_type`` filters accept."""
+
+    actions: list[str]
+    target_types: list[str]
+
+
+@router.get("/actions")
+async def list_audit_actions(_: Reader) -> AuditCatalogue:
+    return AuditCatalogue(
+        actions=sorted(a.value for a in AuditAction),
+        target_types=sorted(t.value for t in AuditTarget),
+    )
 
 
 @router.get("")

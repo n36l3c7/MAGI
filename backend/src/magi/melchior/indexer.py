@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import enum
 import logging
+import time
 import uuid
 from collections import Counter
 from dataclasses import dataclass
@@ -623,6 +624,8 @@ class IndexerWorker:
         self._wake = asyncio.Event()
         self._warm = False
         self._mismatch_logged = False
+        self._last_beat: float | None = None
+        self._busy = False
 
     @property
     def maker(self) -> async_sessionmaker[AsyncSession]:
@@ -634,6 +637,22 @@ class IndexerWorker:
 
     def notify(self) -> None:
         self._wake.set()
+
+    # --- liveness (read by the status endpoint) ---
+
+    def heartbeat_age(self) -> float | None:
+        """Seconds since the loop last showed a sign of life (None: never ran)."""
+        return None if self._last_beat is None else time.monotonic() - self._last_beat
+
+    def is_alive(self) -> bool:
+        """The loop task runs, and either is working on a document or has gone through its
+        loop recently (an idle or failing loop waits at most ``MAX_BACKOFF_SECONDS``)."""
+        if self._task is None or self._task.done():
+            return False
+        if self._busy:
+            return True
+        age = self.heartbeat_age()
+        return age is not None and age < MAX_BACKOFF_SECONDS + self.poll_seconds + 30
 
     async def run_once(self) -> IndexResult | None:
         """Recover stuck work, then claim and index one document. None if idle."""
@@ -651,17 +670,28 @@ class IndexerWorker:
                     return None
                 # Download/load the model before claiming, so a slow first download
                 # never counts against the stuck timeout.
-                await self.runner.warm_up()
+                self._busy = True
+                try:
+                    await self.runner.warm_up()
+                finally:
+                    self._busy = False
+                    self._last_beat = time.monotonic()
                 self._warm = True
             c = await claim_next(db)
             await db.commit()
         if c is None:
             return None
-        return await process(c, sessionmaker=self.maker, runner=self.runner)
+        self._busy = True
+        try:
+            return await process(c, sessionmaker=self.maker, runner=self.runner)
+        finally:
+            self._busy = False
+            self._last_beat = time.monotonic()
 
     async def _loop(self) -> None:
         failures = 0
         while True:
+            self._last_beat = time.monotonic()
             try:
                 result = await self.run_once()
                 failures = 0
@@ -680,15 +710,29 @@ class IndexerWorker:
                 await asyncio.wait_for(self._wake.wait(), delay)
 
     def start(self) -> None:
+        global _current_worker
         if self._task is None:
+            self._last_beat = time.monotonic()
             self._task = asyncio.create_task(self._loop(), name="magi-indexer")
+            _current_worker = self
 
     async def stop(self) -> None:
+        global _current_worker
+        if _current_worker is self:
+            _current_worker = None
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+
+
+_current_worker: IndexerWorker | None = None
+
+
+def current_worker() -> IndexerWorker | None:
+    """The background worker started by this process, if any."""
+    return _current_worker
 
 
 __all__ = [
@@ -698,6 +742,7 @@ __all__ = [
     "IndexerWorker",
     "claim",
     "claim_next",
+    "current_worker",
     "ensure_model",
     "index_document",
     "process",

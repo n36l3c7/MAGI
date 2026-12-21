@@ -98,6 +98,7 @@ class FakeEmbedder:
 
     model_name = "fake/hashed-bag-of-words"
     dimension = EMBEDDING_DIMENSIONS
+    is_loaded = True
 
     def __init__(self) -> None:
         self.passage_calls: list[list[str]] = []
@@ -216,6 +217,10 @@ class OnnxE5Embedder:
                 self._input_names = {i.name for i in session.get_inputs()}
                 self._session = session
             return self._session
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._session is not None
 
     def warm_up(self) -> None:
         """Download (first time) and load the model now."""
