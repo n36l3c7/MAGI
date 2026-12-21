@@ -68,8 +68,8 @@
   --control-lg: 44px;
   --target: var(--control);
   --page-narrow: 40rem;
-  --page-default: 62.5rem;
-  --page-wide: 80rem;
+  --page-default: none;
+  --page-wide: none;
   --sidebar-width: 15.5rem;
   --sidebar-width-collapsed: 4.75rem;
 
