@@ -1,0 +1,375 @@
+"""Every mutating route writes an audit event with author and time.
+
+The routes are enumerated from the application's OpenAPI table: every POST, PUT,
+PATCH and DELETE under ``/api/v1``. Each one must either appear in ``NOT_AUDITED``
+(with the reason it needs no event of its own) or have a recipe in ``RECIPES`` that
+arranges what it needs, calls it successfully and lets the test check that at least
+one new audit event was written, with the caller as actor and a timestamp. A new
+mutating route without a recipe fails ``test_every_mutating_route_is_covered``.
+"""
+
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from magi.casper.clock import FakeClock
+from magi.casper.models import AuditEvent, Message, MessageStatus, User
+from magi.main import create_app
+from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
+from tests.fake_provider import FakeProvider
+from tests.helpers import role_id
+from tests.test_auth_mfa import code_for
+
+pytestmark = pytest.mark.integration
+
+API = "/api/v1"
+MUTATING = ("post", "put", "patch", "delete")
+
+# Mutating routes with no audit event of their own, and why.
+NOT_AUDITED: dict[str, str] = {
+    "POST /api/v1/auth/login": "writes login.succeeded / login.failed itself (no caller yet)",
+    "POST /api/v1/auth/mfa/verify": "completes a login: login events, no caller identity yet",
+    "POST /api/v1/auth/logout": "ends the caller's own login session; changes nothing else",
+    "POST /api/v1/auth/mfa/enroll": "starts an enrolment; the change is audited at confirm",
+    "POST /api/v1/search": "a read with a body",
+    "POST /api/v1/sessions/{session_id}/messages": "a chat turn: stored as session history",
+}
+
+
+@dataclass
+class Env:
+    c: httpx.AsyncClient
+    admin: User
+    db: AsyncSession
+    clock: FakeClock
+    general_id: str
+    make_user: MakeUser
+
+    async def ok(self, r: httpx.Response) -> Any:
+        assert r.status_code < 300, r.text
+        return r.json() if r.content else None
+
+    async def doc(self, **extra: Any) -> str:
+        body = {"title": "Doc", "collection_id": self.general_id, "content": "text 10.0.0.1"}
+        return str((await self.ok(await self.c.post(f"{API}/documents", json=body | extra)))["id"])
+
+    async def session(self) -> str:
+        body = {"title": "Triage", "provider": "local", "model": "llama3"}
+        return str((await self.ok(await self.c.post(f"{API}/sessions", json=body)))["id"])
+
+    async def collection(self) -> str:
+        body = {"name": f"c-{uuid.uuid4().hex[:6]}", "allowed_providers": ["local"]}
+        return str((await self.ok(await self.c.post(f"{API}/collections", json=body)))["id"])
+
+    async def enroll(self) -> str:
+        r = await self.c.post(f"{API}/auth/mfa/enroll", json={"password": DEFAULT_PASSWORD})
+        return str((await self.ok(r))["secret"])
+
+    async def enable_mfa(self) -> str:
+        secret = await self.enroll()
+        await self.ok(
+            await self.c.post(
+                f"{API}/auth/mfa/confirm", json={"code": code_for(secret, self.clock)}
+            )
+        )
+        self.clock.advance(timedelta(seconds=60))  # the next code is not a replay
+        return secret
+
+
+Recipe = Callable[[Env], Awaitable[httpx.Response]]
+
+
+async def _password(e: Env) -> httpx.Response:
+    body = {"current_password": DEFAULT_PASSWORD, "new_password": "a different long passphrase"}
+    return await e.c.post(f"{API}/auth/password", json=body)
+
+
+async def _mfa_confirm(e: Env) -> httpx.Response:
+    secret = await e.enroll()
+    return await e.c.post(f"{API}/auth/mfa/confirm", json={"code": code_for(secret, e.clock)})
+
+
+async def _mfa_disable(e: Env) -> httpx.Response:
+    secret = await e.enable_mfa()
+    body = {"password": DEFAULT_PASSWORD, "code": code_for(secret, e.clock)}
+    return await e.c.post(f"{API}/auth/mfa/disable", json=body)
+
+
+async def _recovery_codes(e: Env) -> httpx.Response:
+    secret = await e.enable_mfa()
+    body = {"password": DEFAULT_PASSWORD, "code": code_for(secret, e.clock)}
+    return await e.c.post(f"{API}/auth/mfa/recovery-codes", json=body)
+
+
+async def _create_user(e: Env) -> httpx.Response:
+    body = {
+        "username": "newbie",
+        "display_name": "Newbie",
+        "role_id": await role_id(e.db, "reader"),
+        "password": "temporary long passphrase",
+    }
+    return await e.c.post(f"{API}/users", json=body)
+
+
+async def _update_user(e: Env) -> httpx.Response:
+    user = await e.make_user()
+    return await e.c.patch(f"{API}/users/{user.id}", json={"display_name": "Renamed"})
+
+
+async def _reset_password(e: Env) -> httpx.Response:
+    user = await e.make_user()
+    body = {"password": "temporary long passphrase"}
+    return await e.c.post(f"{API}/users/{user.id}/reset-password", json=body)
+
+
+async def _reset_mfa(e: Env) -> httpx.Response:
+    user = await e.make_user(mfa=True)
+    return await e.c.post(f"{API}/users/{user.id}/reset-mfa")
+
+
+async def _role_id(e: Env) -> str:
+    r = await e.c.post(f"{API}/roles", json={"name": "analyst", "permissions": ["sessions.use"]})
+    return str((await e.ok(r))["id"])
+
+
+async def _create_role(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/roles", json={"name": "analyst", "permissions": []})
+
+
+async def _update_role(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/roles/{await _role_id(e)}", json={"description": "x"})
+
+
+async def _delete_role(e: Env) -> httpx.Response:
+    return await e.c.delete(f"{API}/roles/{await _role_id(e)}")
+
+
+async def _security_settings(e: Env) -> httpx.Response:
+    return await e.c.put(f"{API}/settings/security", json={"mfa_required_for_all": True})
+
+
+async def _create_session(e: Env) -> httpx.Response:
+    body = {"title": "Triage", "provider": "local", "model": "llama3"}
+    return await e.c.post(f"{API}/sessions", json=body)
+
+
+async def _update_session(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/sessions/{await e.session()}", json={"title": "Renamed"})
+
+
+async def _delete_session(e: Env) -> httpx.Response:
+    return await e.c.delete(f"{API}/sessions/{await e.session()}")
+
+
+async def _set_source(e: Env) -> httpx.Response:
+    sid, did = await e.session(), await e.doc()
+    return await e.c.put(f"{API}/sessions/{sid}/sources/{did}", json={"state": "excluded"})
+
+
+async def _session_collections(e: Env) -> httpx.Response:
+    body = {"collection_ids": [e.general_id]}
+    return await e.c.put(f"{API}/sessions/{await e.session()}/collections", json=body)
+
+
+async def _save_as_document(e: Env) -> httpx.Response:
+    sid = uuid.UUID(await e.session())
+    now = e.clock.now()
+    for seq, role in ((1, "user"), (2, "assistant")):
+        e.db.add(
+            Message(
+                session_id=sid,
+                seq=seq,
+                role=role,
+                content=f"{role} text",
+                status=MessageStatus.COMPLETE.value,
+                provider="local",
+                model="llama3",
+                created_at=now,
+                updated_at=now,
+                completed_at=now,
+            )
+        )
+    await e.db.commit()
+    body = {"title": "Research", "collection_id": e.general_id}
+    return await e.c.post(f"{API}/sessions/{sid}/save-as-document", json=body)
+
+
+async def _update_provider(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/providers/local", json={"base_url": "http://ollama:11434"})
+
+
+async def _test_provider(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/providers/local/test")
+
+
+async def _create_collection(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/collections", json={"name": "New", "allowed_providers": []})
+
+
+async def _update_collection(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/collections/{await e.collection()}", json={"archived": True})
+
+
+async def _delete_collection(e: Env) -> httpx.Response:
+    return await e.c.delete(f"{API}/collections/{await e.collection()}")
+
+
+async def _create_document(e: Env) -> httpx.Response:
+    body = {"title": "Doc", "collection_id": e.general_id, "content": "x"}
+    return await e.c.post(f"{API}/documents", json=body)
+
+
+async def _import_document(e: Env) -> httpx.Response:
+    return await e.c.post(
+        f"{API}/documents/import",
+        files={"file": ("notes.md", b"# Notes\n\nSome text.", "application/octet-stream")},
+        data={"collection_id": e.general_id},
+    )
+
+
+async def _update_document(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/documents/{await e.doc()}", json={"title": "Renamed"})
+
+
+async def _delete_document(e: Env) -> httpx.Response:
+    return await e.c.delete(f"{API}/documents/{await e.doc()}")
+
+
+async def _restore_document(e: Env) -> httpx.Response:
+    did = await e.doc()
+    await e.ok(await e.c.delete(f"{API}/documents/{did}"))
+    return await e.c.post(f"{API}/documents/{did}/restore")
+
+
+async def _put_content(e: Env) -> httpx.Response:
+    return await e.c.put(f"{API}/documents/{await e.doc()}/content", json={"content": "new"})
+
+
+async def _reindex(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/documents/{await e.doc()}/reindex")
+
+
+async def _add_override(e: Env) -> httpx.Response:
+    body = {"type": "ip", "value": "10.0.0.9", "action": "add"}
+    return await e.c.post(f"{API}/documents/{await e.doc()}/entities/overrides", json=body)
+
+
+async def _clear_override(e: Env) -> httpx.Response:
+    did = await e.doc()
+    body = {"type": "ip", "value": "10.0.0.9", "action": "add"}
+    await e.ok(await e.c.post(f"{API}/documents/{did}/entities/overrides", json=body))
+    return await e.c.delete(
+        f"{API}/documents/{did}/entities/overrides", params={"type": "ip", "value": "10.0.0.9"}
+    )
+
+
+RECIPES: dict[str, Recipe] = {
+    "POST /api/v1/auth/password": _password,
+    "POST /api/v1/auth/mfa/confirm": _mfa_confirm,
+    "POST /api/v1/auth/mfa/disable": _mfa_disable,
+    "POST /api/v1/auth/mfa/recovery-codes": _recovery_codes,
+    "POST /api/v1/users": _create_user,
+    "PATCH /api/v1/users/{user_id}": _update_user,
+    "POST /api/v1/users/{user_id}/reset-password": _reset_password,
+    "POST /api/v1/users/{user_id}/reset-mfa": _reset_mfa,
+    "POST /api/v1/roles": _create_role,
+    "PATCH /api/v1/roles/{role_id}": _update_role,
+    "DELETE /api/v1/roles/{role_id}": _delete_role,
+    "PUT /api/v1/settings/security": _security_settings,
+    "POST /api/v1/sessions": _create_session,
+    "PATCH /api/v1/sessions/{session_id}": _update_session,
+    "DELETE /api/v1/sessions/{session_id}": _delete_session,
+    "PUT /api/v1/sessions/{session_id}/sources/{document_id}": _set_source,
+    "PUT /api/v1/sessions/{session_id}/collections": _session_collections,
+    "POST /api/v1/sessions/{session_id}/save-as-document": _save_as_document,
+    "PATCH /api/v1/providers/{provider_id}": _update_provider,
+    "POST /api/v1/providers/{provider_id}/test": _test_provider,
+    "POST /api/v1/collections": _create_collection,
+    "PATCH /api/v1/collections/{collection_id}": _update_collection,
+    "DELETE /api/v1/collections/{collection_id}": _delete_collection,
+    "POST /api/v1/documents": _create_document,
+    "POST /api/v1/documents/import": _import_document,
+    "PATCH /api/v1/documents/{doc_id}": _update_document,
+    "DELETE /api/v1/documents/{doc_id}": _delete_document,
+    "POST /api/v1/documents/{doc_id}/restore": _restore_document,
+    "PUT /api/v1/documents/{doc_id}/content": _put_content,
+    "POST /api/v1/documents/{doc_id}/reindex": _reindex,
+    "POST /api/v1/documents/{doc_id}/entities/overrides": _add_override,
+    "DELETE /api/v1/documents/{doc_id}/entities/overrides": _clear_override,
+}
+
+
+def mutating_routes() -> set[str]:
+    schema = create_app().openapi()
+    return {
+        f"{method.upper()} {path}"
+        for path, operations in schema["paths"].items()
+        if path.startswith(API + "/")
+        for method in operations
+        if method in MUTATING
+    }
+
+
+def test_every_mutating_route_is_covered() -> None:
+    routes = mutating_routes()
+    assert routes, "no mutating route found: the enumeration is broken"
+    uncovered = routes - set(RECIPES) - set(NOT_AUDITED)
+    assert uncovered == set(), "add a recipe (or a justified NOT_AUDITED entry)"
+    assert set(RECIPES) & set(NOT_AUDITED) == set()
+    # No stale entries for routes that no longer exist.
+    assert (set(RECIPES) | set(NOT_AUDITED)) - routes == set()
+
+
+async def _event_ids(db: AsyncSession) -> set[uuid.UUID]:
+    ids = set((await db.execute(select(AuditEvent.id))).scalars())
+    await db.commit()
+    return ids
+
+
+@pytest.mark.parametrize("route", sorted(RECIPES))
+async def test_mutating_route_writes_an_audit_event(
+    route: str,
+    make_user: MakeUser,
+    client_for: ClientFor,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    general_id: str,
+    fake_provider: FakeProvider,
+    fake_embedder: Any,
+) -> None:
+    admin = await make_user("boss", role="admin")
+    env = Env(await client_for(admin), admin, db_session, clock, general_id, make_user)
+    recipe = RECIPES[route]
+    # The recipe arranges what it needs (writing events of its own) and makes the call
+    # under test last: snapshot the event ids right before every request it sends.
+    snapshots: list[set[uuid.UUID]] = []
+    original = env.c.send
+
+    async def snapshot_send(request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        snapshots.append(await _event_ids(db_session))
+        return await original(request, **kwargs)
+
+    env.c.send = snapshot_send  # type: ignore[method-assign]
+    response = await recipe(env)
+    assert response.status_code < 300, response.text
+    events = (
+        (
+            await db_session.execute(
+                select(AuditEvent)
+                .where(AuditEvent.id.not_in(snapshots[-1]))
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert events, f"{route} wrote no audit event"
+    assert all(e.at is not None for e in events)
+    assert any(e.actor_id == admin.id for e in events), [e.action for e in events]

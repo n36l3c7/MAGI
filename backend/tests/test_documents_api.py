@@ -498,10 +498,11 @@ async def test_audit_events_are_recorded_without_content(
         "changed": ["title", "tags"],
         "personal": True,
     }
+    # Visible to auditors once the document is shared: the event names the new state.
     assert by_action["document.visibility_changed"].details == {
         "from": "personal",
         "to": "shared",
-        "personal": True,
+        "personal": False,
     }
     assert by_action["document.deleted"].details == {"personal": False}  # shared by then
     assert "sha256" not in by_action["document.imported"].details
