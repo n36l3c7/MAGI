@@ -500,6 +500,22 @@ document, so a document cannot end the block or forge another source. The questi
 past turns replayed as history keep their text, but cannot open or close the block or
 a source either.
 
+**Model knowledge and grounding.** Each session has a `model_knowledge` switch (create
+and `PATCH /sessions/{id}`, owner only; new sessions take `MAGI_MODEL_KNOWLEDGE_DEFAULT`,
+`true` by default). Off: the model is told to answer only from the reference material,
+cite every claim, say what is missing and never fill gaps from memory. On: it prefers the
+material and cites it, and must say that anything else is general knowledge, outside the
+cited material. When retrieval finds nothing, the prompt says no reference material was
+found. When the AT Field left collections out, the prompt names those the asker can see
+(names only), so the answer can say why material may be missing. Every answer stores
+`grounding`, computed from the saved text and the citations that match the context
+sent: `sourced` (cited, and every substantive paragraph of at least 120 characters
+cites or is introduced by a cited paragraph), `partial` (cited, but some substantive
+paragraph is not; lists of sources, courtesy lines and statements that information is
+missing do not count) or `none` (no valid citation). Messages carry `grounding` and
+`model_knowledge` (the switch for that turn), `done` and `answer.done` carry
+`grounding`; withheld answers show `null`.
+
 Context tuning (defaults in `env.example`): `MAGI_CONTEXT_TOKEN_BUDGET`,
 `MAGI_CONTEXT_SAFETY_MARGIN`, `MAGI_CONTEXT_RETRIEVED_LIMIT`,
 `MAGI_CONTEXT_PINNED_CHUNKS`, `MAGI_CONTEXT_FOLLOWUP_WORDS`.
@@ -559,6 +575,30 @@ personal pins are ignored and personal documents cannot be pinned
 (`409 personal_document_in_shared_session`). A session cannot be shared while an answer
 is streaming (`409 stream_in_progress`). Changes of a session's provider or model are
 audited (`session.model_changed`).
+
+## Answer quality
+
+- **Feedback.** Anyone who can read an answer can rate it (thumbs up or down, reasons for a
+  down rating, an optional note); one rating per user and answer, changed or removed at will.
+  Reviewers (`feedback.read`) see a list and counts per model, only for answers they may read
+  themselves: private sessions and withheld answers never show up.
+- **Evaluation set.** Cases (a question, what retrieval should find or that nothing relevant
+  exists) are kept in the database, exported to and imported from YAML, and can be drafted
+  from a piece of feedback. Expected documents must be live shared documents.
+- **Runs.** A run tests retrieval only (no provider call, no tokens), as a reader of shared
+  documents only: nobody's personal document is ever searched. The chosen provider's AT Field
+  applies. Metrics: recall at 5 and 10, MRR and off-topic rejection, overall and by kind.
+  One run at a time; it runs in the background and ends `done` or `failed`.
+
+```bash
+python -m magi.cli eval run [--label <text>] [--provider <id>]   # prints the metrics table
+python -m magi.cli eval export cases.yaml
+python -m magi.cli eval import cases.yaml
+```
+
+Permissions: `feedback.read` (review list), `evaluation.read` and `evaluation.manage` (cases
+and runs; both also need `documents.read_shared`). Administrators hold all three, editors
+`evaluation.read`.
 
 ## Collaborative sessions
 
