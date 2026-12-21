@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.balthasar.at_field import ATFieldViolation
 from magi.balthasar.dispatch import dispatch
 from magi.balthasar.registry import ProviderLease
-from magi.balthasar.types import ChatRequest, Done, ProviderError, TextDelta, Usage
+from magi.balthasar.types import ChatRequest, Done, ProviderError, TextDelta, TextReset, Usage
 from magi.casper import audit
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
@@ -237,6 +237,11 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Emit, progress:
                 await send(sse_event("delta", {"text": text}))
                 if time.monotonic() - progress.last_persist >= PERSIST_INTERVAL_SECONDS:
                     await _write_partial(turn, progress)
+            elif isinstance(event, TextReset):
+                # What was streamed so far was reasoning: nothing of it is kept.
+                progress.parts.clear()
+                await send(sse_event("reset", {}))
+                await _write_partial(turn, progress)
             elif isinstance(event, Usage):
                 progress.usage = event
             elif isinstance(event, Done):

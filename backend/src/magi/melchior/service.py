@@ -97,7 +97,16 @@ async def validate_provider_ids(db: AsyncSession, provider_ids: Iterable[str]) -
     unique = list(dict.fromkeys(provider_ids))
     if unique:
         known = set(
-            (await db.execute(select(ProviderRow.id).where(ProviderRow.id.in_(unique)))).scalars()
+            (
+                await db.execute(
+                    # Share-locked until commit: a change of the provider's destination
+                    # (which takes the row for update) and a list that starts allowing it
+                    # cannot interleave.
+                    select(ProviderRow.id)
+                    .where(ProviderRow.id.in_(unique))
+                    .with_for_update(read=True)
+                )
+            ).scalars()
         )
         if unknown := [p for p in unique if p not in known]:
             raise MelchiorError(

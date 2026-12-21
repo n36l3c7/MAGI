@@ -1,21 +1,24 @@
 """Model providers: listing and models for any session user, configuration for admins."""
 
-import asyncio
 import ipaddress
 import time
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 import anyio
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, StringConstraints, field_validator, model_validator
 from sqlalchemy import any_, exists, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.balthasar import health as health_service
+from magi.balthasar import provider_settings
+from magi.balthasar.health import HEALTH_TIMEOUT_SECONDS
 from magi.balthasar.models import ProviderRow
 from magi.balthasar.provider_config import ResolvedProvider, encrypt_api_key, resolve
 from magi.balthasar.registry import ProviderUnavailable, registry
-from magi.balthasar.types import ModelInfo, ProviderError, ProviderHealth
+from magi.balthasar.types import ModelInfo, ProviderError
 from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
@@ -25,21 +28,26 @@ from magi.melchior.models import Collection, Document
 router = APIRouter(prefix="/providers", tags=["providers"])
 
 Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
-Manager = Annotated[AuthContext, Depends(require(permissions.PROVIDERS_MANAGE))]
+# Minimum time between two manual tests of the same provider.
+TEST_COOLDOWN_SECONDS = 5.0
+_last_test: dict[str, float] = {}
 
-HEALTH_CACHE_SECONDS = 30.0
-HEALTH_TIMEOUT_SECONDS = 4.0
+Manager = Annotated[AuthContext, Depends(require(permissions.PROVIDERS_MANAGE))]
 
 HealthLabel = Literal["ok", "degraded", "down", "unknown"]
 
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-ApiKey = Annotated[str, StringConstraints(max_length=2000)]
+# A key, or for Gemini a service-account JSON; each kind has its own tighter limit.
+ApiKey = Annotated[str, StringConstraints(max_length=provider_settings.SERVICE_ACCOUNT_MAX_LENGTH)]
 BaseUrl = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
 
 
 class HealthOut(BaseModel):
+    """The last recorded check. ``checked_at`` is null when none has run yet."""
+
     status: HealthLabel
     detail: str = ""
+    checked_at: datetime | None = None
 
 
 class ProviderOut(BaseModel):
@@ -48,11 +56,18 @@ class ProviderOut(BaseModel):
     kind: str
     enabled: bool
     configured: bool
+    # The kind needs a stored or environment credential (Gemini may use ADC instead).
+    requires_key: bool
+    # What the write-only ``api_key`` field takes for this kind.
+    credential: Literal["api_key", "service_account"]
+    allows_custom_base_url: bool
     key_source: Literal["database", "environment"] | None
     health: HealthOut
     # Present only for holders of ``providers.manage``.
     base_url: str | None = None
     settings: dict[str, Any] | None = None
+    # Names of the settings this kind accepts (the others are rejected).
+    setting_keys: list[str] | None = None
     # A stored key exists but cannot be decrypted with the current secret key.
     key_unreadable: bool | None = None
 
@@ -146,68 +161,62 @@ class TestResultOut(BaseModel):
 
     status: HealthLabel
     detail: str
+    checked_at: datetime | None = None
 
 
-# --- health cache --------------------------------------------------------------------
-
-_health_cache: dict[str, tuple[float, str, ProviderHealth]] = {}
+# --- health --------------------------------------------------------------------------
 
 
-def clear_health_cache(provider_id: str | None = None) -> None:
-    if provider_id is None:
-        _health_cache.clear()
-    else:
-        _health_cache.pop(provider_id, None)
-
-
-async def _run_health(config: ResolvedProvider) -> ProviderHealth:
-    try:
-        with anyio.fail_after(HEALTH_TIMEOUT_SECONDS):
-            async with registry.lease(config) as provider:
-                return await provider.health()
-    except TimeoutError:
-        return ProviderHealth("down", "The provider did not answer in time")
-    except ProviderUnavailable as exc:
-        return ProviderHealth("down", exc.message)
-    except ProviderError as exc:
-        return ProviderHealth("down", exc.message)
-    except Exception:
-        return ProviderHealth("down", "The health check failed")
-
-
-async def _health(config: ResolvedProvider, *, fresh: bool = False) -> HealthOut:
+def recorded_health(config: ResolvedProvider) -> HealthOut:
+    """What to show for a provider: its last recorded check, never a live call."""
     status_ = registry.status(config)
     if not status_.enabled:
         return HealthOut(status="unknown", detail="Disabled")
     if not status_.configured:
         return HealthOut(status="unknown", detail="Not configured")
-    fingerprint = config.fingerprint()
-    now = time.monotonic()
-    cached = _health_cache.get(config.id)
-    if not fresh and cached is not None and cached[0] > now and cached[1] == fingerprint:
-        result = cached[2]
+    if config.health_status not in ("ok", "degraded", "down"):
+        return HealthOut(status="unknown", detail="Not checked yet")
+    return HealthOut(
+        status=config.health_status,  # type: ignore[arg-type]
+        detail=config.health_detail,
+        checked_at=config.health_checked_at,
+    )
+
+
+async def _check_and_record(db: DbSession, config: ResolvedProvider) -> None:
+    """Run a check now and record it (or forget the old one when it cannot run)."""
+    if registry.status(config).usable:
+        await health_service.record(db, config, await health_service.run_check(config))
     else:
-        result = await _run_health(config)
-        _health_cache[config.id] = (now + HEALTH_CACHE_SECONDS, fingerprint, result)
-    return HealthOut(status=result.status, detail=result.detail)
+        await health_service.clear(db, config)
+    await db.commit()
 
 
-def _out(config: ResolvedProvider, health: HealthOut, *, manager: bool) -> ProviderOut:
+def _out(config: ResolvedProvider, *, manager: bool) -> ProviderOut:
     status_ = registry.status(config)
+    spec = registry.kind_spec(config.kind)
     out = ProviderOut(
         id=config.id,
         display_name=config.display_name,
         kind=config.kind,
         enabled=config.enabled,
         configured=status_.configured,
+        requires_key=bool(spec and spec.requires_key),
+        credential=(
+            "service_account"
+            if config.kind in provider_settings.SERVICE_ACCOUNT_KINDS
+            else "api_key"
+        ),
+        allows_custom_base_url=bool(spec and spec.allows_custom_base_url),
         key_source=config.key_source,
-        health=health,
+        health=recorded_health(config),
     )
     if manager:
         out.base_url = (
             strip_userinfo(config.base_url.get_secret_value()) if config.base_url else None
         )
         out.settings = dict(config.settings)
+        out.setting_keys = sorted(provider_settings.SETTINGS_SCHEMAS.get(config.kind, {}))
         out.key_unreadable = config.key_unreadable
     return out
 
@@ -229,10 +238,9 @@ async def _load(db: DbSession, provider_id: str) -> ResolvedProvider:
 @router.get("")
 async def list_providers(ctx: Member, db: DbSession) -> list[ProviderOut]:
     configs = await registry.load_all(db)
-    await db.commit()  # no transaction is held while providers are contacted
-    healths = await asyncio.gather(*(_health(c) for c in configs))
+    await db.commit()
     manager = ctx.has(permissions.PROVIDERS_MANAGE)
-    return [_out(c, h, manager=manager) for c, h in zip(configs, healths, strict=True)]
+    return [_out(c, manager=manager) for c in configs]
 
 
 @router.get("/{provider_id}/models")
@@ -273,6 +281,23 @@ async def update_provider(
     changed: list[str] = []
     details: dict[str, object] = {}
 
+    new_settings: dict[str, Any] | None = None
+    if "settings" in fields and body.settings is not None:
+        try:
+            new_settings = provider_settings.validate_settings(row.kind, body.settings)
+        except ValueError as exc:
+            raise api_error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_settings", str(exc)
+            ) from None
+    new_key: str | None = None
+    if "api_key" in fields and body.api_key:
+        try:
+            new_key = provider_settings.validate_credentials(row.kind, body.api_key)
+        except provider_settings.InvalidCredentials as exc:
+            raise api_error(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_credentials", str(exc)
+            ) from None
+
     if "enabled" in fields and body.enabled is not None and body.enabled != row.enabled:
         details["enabled"] = {"before": row.enabled, "after": body.enabled}
         row.enabled = body.enabled
@@ -284,7 +309,6 @@ async def update_provider(
     ):
         row.display_name = body.display_name
         changed.append("display_name")
-    new_key = body.api_key if "api_key" in fields and body.api_key else None
     if "base_url" in fields and body.base_url != row.base_url:
         spec = registry.kind_spec(row.kind)
         if body.base_url and not (spec and spec.allows_custom_base_url):
@@ -293,17 +317,7 @@ async def update_provider(
                 "base_url_not_allowed",
                 "This provider does not accept a custom base URL",
             )
-        # Changing where a provider sends the documents it may read is also a change to
-        # what the AT Field lets out: it needs the collection managers' permission.
-        if not ctx.has(permissions.COLLECTIONS_MANAGE) and await _named_in_allowed_lists(
-            db, row.id
-        ):
-            raise api_error(
-                status.HTTP_403_FORBIDDEN,
-                "permission_denied",
-                "Changing the address of a provider that collections or documents allow "
-                "needs the collections.manage permission",
-            )
+        await _require_destination_right(db, ctx, row.id, "address")
         details["base_url"] = {
             "before": _url_for_audit(row.base_url),
             "after": _url_for_audit(body.base_url),
@@ -314,6 +328,10 @@ async def update_provider(
             # A stored key must never follow a new destination: set it again.
             row.api_key_encrypted = None
             changed.append("api_key")
+    if new_key is not None or ("api_key" in fields and row.api_key_encrypted is not None):
+        # Other credentials make documents go out as another identity: for a provider
+        # that collections or documents allow, that is the collection managers' call.
+        await _require_destination_right(db, ctx, row.id, "credentials")
     if new_key is not None:
         row.api_key_encrypted = encrypt_api_key(row.id, new_key)
         if "api_key" not in changed:
@@ -322,14 +340,23 @@ async def update_provider(
         row.api_key_encrypted = None
         if "api_key" not in changed:
             changed.append("api_key")
-    if "settings" in fields and body.settings is not None and body.settings != row.settings:
+    if new_settings is not None and new_settings != row.settings:
         old_settings = dict(row.settings or {})
+        moved = provider_settings.destination_changes(old_settings, new_settings)
+        if moved:
+            # Project and location decide where documents are sent, like the base URL.
+            await _require_destination_right(db, ctx, row.id, "project or location")
+        if old_settings.get("use_adc") != new_settings.get("use_adc"):
+            await _require_destination_right(db, ctx, row.id, "credentials")
+        for key in ("project", "location", "use_adc"):
+            if old_settings.get(key) != new_settings.get(key):
+                details[key] = {"before": old_settings.get(key), "after": new_settings.get(key)}
         details["settings_keys"] = sorted(
             k
-            for k in set(old_settings) | set(body.settings)
-            if old_settings.get(k) != body.settings.get(k)
+            for k in set(old_settings) | set(new_settings)
+            if old_settings.get(k) != new_settings.get(k)
         )
-        row.settings = body.settings
+        row.settings = new_settings
         changed.append("settings")
 
     if changed:
@@ -345,25 +372,71 @@ async def update_provider(
         )
     await db.commit()
     await db.refresh(row)
-    config = resolve(row)
     await registry.invalidate(provider_id)
-    clear_health_cache(provider_id)
-    return _out(config, await _health(config), manager=True)
+    if changed:
+        # What was recorded described the old configuration: check the new one now.
+        await _check_and_record(db, resolve(row))
+        await db.refresh(row)
+    return _out(resolve(row), manager=True)
+
+
+async def _require_destination_right(
+    db: DbSession, ctx: AuthContext, provider_id: str, what: str
+) -> None:
+    """Moving where a provider sends documents is also a change to what the AT Field lets
+    out, when a collection or document allows the provider: it needs the collection
+    managers' permission."""
+    if not ctx.has(permissions.COLLECTIONS_MANAGE) and await _named_in_allowed_lists(
+        db, provider_id
+    ):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN,
+            "permission_denied",
+            f"Changing the {what} of a provider that collections or documents allow "
+            "needs the collections.manage permission",
+        )
 
 
 @router.post("/{provider_id}/test")
 async def test_provider(provider_id: str, ctx: Manager, db: DbSession) -> TestResultOut:
+    """Check the provider now (a model-list call) and record the result."""
     config = await _load(db, provider_id)
     await db.commit()
-    health = await _health(config, fresh=True)
+    now = time.monotonic()
+    last = _last_test.get(provider_id)
+    if last is not None and now - last < TEST_COOLDOWN_SECONDS:
+        previous = recorded_health(config)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "too_many_requests",
+                "message": "This provider was tested a moment ago",
+                "last": {
+                    "status": previous.status,
+                    "detail": previous.detail,
+                    "checked_at": previous.checked_at.isoformat() if previous.checked_at else None,
+                },
+            },
+            headers={"Retry-After": str(int(TEST_COOLDOWN_SECONDS))},
+        )
+    _last_test[provider_id] = now
+    await _check_and_record(db, config)
+    stmt = (
+        select(ProviderRow)
+        .where(ProviderRow.id == provider_id)
+        .execution_options(populate_existing=True)
+    )
+    checked = recorded_health(resolve((await db.execute(stmt)).scalar_one()))
     audit.record(
         db,
         ctx.user,
         AuditAction.PROVIDER_TESTED,
         AuditTarget.PROVIDER,
         provider_id,
-        {"status": health.status},
+        {"status": checked.status},
         at=ctx.now,
     )
     await db.commit()
-    return TestResultOut(status=health.status, detail=health.detail)
+    return TestResultOut(
+        status=checked.status, detail=checked.detail, checked_at=checked.checked_at
+    )

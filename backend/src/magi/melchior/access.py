@@ -29,6 +29,15 @@ def visible_to(
     return and_(Document.deleted_at.is_(None), own)
 
 
+def shared_live() -> ColumnElement[bool]:
+    """Live shared documents, with no user: the part of the corpus every member may see.
+    For instance-level numbers that must not depend on (or reveal) anyone's personal
+    documents."""
+    return and_(
+        Document.deleted_at.is_(None), Document.visibility == DocumentVisibility.SHARED.value
+    )
+
+
 def visible_or_own_deleted(
     user_id: uuid.UUID, *, include_shared: bool = True
 ) -> ColumnElement[bool]:
