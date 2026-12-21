@@ -66,6 +66,8 @@ function install(permissions: string[], providers: Provider[], extra: Partial<Se
   mockAuthServer(makeMe({ permissions }));
   server.use(
     http.get('/api/v1/providers', () => HttpResponse.json(setup.providers)),
+    http.get('/api/v1/usage/prices', () => HttpResponse.json([])),
+    http.get('/api/v1/usage/budgets', () => HttpResponse.json([])),
     http.get('/api/v1/collections', () =>
       HttpResponse.json([
         collection('c1', 'Runbook SOC', ['claude']),

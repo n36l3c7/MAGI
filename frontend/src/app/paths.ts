@@ -7,6 +7,7 @@ export const paths = {
   forcedMfa: '/forced/mfa',
   sessions: '/sessioni',
   resources: '/risorse',
+  resourcesTlp: '/risorse/politica-tlp',
   entities: '/entita',
   models: '/modelli',
   team: '/team',
@@ -14,6 +15,9 @@ export const paths = {
   statusConsole: '/stato/console',
   statusFeedback: '/stato/riscontri',
   statusEvaluation: '/stato/valutazione',
+  statusUsage: '/stato/consumi',
+  statusSettings: '/stato/impostazioni',
+  profileUsage: '/profilo/consumi',
   account: '/account',
   notifications: '/notifiche',
 } as const;

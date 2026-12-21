@@ -77,6 +77,26 @@ export function ShellCommands() {
       label: t('quality.palette.evaluation'),
       keywords: ['valutazione', 'casi', 'esecuzioni'],
     },
+    {
+      path: paths.statusUsage,
+      label: t('governance.palette.usage'),
+      keywords: ['consumi', 'costi', 'token', 'spesa'],
+    },
+    {
+      path: paths.statusSettings,
+      label: t('governance.palette.settings'),
+      keywords: ['impostazioni', 'configurazione', 'parametri'],
+    },
+    {
+      path: paths.profileUsage,
+      label: t('governance.palette.myUsage'),
+      keywords: ['consumi', 'miei', 'token', 'costi'],
+    },
+    {
+      path: paths.resourcesTlp,
+      label: t('governance.palette.tlp'),
+      keywords: ['tlp', 'classificazione', 'at field', 'provider'],
+    },
   ]
     .filter((tab) => canAccessRoute(tab.path, permissions))
     .map((tab) => ({

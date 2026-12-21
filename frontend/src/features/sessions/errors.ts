@@ -7,6 +7,7 @@ const CODE_MESSAGES: Record<string, StringKey> = {
   [ErrorCode.streamInProgress]: 'sessions.errors.streamInProgress',
   [ErrorCode.tooManyStreams]: 'sessions.errors.tooManyStreams',
   [ErrorCode.permissionDenied]: 'sessions.errors.permissionDenied',
+  budget_exceeded: 'sessions.errors.budgetExceeded',
   floor_taken: 'sessions.errors.floorTaken',
   session_read_only: 'sessions.errors.readOnly',
   not_streaming: 'sessions.errors.notStreaming',

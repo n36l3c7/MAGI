@@ -1,6 +1,7 @@
 import type { Provider } from '../../api/types';
 import { Drawer } from '../../components';
 import { t } from '../../i18n';
+import { BudgetSection, LocalitySection, PricesSection } from './GovernanceSections';
 import {
   BaseUrlSection,
   CredentialSection,
@@ -21,10 +22,13 @@ export function ManageDrawer({ provider, onClose }: { provider: Provider; onClos
     >
       <div className="stack">
         <EnabledSection provider={provider} />
+        <LocalitySection provider={provider} />
         <CredentialSection provider={provider} />
         {accepts('project') ? <GeminiSettingsSection provider={provider} /> : null}
         {provider.allows_custom_base_url ? <BaseUrlSection provider={provider} /> : null}
         {accepts('strip_reasoning') ? <ReasoningSection provider={provider} /> : null}
+        <PricesSection provider={provider} />
+        <BudgetSection provider={provider} />
         <TestSection provider={provider} />
       </div>
     </Drawer>

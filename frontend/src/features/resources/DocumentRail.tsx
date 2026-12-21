@@ -8,6 +8,7 @@ import { t } from '../../i18n';
 import styles from './Document.module.css';
 import { RelatedCard } from './RelatedCard';
 import { useCollections, useProviderNames } from './hooks';
+import { tlpAllows, useTlpPolicy } from './tlp';
 import { docTypeLabel, entityTypeLabel, indexStatus, visibilityLabel } from './labels';
 
 /** Metadata, AT FIELD and entities of a document, as cards in the right rail. */
@@ -20,6 +21,7 @@ export function DocumentRail({
 }) {
   const collections = useCollections();
   const { providers, name: providerName } = useProviderNames();
+  const tlpPolicy = useTlpPolicy();
   const entities = useQuery({
     queryKey: queryKeys.documentEntities(doc.id),
     queryFn: ({ signal }) => entitiesApi.ofDocument(doc.id, { signal }),
@@ -68,14 +70,21 @@ export function DocumentRail({
         ) : (
           <KeyValue
             plain
-            items={providerIds.map((id) => ({
-              label: providerName(id),
-              value: allowed.includes(id) ? (
-                t('resources.rail.allowed')
-              ) : (
-                <span className={styles.excluded}>{t('resources.rail.excluded')}</span>
-              ),
-            }))}
+            items={providerIds.map((id) => {
+              const locality = providers?.find((p) => p.id === id)?.locality;
+              const byTlp =
+                allowed.includes(id) && !tlpAllows(tlpPolicy.data, doc.tlp, locality);
+              return {
+                label: providerName(id),
+                value: byTlp ? (
+                  <span className={styles.excluded}>{t('governance.tlp.excludedRail')}</span>
+                ) : allowed.includes(id) ? (
+                  t('resources.rail.allowed')
+                ) : (
+                  <span className={styles.excluded}>{t('resources.rail.excluded')}</span>
+                ),
+              };
+            })}
           />
         )}
       </Card>

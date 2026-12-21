@@ -1,4 +1,5 @@
 import { exportStrings } from './exports';
+import { governanceStrings } from './governance';
 import { modelsStrings } from './models';
 import { notificationsStrings } from './notifications';
 import { entitiesStrings } from './entities';
@@ -90,6 +91,7 @@ export const it = {
   userMenu: {
     label: 'Menu utente',
     account: 'Account e sicurezza',
+    myUsage: 'I miei consumi',
     logout: 'Esci',
     role: 'Ruolo: {role}',
   },
@@ -111,6 +113,7 @@ export const it = {
   resources: resourcesStrings,
   entities: entitiesStrings,
   quality: qualityStrings,
+  governance: governanceStrings,
   exports: exportStrings,
   notifications: notificationsStrings,
   sessionSearch: sessionSearchStrings,

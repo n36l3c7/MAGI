@@ -507,11 +507,26 @@ function LiveAnswerView({
             states={phaseStates(live.phase, live.finished && !live.errorKind)}
             className={styles.phases}
           />
-          {live.excluded.length > 0 ? (
+          {live.excluded.some((c) => c.reason !== 'tlp') ? (
             <p className={styles.atField}>
               <AtFieldMark>
                 {t('sessions.chat.atFieldExcluded', {
-                  names: live.excluded.map((c) => c.name).join(', '),
+                  names: live.excluded
+                    .filter((c) => c.reason !== 'tlp')
+                    .map((c) => c.name)
+                    .join(', '),
+                })}
+              </AtFieldMark>
+            </p>
+          ) : null}
+          {live.excluded.some((c) => c.reason === 'tlp') ? (
+            <p className={styles.atField}>
+              <AtFieldMark>
+                {t('sessions.chat.atFieldTlp', {
+                  names: live.excluded
+                    .filter((c) => c.reason === 'tlp')
+                    .map((c) => c.name)
+                    .join(', '),
                 })}
               </AtFieldMark>
             </p>

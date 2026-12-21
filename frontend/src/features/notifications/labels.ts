@@ -55,6 +55,12 @@ export function notificationText(item: NotificationItem): string {
       return t('notifications.sentences.providerDown', {
         name: p.provider_name || t('notifications.sentences.aProvider'),
       });
+    case 'budget.warning': {
+      const name = p.provider_name || t('notifications.sentences.aProvider');
+      return p.percent !== undefined && p.percent !== ''
+        ? t('notifications.sentences.budgetWarningPercent', { name, percent: String(p.percent) })
+        : t('notifications.sentences.budgetWarning', { name });
+    }
     case 'evaluation.run_finished':
       return p.run_label
         ? t('notifications.sentences.runFinished', { label: p.run_label })
