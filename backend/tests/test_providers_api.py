@@ -523,15 +523,16 @@ async def test_changing_base_url_clears_the_stored_key(
     r = await c.patch(f"{URL}/local", json={"base_url": "http://b:2"})
     assert r.json()["key_source"] is None
     assert (await row(db_session, "local")).api_key_encrypted is None
-    events = await audit_events(db_session, "provider.updated")
-    assert events[-1].details == {"changed": ["base_url", "api_key"]}
+    # Events share the fake clock's timestamp, so compare them as a multiset.
+    both = {"changed": ["base_url", "api_key"]}
+    details = [e.details for e in await audit_events(db_session, "provider.updated")]
+    assert details.count(both) == 2 and len(details) == 2
 
     await c.patch(f"{URL}/local", json={"api_key": "k-2"})
     await c.patch(f"{URL}/local", json={"base_url": ""})  # clearing counts as a change
     assert (await row(db_session, "local")).api_key_encrypted is None
-    assert (await audit_events(db_session, "provider.updated"))[-1].details == {
-        "changed": ["base_url", "api_key"]
-    }
+    details = [e.details for e in await audit_events(db_session, "provider.updated")]
+    assert details.count(both) == 3 and details.count({"changed": ["api_key"]}) == 1
 
     await c.patch(f"{URL}/local", json={"api_key": "k-3"})
     await c.patch(f"{URL}/local", json={"base_url": "http://c:3", "api_key": "k-4"})

@@ -7,6 +7,7 @@ PostgreSQL is unreachable those tests are skipped, unless ``MAGI_REQUIRE_DB=1``.
 
 import asyncio
 import os
+import tempfile
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
@@ -30,12 +31,20 @@ os.environ["MAGI_ENVIRONMENT"] = "development"
 os.environ.setdefault("MAGI_ARGON2_TIME_COST", "1")
 os.environ.setdefault("MAGI_ARGON2_MEMORY_COST", "1024")
 os.environ.setdefault("MAGI_ARGON2_PARALLELISM", "1")
+# Uploaded originals go to a throwaway directory, never to the project.
+os.environ["MAGI_DATA_DIR"] = tempfile.mkdtemp(prefix="magi-test-data-")
+# Deterministic fake embeddings, no model download, no background indexer: tests index
+# synchronously with ``indexer.index_document``.
+os.environ["MAGI_EMBEDDER"] = "fake"
+os.environ["MAGI_INDEXER_ENABLED"] = "false"
+# Similarity floor for semantic-only hits, suited to the fake embedder's vectors.
+os.environ["MAGI_SEARCH_SEMANTIC_MIN_SIMILARITY"] = "0.15"
 # No test may reach a real provider, whatever the root .env says.
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["OLLAMA_BASE_URL"] = ""
 # Without a root .env (which Settings reads as a fallback) point at a local default.
 if not (BACKEND_DIR.parent / ".env").exists():
-    os.environ.setdefault("DATABASE_URL", "postgresql://magi:magi@localhost:5432/magi")
+    os.environ.setdefault("DATABASE_URL", "postgresql://magi:magi@127.0.0.1:5432/magi")
 
 from magi.config import Settings, get_settings  # noqa: E402
 
@@ -108,9 +117,20 @@ async def reset_database() -> None:
     engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
     try:
         async with engine.begin() as conn:
-            names = ", ".join(f'"{t.name}"' for t in _tables())
-            await conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
-            for table in _tables():
+            # TRUNCATE rewrites every index of every table and gets slow as the schema
+            # grows. Deleting only from tables that hold rows is much faster; triggers
+            # (foreign keys, the audit log guard) are switched off for this transaction.
+            tables = _tables()
+            probe = " UNION ALL ".join(
+                f"SELECT '{t.name}' WHERE EXISTS (SELECT 1 FROM \"{t.name}\")"  # noqa: S608
+                for t in tables
+            )
+            non_empty = set((await conn.execute(text(probe))).scalars())
+            await conn.execute(text("SET LOCAL session_replication_role = replica"))
+            for table in tables:
+                if table.name in non_empty:
+                    await conn.execute(text(f'DELETE FROM "{table.name}"'))  # noqa: S608
+            for table in tables:
                 rows = _seed_rows.get(table.name)
                 if rows:
                     await conn.execute(table.insert(), rows)
@@ -301,3 +321,29 @@ async def fake_provider(db_session: AsyncSession) -> AsyncIterator[FakeProvider]
         registry.override_kind("openai_compatible", fake.factory),
     ):
         yield fake
+
+
+# --- knowledge base ------------------------------------------------------------------
+
+
+@pytest.fixture
+async def general_id(db_session: AsyncSession) -> str:
+    """Id of the seeded ``General`` collection."""
+    row = await db_session.execute(text("SELECT id FROM collections WHERE name = 'General'"))
+    return str(row.scalar_one())
+
+
+@pytest.fixture
+def fake_embedder() -> Iterator[Any]:
+    """A fresh ``FakeEmbedder`` behind the process-wide embedding runner.
+
+    It records every embedded passage and query, so tests can count model calls.
+    """
+    from magi.melchior import embedding
+
+    fake = embedding.FakeEmbedder()
+    runner = embedding.EmbeddingRunner(fake, batch_size=4)
+    previous = embedding.set_runner(runner)
+    yield fake
+    embedding.set_runner(previous)
+    runner.close()
