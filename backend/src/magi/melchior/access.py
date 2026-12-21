@@ -13,10 +13,17 @@ from sqlalchemy.sql.elements import ColumnElement
 from magi.melchior.models import Collection, Document, DocumentVisibility
 
 
-def visible_to(user_id: uuid.UUID, *, include_shared: bool = True) -> ColumnElement[bool]:
+def visible_to(
+    user_id: uuid.UUID, *, include_shared: bool = True, include_own_personal: bool = True
+) -> ColumnElement[bool]:
     """Live documents the user may see: shared ones (unless ``include_shared`` is false)
-    and their own. A personal document of someone else is never visible, to anybody."""
+    and their own. A personal document of someone else is never visible, to anybody.
+
+    ``include_own_personal=False`` leaves out the user's own personal documents too (a
+    shared chat session never uses personal material)."""
     own = Document.author_id == user_id
+    if not include_own_personal:
+        own = and_(own, Document.visibility == DocumentVisibility.SHARED.value)
     if include_shared:
         own = or_(own, Document.visibility == DocumentVisibility.SHARED.value)
     return and_(Document.deleted_at.is_(None), own)
@@ -30,6 +37,17 @@ def visible_or_own_deleted(
         visible_to(user_id, include_shared=include_shared),
         and_(Document.deleted_at.is_not(None), Document.author_id == user_id),
     )
+
+
+def readable_in_sessions(user_id: uuid.UUID, *, include_shared: bool = True) -> ColumnElement[bool]:
+    """Documents whose material the user may read where a session already used it:
+    ``visible_to`` without the deletion filter, because a soft-deleted document stays
+    consultable from the sessions that cited it. A personal document of someone else
+    never qualifies."""
+    own = Document.author_id == user_id
+    if include_shared:
+        own = or_(own, Document.visibility == DocumentVisibility.SHARED.value)
+    return own
 
 
 def own_deleted(user_id: uuid.UUID) -> ColumnElement[bool]:

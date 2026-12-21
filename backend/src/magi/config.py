@@ -56,6 +56,33 @@ class Settings(BaseSettings):
         default=15.0, gt=0, validation_alias="MAGI_CHAT_HEARTBEAT_SECONDS"
     )
 
+    # Context of an answer. The token budget is the model's context window (when the
+    # provider reports it) minus the answer's max tokens minus the safety margin, never
+    # more than the cap below.
+    context_token_budget: int = Field(
+        default=16000, ge=256, validation_alias="MAGI_CONTEXT_TOKEN_BUDGET"
+    )
+    context_safety_margin: int = Field(
+        default=1000, ge=0, validation_alias="MAGI_CONTEXT_SAFETY_MARGIN"
+    )
+    # Chunks retrieved for a question, and best chunks of a pinned document too large
+    # to be sent whole.
+    context_retrieved_limit: int = Field(
+        default=20, ge=1, le=50, validation_alias="MAGI_CONTEXT_RETRIEVED_LIMIT"
+    )
+    context_pinned_chunks: int = Field(
+        default=8, ge=1, le=50, validation_alias="MAGI_CONTEXT_PINNED_CHUNKS"
+    )
+    # Documents that may be pinned to one session.
+    session_max_pinned: int = Field(
+        default=10, ge=1, le=100, validation_alias="MAGI_SESSION_MAX_PINNED"
+    )
+    # A question with fewer words than this is a follow-up: the previous question is
+    # added to the search query.
+    context_followup_words: int = Field(
+        default=6, ge=0, validation_alias="MAGI_CONTEXT_FOLLOWUP_WORDS"
+    )
+
     # Knowledge base: where original files are kept, and the upload size limit.
     data_dir: Path = Field(default=Path("./data"), validation_alias="MAGI_DATA_DIR")
     max_upload_mb: int = Field(default=50, ge=1, le=1024, validation_alias="MAGI_MAX_UPLOAD_MB")

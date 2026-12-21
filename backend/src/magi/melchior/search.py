@@ -79,6 +79,10 @@ class SearchRequest:
     # When set, only collections (and documents) that allow this provider.
     provider_id: str | None = None
     exclude_document_ids: Sequence[uuid.UUID] = ()
+    # When set, only these documents (still filtered like every other result).
+    document_ids: Sequence[uuid.UUID] | None = None
+    # False: the user's own personal documents are left out too (shared chat sessions).
+    include_own_personal: bool = True
     limit: int = 10
     # One hit per document (its best chunk) instead of one per chunk.
     group_by_document: bool = False
@@ -183,13 +187,21 @@ class _Scope:
     def documents(self) -> list[ColumnElement[bool]]:
         """Conditions on ``Document`` and ``Collection`` (joined)."""
         req = self.request
-        conditions = [access.visible_to(self.user_id, include_shared=self.include_shared)]
+        conditions = [
+            access.visible_to(
+                self.user_id,
+                include_shared=self.include_shared,
+                include_own_personal=req.include_own_personal,
+            )
+        ]
         if req.collection_ids is not None:
             conditions.append(Document.collection_id.in_(list(req.collection_ids)))
         if req.provider_id is not None:
             conditions.append(access.allowed_for(req.provider_id))
         if req.exclude_document_ids:
             conditions.append(Document.id.not_in(list(req.exclude_document_ids)))
+        if req.document_ids is not None:
+            conditions.append(Document.id.in_(list(req.document_ids)))
         return conditions
 
     def chunks(self) -> list[ColumnElement[bool]]:
@@ -412,22 +424,33 @@ async def search(
     user_id: uuid.UUID,
     include_shared: bool,
     runner: EmbeddingRunner | None = None,
+    semantic: bool = True,
+    query_vector: Sequence[float] | None = None,
 ) -> list[SearchHit]:
     """Hybrid search. Raises ``EmbeddingModelMismatch`` if the configured embedding model
-    is not the one the index was built with (fails closed)."""
+    is not the one the index was built with (fails closed).
+
+    ``semantic=False`` skips the semantic branch (and the model check) entirely.
+    ``query_vector`` is the query embedding computed beforehand, so the caller can run
+    the model outside any database transaction."""
     settings = get_settings()
     limit = max(1, min(request.limit, MAX_LIMIT))
     n = max(settings.search_branch_limit, limit)
     scope = _Scope(user_id, include_shared, request)
     analysis = analyze(request.query)
     runner = runner or get_runner()
+    use_semantic = semantic
 
-    semantic: _Ranked = []
+    semantic_hits: _Ranked = []
     # No recorded model means nothing was ever embedded: skip the branch (and do not
     # load the model for nothing).
-    if await verify_model(db, runner.model_name, runner.dimension):
-        vector = await runner.embed_query(request.query)
-        semantic = await _semantic(db, scope, vector, n)
+    if use_semantic and await verify_model(db, runner.model_name, runner.dimension):
+        vector = (
+            list(query_vector)
+            if query_vector is not None
+            else await runner.embed_query(request.query)
+        )
+        semantic_hits = await _semantic(db, scope, vector, n)
 
     literal_hits = await _literal(db, scope, analysis.literals, n)
     fulltext_hits = await _fulltext(db, scope, analysis.terms, n)
@@ -461,7 +484,7 @@ async def search(
             c.scores[branch] = round(score, 6)
             c.fused += weight / (k + position)
 
-    fuse(REASON_SEMANTIC, semantic, settings.search_weight_semantic)
+    fuse(REASON_SEMANTIC, semantic_hits, settings.search_weight_semantic)
     fuse(REASON_EXACT, exact_ranked, settings.search_weight_exact)
     for chunk_id in literal_ids:
         candidates[chunk_id].identifier = True

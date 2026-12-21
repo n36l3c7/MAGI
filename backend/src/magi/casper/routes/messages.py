@@ -13,17 +13,17 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select
 
 from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
-from magi.balthasar.types import ChatRequest
 from magi.casper import permissions
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
-from magi.casper.models import Message, User
+from magi.casper.models import Message, SessionVisibility, User
 from magi.casper.routes.chat_sessions import get_visible_session, require_owner
 from magi.casper.routes.common import Pagination
-from magi.casper.schemas import MessageCreate, MessageOut, Page
+from magi.casper.schemas import CitationOut, MessageCreate, MessageOut, Page
 from magi.casper.sse import EventStreamResponse
 from magi.config import get_settings
 from magi.orchestrator import store
-from magi.orchestrator.history import build_history
+from magi.orchestrator.pipeline import PastMessage, TurnInput
+from magi.orchestrator.queries import Viewer, message_citations
 from magi.orchestrator.turn import Turn, abort_turn, run_turn
 
 router = APIRouter(prefix="/sessions", tags=["messages"])
@@ -52,8 +52,31 @@ async def list_messages(
             .offset(page.offset)
         )
     ).scalars()
+    messages = list(rows)
+    # Citations come back filtered for the caller in SQL: a personal source of the
+    # owner never shows up for someone else reading a shared session.
+    cited = await message_citations(
+        db,
+        [m.id for m in messages if m.role == "assistant"],
+        Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED)),
+    )
     return Page(
-        items=[MessageOut.model_validate(m) for m in rows],
+        items=[
+            MessageOut.model_validate(m).model_copy(
+                update={
+                    "citations": [
+                        CitationOut(
+                            label=c.label,
+                            document_id=c.document_id,
+                            version=c.version,
+                            title=c.title,
+                        )
+                        for c in cited.get(m.id, [])
+                    ]
+                }
+            )
+            for m in messages
+        ],
         total=total,
         limit=page.limit,
         offset=page.offset,
@@ -109,7 +132,21 @@ async def post_message(
                 "An answer is already streaming in this session",
             ) from None
         await db.commit()
-        model = chat.model
+        turn_input = TurnInput(
+            session_id=chat.id,
+            owner_id=chat.owner_id,
+            # Retrieval acts as the session owner (the only one who may send).
+            include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED),
+            provider_id=chat.provider,
+            model=chat.model,
+            max_tokens=settings.chat_max_tokens,
+            question=body.content,
+            question_message_id=opened.user_message_id,
+            previous=[PastMessage(m.id, m.role, m.content, m.status) for m in previous],
+            # Read under the session row lock, which sharing also takes: a session cannot
+            # become shared while this answer streams (sharing waits, then refuses).
+            session_shared=chat.visibility == SessionVisibility.SHARED.value,
+        )
     except BaseException:
         if lease is not None:
             await lease.release()
@@ -118,17 +155,11 @@ async def post_message(
         # Nothing below may hold a pooled connection while the provider streams.
         await db.close()
 
-    request = ChatRequest(
-        model=model,
-        system=None,
-        messages=build_history(previous, body.content, budget=settings.chat_history_token_budget),
-        max_tokens=settings.chat_max_tokens,
-    )
     turn = Turn(
         session_id=session_id,
         message_id=opened.assistant_message_id,
         lease=lease,
-        request=request,
+        input=turn_input,
         clock=clock,
         heartbeat_seconds=settings.chat_heartbeat_seconds,
     )

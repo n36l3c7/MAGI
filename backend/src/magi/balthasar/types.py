@@ -85,9 +85,13 @@ class Provider(Protocol):
 
 @dataclass(frozen=True)
 class ContextItem:
-    """A piece of document material placed in the context sent to a provider.
+    """A document whose material is part of the context sent to a provider (as a
+    reference source, or through a history turn that used it).
 
-    ``allowed_providers`` is the AT Field of the item's collection.
+    ``allowed_providers`` is the document's *effective* AT Field: its collection's list,
+    intersected with the document's own list when it narrows it, read from the database
+    immediately before sending. A document that is deleted or no longer visible to the
+    session owner carries an empty list, so the check blocks it.
     """
 
     collection_id: str
