@@ -335,6 +335,24 @@ class SessionMemberOut(BaseModel):
     added_at: datetime
 
 
+class SessionSearchHitOut(BaseModel):
+    """A question or answer matching a session search. ``snippet`` is plain text with the
+    matched terms between U+0001 and U+0002, never HTML."""
+
+    session_id: uuid.UUID
+    title: str
+    message_id: uuid.UUID
+    role: Literal["user", "assistant"]
+    created_at: datetime
+    snippet: str
+    rank: float
+
+
+class SessionSearchOut(BaseModel):
+    items: list[SessionSearchHitOut]
+    total: int
+
+
 class MemberCandidateOut(BaseModel):
     """An active user the owner may invite. Never their email, username or role."""
 

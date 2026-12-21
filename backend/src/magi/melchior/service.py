@@ -208,6 +208,11 @@ async def save_content(
     document.index_error = None
     if document.kind == DocumentKind.IMPORTED.value and not initial:
         document.text_modified = True
+    if not initial:
+        from magi.casper import notify
+
+        # Readers who pinned or cited it hear of the new version (shared documents only).
+        await notify.document_changed(db, document_id=document.id, actor_id=user_id)
     return SavedContent(version, created=True)
 
 

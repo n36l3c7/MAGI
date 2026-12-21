@@ -2,6 +2,7 @@
 
 import ipaddress
 import time
+import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
@@ -183,10 +184,14 @@ def recorded_health(config: ResolvedProvider) -> HealthOut:
     )
 
 
-async def _check_and_record(db: DbSession, config: ResolvedProvider) -> None:
+async def _check_and_record(
+    db: DbSession, config: ResolvedProvider, *, actor_id: uuid.UUID | None = None
+) -> None:
     """Run a check now and record it (or forget the old one when it cannot run)."""
     if registry.status(config).usable:
-        await health_service.record(db, config, await health_service.run_check(config))
+        await health_service.record(
+            db, config, await health_service.run_check(config), actor_id=actor_id
+        )
     else:
         await health_service.clear(db, config)
     await db.commit()
@@ -375,7 +380,7 @@ async def update_provider(
     await registry.invalidate(provider_id)
     if changed:
         # What was recorded described the old configuration: check the new one now.
-        await _check_and_record(db, resolve(row))
+        await _check_and_record(db, resolve(row), actor_id=ctx.user.id)
         await db.refresh(row)
     return _out(resolve(row), manager=True)
 
@@ -420,7 +425,7 @@ async def test_provider(provider_id: str, ctx: Manager, db: DbSession) -> TestRe
             headers={"Retry-After": str(int(TEST_COOLDOWN_SECONDS))},
         )
     _last_test[provider_id] = now
-    await _check_and_record(db, config)
+    await _check_and_record(db, config, actor_id=ctx.user.id)
     stmt = (
         select(ProviderRow)
         .where(ProviderRow.id == provider_id)

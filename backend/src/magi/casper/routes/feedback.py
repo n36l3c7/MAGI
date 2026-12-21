@@ -7,15 +7,15 @@ caller may read: the permission opens the list, never a session or an answer.
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field, StringConstraints, model_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, literal_column, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from magi.casper import audit, permissions, session_access
+from magi.casper import audit, notify, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
 from magi.casper.models import (
@@ -28,6 +28,7 @@ from magi.casper.models import (
 )
 from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.common import Pagination
+from magi.casper.routes.common import date_bound as _bound
 from magi.casper.schemas import (
     FeedbackRatingName,
     FeedbackReasonName,
@@ -44,7 +45,6 @@ Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 Reviewer = Annotated[AuthContext, Depends(require(permissions.FEEDBACK_READ))]
 
 CODE_MESSAGE_NOT_FOUND = "message_not_found"
-CODE_INVALID_DATE = "invalid_date"
 MAX_REASONS = len(FeedbackReason)
 
 
@@ -130,19 +130,32 @@ async def put_feedback(
     now = clock.now()
     note = body.note if body.note and body.note.strip() else None
     values = {"rating": body.rating, "reasons": list(body.reasons), "note": note}
-    await db.execute(
-        pg_insert(AnswerFeedback)
-        .values(
+    inserted: bool = (
+        await db.execute(
+            pg_insert(AnswerFeedback)
+            .values(
+                message_id=message.id,
+                user_id=ctx.user.id,
+                created_at=now,
+                updated_at=now,
+                **values,
+            )
+            .on_conflict_do_update(
+                constraint="uq_answer_feedback_message_user", set_={**values, "updated_at": now}
+            )
+            # True for a new row, false for an update of the caller's earlier feedback.
+            .returning(literal_column("xmax = 0"))
+        )
+    ).scalar_one()
+    if inserted:
+        # The owner hears of new feedback by someone else, on an answer they may read.
+        await notify.feedback_received(
+            db,
+            session_id=chat.id,
             message_id=message.id,
-            user_id=ctx.user.id,
-            created_at=now,
-            updated_at=now,
-            **values,
+            owner_id=chat.owner_id,
+            actor_id=ctx.user.id,
         )
-        .on_conflict_do_update(
-            constraint="uq_answer_feedback_message_user", set_={**values, "updated_at": now}
-        )
-    )
     # The note is not audited: it is free text about an answer the auditor may not read.
     audit.record(
         db,
@@ -183,26 +196,6 @@ async def delete_feedback(
         )
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-def _bound(value: str | None, *, upper: bool) -> datetime | None:
-    """A date (``2026-12-01``: the whole day) or a date-time. A lower bound is inclusive;
-    the upper bound returned is exclusive."""
-    if value is None or not value.strip():
-        return None
-    text = value.strip()
-    try:
-        if len(text) == 10:
-            day = datetime.fromisoformat(text).replace(tzinfo=UTC)
-            return day + timedelta(days=1) if upper else day
-        moment = datetime.fromisoformat(text)
-    except ValueError:
-        raise api_error(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, CODE_INVALID_DATE, "Not a valid date"
-        ) from None
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment + timedelta(microseconds=1) if upper else moment
 
 
 @router.get("/feedback")
