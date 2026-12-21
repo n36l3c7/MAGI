@@ -1,42 +1,132 @@
-import { Link, NavLink } from 'react-router-dom';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuthActions, useMe } from '../../api/auth';
-import { visibleNavItems } from '../../app/navigation';
+import { canAccessRoute, visibleNavItems } from '../../app/navigation';
 import { paths } from '../../app/paths';
-import { Hexagon, Icon, IconButton, Logo, Menu } from '../../components';
+import {
+  Avatar,
+  Icon,
+  IconButton,
+  Kbd,
+  Logo,
+  Menu,
+  ModulePlate,
+  useCommandPalette,
+  useShortcutsHelp,
+} from '../../components';
 import { cx } from '../../components/cx';
 import { t } from '../../i18n';
 import styles from './Sidebar.module.css';
+import { useSidebarSlotTarget } from './SidebarSlot';
+import { NEW_SESSION_PATH } from './ShellCommands';
 import { useSystemStatus, type ModuleId } from './useSystemStatus';
 
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
+  /** Drawer mode (under 900 px): the close button replaces the collapse button. */
+  drawer?: { open: boolean; onClose: () => void };
 }
 
-export function Sidebar({ collapsed, onToggle }: SidebarProps) {
+export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
   const me = useMe();
   const permissions = me?.permissions ?? [];
+  const slotTarget = useSidebarSlotTarget();
+  const openPalette = useCommandPalette();
+  const canChat = canAccessRoute(paths.sessions, permissions);
+  const onNavigate = drawer?.onClose;
+
+  const asideRef = useRef<HTMLElement>(null);
+  const drawerOpen = drawer?.open ?? false;
+  const closeDrawer = drawer?.onClose;
+  useEffect(() => {
+    if (!drawerOpen || !closeDrawer) return;
+    asideRef.current?.querySelector<HTMLElement>('button, a')?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        closeDrawer();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [drawerOpen, closeDrawer]);
 
   return (
-    <aside className={cx(styles.sidebar, collapsed && styles.collapsed)}>
-      <div className={styles.top}>
-        <Link to={paths.home} className={styles.brand} aria-label="MAGI">
+    <aside
+      ref={asideRef}
+      className={cx(
+        styles.sidebar,
+        collapsed && styles.collapsed,
+        drawer && styles.drawer,
+        drawer?.open && styles.drawerOpen,
+      )}
+      inert={drawer && !drawer.open ? true : undefined}
+    >
+      <div className={styles.head}>
+        <Link to={paths.home} className={styles.brand} aria-label="MAGI" onClick={onNavigate}>
           <Logo size="md" compact={collapsed} />
         </Link>
-        <IconButton
-          icon="menu"
-          label={collapsed ? t('nav.expand') : t('nav.collapse')}
-          aria-expanded={!collapsed}
-          onClick={onToggle}
-        />
+        {drawer ? (
+          <IconButton icon="close" label={t('shell.sidebar.closeMenu')} onClick={drawer.onClose} />
+        ) : (
+          <IconButton
+            icon="menu"
+            label={collapsed ? t('nav.expand') : t('nav.collapse')}
+            aria-expanded={!collapsed}
+            onClick={onToggle}
+          />
+        )}
       </div>
+      <div className={styles.rule} aria-hidden="true" />
+
+      {canChat ? (
+        <Link
+          to={NEW_SESSION_PATH}
+          className={styles.new}
+          aria-keyshortcuts="N"
+          title={collapsed ? t('shell.sidebar.newSession') : undefined}
+          onClick={onNavigate}
+        >
+          <Icon name="plus" size={18} />
+          <span className={collapsed ? 'sr-only' : undefined}>{t('shell.sidebar.newSession')}</span>
+          {collapsed ? null : (
+            <span className={styles.hint} aria-hidden="true">
+              <Kbd>N</Kbd>
+            </span>
+          )}
+        </Link>
+      ) : null}
+
+      <button
+        type="button"
+        className={styles.palette}
+        aria-keyshortcuts="Control+K Meta+K"
+        title={collapsed ? t('shell.sidebar.paletteButton') : undefined}
+        onClick={() => {
+          onNavigate?.();
+          openPalette();
+        }}
+      >
+        <Icon name="search" size={18} />
+        <span className={collapsed ? 'sr-only' : undefined}>{t('shell.sidebar.palette')}</span>
+        {collapsed ? null : (
+          <span className={styles.hint} aria-hidden="true">
+            <Kbd>Ctrl</Kbd>
+            <Kbd>K</Kbd>
+          </span>
+        )}
+      </button>
 
       <nav aria-label={t('nav.main')}>
         <ul className={styles.nav}>
           {visibleNavItems(permissions).map((item) => (
             <li key={item.path}>
-              <NavLink to={item.path} className={styles.link} title={t(item.label)}>
+              <NavLink
+                to={item.path}
+                className={styles.link}
+                title={t(item.label)}
+                onClick={onNavigate}
+              >
                 <Icon name={item.icon} />
                 <span className={collapsed ? 'sr-only' : undefined}>{t(item.label)}</span>
               </NavLink>
@@ -45,29 +135,29 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
         </ul>
       </nav>
 
-      <SystemHexagons collapsed={collapsed} />
+      {/* Pages put their contextual list here with <SidebarSlot>. */}
+      <div ref={slotTarget} className={styles.slot} />
 
-      <div className={styles.spacer} />
+      <SystemPlates collapsed={collapsed} onNavigate={onNavigate} />
       <UserMenu collapsed={collapsed} />
     </aside>
   );
 }
 
-function SystemHexagons({ collapsed }: { collapsed: boolean }) {
+function SystemPlates({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const { modules } = useSystemStatus();
   return (
-    <section className={styles.hexes} aria-label={t('nav.systemStatus')}>
-      {collapsed ? null : <p className={styles.hexTitle}>{t('nav.systemStatus')}</p>}
+    <section className={styles.plates} aria-label={t('nav.systemStatus')}>
       {modules.map((module) => (
-        <Link key={module.id} to={paths.status} className={styles.hexLink} data-module={module.id}>
-          <Hexagon
-            status={module.status}
-            label={t(`modules.${module.id satisfies ModuleId}`)}
-            size={collapsed ? 30 : 32}
-            placement={collapsed ? 'below' : 'right'}
-            statusWord={collapsed ? 'hidden' : 'visible'}
-          />
-        </Link>
+        <ModulePlate
+          key={module.id}
+          moduleId={module.id}
+          label={t(`modules.${module.id satisfies ModuleId}`)}
+          status={module.status}
+          to={paths.status}
+          compact={collapsed}
+          onClick={onNavigate}
+        />
       ))}
     </section>
   );
@@ -77,6 +167,7 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
   const me = useMe();
   const actions = useAuthActions();
   const navigate = useNavigate();
+  const showHelp = useShortcutsHelp();
   if (!me) return null;
   return (
     <div className={styles.user}>
@@ -86,7 +177,7 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
         triggerClassName={styles.userTrigger}
         trigger={
           <>
-            <Icon name="user" />
+            <Avatar name={me.user.display_name} />
             {collapsed ? (
               <span className="sr-only">{me.user.display_name}</span>
             ) : (
@@ -104,6 +195,12 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
             id: 'account',
             label: t('userMenu.account'),
             onSelect: () => void navigate(paths.account),
+          },
+          {
+            id: 'shortcuts',
+            label: t('shell.shortcuts.title'),
+            shortcut: '?',
+            onSelect: showHelp,
           },
           {
             id: 'logout',

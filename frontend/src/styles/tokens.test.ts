@@ -26,7 +26,7 @@ export function contrast(a: string, b: string): number {
 describe('design tokens', () => {
   it('match the palette of the style guide', () => {
     expect(token('color-bg')).toBe('#151515');
-    expect(token('color-sidebar')).toBe('#111111');
+    expect(token('color-sidebar')).toBe('#0e0e0e');
     expect(token('color-surface')).toBe('#1c1c1c');
     expect(token('color-line')).toBe('#2a2a2a');
     expect(token('color-text')).toBe('#ececec');
@@ -35,6 +35,9 @@ describe('design tokens', () => {
     expect(token('color-status-degraded')).toBe('#fbbf24');
     expect(token('color-status-down')).toBe('#ef4444');
     expect(token('color-black')).toBe('#000000');
+    expect(token('color-orange')).toBe('#ff8a1f');
+    expect(token('color-teal')).toBe('#58c9b9');
+    expect(token('color-surface-2')).toBe('#232323');
   });
 
   const surfaces = [
@@ -42,9 +45,10 @@ describe('design tokens', () => {
     'color-sidebar',
     'color-surface',
     'color-surface-hover',
+    'color-surface-2',
     'color-black',
   ];
-  const texts = ['color-text', 'color-text-muted'];
+  const texts = ['color-text', 'color-text-muted', 'color-text-faint'];
 
   it.each(texts.flatMap((text) => surfaces.map((surface) => [text, surface] as const)))(
     '%s on %s has at least 4.5:1',
@@ -72,5 +76,43 @@ describe('design tokens', () => {
     for (const surface of ['color-bg', 'color-surface', 'color-sidebar', 'color-black']) {
       expect(contrast(token('color-control'), token(surface))).toBeGreaterThanOrEqual(3);
     }
+  });
+
+  // The orange is text (page titles, citations, the "new session" button) on these surfaces.
+  it.each(['color-bg', 'color-sidebar', 'color-surface', 'color-surface-2', 'color-black'])(
+    'orange text on %s has at least 4.5:1',
+    (surface) => {
+      expect(contrast(token('color-orange'), token(surface))).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
+  // Black text sits on the orange (primary button, active phase) and on the status plates.
+  it.each(['color-orange', 'color-status-ok', 'color-status-degraded', 'color-status-down'])(
+    'dark text on %s has at least 4.5:1',
+    (fill) => {
+      expect(contrast(token('color-on-accent'), token(fill))).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
+  it('the teal rules and the dim orange border are graphics: 3:1 on the background', () => {
+    expect(contrast(token('color-teal'), token('color-bg'))).toBeGreaterThanOrEqual(3);
+    expect(contrast(token('color-orange-dim'), token('color-bg'))).toBeGreaterThanOrEqual(3);
+  });
+
+  it('the focus ring is orange and visible on every surface (3:1)', () => {
+    expect(css).toMatch(/--focus-ring:\s*2px solid var\(--color-orange\)/);
+    for (const surface of surfaces) {
+      expect(contrast(token('color-orange'), token(surface))).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('destructive text is readable on every surface', () => {
+    for (const surface of surfaces) {
+      expect(contrast(token('color-danger-text'), token(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('controls grow to 44 px on touch screens', () => {
+    expect(css).toMatch(/@media \(pointer: coarse\)[\s\S]*--target:\s*var\(--control-lg\)/);
   });
 });

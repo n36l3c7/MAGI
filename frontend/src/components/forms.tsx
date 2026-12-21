@@ -4,7 +4,6 @@ import {
   useState,
   type InputHTMLAttributes,
   type ReactNode,
-  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
 import { t } from '../i18n';
@@ -12,7 +11,7 @@ import { cx } from './cx';
 import styles from './forms.module.css';
 import { Icon } from './icons';
 
-interface FieldChrome {
+export interface FieldChrome {
   label: ReactNode;
   hint?: ReactNode;
   /** Error message for this field. Also sets `aria-invalid`. */
@@ -20,20 +19,24 @@ interface FieldChrome {
   optional?: boolean;
 }
 
-function useFieldIds(explicit?: string) {
+export function useFieldIds(explicit?: string) {
   const generated = useId();
   const id = explicit ?? generated;
   return { id, hintId: `${id}-hint`, errorId: `${id}-error` };
 }
 
-function describedBy(ids: { hintId: string; errorId: string }, f: FieldChrome, extra?: string) {
+export function describedBy(
+  ids: { hintId: string; errorId: string },
+  f: FieldChrome,
+  extra?: string,
+) {
   return (
     [f.hint ? ids.hintId : null, f.error ? ids.errorId : null, extra].filter(Boolean).join(' ') ||
     undefined
   );
 }
 
-function FieldFrame({
+export function FieldFrame({
   ids,
   chrome,
   children,
@@ -144,45 +147,6 @@ export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function 
         aria-describedby={describedBy(ids, chrome)}
         {...rest}
       />
-    </FieldFrame>
-  );
-});
-
-export interface SelectOption {
-  value: string;
-  label: string;
-  disabled?: boolean;
-}
-
-export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement>, FieldChrome {
-  options: readonly SelectOption[];
-  /** Adds an empty first option with this text. */
-  placeholder?: string;
-}
-
-export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { label, hint, error, optional, options, placeholder, className, id, ...rest },
-  ref,
-) {
-  const ids = useFieldIds(id);
-  const chrome = { label, hint, error, optional };
-  return (
-    <FieldFrame ids={ids} chrome={chrome}>
-      <select
-        ref={ref}
-        id={ids.id}
-        className={cx(styles.control, className)}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(ids, chrome)}
-        {...rest}
-      >
-        {placeholder !== undefined ? <option value="">{placeholder}</option> : null}
-        {options.map((option) => (
-          <option key={option.value} value={option.value} disabled={option.disabled}>
-            {option.label}
-          </option>
-        ))}
-      </select>
     </FieldFrame>
   );
 });

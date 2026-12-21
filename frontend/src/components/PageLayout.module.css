@@ -1,0 +1,41 @@
+.layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+  min-height: 56px;
+  padding: var(--space-2) clamp(var(--space-4), 3vw, 28px);
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.page {
+  flex: 1;
+  min-width: 0;
+  padding: 26px clamp(var(--space-4), 3vw, 28px) var(--space-7);
+}
+
+.inner {
+  margin: 0 auto;
+}
+
+.narrow {
+  max-width: var(--page-narrow);
+}
+
+.default {
+  max-width: var(--page-default);
+}
+
+.wide {
+  max-width: var(--page-wide);
+}

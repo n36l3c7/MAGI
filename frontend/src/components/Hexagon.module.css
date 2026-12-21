@@ -37,7 +37,7 @@
   --hex-color: var(--color-status-down);
 }
 .unknown {
-  --hex-color: var(--color-text-muted);
+  --hex-color: var(--color-text-faint);
 }
 
 .svg {

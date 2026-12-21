@@ -1,0 +1,54 @@
+/* Chamfered plate in the status colour; black text on it (4.5:1 checked in tokens.test). */
+.plate {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 26px;
+  padding: 0 10px;
+  background: var(--plate-color);
+  color: var(--color-on-accent);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  text-transform: uppercase;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+
+.plate:hover {
+  filter: brightness(1.08);
+}
+
+/* The focus ring is clipped by the chamfer: draw it inside as well. */
+.plate:focus-visible {
+  outline: 2px solid var(--color-on-accent);
+  outline-offset: -4px;
+}
+
+.state {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.operational {
+  --plate-color: var(--color-status-ok);
+}
+.degraded {
+  --plate-color: var(--color-status-degraded);
+}
+.down {
+  --plate-color: var(--color-status-down);
+}
+.unknown {
+  --plate-color: var(--color-text-muted);
+}
+
+/* Collapsed sidebar: a small plate; the name and the state stay for assistive technology. */
+.compact {
+  justify-content: center;
+  min-height: 22px;
+  padding: 0;
+}

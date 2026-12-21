@@ -63,7 +63,11 @@ const TLP_LABEL: Record<string, string> = {
 /** TLP marking as text, monochrome like the rest of the interface. */
 export function TlpBadge({ tlp }: { tlp: string }) {
   return (
-    <Badge mono tone={tlp === 'red' || tlp === 'amber_strict' ? 'solid' : 'outline'}>
+    <Badge
+      mono
+      className={styles.tlp}
+      tone={tlp === 'red' || tlp === 'amber_strict' ? 'solid' : 'outline'}
+    >
       {TLP_LABEL[tlp] ?? `TLP:${tlp.toUpperCase()}`}
     </Badge>
   );

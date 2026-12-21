@@ -3,22 +3,36 @@ import styles from './PageHeader.module.css';
 
 interface PageHeaderProps {
   title: string;
+  /** One line under or beside the title: counts, what the page is for. */
+  description?: ReactNode;
   actions?: ReactNode;
 }
 
-/** Page title in heavy serif (h1). Receives focus on mount so route changes are announced. */
-export function PageHeader({ title, actions }: PageHeaderProps) {
+/**
+ * Page title in heavy orange serif (h1) over the double teal rule. Receives focus on mount
+ * so route changes are announced.
+ */
+export function PageHeader({ title, description, actions }: PageHeaderProps) {
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true });
+    // A page that finishes loading under an open dialog must not pull focus out of it.
+    if (!document.activeElement?.closest('[role="dialog"]')) {
+      ref.current?.focus({ preventScroll: true });
+    }
     document.title = `${title} · MAGI`;
   }, [title]);
   return (
-    <header className={styles.header}>
-      <h1 ref={ref} tabIndex={-1} className={styles.title}>
-        {title}
-      </h1>
-      {actions ? <div className={styles.actions}>{actions}</div> : null}
+    <header className={styles.wrap}>
+      <div className={styles.header}>
+        <div className={styles.titles}>
+          <h1 ref={ref} tabIndex={-1} className={styles.title}>
+            {title}
+          </h1>
+          {description ? <p className={styles.description}>{description}</p> : null}
+        </div>
+        {actions ? <div className={styles.actions}>{actions}</div> : null}
+      </div>
+      <div className={styles.rule} aria-hidden="true" />
     </header>
   );
 }

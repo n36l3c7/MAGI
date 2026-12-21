@@ -7,6 +7,8 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
+  /** `sm` is the compact 30 px button used in cards, tables and toolbars. */
+  size?: 'md' | 'sm';
   block?: boolean;
   /** Shows a spinner and blocks activation while keeping the button focusable. */
   loading?: boolean;
@@ -14,14 +16,30 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'secondary', block, loading, className, type = 'button', children, onClick, ...rest },
+  {
+    variant = 'secondary',
+    size = 'md',
+    block,
+    loading,
+    className,
+    type = 'button',
+    children,
+    onClick,
+    ...rest
+  },
   ref,
 ) {
   return (
     <button
       ref={ref}
       type={type}
-      className={cx(styles.button, styles[variant], block && styles.block, className)}
+      className={cx(
+        styles.button,
+        styles[variant],
+        size === 'sm' && styles.small,
+        block && styles.block,
+        className,
+      )}
       aria-disabled={loading || rest.disabled ? true : undefined}
       aria-busy={loading || undefined}
       onClick={(event) => {

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import styles from './Dialog.module.css';
 import { cx } from './cx';
+import { InsideDialogContext } from './dialogContext';
 import { focusableWithin, trapTab } from './focus';
 import { IconButton } from './IconButton';
 
@@ -15,7 +16,9 @@ export interface DialogProps {
   /** Escape and a click on the backdrop close the dialog. Default true. */
   dismissible?: boolean;
   /** Presentation: centered (default), wide, or a panel docked on the right. */
-  variant?: 'center' | 'wide' | 'side';
+  variant?: 'center' | 'wide' | 'side' | 'palette';
+  /** Keep the title for assistive technology only and drop the header (palette). */
+  hideTitle?: boolean;
   /** Element focused when opening; defaults to the first focusable element. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
 }
@@ -34,6 +37,7 @@ export function Dialog({
   footer,
   dismissible = true,
   variant = 'center',
+  hideTitle,
   initialFocusRef,
 }: DialogProps) {
   const titleId = useId();
@@ -78,7 +82,11 @@ export function Dialog({
     // The backdrop click is a pointer shortcut only: keyboard users have Escape and the close button.
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div
-      className={cx(styles.backdrop, variant === 'side' && styles.backdropSide)}
+      className={cx(
+        styles.backdrop,
+        variant === 'side' && styles.backdropSide,
+        variant === 'palette' && styles.backdropPalette,
+      )}
       onMouseDown={(event) => {
         if (dismissible && event.target === event.currentTarget) onCloseRef.current();
       }}
@@ -95,22 +103,33 @@ export function Dialog({
           styles.dialog,
           variant === 'wide' && styles.wide,
           variant === 'side' && styles.side,
+          variant === 'palette' && styles.palette,
         )}
         onKeyDown={onKeyDown}
       >
-        <div className={styles.header}>
-          <h2 id={titleId} className={styles.title}>
+        {hideTitle ? (
+          <h2 id={titleId} className="sr-only">
             {title}
           </h2>
-          <IconButton
-            icon="close"
-            label={t('common.close')}
-            data-dialog-close="true"
-            onClick={onClose}
-          />
-        </div>
-        <div className={styles.body}>{children}</div>
-        {footer ? <div className={styles.footer}>{footer}</div> : null}
+        ) : (
+          <div className={styles.header}>
+            <h2 id={titleId} className={styles.title}>
+              {title}
+            </h2>
+            <IconButton
+              icon="close"
+              label={t('common.close')}
+              data-dialog-close="true"
+              onClick={onClose}
+            />
+          </div>
+        )}
+        <InsideDialogContext.Provider value>
+          <div className={cx(styles.body, variant === 'palette' && styles.bodyBare)}>
+            {children}
+          </div>
+          {footer ? <div className={styles.footer}>{footer}</div> : null}
+        </InsideDialogContext.Provider>
       </div>
     </div>,
     document.body,

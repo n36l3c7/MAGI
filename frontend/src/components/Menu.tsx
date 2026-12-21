@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import styles from './Menu.module.css';
 import { cx } from './cx';
+import { Kbd } from './Kbd';
 
 export interface MenuItem {
   id: string;
@@ -9,6 +10,41 @@ export interface MenuItem {
   disabled?: boolean;
   /** Draws a separator above the item. */
   separated?: boolean;
+  /** Key hint shown at the right edge, for example `E` or `Canc`. Display only. */
+  shortcut?: string;
+  /** Destructive action: soft red text (the label still says what it does). */
+  danger?: boolean;
+}
+
+/** One menu row, shared by Menu and ContextMenu. */
+export function MenuRow({
+  item,
+  index,
+  setRef,
+  onActivate,
+}: {
+  item: MenuItem;
+  index: number;
+  setRef: (index: number, node: HTMLButtonElement | null) => void;
+  onActivate: (item: MenuItem) => void;
+}) {
+  return (
+    <li role="none">
+      {item.separated ? <div role="separator" className={styles.separator} /> : null}
+      <button
+        ref={(node) => setRef(index, node)}
+        type="button"
+        role="menuitem"
+        className={cx(styles.item, item.danger && styles.danger)}
+        tabIndex={-1}
+        disabled={item.disabled}
+        onClick={() => onActivate(item)}
+      >
+        <span className={styles.label}>{item.label}</span>
+        {item.shortcut ? <Kbd className={styles.shortcut}>{item.shortcut}</Kbd> : null}
+      </button>
+    </li>
+  );
 }
 
 interface MenuProps {
@@ -119,25 +155,18 @@ export function Menu({ label, trigger, items, alignEnd, openUp, triggerClassName
           onKeyDown={onMenuKey}
         >
           {items.map((item, index) => (
-            <li key={item.id} role="none">
-              {item.separated ? <div role="separator" className={styles.separator} /> : null}
-              <button
-                ref={(node) => {
-                  itemRefs.current[index] = node;
-                }}
-                type="button"
-                role="menuitem"
-                className={styles.item}
-                tabIndex={-1}
-                disabled={item.disabled}
-                onClick={() => {
-                  close(true);
-                  item.onSelect();
-                }}
-              >
-                {item.label}
-              </button>
-            </li>
+            <MenuRow
+              key={item.id}
+              item={item}
+              index={index}
+              setRef={(i, node) => {
+                itemRefs.current[i] = node;
+              }}
+              onActivate={(chosen) => {
+                close(true);
+                chosen.onSelect();
+              }}
+            />
           ))}
         </ul>
       ) : null}

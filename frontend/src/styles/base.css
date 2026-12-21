@@ -15,7 +15,7 @@ body {
   background: var(--color-bg);
   color: var(--color-text);
   font-family: var(--font-sans);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
@@ -35,6 +35,11 @@ p {
 a {
   color: var(--color-text);
   text-underline-offset: 0.2em;
+}
+
+strong,
+b {
+  font-weight: 600;
 }
 
 code,
@@ -58,8 +63,14 @@ textarea {
 }
 
 ::selection {
-  background: var(--color-text);
-  color: var(--color-text-inverse);
+  background: var(--color-orange);
+  color: var(--color-on-accent);
+}
+
+/* Thin dark scrollbars, as in the mockups. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
 }
 
 [hidden] {
@@ -84,8 +95,9 @@ textarea {
   top: -4rem;
   z-index: var(--z-toast);
   padding: var(--space-3) var(--space-4);
-  background: var(--color-text);
-  color: var(--color-text-inverse);
+  background: var(--color-orange);
+  color: var(--color-on-accent);
+  font-weight: 600;
   border-radius: var(--radius);
 }
 

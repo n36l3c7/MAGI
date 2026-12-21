@@ -1,36 +1,75 @@
+.wrap {
+  margin-bottom: var(--space-5);
+}
+
 .header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
   flex-wrap: wrap;
-  margin-bottom: var(--space-5);
+}
+
+.titles {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-4);
+  flex-wrap: wrap;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .title {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: var(--text-xl);
-  letter-spacing: 0.02em;
+  font-size: 1.875rem;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--color-orange);
+}
+
+.title:focus {
+  outline: none;
+}
+
+.title:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.description {
+  padding-bottom: 3px;
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
 }
 
 .actions {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
+  margin-left: auto;
+}
+
+/* The double teal rule under every page title. */
+.rule {
+  height: 6px;
+  margin-top: var(--space-3);
+  border-top: 2px solid var(--color-teal);
+  border-bottom: 2px solid var(--color-teal);
+  opacity: 0.55;
 }
 
 .panel {
-  padding: var(--space-5);
+  padding: var(--space-4);
   background: var(--color-surface);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius);
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
 }
 
 .panelTitle {
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   font-weight: 600;
 }

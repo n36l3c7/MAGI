@@ -8,19 +8,30 @@
 
   /* Surfaces */
   --color-bg: #151515;
-  --color-sidebar: #111111;
+  --color-sidebar: #0e0e0e;
   --color-surface: #1c1c1c;
   --color-surface-hover: #242424;
+  --color-surface-2: #232323;
   --color-black: #000000;
 
   /* Lines */
   --color-line: #2a2a2a;
+  --color-line-strong: #3a3a3a; /* buttons, pills, menus: identified by their text, not by the border */
   --color-control: #7a7a7a; /* borders of interactive controls, 3:1 on surfaces */
 
   /* Text */
   --color-text: #ececec;
   --color-text-muted: #a3a3a3;
+  --color-text-faint: #8f8f8f; /* labels and hints, 4.5:1 on every surface */
   --color-text-inverse: #151515;
+
+  /* Theme: orange marks the active item, the primary action and page titles; teal only the
+     double rules. Neither means a state. */
+  --color-orange: #ff8a1f;
+  --color-orange-dim: #c9611a; /* borders only: it does not reach 4.5:1 as text */
+  --color-teal: #58c9b9;
+  --color-on-accent: #0b0b0b;
+  --color-danger-text: #f1a0a0; /* destructive actions in menus and buttons, always with a written label */
 
   /* Status only */
   --color-status-ok: #6ee7a0;
@@ -48,15 +59,34 @@
   --space-5: 1.5rem;
   --space-6: 2rem;
   --space-7: 3rem;
+  --radius-sm: 4px;
   --radius: 6px;
-  --target: 44px;
+  --radius-md: 8px;
+  --radius-lg: 14px;
+  --control-sm: 30px;
+  --control: 36px;
+  --control-lg: 44px;
+  --target: var(--control);
+  --page-narrow: 40rem;
+  --page-default: 62.5rem;
+  --page-wide: 80rem;
   --sidebar-width: 15.5rem;
   --sidebar-width-collapsed: 4.75rem;
 
-  --focus-ring: 2px solid var(--color-text);
+  --focus-ring: 2px solid var(--color-orange);
   --focus-offset: 2px;
   --shadow-overlay: 0 12px 40px rgb(0 0 0 / 0.6);
   --z-sticky: 10;
+  --z-drawer: 90;
   --z-overlay: 100;
   --z-toast: 200;
+}
+
+/* Touch screens get the 44 px target everywhere a control uses --target. */
+@media (pointer: coarse) {
+  :root {
+    --target: var(--control-lg);
+    --control: var(--control-lg);
+    --control-sm: var(--control-lg);
+  }
 }

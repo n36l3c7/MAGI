@@ -1,31 +1,55 @@
 .list {
   display: flex;
-  gap: var(--space-1);
-  border-bottom: 1px solid var(--color-line);
+  gap: 22px;
+  margin-bottom: var(--space-4);
+  /* The line is a shadow, not a border: tabs sit on it without overflowing the list. */
+  box-shadow: inset 0 -1px var(--color-line);
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .tab {
-  min-height: var(--target);
-  padding: 0 var(--space-4);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--control);
+  padding: 0;
   background: transparent;
   border: 0;
   border-bottom: 2px solid transparent;
   color: var(--color-text-muted);
+  font-size: var(--text-sm);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
 }
 
-.tab:hover {
+.tab:hover:not(:disabled) {
   color: var(--color-text);
+}
+
+.tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .tab[aria-selected='true'] {
   color: var(--color-text);
-  border-bottom-color: var(--color-text);
+  border-bottom-color: var(--color-orange);
+}
+
+/* A count next to the label: <Tabs label={<>Utenti <TabCount>6</TabCount></>} />. */
+.count {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-style: normal;
+  color: var(--color-text-faint);
 }
 
 .panel {
-  padding-top: var(--space-4);
+  padding-top: 0;
+}
+
+.panel:focus-visible {
+  outline-offset: 4px;
 }
