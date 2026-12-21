@@ -445,9 +445,10 @@ async def test_pinned_and_excluded_documents_shape_the_next_answer(
     excluded_events = await audit_events(db_session, "session.source_excluded")
     cleared_events = await audit_events(db_session, "session.source_cleared")
     assert [(e.target_type, e.target_id) for e in pinned_events] == [("session", sid)]
-    assert pinned_events[0].details == {"document_id": pinned, "personal": False}
-    assert excluded_events[0].details == {"document_id": excluded, "personal": False}
-    assert cleared_events[0].details == {"document_id": excluded, "personal": False}
+    # The session is private: its events are visible to its owner only.
+    assert pinned_events[0].details == {"document_id": pinned, "personal": True}
+    assert excluded_events[0].details == {"document_id": excluded, "personal": True}
+    assert cleared_events[0].details == {"document_id": excluded, "personal": True}
     assert pinned_events[0].actor_username == "alice" and pinned_events[0].at is not None
     # Repeating a state, or clearing nothing, is not an event.
     await put_state(alice, sid, pinned, "pinned")

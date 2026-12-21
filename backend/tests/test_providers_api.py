@@ -273,8 +273,14 @@ async def test_patch_other_fields_and_noop(
     assert body["base_url"] == "http://ollama.internal:11434"
     assert body["settings"] == {"keep_alive": "5m"}
     events = await audit_events(db_session, "provider.updated")
-    assert events[-1].details == {"changed": ["enabled", "display_name", "base_url", "settings"]}
-    assert_no_secrets([e.details for e in events], "ollama.internal")
+    assert events[-1].details == {
+        "changed": ["enabled", "display_name", "base_url", "settings"],
+        "enabled": {"before": True, "after": False},
+        "base_url": {"before": None, "after": "http://ollama.internal:11434"},
+        "settings_keys": ["keep_alive"],
+    }
+    # Setting values are not logged, only which keys changed.
+    assert_no_secrets([e.details for e in events], "5m")
 
     await c.patch(f"{URL}/local", json={"enabled": False})  # nothing changes
     assert len(await audit_events(db_session, "provider.updated")) == 1
@@ -524,15 +530,22 @@ async def test_changing_base_url_clears_the_stored_key(
     assert r.json()["key_source"] is None
     assert (await row(db_session, "local")).api_key_encrypted is None
     # Events share the fake clock's timestamp, so compare them as a multiset.
-    both = {"changed": ["base_url", "api_key"]}
     details = [e.details for e in await audit_events(db_session, "provider.updated")]
-    assert details.count(both) == 2 and len(details) == 2
+    assert sorted(details, key=lambda d: str(d["base_url"]["before"])) == [
+        {"changed": ["base_url", "api_key"], "base_url": {"before": None, "after": "http://a:1"}},
+        {
+            "changed": ["base_url", "api_key"],
+            "base_url": {"before": "http://a:1", "after": "http://b:2"},
+        },
+    ]
 
     await c.patch(f"{URL}/local", json={"api_key": "k-2"})
     await c.patch(f"{URL}/local", json={"base_url": ""})  # clearing counts as a change
     assert (await row(db_session, "local")).api_key_encrypted is None
     details = [e.details for e in await audit_events(db_session, "provider.updated")]
-    assert details.count(both) == 3 and details.count({"changed": ["api_key"]}) == 1
+    changes = [d["changed"] for d in details]
+    assert changes.count(["base_url", "api_key"]) == 3 and changes.count(["api_key"]) == 1
+    assert {"before": "http://b:2", "after": None} in [d.get("base_url") for d in details]
 
     await c.patch(f"{URL}/local", json={"api_key": "k-3"})
     await c.patch(f"{URL}/local", json={"base_url": "http://c:3", "api_key": "k-4"})

@@ -534,9 +534,11 @@ async def test_session_model_change_is_audited(
     await oc.patch(f"{API}/sessions/{sid}", json={"title": "Renamed"})  # no model change
     (event,) = await audit_events(db_session, "session.model_changed")
     assert event.target_id == sid and event.actor_id == owner.id
+    # A private session: the event is visible to its owner only.
     assert event.details == {
         "before": {"provider": "local", "model": "llama3"},
         "after": {"provider": "claude", "model": "big"},
+        "personal": True,
     }
 
 
