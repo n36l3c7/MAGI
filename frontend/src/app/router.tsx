@@ -25,6 +25,9 @@ const SessionsPage = lazy(() =>
 const StatusPage = lazy(() =>
   import('../features/status').then((m) => ({ default: m.StatusPage })),
 );
+const ConsolePage = lazy(() =>
+  import('../features/status').then((m) => ({ default: m.ConsolePage })),
+);
 const TeamPage = lazy(() => import('../features/team').then((m) => ({ default: m.TeamPage })));
 
 /** Waits for a section's chunk inside the shell, which stays on screen. */
@@ -56,6 +59,17 @@ export const routes: RouteObject[] = [
   {
     element: <AreaGuard area="app" />,
     children: [
+      // Full screen, outside the sidebar shell, behind the same guard.
+      {
+        path: paths.statusConsole.slice(1),
+        element: (
+          <RequireRoute path={paths.status}>
+            <Lazy>
+              <ConsolePage />
+            </Lazy>
+          </RequireRoute>
+        ),
+      },
       {
         element: <AppShell />,
         children: [

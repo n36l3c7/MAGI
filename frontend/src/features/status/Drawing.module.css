@@ -1,0 +1,154 @@
+/* Shared by the two drawings. Colour comes from the three status tokens only. */
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--color-black);
+}
+
+.se {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+}
+
+.sa {
+  font-family: var(--font-sans);
+  text-transform: uppercase;
+}
+
+.mo {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+}
+
+.themeText {
+  fill: var(--color-orange);
+}
+
+.themeStroke {
+  stroke: var(--color-orange-dim);
+  fill: none;
+}
+
+.teal {
+  stroke: var(--color-teal);
+  opacity: 0.75;
+  fill: none;
+}
+
+.ok {
+  fill: var(--color-status-ok);
+}
+
+.degraded {
+  fill: var(--color-status-degraded);
+}
+
+.down {
+  fill: var(--color-status-down);
+}
+
+/* No answer: an outlined, empty shape, never a colour. */
+.unknown {
+  fill: transparent;
+  stroke-dasharray: 8 5;
+}
+
+.onPanel {
+  fill: var(--color-on-accent);
+}
+
+.onPanelUnknown {
+  fill: var(--color-text);
+}
+
+.target {
+  cursor: context-menu;
+}
+
+.target:hover {
+  filter: brightness(1.08);
+}
+
+/* Text alternative: visually hidden on wide screens, visible cards under 700 px. */
+.alt {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.figure {
+  position: relative;
+  margin: 0;
+}
+
+@media (max-width: 699px) {
+  .svg {
+    display: none;
+  }
+
+  .alt {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+  }
+}
+
+.altList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.altItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  font-size: var(--text-sm);
+}
+
+.altName {
+  font-weight: 600;
+}
+
+.altSub {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+@media (min-width: 700px) {
+  .altItem {
+    padding: 0;
+    border: 0;
+  }
+}
+
+.track {
+  stroke: var(--color-orange-dim);
+}
+
+.dim {
+  fill: var(--color-text-muted);
+}
+
+.hazardStroke {
+  stroke: var(--color-status-degraded);
+}
