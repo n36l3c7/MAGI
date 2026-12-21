@@ -1,6 +1,7 @@
+import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { useMe, useSessionStatus } from '../api/auth';
+import { dropPrivateQueries, useMe, useSessionStatus } from '../api/auth';
 import { queryKeys } from '../api/keys';
 import { Button, FullBleedPage, LoadingScreen } from '../components';
 import { t } from '../i18n';
@@ -13,6 +14,12 @@ export function AreaGuard({ area }: { area: Area }) {
   const location = useLocation();
   const queryClient = useQueryClient();
   const { data, isPending, isError } = useSessionStatus();
+  const anonymous = data?.kind === 'anonymous';
+
+  // Runs after the signed-in pages have left the screen, so nothing can cache data again.
+  useEffect(() => {
+    if (anonymous) dropPrivateQueries(queryClient);
+  }, [anonymous, queryClient]);
 
   if (isPending) return <LoadingScreen />;
   if (isError || !data) {

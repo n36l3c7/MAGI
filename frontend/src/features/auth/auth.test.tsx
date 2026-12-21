@@ -442,12 +442,14 @@ describe('logout and session loss', () => {
     await client.invalidateQueries({ queryKey: ['providers'] });
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
     expect(router.state.location.search).toBe('?next=%2Fsessioni%2Fnuova');
-    expect(
-      client
-        .getQueryCache()
-        .getAll()
-        .filter((q) => q.queryKey[0] !== 'auth'),
-    ).toHaveLength(0);
+    await waitFor(() =>
+      expect(
+        client
+          .getQueryCache()
+          .getAll()
+          .filter((q) => q.queryKey[0] !== 'auth'),
+      ).toHaveLength(0),
+    );
   });
 
   it('on a 403 session restriction moves the user to the matching forced step', async () => {
