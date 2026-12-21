@@ -10,6 +10,7 @@ import {
 } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
 import { server } from '../../test/server';
+import { chooseOption } from '../../test/select';
 
 const freshMessages = () => ({
   s1: [
@@ -36,15 +37,21 @@ describe('read-only mode', () => {
     expect(await screen.findByText('Condivisa da Bruno Verdi')).toBeInTheDocument();
     expect(screen.getByText('Sola lettura')).toBeInTheDocument();
     expect(screen.queryByLabelText('La tua domanda')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Rinomina' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cambia modello' })).not.toBeInTheDocument();
+    // Rename, change model, save, archive and delete live in the overflow menu: not offered.
+    expect(screen.queryByRole('button', { name: 'Altre azioni' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Condividi' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Salva come ricerca' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cambia modello' })).not.toBeInTheDocument();
     // Reading goes on: the answer and its context are available.
     expect(await screen.findByText('Risposta')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Contesto' })).toBeInTheDocument();
   });
 });
+
+/** Opens the overflow menu of the top bar and picks a row. */
+async function pickFromMenu(user: ReturnType<typeof renderSessions>['user'], item: string) {
+  await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
+  await user.click(await screen.findByRole('menuitem', { name: item }));
+}
 
 describe('save as research', () => {
   const collections = [
@@ -53,9 +60,9 @@ describe('save as research', () => {
   ];
 
   async function openDialog(user: ReturnType<typeof renderSessions>['user']) {
-    await user.click(await screen.findByRole('button', { name: 'Salva come ricerca' }));
+    await pickFromMenu(user, 'Salva come ricerca');
     const dialog = await screen.findByRole('dialog', { name: 'Salva come ricerca' });
-    await user.selectOptions(await within(dialog).findByLabelText('Collezione'), 'c1');
+    await chooseOption(user, await within(dialog).findByLabelText('Collezione'), 'c1');
     return dialog;
   }
 
@@ -103,12 +110,13 @@ describe('save as research', () => {
   });
 
   it('is hidden without the permission to create documents', async () => {
-    renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessioni/s1', {
       backend: { messages: freshMessages() },
       permissions: ['sessions.use'],
     });
-    await screen.findByRole('button', { name: 'Fonti' });
-    expect(screen.queryByRole('button', { name: 'Salva come ricerca' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
+    expect(await screen.findByRole('menuitem', { name: 'Rinomina' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Salva come ricerca' })).not.toBeInTheDocument();
   });
 });
 
@@ -126,10 +134,10 @@ describe('model change', () => {
         },
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Cambia modello' }));
+    await pickFromMenu(user, 'Cambia modello');
     const dialog = await screen.findByRole('dialog', { name: 'Cambia il modello della sessione' });
     const model = await within(dialog).findByLabelText('Modello');
-    await user.selectOptions(model, 'claude-other');
+    await chooseOption(user, model, 'claude-other');
 
     server.use(
       http.patch('/api/v1/sessions/s1', () =>
@@ -168,12 +176,12 @@ describe('model change', () => {
         screen.queryByRole('dialog', { name: 'Cambia il modello della sessione' }),
       ).not.toBeInTheDocument(),
     );
-    expect(await screen.findByText('claude · claude-other')).toBeInTheDocument();
+    expect((await screen.findAllByText('claude · claude-other')).length).toBeGreaterThan(0);
   });
 
   it('renames inline from the header', async () => {
     const { user } = renderSessions('/sessioni/s1', { backend: { messages: freshMessages() } });
-    await user.click(await screen.findByRole('button', { name: 'Rinomina' }));
+    await pickFromMenu(user, 'Rinomina');
     const dialog = await screen.findByRole('dialog', { name: 'Rinomina la sessione' });
     const field = within(dialog).getByLabelText('Titolo');
     await user.clear(field);

@@ -1,0 +1,73 @@
+import { useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { usePermissions } from '../../api/auth';
+import type { DocumentSummary } from '../../api/types';
+import { ContextMenu, useContextMenu, type MenuItem } from '../../components';
+import { t } from '../../i18n';
+import { documentCapabilities } from './capabilities';
+import { resourcePaths } from './paths';
+import { TrashDialog } from './TrashDialog';
+
+/**
+ * The context menu of a document row, with the same actions the page offers and under the
+ * same permission checks. `trash` asks for confirmation. Render `node` once.
+ */
+export function useDocumentMenu() {
+  const { has } = usePermissions();
+  const navigate = useNavigate();
+  const menu = useContextMenu<DocumentSummary>();
+  const [trashing, setTrashing] = useState<DocumentSummary | null>(null);
+
+  const open = (doc: DocumentSummary, tab?: string) =>
+    void navigate(resourcePaths.document(doc.id, tab));
+
+  const items = (doc: DocumentSummary): MenuItem[] => {
+    const caps = documentCapabilities(has, doc);
+    const rows: MenuItem[] = [
+      {
+        id: 'open',
+        label: t('resources.menu.open'),
+        shortcut: t('resources.menu.enterKey'),
+        onSelect: () => open(doc),
+      },
+      {
+        id: 'versions',
+        label: t('resources.tabs.versions'),
+        onSelect: () => open(doc, 'versions'),
+      },
+    ];
+    if (caps.edit) {
+      rows.push(
+        {
+          id: 'edit',
+          label: t('resources.menu.edit'),
+          shortcut: 'E',
+          separated: true,
+          onSelect: () => open(doc, 'edit'),
+        },
+        { id: 'meta', label: t('resources.menu.editMeta'), onSelect: () => open(doc, 'meta') },
+        { id: 'move', label: t('resources.menu.move'), onSelect: () => open(doc, 'meta') },
+      );
+    }
+    if (caps.delete) {
+      rows.push({
+        id: 'trash',
+        label: t('resources.menu.trash'),
+        shortcut: t('resources.menu.deleteKey'),
+        danger: true,
+        separated: true,
+        onSelect: () => setTrashing(doc),
+      });
+    }
+    return rows;
+  };
+
+  const node: ReactNode = (
+    <>
+      <ContextMenu menu={menu} label={t('resources.menu.document')} items={items} />
+      {trashing ? <TrashDialog doc={trashing} onClose={() => setTrashing(null)} /> : null}
+    </>
+  );
+
+  return { menu, node, requestTrash: setTrashing, open };
+}

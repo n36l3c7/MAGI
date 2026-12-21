@@ -1,5 +1,5 @@
 import { useAuthActions, useMe } from '../../api/auth';
-import { Button, PageHeader, Panel, useToast } from '../../components';
+import { Button, Card, KeyValue, PageHeader, PageLayout, useToast } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import styles from './AccountPage.module.css';
@@ -14,8 +14,18 @@ export function AccountPage() {
   const logout = useSubmit(() => actions.logout());
   if (!me) return null;
 
+  const facts = [
+    { label: t('auth.account.username'), value: me.user.username },
+    { label: t('auth.account.displayName'), value: me.user.display_name },
+    ...(me.user.email ? [{ label: t('auth.account.email'), value: me.user.email }] : []),
+    { label: t('auth.account.role'), value: me.role.name },
+    ...(me.user.last_login_at
+      ? [{ label: t('auth.account.lastLogin'), value: formatDateTime(me.user.last_login_at) }]
+      : []),
+  ];
+
   return (
-    <>
+    <PageLayout width="narrow">
       <PageHeader
         title={t('auth.account.title')}
         actions={
@@ -25,38 +35,19 @@ export function AccountPage() {
         }
       />
       <div className={styles.grid}>
-        <Panel title={t('auth.account.profile')}>
-          <dl className={styles.facts}>
-            <dt>{t('auth.account.username')}</dt>
-            <dd>{me.user.username}</dd>
-            <dt>{t('auth.account.displayName')}</dt>
-            <dd>{me.user.display_name}</dd>
-            {me.user.email ? (
-              <>
-                <dt>{t('auth.account.email')}</dt>
-                <dd>{me.user.email}</dd>
-              </>
-            ) : null}
-            <dt>{t('auth.account.role')}</dt>
-            <dd>{me.role.name}</dd>
-            {me.user.last_login_at ? (
-              <>
-                <dt>{t('auth.account.lastLogin')}</dt>
-                <dd>{formatDateTime(me.user.last_login_at)}</dd>
-              </>
-            ) : null}
-          </dl>
+        <Card title={t('auth.account.profile')}>
+          <KeyValue items={facts} plain />
           <p>{t('auth.account.sessionExpires', { date: formatDateTime(me.session.expires_at) })}</p>
-        </Panel>
+        </Card>
 
-        <Panel title={t('auth.account.passwordSection')}>
+        <Card title={t('auth.account.passwordSection')}>
           <PasswordChangeForm onChanged={() => toast.show(t('auth.password.changed'))} />
-        </Panel>
+        </Card>
 
-        <Panel title={t('auth.account.mfaSection')}>
+        <Card title={t('auth.account.mfaSection')}>
           <MfaManagement />
-        </Panel>
+        </Card>
       </div>
-    </>
+    </PageLayout>
   );
 }

@@ -196,7 +196,7 @@ describe('write level and the floor', () => {
   it('shares the draft after a pause (one PUT for a burst of typing) and clears it with DELETE', async () => {
     const { user, backend } = renderSessions('/sessioni/s1', { backend: theirs('write') });
     const box = await screen.findByLabelText('La tua domanda');
-    expect(screen.getByText('Gli altri partecipanti vedono ciò che scrivi.')).toBeInTheDocument();
+    expect(screen.getByText(/Gli altri partecipanti vedono ciò che scrivi/)).toBeInTheDocument();
     await user.type(box, 'ciao a tutti');
     expect(calls(backend, 'PUT', '/draft')).toHaveLength(0);
     await waitFor(() => expect(calls(backend, 'PUT', '/draft')).toHaveLength(1));
@@ -213,7 +213,9 @@ describe('write level and the floor', () => {
     await user.click(box);
     await user.paste('x'.repeat(DRAFT_MAX_LENGTH));
     await waitFor(() => expect(calls(backend, 'PUT', '/draft')).toHaveLength(1));
-    expect(calls(backend, 'PUT', '/draft')[0]?.body).toEqual({ text: 'x'.repeat(DRAFT_MAX_LENGTH) });
+    expect(calls(backend, 'PUT', '/draft')[0]?.body).toEqual({
+      text: 'x'.repeat(DRAFT_MAX_LENGTH),
+    });
 
     await user.paste('y');
     await new Promise((resolve) => setTimeout(resolve, DRAFT_DEBOUNCE_MS * 2));

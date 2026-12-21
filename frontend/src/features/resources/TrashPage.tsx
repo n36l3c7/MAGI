@@ -1,17 +1,19 @@
 import { useMutation } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { documentsApi } from '../../api/resources';
 import type { DocumentSummary } from '../../api/types';
 import {
   Button,
   DataTable,
+  ContextMenu,
   EmptyState,
   PageHeader,
   Pagination,
   Skeleton,
   TlpBadge,
+  useContextMenu,
   useToast,
   type Column,
 } from '../../components';
@@ -32,6 +34,8 @@ export function TrashPage() {
   const [offset, setOffset] = useState(0);
   const [restoring, setRestoring] = useState<string | null>(null);
   const list = useExplorerDocuments(EMPTY_FILTERS, DEFAULT_SORT, offset, true);
+  const navigate = useNavigate();
+  const menu = useContextMenu<DocumentSummary>();
 
   const restore = useMutation({
     mutationFn: (doc: DocumentSummary) => documentsApi.restore(doc.id),
@@ -117,6 +121,38 @@ export function TrashPage() {
             columns={columns}
             rows={list.data.items}
             getRowKey={(d) => d.id}
+            getRowProps={(doc) => ({
+              ...menu.bind(doc),
+              tabIndex: 0,
+              'aria-selected': menu.state?.target.id === doc.id || undefined,
+            })}
+          />
+          <ContextMenu
+            menu={menu}
+            label={t('resources.menu.document')}
+            items={(doc) => {
+              const caps = documentCapabilities(has, doc);
+              return [
+                ...(doc.owned
+                  ? [
+                      {
+                        id: 'open',
+                        label: t('resources.menu.open'),
+                        onSelect: () => void navigate(resourcePaths.document(doc.id)),
+                      },
+                    ]
+                  : []),
+                ...(caps.restore
+                  ? [
+                      {
+                        id: 'restore',
+                        label: t('resources.trash.restore'),
+                        onSelect: () => restore.mutate(doc),
+                      },
+                    ]
+                  : []),
+              ];
+            }}
           />
           <Pagination
             total={list.data.total}

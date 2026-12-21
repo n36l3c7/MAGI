@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useAuthActions } from '../../api/auth';
 import { ErrorCode, isApiError } from '../../api/errors';
-import { Button, FormError, FullBleedPage, TextField } from '../../components';
+import { Button, FormError, TextField } from '../../components';
 import { t } from '../../i18n';
 import { genericErrorMessage } from './messages';
+import { AuthLayout } from './AuthLayout';
 import { useSubmit } from './useSubmit';
 
 export function MfaPage() {
@@ -46,7 +47,7 @@ export function MfaPage() {
         : null;
 
   return (
-    <FullBleedPage title={t('auth.mfa.title')} subtitle={t('auth.mfa.subtitle')}>
+    <AuthLayout title={t('auth.mfa.title')} subtitle={t('auth.mfa.subtitle')}>
       <form onSubmit={onSubmit} noValidate className="stack">
         <FormError>{message}</FormError>
         <TextField
@@ -83,6 +84,6 @@ export function MfaPage() {
           {t('auth.mfa.cancel')}
         </Button>
       </form>
-    </FullBleedPage>
+    </AuthLayout>
   );
 }

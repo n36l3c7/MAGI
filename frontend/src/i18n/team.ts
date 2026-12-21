@@ -2,6 +2,7 @@
 export const teamStrings = {
   title: 'Team',
   tabsLabel: 'Sezioni del team',
+  description: 'Membri, ruoli, accesso e registro delle attività di questa istanza',
   tabs: {
     members: 'Membri',
     roles: 'Ruoli',
@@ -11,6 +12,13 @@ export const teamStrings = {
   loadFailed: 'Impossibile caricare i dati.',
   members: {
     caption: 'Elenco dei membri',
+    detail: 'Dettaglio del membro',
+    username: 'Nome utente',
+    createdAt: 'Creato il',
+    permissionsOf: 'Permessi di «{role}»',
+    noPermissions: 'Questo ruolo non ha permessi.',
+    pickOne: 'Scegli un membro per vedere i dettagli e le azioni.',
+    menuLabel: 'Azioni sul membro',
     new: 'Nuovo membro',
     columns: {
       user: 'Utente',
@@ -88,6 +96,9 @@ export const teamStrings = {
       'Conferma di averla consegnata prima di chiudere: la password non si può più rivedere.',
   },
   roles: {
+    checklist: 'Permessi del ruolo',
+    pickOne: 'Scegli un ruolo per vedere i suoi permessi.',
+    menuLabel: 'Azioni sul ruolo',
     caption: 'Elenco dei ruoli',
     new: 'Nuovo ruolo',
     columns: {
@@ -166,6 +177,13 @@ export const teamStrings = {
     loadFailed: 'Impossibile caricare le impostazioni di sicurezza.',
   },
   audit: {
+    actorPlaceholder: 'Cerca per autore e premi Invio',
+    menuLabel: 'Azioni sull’evento',
+    copyId: 'Copia l’identificativo',
+    copied: 'Identificativo copiato.',
+    copyFailed: 'Non è stato possibile copiare.',
+    filterActor: 'Filtra per questo autore',
+    filterTarget: 'Filtra per questo tipo di oggetto',
     title: 'Registro attività',
     filters: 'Filtri del registro',
     actor: 'Autore (nome utente)',

@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { useAuthActions } from '../../api/auth';
-import { Button, FormError, FullBleedPage, PasswordField, TextField } from '../../components';
+import { Button, FormError, PasswordField, TextField } from '../../components';
 import { t } from '../../i18n';
 import { loginErrorMessage } from './messages';
+import { AuthLayout } from './AuthLayout';
 import { useSubmit } from './useSubmit';
 
 export function LoginPage() {
@@ -30,7 +31,7 @@ export function LoginPage() {
   };
 
   return (
-    <FullBleedPage title={t('auth.login.title')} subtitle={t('auth.login.subtitle')}>
+    <AuthLayout title={t('auth.login.title')} subtitle={t('auth.login.subtitle')}>
       <form onSubmit={onSubmit} noValidate className="stack">
         <FormError>{error ? loginErrorMessage(error) : null}</FormError>
         <TextField
@@ -56,6 +57,6 @@ export function LoginPage() {
           {pending ? t('auth.login.submitting') : t('auth.login.submit')}
         </Button>
       </form>
-    </FullBleedPage>
+    </AuthLayout>
   );
 }

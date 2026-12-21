@@ -1,13 +1,31 @@
 import { useEffect, useMemo, useRef } from 'react';
-import type { Message } from '../../api/types';
-import { AtFieldMark, Badge, Button, PhaseIndicator, Spinner, phaseStates } from '../../components';
+import type { ChatSession, Message } from '../../api/types';
+import {
+  AtFieldMark,
+  Badge,
+  Button,
+  ContextMenu,
+  Icon,
+  PhaseIndicator,
+  Spinner,
+  phaseStates,
+  useContextMenu,
+  useToast,
+  type MenuItem,
+} from '../../components';
 import { t } from '../../i18n';
 import { AnswerMarkdown, type CitationInfo } from './AnswerMarkdown';
 import { streamErrorText } from './errors';
+import { useSources } from './queries';
+import { useSourceItems } from './sourceActions';
 import styles from './Thread.module.css';
 import type { LiveAnswer } from './liveState';
 
+/** What the reader needs to open a source: any citation carries it. */
+export type OpenCitation = (citation: { documentId: string; version: number }) => void;
+
 interface Props {
+  session: ChatSession;
   messages: readonly Message[];
   live: LiveAnswer | null;
   /** The caller, to tell their questions from the others'. */
@@ -16,24 +34,60 @@ interface Props {
   participantCount: number;
   /** An answer is expected (the question was sent) but its first event has not arrived. */
   waiting: boolean;
-  onOpenCitation: (citation: CitationInfo) => void;
+  /** The caller may stop the answer being written. */
+  canStop: boolean;
+  onStop: () => void;
+  onOpenCitation: OpenCitation;
   onOpenContext: (messageId: string) => void;
 }
 
 /** Distance from the bottom, in pixels, within which the thread follows new text. */
 const BOTTOM_SLACK = 48;
 
+/** The object a message context menu is opened on. */
+interface MessageTarget {
+  id: string;
+  text: string;
+  /** An answer with a saved context (not a question, not hidden, not still being written). */
+  hasContext: boolean;
+  live: boolean;
+}
+
+/** Plain text of an answer, for the clipboard. */
+export function useCopy() {
+  const toast = useToast();
+  return (text: string) => {
+    const done = () => toast.show(t('common.copied'));
+    if (navigator.clipboard?.writeText)
+      void navigator.clipboard.writeText(text).then(done, () => undefined);
+    else done();
+  };
+}
+
 export function Thread({
+  session,
   messages,
   live,
   meId,
   participantCount,
   waiting,
+  canStop,
+  onStop,
   onOpenCitation,
   onOpenContext,
 }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const copy = useCopy();
+  const sources = useSources(session.id);
+
+  const messageMenu = useContextMenu<MessageTarget>();
+  const citationMenu = useContextMenu<CitationInfo>();
+  const stateOf = useMemo(
+    () => new Map((sources.data ?? []).map((s) => [s.document_id, s])),
+    [sources.data],
+  );
+  const sourceItems = useSourceItems(session, onOpenCitation);
 
   // Follow the answer only while the reader is already at the bottom.
   useEffect(() => {
@@ -43,6 +97,41 @@ export function Thread({
 
   // The live answer stands in for its own (still unfinished) saved copy.
   const shown = live ? messages.filter((m) => m.id !== live.messageId) : messages;
+
+  const messageItems = (target: MessageTarget): MenuItem[] => [
+    { id: 'copy', label: t('sessions.menu.copy'), onSelect: () => copy(target.text) },
+    ...(target.hasContext
+      ? [
+          {
+            id: 'context',
+            label: t('sessions.menu.context'),
+            onSelect: () => onOpenContext(target.id),
+          },
+        ]
+      : []),
+    ...(target.live && canStop
+      ? [
+          {
+            id: 'stop',
+            label: t('sessions.composer.stop'),
+            separated: true,
+            danger: true,
+            onSelect: onStop,
+          },
+        ]
+      : []),
+  ];
+
+  const citationItems = (citation: CitationInfo): MenuItem[] => {
+    const known = stateOf.get(citation.documentId);
+    return sourceItems({
+      documentId: citation.documentId,
+      title: citation.title,
+      state: known?.state ?? null,
+      deleted: known?.deleted,
+      version: citation.version,
+    });
+  };
 
   return (
     // The region scrolls: keyboard users reach it with Tab like any scrollable area.
@@ -58,30 +147,51 @@ export function Thread({
         atBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight <= BOTTOM_SLACK;
       }}
     >
-      {messages.length === 0 && !live && !waiting ? (
-        <p className={styles.empty}>{t('sessions.chat.noMessages')}</p>
-      ) : null}
-      <ol className={styles.list}>
-        {shown.map((message) => (
-          <li key={message.id} className={styles.item}>
-            {message.role === 'user' ? (
-              <UserBubble
-                content={message.content}
-                author={authorName(message, meId, participantCount)}
-              />
-            ) : (
-              <AssistantBubble
-                message={message}
-                onOpenCitation={onOpenCitation}
-                onOpenContext={onOpenContext}
-              />
-            )}
+      <div className={styles.col}>
+        {messages.length === 0 && !live && !waiting ? (
+          <p className={styles.empty}>{t('sessions.chat.noMessages')}</p>
+        ) : null}
+        <ol className={styles.list}>
+          {shown.map((message) => (
+            <li key={message.id} className={styles.item}>
+              {message.role === 'user' ? (
+                <UserBubble
+                  message={message}
+                  author={authorName(message, meId, participantCount)}
+                  menu={messageMenu}
+                />
+              ) : (
+                <AssistantBubble
+                  message={message}
+                  menu={messageMenu}
+                  citationMenu={citationMenu}
+                  onOpenCitation={onOpenCitation}
+                  onOpenContext={onOpenContext}
+                  onCopy={copy}
+                />
+              )}
+            </li>
+          ))}
+          <li className={styles.item}>
+            <LiveAnswerView
+              live={live}
+              waiting={waiting}
+              model={session.model}
+              menu={messageMenu}
+            />
           </li>
-        ))}
-        <li className={styles.item}>
-          <LiveAnswerView live={live} waiting={waiting} />
-        </li>
-      </ol>
+        </ol>
+      </div>
+      <ContextMenu
+        menu={messageMenu}
+        label={t('sessions.menu.messageLabel')}
+        items={messageItems}
+      />
+      <ContextMenu
+        menu={citationMenu}
+        label={t('sessions.menu.sourceLabel')}
+        items={citationItems}
+      />
     </div>
   );
 }
@@ -95,11 +205,28 @@ function authorName(message: Message, meId: string, participantCount: number): s
   return mine ? t('sessions.chat.authorYou', { name }) : name;
 }
 
-function UserBubble({ content, author }: { content: string; author: string }) {
+type MessageMenu = ReturnType<typeof useContextMenu<MessageTarget>>;
+
+function UserBubble({
+  message,
+  author,
+  menu,
+}: {
+  message: Message;
+  author: string;
+  menu: MessageMenu;
+}) {
   return (
-    <article className={styles.user}>
-      <h3 className={styles.who}>{author}</h3>
-      <p className={styles.question}>{content}</p>
+    <article
+      className={styles.user}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      {...menu.bind({ id: message.id, text: message.content, hasContext: false, live: false })}
+    >
+      <div className={styles.bubble}>
+        <h3 className={styles.who}>{author}</h3>
+        <p className={styles.question}>{message.content}</p>
+      </div>
     </article>
   );
 }
@@ -117,14 +244,33 @@ function statusText(message: Message): string | null {
   }
 }
 
+function AnswerHead({ model }: { model?: string | null | undefined }) {
+  return (
+    <h3 className={styles.answerWho}>
+      <span className={styles.brand}>{t('sessions.chat.assistant')}</span>
+      {model ? <span className={styles.model}>{model}</span> : null}
+    </h3>
+  );
+}
+
+function Redacted() {
+  return <p className={styles.redacted}>{t('sessions.chat.redacted')}</p>;
+}
+
 function AssistantBubble({
   message,
+  menu,
+  citationMenu,
   onOpenCitation,
   onOpenContext,
+  onCopy,
 }: {
   message: Message;
-  onOpenCitation: (citation: CitationInfo) => void;
+  menu: MessageMenu;
+  citationMenu: ReturnType<typeof useContextMenu<CitationInfo>>;
+  onOpenCitation: OpenCitation;
   onOpenContext: (messageId: string) => void;
+  onCopy: (text: string) => void;
 }) {
   const citations = useMemo<CitationInfo[]>(
     () =>
@@ -138,22 +284,41 @@ function AssistantBubble({
     [message.citations],
   );
   const status = statusText(message);
+  const target: MessageTarget = {
+    id: message.id,
+    text: message.content,
+    hasContext: !message.redacted,
+    live: false,
+  };
   if (message.redacted) {
     return (
-      <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
-        <h3 className={styles.who}>{t('sessions.chat.assistant')}</h3>
-        <p className={styles.redacted}>{t('sessions.chat.redacted')}</p>
+      <article
+        className={styles.assistant}
+        aria-label={t('sessions.chat.answerLabel')}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        {...menu.bind({ ...target, text: '', hasContext: false })}
+      >
+        <AnswerHead />
+        <Redacted />
       </article>
     );
   }
   return (
-    <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
-      <h3 className={styles.who}>
-        {t('sessions.chat.assistant')}
-        {message.model ? <span className={styles.model}>{message.model}</span> : null}
-      </h3>
+    <article
+      className={styles.assistant}
+      aria-label={t('sessions.chat.answerLabel')}
+      // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+      tabIndex={0}
+      {...menu.bind(target)}
+    >
+      <AnswerHead model={message.model} />
       {message.content ? (
-        <AnswerMarkdown citations={citations} onOpenCitation={onOpenCitation}>
+        <AnswerMarkdown
+          citations={citations}
+          onOpenCitation={onOpenCitation}
+          bindCitation={citationMenu.bind}
+        >
           {message.content}
         </AnswerMarkdown>
       ) : null}
@@ -162,37 +327,86 @@ function AssistantBubble({
           <Badge tone="muted">{status}</Badge>
         </p>
       ) : null}
-      <div className={styles.foot}>
-        {citations.length > 0 ? (
-          <p className={styles.cites}>
-            {t('sessions.chat.citedCount', { count: citations.length })}
-          </p>
-        ) : null}
-        <Button variant="ghost" onClick={() => onOpenContext(message.id)}>
+      {citations.length > 0 ? (
+        <ul
+          className={styles.sources}
+          aria-label={t('sessions.chat.citedCount', { count: citations.length })}
+        >
+          {citations.map((citation) => (
+            <li key={citation.label}>
+              <button
+                type="button"
+                className={styles.source}
+                onClick={() => onOpenCitation(citation)}
+                {...citationMenu.bind(citation)}
+              >
+                <b>{citation.label}</b>
+                <span className={styles.sourceTitle}>
+                  {citation.title} · {t('sessions.reader.version', { number: citation.version })}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className={styles.actions}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={t('sessions.menu.copyAnswer')}
+          onClick={() => onCopy(message.content)}
+        >
+          <Icon name="copy" size={14} /> {t('common.copy')}
+        </Button>
+        <Button variant="ghost" size="sm" onClick={() => onOpenContext(message.id)}>
           {t('sessions.chat.context')}
         </Button>
+        {citations.length > 0 ? (
+          <span className={styles.cites}>
+            {t('sessions.chat.citedCount', { count: citations.length })}
+          </span>
+        ) : null}
       </div>
     </article>
   );
 }
 
-function LiveAnswerView({ live, waiting }: { live: LiveAnswer | null; waiting: boolean }) {
+function LiveAnswerView({
+  live,
+  waiting,
+  model,
+  menu,
+}: {
+  live: LiveAnswer | null;
+  waiting: boolean;
+  model: string;
+  menu: MessageMenu;
+}) {
   if (live?.withheld) {
     return (
       <div className={styles.liveWrap}>
         <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
-          <h3 className={styles.who}>{t('sessions.chat.assistant')}</h3>
-          <p className={styles.redacted}>{t('sessions.chat.redacted')}</p>
+          <AnswerHead />
+          <Redacted />
         </article>
         <div className={styles.liveEmpty} aria-live="polite" data-testid="live-answer" />
       </div>
     );
   }
+  const target: MessageTarget | null = live
+    ? { id: live.messageId, text: live.text, hasContext: false, live: true }
+    : null;
   return (
     <div className={styles.liveWrap}>
       {live ? (
-        <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
-          <h3 className={styles.who}>{t('sessions.chat.assistant')}</h3>
+        <article
+          className={styles.assistant}
+          aria-label={t('sessions.chat.answerLabel')}
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          tabIndex={0}
+          {...(target ? menu.bind(target) : {})}
+        >
+          <AnswerHead model={model} />
           <PhaseIndicator
             states={phaseStates(live.phase, live.finished && !live.errorKind)}
             className={styles.phases}
@@ -224,7 +438,7 @@ function LiveAnswerView({ live, waiting }: { live: LiveAnswer | null; waiting: b
         </article>
       ) : waiting ? (
         <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
-          <h3 className={styles.who}>{t('sessions.chat.assistant')}</h3>
+          <AnswerHead model={model} />
           <Spinner label={t('sessions.chat.waiting')} />
         </article>
       ) : null}

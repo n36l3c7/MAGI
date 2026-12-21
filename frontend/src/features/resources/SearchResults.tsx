@@ -1,9 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { searchApi } from '../../api/resources';
 import type { MatchReason, SearchHit, SearchRequest } from '../../api/types';
-import { Badge, Button, EmptyState, Skeleton, TlpBadge } from '../../components';
+import {
+  Button,
+  ContextMenu,
+  EmptyState,
+  Skeleton,
+  TlpBadge,
+  useContextMenu,
+  type ContextMenuController,
+} from '../../components';
 import { t, type StringKey } from '../../i18n';
 import styles from './Explorer.module.css';
 import type { SearchState } from './explorerParams';
@@ -21,17 +29,39 @@ function reasonLabel(reason: string): string {
   return reason in REASON ? t(REASON[reason as MatchReason]) : reason;
 }
 
-function Hit({ hit, grouped }: { hit: SearchHit; grouped: boolean }) {
+function Hit({
+  hit,
+  grouped,
+  menu,
+}: {
+  hit: SearchHit;
+  grouped: boolean;
+  menu: ContextMenuController<SearchHit>;
+}) {
+  const navigate = useNavigate();
   return (
     <li className={styles.hit}>
-      <article aria-label={hit.title}>
+      {/* A result is a context-menu and Enter target: focusable, keys handled on the article. */}
+      {/* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
+      <article
+        aria-label={hit.title}
+        tabIndex={0}
+        className={styles.hitBody}
+        {...menu.bind(hit)}
+        onKeyDown={(event) => {
+          menu.bind(hit).onKeyDown(event);
+          if (event.key === 'Enter' && event.target === event.currentTarget) {
+            void navigate(resourcePaths.document(hit.document_id));
+          }
+        }}
+      >
         <h3 className={styles.hitTitle}>
           <Link to={resourcePaths.document(hit.document_id)}>{hit.title}</Link>
         </h3>
         <p className={styles.muted}>
           {hit.collection_name}
-          {hit.heading_path ? ` · ${hit.heading_path}` : ''}
-          {` · ${docTypeLabel(hit.doc_type)}`}
+          {hit.heading_path ? ` \u00b7 ${hit.heading_path}` : ''}
+          {` \u00b7 ${docTypeLabel(hit.doc_type)}`}
         </p>
         {/* The snippet comes from document text: shown as plain text, never as markup. */}
         <p className={styles.snippet}>{hit.snippet}</p>
@@ -39,9 +69,9 @@ function Hit({ hit, grouped }: { hit: SearchHit; grouped: boolean }) {
           <span className={styles.tagRow}>
             <span className="sr-only">{t('resources.search.reasons')}</span>
             {hit.reasons.map((reason) => (
-              <Badge key={reason} tone="solid">
+              <span key={reason} className={styles.reason}>
                 {reasonLabel(reason)}
-              </Badge>
+              </span>
             ))}
           </span>
           <TlpBadge tlp={hit.tlp} />
@@ -56,6 +86,7 @@ function Hit({ hit, grouped }: { hit: SearchHit; grouped: boolean }) {
           ) : null}
         </div>
       </article>
+      {/* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
     </li>
   );
 }
@@ -72,6 +103,8 @@ export function SearchResults({ search, onClose }: SearchResultsProps) {
     limit: 20,
     group_by_document: search.group,
   };
+  const navigate = useNavigate();
+  const menu = useContextMenu<SearchHit>();
   const results = useQuery({
     queryKey: queryKeys.search(body),
     queryFn: ({ signal }) => searchApi.search(body, { signal }),
@@ -108,11 +141,37 @@ export function SearchResults({ search, onClose }: SearchResultsProps) {
           </p>
           <ul className={styles.hitList}>
             {results.data.items.map((hit) => (
-              <Hit key={hit.chunk_id} hit={hit} grouped={search.group} />
+              <Hit key={hit.chunk_id} hit={hit} grouped={search.group} menu={menu} />
             ))}
           </ul>
         </>
       )}
+      <ContextMenu
+        menu={menu}
+        label={t('resources.menu.result')}
+        items={(hit) => [
+          {
+            id: 'open',
+            label: t('resources.menu.open'),
+            shortcut: t('resources.menu.enterKey'),
+            onSelect: () => void navigate(resourcePaths.document(hit.document_id)),
+          },
+          ...(hit.heading_path
+            ? [
+                {
+                  id: 'section',
+                  label: t('resources.menu.openSection'),
+                  onSelect: () =>
+                    void navigate(
+                      `${resourcePaths.document(hit.document_id)}#${encodeURIComponent(
+                        hit.heading_path ?? '',
+                      )}`,
+                    ),
+                },
+              ]
+            : []),
+        ]}
+      />
     </section>
   );
 }

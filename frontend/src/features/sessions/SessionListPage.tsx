@@ -1,51 +1,62 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { useState, type HTMLAttributes } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession, SessionListParams } from '../../api/types';
 import {
   Badge,
   Button,
+  ContextMenu,
   DataTable,
-  Dialog,
   EmptyState,
-  FormError,
-  Menu,
+  FilterBar,
   Icon,
+  LinkButton,
+  Menu,
   PageHeader,
+  PageLayout,
   Pagination,
   Select,
   Skeleton,
   Switch,
-  TextField,
-  useToast,
+  useContextMenu,
   type Column,
-  LinkButton,
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { apiErrorText } from './errors';
 import { newSessionPath, sessionPath } from './links';
+import { useSessionMenu } from './useSessionMenu';
 import styles from './SessionListPage.module.css';
 
 const PAGE_SIZE = 20;
+/** With a title filter the page is not enough: look through this many sessions. */
+const SEARCH_WINDOW = 200;
 type Scope = NonNullable<SessionListParams['scope']>;
 
+const SCOPE_LABEL: Record<Scope, string> = {
+  all: 'sessions.list.scopeAll',
+  mine: 'sessions.list.scopeMine',
+  shared: 'sessions.list.scopeShared',
+};
+
+/** "All sessions": the list behind the sidebar's recent ones. */
 export function SessionListPage() {
-  const queryClient = useQueryClient();
-  const toast = useToast();
+  const navigate = useNavigate();
   const [scope, setScope] = useState<Scope>('all');
   const [archived, setArchived] = useState(false);
+  const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
-  const [renaming, setRenaming] = useState<ChatSession | null>(null);
-  const [deleting, setDeleting] = useState<ChatSession | null>(null);
+  const rowMenu = useContextMenu<ChatSession>();
+  const actions = useSessionMenu();
 
+  const needle = search.trim().toLowerCase();
   const params: SessionListParams = {
     scope,
     include_archived: archived,
-    limit: PAGE_SIZE,
-    offset,
+    limit: needle ? SEARCH_WINDOW : PAGE_SIZE,
+    offset: needle ? 0 : offset,
   };
   const list = useQuery({
     queryKey: queryKeys.sessionList(params),
@@ -53,20 +64,28 @@ export function SessionListPage() {
     placeholderData: (previous) => previous,
   });
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
-  const archive = useMutation({
-    mutationFn: (session: ChatSession) =>
-      sessionsApi.update(session.id, { archived: session.archived_at === null }),
-    onSuccess: (updated) => {
-      toast.show(
-        t(updated.archived_at ? 'sessions.list.archivedToast' : 'sessions.list.restoredToast'),
-      );
-      return refresh();
-    },
-    onError: (error) => toast.show(apiErrorText(error)),
-  });
+  const filtered = scope !== 'all' || archived || needle !== '';
+  const active = [
+    ...(scope !== 'all'
+      ? [
+          {
+            id: 'scope',
+            label: `${t('sessions.list.scope')}: ${t(SCOPE_LABEL[scope] as 'sessions.list.scopeAll')}`,
+            onRemove: () => setScope('all'),
+          },
+        ]
+      : []),
+    ...(archived
+      ? [
+          {
+            id: 'archived',
+            label: t('sessions.list.archivedIncluded'),
+            onRemove: () => setArchived(false),
+          },
+        ]
+      : []),
+  ];
 
-  const filtered = scope !== 'all' || archived;
   const columns: Column<ChatSession>[] = [
     {
       key: 'title',
@@ -106,34 +125,36 @@ export function SessionListPage() {
       key: 'actions',
       header: <span className="sr-only">{t('sessions.list.columns.actions')}</span>,
       align: 'right',
-      render: (s) =>
-        s.owned ? (
-          <Menu
-            label={t('sessions.list.actionsFor', { title: s.title })}
-            trigger={<Icon name="more" size={20} />}
-            alignEnd
-            items={[
-              { id: 'rename', label: t('sessions.list.rename'), onSelect: () => setRenaming(s) },
-              {
-                id: 'archive',
-                label: t(s.archived_at ? 'sessions.list.restore' : 'sessions.list.archive'),
-                onSelect: () => archive.mutate(s),
-              },
-              {
-                id: 'delete',
-                label: t('sessions.list.delete'),
-                separated: true,
-                onSelect: () => setDeleting(s),
-              },
-            ]}
-          />
-        ) : null,
+      render: (s) => (
+        <Menu
+          label={t('sessions.list.actionsFor', { title: s.title })}
+          trigger={<Icon name="more" size={20} />}
+          alignEnd
+          items={actions.items(s)}
+        />
+      ),
     },
   ];
+
+  const getRowProps = (s: ChatSession): HTMLAttributes<HTMLTableRowElement> => {
+    const bound = rowMenu.bind(s);
+    return {
+      ...bound,
+      tabIndex: 0,
+      onKeyDown: (event) => {
+        bound.onKeyDown(event);
+        if (event.defaultPrevented) return;
+        if (event.key === 'Enter' && event.target === event.currentTarget) {
+          void navigate(sessionPath(s.id));
+        }
+      },
+    };
+  };
 
   const header = (
     <PageHeader
       title={t('sessions.list.title')}
+      description={t('sessions.list.description')}
       actions={
         <LinkButton to={newSessionPath} variant="primary">
           {t('sessions.list.new')}
@@ -144,32 +165,32 @@ export function SessionListPage() {
 
   if (list.isPending) {
     return (
-      <>
+      <PageLayout>
         {header}
         <div aria-busy="true" className={styles.skeleton}>
           <Skeleton className={styles.skeletonRow} />
           <Skeleton className={styles.skeletonRow} />
           <Skeleton className={styles.skeletonRow} />
         </div>
-      </>
+      </PageLayout>
     );
   }
   if (list.isError) {
     return (
-      <>
+      <PageLayout>
         {header}
         <div role="alert" className={styles.error}>
           <p>{apiErrorText(list.error)}</p>
           <Button onClick={() => void list.refetch()}>{t('common.retry')}</Button>
         </div>
-      </>
+      </PageLayout>
     );
   }
 
-  const { items, total } = list.data;
+  const { total } = list.data;
   if (total === 0 && !filtered) {
     return (
-      <>
+      <PageLayout>
         {header}
         <EmptyState
           title={t('sessions.list.emptyTitle')}
@@ -181,157 +202,73 @@ export function SessionListPage() {
         >
           {t('sessions.list.emptyBody')}
         </EmptyState>
-      </>
+      </PageLayout>
     );
   }
 
+  const items = needle
+    ? list.data.items.filter((s) => s.title.toLowerCase().includes(needle))
+    : list.data.items;
+
   return (
-    <>
+    <PageLayout>
       {header}
-      <div className={styles.filters}>
-        <Select
-          label={t('sessions.list.scope')}
-          value={scope}
-          onChange={(event) => {
-            setScope(event.target.value as Scope);
-            setOffset(0);
-          }}
-          options={[
-            { value: 'all', label: t('sessions.list.scopeAll') },
-            { value: 'mine', label: t('sessions.list.scopeMine') },
-            { value: 'shared', label: t('sessions.list.scopeShared') },
-          ]}
-        />
-        <Switch
-          label={t('sessions.list.showArchived')}
-          checked={archived}
-          onChange={(event) => {
-            setArchived(event.target.checked);
-            setOffset(0);
-          }}
-        />
-      </div>
+      <FilterBar
+        searchLabel={t('sessions.list.search')}
+        placeholder={t('sessions.list.searchPlaceholder')}
+        search={search}
+        onSearchChange={(value) => {
+          setSearch(value);
+          setOffset(0);
+        }}
+        active={active}
+        onClear={() => {
+          setScope('all');
+          setArchived(false);
+        }}
+        filters={
+          <div className={styles.filters}>
+            <Select
+              label={t('sessions.list.scope')}
+              value={scope}
+              onChange={(event) => {
+                setScope(event.target.value as Scope);
+                setOffset(0);
+              }}
+              options={[
+                { value: 'all', label: t('sessions.list.scopeAll') },
+                { value: 'mine', label: t('sessions.list.scopeMine') },
+                { value: 'shared', label: t('sessions.list.scopeShared') },
+              ]}
+            />
+            <Switch
+              label={t('sessions.list.showArchived')}
+              checked={archived}
+              onChange={(event) => {
+                setArchived(event.target.checked);
+                setOffset(0);
+              }}
+            />
+          </div>
+        }
+      />
       <DataTable
         caption={t('sessions.list.caption')}
         columns={columns}
         rows={items}
         getRowKey={(s) => s.id}
+        getRowProps={getRowProps}
         empty={t('sessions.list.noMatches')}
       />
-      <Pagination total={total} limit={PAGE_SIZE} offset={offset} onChange={setOffset} />
-
-      <RenameDialog
-        session={renaming}
-        onClose={() => setRenaming(null)}
-        onDone={() => {
-          setRenaming(null);
-          void refresh();
-        }}
+      {needle ? null : (
+        <Pagination total={total} limit={PAGE_SIZE} offset={offset} onChange={setOffset} />
+      )}
+      <ContextMenu
+        menu={rowMenu}
+        label={t('sessions.menu.label')}
+        items={(session) => actions.items(session)}
       />
-      <DeleteDialog
-        session={deleting}
-        onClose={() => setDeleting(null)}
-        onDone={() => {
-          setDeleting(null);
-          toast.show(t('sessions.list.deletedToast'));
-          void refresh();
-        }}
-      />
-    </>
-  );
-}
-
-function RenameDialog({
-  session,
-  onClose,
-  onDone,
-}: {
-  session: ChatSession | null;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  return (
-    <Dialog open={session !== null} onClose={onClose} title={t('sessions.list.renameTitle')}>
-      {session ? (
-        <RenameForm key={session.id} session={session} onClose={onClose} onDone={onDone} />
-      ) : null}
-    </Dialog>
-  );
-}
-
-function RenameForm({
-  session,
-  onClose,
-  onDone,
-}: {
-  session: ChatSession;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const [title, setTitle] = useState(session.title);
-  const rename = useMutation({
-    mutationFn: () => sessionsApi.update(session.id, { title: title.trim() }),
-    onSuccess: onDone,
-  });
-  const empty = title.trim() === '';
-  return (
-    <form
-      className={styles.form}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!empty) rename.mutate();
-      }}
-    >
-      <TextField
-        label={t('sessions.list.titleField')}
-        value={title}
-        maxLength={300}
-        onChange={(event) => setTitle(event.target.value)}
-      />
-      <FormError>{rename.isError ? apiErrorText(rename.error) : null}</FormError>
-      <div className={styles.buttons}>
-        <Button onClick={onClose}>{t('common.cancel')}</Button>
-        <Button type="submit" variant="primary" loading={rename.isPending} disabled={empty}>
-          {t('common.save')}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-function DeleteDialog({
-  session,
-  onClose,
-  onDone,
-}: {
-  session: ChatSession | null;
-  onClose: () => void;
-  onDone: () => void;
-}) {
-  const remove = useMutation({
-    mutationFn: (id: string) => sessionsApi.remove(id),
-    onSuccess: onDone,
-  });
-  return (
-    <Dialog
-      open={session !== null}
-      onClose={onClose}
-      title={t('sessions.list.deleteTitle')}
-      footer={
-        <>
-          <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button
-            variant="danger"
-            loading={remove.isPending}
-            onClick={() => session && remove.mutate(session.id)}
-          >
-            {t('sessions.list.deleteConfirm')}
-          </Button>
-        </>
-      }
-    >
-      <p>{t('sessions.list.deleteBody', { title: session?.title ?? '' })}</p>
-      <FormError>{remove.isError ? apiErrorText(remove.error) : null}</FormError>
-    </Dialog>
+      {actions.dialogs}
+    </PageLayout>
   );
 }

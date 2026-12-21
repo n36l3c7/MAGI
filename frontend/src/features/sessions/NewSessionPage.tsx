@@ -1,46 +1,80 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { paths } from '../../app/paths';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import {
   AtFieldMark,
   Button,
   Checkbox,
-  PageHeader,
-  Panel,
+  FormError,
+  PageLayout,
   Skeleton,
-  TextField,
   useToast,
-  LinkButton,
 } from '../../components';
 import { t } from '../../i18n';
+import { ChipPopover } from './ChipPopover';
+import { ComposerRow, ComposerSpacer, ComposerSurface, SendButton } from './ComposerParts';
 import { apiErrorText } from './errors';
 import { sessionPath } from './links';
-import { ProviderModelPicker } from './ProviderModelPicker';
-import { useCollections } from './queries';
+import { MESSAGE_MAX_LENGTH } from './limits';
+import { ProviderModelPicker, useAutoSelect } from './ProviderModelPicker';
+import { useCollections, useProviderModels, useUsableProviders } from './queries';
 import styles from './NewSessionPage.module.css';
 
+/** What the cards put in the field: plain starting sentences, nothing is sent. */
+const STARTERS = ['triage', 'report', 'postIncident'] as const;
+const TITLE_MAX = 80;
+
+/** The session title the first question gives: its first line, shortened. */
+function titleFrom(text: string): string {
+  const line = text.trim().split('\n')[0] ?? '';
+  if (!line) return t('sessions.new.defaultTitle');
+  return line.length > TITLE_MAX ? `${line.slice(0, TITLE_MAX - 1).trimEnd()}…` : line;
+}
+
+/** Empty state of the Sessions section: a title, one composer, the first question starts it. */
 export function NewSessionPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
   const collections = useCollections();
-  const [title, setTitle] = useState('');
+  const providers = useUsableProviders();
+  const [text, setText] = useState('');
   const [providerId, setProviderId] = useState('');
   const [modelId, setModelId] = useState('');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  const models = useProviderModels(providerId || null);
+
+  // The page is one field: start typing right away.
+  useEffect(() => {
+    fieldRef.current?.focus();
+  }, []);
 
   const changeProvider = useCallback((id: string) => {
     setProviderId(id);
     setModelId('');
   }, []);
+  useAutoSelect({
+    providerId,
+    modelId,
+    onProviderChange: changeProvider,
+    onModelChange: setModelId,
+  });
+
+  const allowedIn = (allowed: readonly string[]) => allowed.includes(providerId);
+  /** Collections chosen that the provider may read (the others cannot be relied on). */
+  function allowedSelection(): string[] {
+    return (collections.data ?? [])
+      .filter((c) => selected.has(c.id) && allowedIn(c.allowed_providers))
+      .map((c) => c.id);
+  }
 
   const create = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (question: string) => {
       const session = await sessionsApi.create({
-        title: title.trim() || t('sessions.new.defaultTitle'),
+        title: titleFrom(question),
         provider: providerId,
         model: modelId,
       });
@@ -54,103 +88,168 @@ export function NewSessionPage() {
           selectionFailed = true;
         }
       }
-      return { session, selectionFailed };
+      return { session, selectionFailed, question };
     },
-    onSuccess: ({ session, selectionFailed }) => {
+    onSuccess: ({ session, selectionFailed, question }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
       if (selectionFailed) toast.show(t('sessions.new.collectionsFailed'));
-      void navigate(sessionPath(session.id));
+      // The chat sends the first question as soon as it opens.
+      void navigate(sessionPath(session.id), { state: { firstMessage: question } });
     },
   });
 
-  const allowedIn = (allowed: readonly string[]) => allowed.includes(providerId);
-  /** Collections chosen that the provider may read (the others cannot be relied on). */
-  function allowedSelection(): string[] {
-    return (collections.data ?? [])
-      .filter((c) => selected.has(c.id) && allowedIn(c.allowed_providers))
-      .map((c) => c.id);
-  }
+  const blank = text.trim() === '';
+  const over = text.length > MESSAGE_MAX_LENGTH;
+  const ready = providerId !== '' && modelId !== '' && !blank && !over;
+  const submit = () => {
+    if (ready && !create.isPending) create.mutate(text);
+  };
 
-  const ready = providerId !== '' && modelId !== '';
+  const providerName = providers.data?.find((p) => p.id === providerId)?.display_name ?? providerId;
+  const modelName = models.data?.find((m) => m.id === modelId)?.display_name ?? modelId;
+  const modelChip =
+    providerId && modelId ? `${providerName} · ${modelName}` : t('sessions.new.chooseModel');
+  const chosen = allowedSelection().length;
+  const collectionsChip =
+    chosen === 0
+      ? t('sessions.new.collectionsAll')
+      : t('sessions.new.collectionsSome', { count: chosen });
+  const noProviders = providers.isSuccess && providers.data.length === 0;
 
   return (
-    <>
-      <PageHeader title={t('sessions.new.title')} />
-      <form
-        className={styles.form}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (ready) create.mutate();
-        }}
-      >
-        <Panel title={t('sessions.new.details')}>
-          <TextField
-            label={t('sessions.new.titleField')}
-            hint={t('sessions.new.titleHint')}
-            optional
-            maxLength={300}
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-          <ProviderModelPicker
-            providerId={providerId}
-            modelId={modelId}
-            onProviderChange={changeProvider}
-            onModelChange={setModelId}
-            error={create.isError ? apiErrorText(create.error) : undefined}
-          />
-        </Panel>
+    <PageLayout width="default">
+      <div className={styles.hero}>
+        <div className={styles.box}>
+          <h1 className={styles.title}>
+            {t('sessions.new.heroBefore')} <em>{t('sessions.new.heroEm')}</em>{' '}
+            {t('sessions.new.heroAfter')}
+          </h1>
+          <p className={styles.lead}>{t('sessions.new.lead')}</p>
 
-        <Panel title={t('sessions.new.collections')}>
-          <p className={styles.hint}>{t('sessions.new.collectionsHint')}</p>
-          {collections.isPending ? (
-            <Skeleton className={styles.skeleton} />
-          ) : collections.isError ? (
-            <div role="alert" className={styles.error}>
-              <p>{apiErrorText(collections.error)}</p>
-              <Button onClick={() => void collections.refetch()}>{t('common.retry')}</Button>
+          <ComposerSurface
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+          >
+            <label htmlFor="new-session-question" className="sr-only">
+              {t('sessions.composer.label')}
+            </label>
+            <textarea
+              id="new-session-question"
+              ref={fieldRef}
+              className={styles.field}
+              rows={3}
+              value={text}
+              placeholder={t('sessions.new.placeholder')}
+              aria-invalid={over || undefined}
+              onChange={(event) => setText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  submit();
+                }
+              }}
+            />
+            <ComposerRow>
+              <ChipPopover label={t('sessions.new.modelChip')} chip={modelChip}>
+                <ProviderModelPicker
+                  providerId={providerId}
+                  modelId={modelId}
+                  onProviderChange={changeProvider}
+                  onModelChange={setModelId}
+                />
+              </ChipPopover>
+              <ChipPopover label={t('sessions.new.collections')} chip={collectionsChip}>
+                <p className={styles.hint}>{t('sessions.new.collectionsHint')}</p>
+                {collections.isPending ? (
+                  <Skeleton className={styles.skeleton} />
+                ) : collections.isError ? (
+                  <div role="alert" className={styles.error}>
+                    <p>{apiErrorText(collections.error)}</p>
+                    <Button onClick={() => void collections.refetch()}>{t('common.retry')}</Button>
+                  </div>
+                ) : collections.data.length === 0 ? (
+                  <p>{t('sessions.new.noCollections')}</p>
+                ) : (
+                  <ul className={styles.collections} aria-label={t('sessions.new.collections')}>
+                    {collections.data.map((c) => {
+                      const allowed = providerId === '' || allowedIn(c.allowed_providers);
+                      return (
+                        <li key={c.id} className={styles.collection}>
+                          <Checkbox
+                            label={c.name}
+                            hint={c.description || undefined}
+                            checked={allowed && selected.has(c.id)}
+                            disabled={!allowed}
+                            onChange={(event) =>
+                              setSelected((current) => {
+                                const next = new Set(current);
+                                if (event.target.checked) next.add(c.id);
+                                else next.delete(c.id);
+                                return next;
+                              })
+                            }
+                          />
+                          {allowed ? null : (
+                            <p className={styles.blocked}>
+                              <AtFieldMark>{t('sessions.new.blocked')}</AtFieldMark>
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </ChipPopover>
+              <ComposerSpacer />
+              <SendButton
+                type="submit"
+                label={t('sessions.composer.send')}
+                loading={create.isPending}
+                disabled={!ready}
+              />
+            </ComposerRow>
+          </ComposerSurface>
+
+          <FormError>
+            {create.isError
+              ? apiErrorText(create.error)
+              : over
+                ? t('sessions.composer.tooLong', { over: text.length - MESSAGE_MAX_LENGTH })
+                : null}
+          </FormError>
+          {noProviders ? (
+            <p className={styles.state} role="status">
+              {t('sessions.picker.noProviders')}
+            </p>
+          ) : models.isError && providerId ? (
+            <div className={styles.state} role="alert">
+              <p>{t('sessions.picker.modelsUnreachable')}</p>
+              <p className={styles.detail}>{apiErrorText(models.error)}</p>
+              <Button onClick={() => void models.refetch()}>{t('common.retry')}</Button>
             </div>
-          ) : collections.data.length === 0 ? (
-            <p>{t('sessions.new.noCollections')}</p>
-          ) : (
-            <ul className={styles.collections} aria-label={t('sessions.new.collections')}>
-              {collections.data.map((c) => {
-                const allowed = providerId === '' || allowedIn(c.allowed_providers);
-                return (
-                  <li key={c.id} className={styles.collection}>
-                    <Checkbox
-                      label={c.name}
-                      hint={c.description || undefined}
-                      checked={allowed && selected.has(c.id)}
-                      disabled={!allowed}
-                      onChange={(event) =>
-                        setSelected((current) => {
-                          const next = new Set(current);
-                          if (event.target.checked) next.add(c.id);
-                          else next.delete(c.id);
-                          return next;
-                        })
-                      }
-                    />
-                    {allowed ? null : (
-                      <p className={styles.blocked}>
-                        <AtFieldMark>{t('sessions.new.blocked')}</AtFieldMark>
-                      </p>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </Panel>
+          ) : null}
 
-        <div className={styles.actions}>
-          <LinkButton to={paths.sessions}>{t('common.cancel')}</LinkButton>
-          <Button type="submit" variant="primary" disabled={!ready} loading={create.isPending}>
-            {t('sessions.new.create')}
-          </Button>
+          <ul className={styles.starters} aria-label={t('sessions.new.startersLabel')}>
+            {STARTERS.map((key) => (
+              <li key={key}>
+                <button
+                  type="button"
+                  className={styles.starter}
+                  onClick={() => {
+                    setText(t(`sessions.new.starters.${key}.prompt`));
+                    fieldRef.current?.focus();
+                  }}
+                >
+                  <b>{t(`sessions.new.starters.${key}.title`)}</b>
+                  <span>{t(`sessions.new.starters.${key}.body`)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
-      </form>
-    </>
+      </div>
+    </PageLayout>
   );
 }

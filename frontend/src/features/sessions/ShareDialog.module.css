@@ -10,7 +10,7 @@
 
 .heading {
   margin: 0;
-  font-size: var(--text-base);
+  font-size: var(--text-md);
   font-weight: 600;
 }
 
@@ -27,13 +27,15 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
+  padding: var(--space-2) var(--space-2);
   border-bottom: 1px solid var(--color-line);
+  border-radius: var(--radius);
 }
 
 .name {
   flex: 1 1 10rem;
   align-self: center;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -51,4 +53,13 @@
 .skeleton {
   display: block;
   height: 3rem;
+}
+
+.row > :global([role='img']) {
+  align-self: center;
+}
+
+.row:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
 }

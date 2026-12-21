@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import {
   C1,
@@ -9,12 +10,18 @@ import {
   makeDocument,
 } from '../../test/resources/fixtures';
 import { renderResources } from '../../test/resources/render';
+import { chooseOption } from '../../test/select';
+
+const openFilters = async (user: UserEvent) => {
+  await user.click(screen.getByRole('button', { name: /^Filtri/ }));
+  return within(await screen.findByRole('dialog', { name: 'Filtri di ricerca' }));
+};
 
 const rowTitles = () =>
   within(screen.getByRole('table', { name: 'Documenti' }))
     .getAllByRole('row')
     .slice(1)
-    .map((row) => within(row).getAllByRole('cell')[0]!.textContent);
+    .map((row) => within(row).getByRole('link').textContent);
 
 describe('explorer', () => {
   it('lists the documents the user can see, newest first, with their properties', async () => {
@@ -28,23 +35,24 @@ describe('explorer', () => {
       'Guida EDR',
     ]);
     const runbook = within(table).getByText('Runbook ransomware').closest('tr')!;
-    expect(within(runbook).getByText('ir')).toBeInTheDocument();
+    expect(within(runbook).getByText('Incident response')).toBeInTheDocument();
     expect(within(runbook).getByText('TLP:AMBER')).toBeInTheDocument();
     expect(within(runbook).getByText('Condiviso')).toBeInTheDocument();
-    expect(within(runbook).getByText('Alice Rossi')).toBeInTheDocument();
-    expect(within(runbook).getByText('Indicizzato')).toBeInTheDocument();
+    // An indexed document shows no state; one that is not indexed yet says so next to the title.
+    expect(within(runbook).queryByText('Indicizzato')).not.toBeInTheDocument();
     const personal = within(table).getByText('Appunti personali').closest('tr')!;
     expect(within(personal).getByText('Personale')).toBeInTheDocument();
     expect(within(personal).getByText('In attesa di indicizzazione')).toBeInTheDocument();
   });
 
-  it('shows the collections with counts and provider tags, and archived ones in a collapsed group', async () => {
+  it('shows the collections in the sidebar with their counts, and archived ones in a collapsed group', async () => {
     const { user } = renderResources();
     const nav = await screen.findByRole('navigation', { name: 'Collezioni' });
     const incident = await within(nav).findByRole('link', { name: /Incident response/ });
     expect(incident).toHaveTextContent('2');
-    expect(incident).toHaveTextContent('Claude');
-    expect(incident).toHaveTextContent('Locale (Ollama)');
+    expect(incident).toHaveAttribute('href', `/risorse?c=${C1}`);
+    // The sidebar is the slot of the shell, not the page.
+    expect(nav.closest('aside')).not.toBeNull();
     expect(within(nav).queryByText('Vecchio archivio')).not.toBeInTheDocument();
     const toggle = within(nav).getByRole('button', { name: /Archiviate \(1\)/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -65,11 +73,13 @@ describe('explorer', () => {
     expect(router.state.location.search).toBe(`?c=${C2}`);
     expect(screen.getByRole('heading', { name: 'Tecnologie' })).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText('Tipo'), 'technology');
+    const filters = await openFilters(user);
+    await chooseOption(user, filters.getByLabelText('Tipo'), 'technology');
     await waitFor(() => expect(rowTitles()).toEqual(['Guida EDR']));
+    expect(screen.getByRole('tab', { name: 'Tecnologia', selected: true })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Azzera filtri e ordinamento' }));
-    await user.type(screen.getByLabelText('Titolo'), 'edr');
+    await user.type((await openFilters(user)).getByLabelText('Titolo'), 'edr');
     await waitFor(() => expect(rowTitles()).toEqual(['Guida EDR']));
     expect(router.state.location.search).toContain('title=edr');
   });
@@ -77,12 +87,13 @@ describe('explorer', () => {
   it('filters by TLP and by personal visibility (applied to the whole list)', async () => {
     const { user } = renderResources();
     await screen.findByText('Runbook ransomware');
-    await user.selectOptions(screen.getByLabelText('TLP'), 'green');
+    const filters = await openFilters(user);
+    await chooseOption(user, filters.getByLabelText('TLP'), 'green');
     await waitFor(() => expect(rowTitles()).toEqual(['Manuale firewall']));
-    await user.selectOptions(screen.getByLabelText('TLP'), '');
-    await user.selectOptions(screen.getByLabelText('Visibilità'), 'personal');
+    await chooseOption(user, filters.getByLabelText('TLP'), '');
+    await chooseOption(user, filters.getByLabelText('Visibilità'), 'personal');
     await waitFor(() => expect(rowTitles()).toEqual(['Appunti personali']));
-    await user.selectOptions(screen.getByLabelText('Visibilità'), 'shared');
+    await chooseOption(user, filters.getByLabelText('Visibilità'), 'shared');
     await waitFor(() =>
       expect(rowTitles()).toEqual(['Runbook ransomware', 'Manuale firewall', 'Guida EDR']),
     );
@@ -160,7 +171,8 @@ describe('explorer', () => {
   it('shows a no-match message when the filters leave nothing', async () => {
     const { user } = renderResources();
     await screen.findByText('Runbook ransomware');
-    await user.type(screen.getByLabelText('Titolo'), 'zzzz');
+    const filters = await openFilters(user);
+    await user.type(filters.getByLabelText('Titolo'), 'zzzz');
     expect(await screen.findByText('Nessun documento corrisponde ai filtri.')).toBeInTheDocument();
   });
 
@@ -200,7 +212,7 @@ describe('explorer', () => {
         HttpResponse.json({ detail: { code: 'boom', message: 'boom' } }, { status: 500 }),
       ),
     );
-    await user.selectOptions(screen.getByLabelText('Tipo'), 'manual');
+    await chooseOption(user, (await openFilters(user)).getByLabelText('Tipo'), 'manual');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Si è verificato un errore imprevisto',
     );

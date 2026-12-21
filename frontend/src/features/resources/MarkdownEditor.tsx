@@ -61,6 +61,7 @@ export function MarkdownEditor({ value, onChange, disabled, describedBy }: Markd
           {TOOLS.map((tool) => (
             <Button
               key={tool.kind}
+              size="sm"
               aria-label={t(tool.label)}
               title={t(tool.label)}
               disabled={disabled}

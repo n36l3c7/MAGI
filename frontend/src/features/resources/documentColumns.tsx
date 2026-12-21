@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { DocumentSummary } from '../../api/types';
-import { Badge, StatusLabel, TlpBadge, type Column } from '../../components';
+import { StatusLabel, TlpBadge, type Column } from '../../components';
 import { formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Explorer.module.css';
@@ -12,17 +12,27 @@ export function IndexStatusLabel({ status }: { status: string }) {
   return <StatusLabel status={level} text={text} />;
 }
 
-/** Columns of the document table; `sortable` turns on the header buttons. */
-export function documentColumns(sortable: boolean): Column<DocumentSummary>[] {
+/**
+ * Columns of the document table. One line per row: what does not fit (author, tags,
+ * indexing state) is on the document page and in the row menu. A document that is not
+ * indexed yet shows its state next to the title.
+ */
+export function documentColumns(
+  sortable: boolean,
+  collectionName: (id: string) => string,
+): Column<DocumentSummary>[] {
   return [
     {
       key: 'title',
       header: t('resources.table.title'),
       sortable,
       render: (doc) => (
-        <Link to={resourcePaths.document(doc.id)} className={styles.docLink}>
-          {doc.title}
-        </Link>
+        <span className={styles.titleCell}>
+          <Link to={resourcePaths.document(doc.id)} className={styles.docLink}>
+            {doc.title}
+          </Link>
+          {doc.index_status !== 'ready' ? <IndexStatusLabel status={doc.index_status} /> : null}
+        </span>
       ),
     },
     {
@@ -32,20 +42,9 @@ export function documentColumns(sortable: boolean): Column<DocumentSummary>[] {
       render: (doc) => docTypeLabel(doc.doc_type),
     },
     {
-      key: 'tags',
-      header: t('resources.table.tags'),
-      render: (doc) =>
-        doc.tags.length === 0 ? (
-          <span className={styles.muted}>{t('resources.table.noTags')}</span>
-        ) : (
-          <span className={styles.tagRow}>
-            {doc.tags.map((tag) => (
-              <Badge key={tag} mono tone="muted">
-                {tag}
-              </Badge>
-            ))}
-          </span>
-        ),
+      key: 'collection',
+      header: t('resources.table.collection'),
+      render: (doc) => collectionName(doc.collection_id),
     },
     {
       key: 'tlp',
@@ -57,17 +56,6 @@ export function documentColumns(sortable: boolean): Column<DocumentSummary>[] {
       key: 'visibility',
       header: t('resources.table.visibility'),
       render: (doc) => visibilityLabel(doc.visibility),
-    },
-    {
-      key: 'author',
-      header: t('resources.table.author'),
-      render: (doc) => doc.author_display_name,
-    },
-    {
-      key: 'index_status',
-      header: t('resources.table.index'),
-      headerText: t('resources.table.indexName'),
-      render: (doc) => <IndexStatusLabel status={doc.index_status} />,
     },
     {
       key: 'updated_at',

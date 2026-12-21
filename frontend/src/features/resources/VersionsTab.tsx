@@ -8,10 +8,12 @@ import {
   Badge,
   Button,
   Checkbox,
+  ContextMenu,
   DataTable,
   Markdown,
   Pagination,
   Skeleton,
+  useContextMenu,
   type Column,
 } from '../../components';
 import { formatBytes, formatDateTime } from '../../lib/format';
@@ -107,6 +109,11 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
   const [viewing, setViewing] = useState<number | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
   const [comparing, setComparing] = useState<[number, number] | null>(null);
+  const menu = useContextMenu<DocumentVersion>();
+  const view = (number: number) => {
+    setComparing(null);
+    setViewing(number);
+  };
 
   const list = useQuery({
     queryKey: queryKeys.documentVersions(doc.id, { limit: LIMIT, offset }),
@@ -181,10 +188,7 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
       render: (v) => (
         <Button
           aria-label={t('resources.versions.viewNamed', { number: v.number })}
-          onClick={() => {
-            setComparing(null);
-            setViewing(v.number);
-          }}
+          onClick={() => view(v.number)}
         >
           {t('resources.versions.view')}
         </Button>
@@ -209,6 +213,18 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
             columns={columns}
             rows={list.data.items}
             getRowKey={(v) => v.id}
+            getRowProps={(v) => {
+              const bound = menu.bind(v);
+              return {
+                ...bound,
+                tabIndex: 0,
+                'aria-selected': menu.state?.target.id === v.id || undefined,
+                onKeyDown: (event) => {
+                  bound.onKeyDown(event);
+                  if (event.key === 'Enter' && event.target === event.currentTarget) view(v.number);
+                },
+              };
+            }}
           />
           <Pagination total={list.data.total} limit={LIMIT} offset={offset} onChange={setOffset} />
           <div className={styles.actionsRow}>
@@ -227,6 +243,35 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
           </div>
         </>
       )}
+      <ContextMenu
+        menu={menu}
+        label={t('resources.menu.version')}
+        items={(v) => [
+          {
+            id: 'view',
+            label: t('resources.menu.versionView'),
+            shortcut: t('resources.menu.enterKey'),
+            onSelect: () => view(v.number),
+          },
+          ...(doc.current_version !== null && v.number !== doc.current_version
+            ? [
+                {
+                  id: 'compare',
+                  label: t('resources.menu.versionCompareCurrent'),
+                  onSelect: () => {
+                    setViewing(null);
+                    setComparing(
+                      [v.number, doc.current_version as number].sort((a, b) => a - b) as [
+                        number,
+                        number,
+                      ],
+                    );
+                  },
+                },
+              ]
+            : []),
+        ]}
+      />
       {viewing !== null ? (
         <VersionView docId={doc.id} number={viewing} onClose={() => setViewing(null)} />
       ) : null}

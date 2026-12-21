@@ -8,26 +8,31 @@ import {
   Badge,
   Button,
   EmptyState,
+  Icon,
+  LinkButton,
+  Menu,
   PageHeader,
+  PageLayout,
   Skeleton,
-  StatusLabel,
   Tabs,
   TlpBadge,
+  useShortcut,
   useToast,
-  LinkButton,
+  type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { documentCapabilities } from './capabilities';
-import { ConfirmDialog } from './ConfirmDialog';
 import { ContentTab } from './ContentTab';
 import styles from './Document.module.css';
+import { DocumentRail } from './DocumentRail';
 import { EditorTab } from './EditorTab';
 import { EntitiesTab } from './EntitiesTab';
-import { useDocument, useInvalidateDocuments } from './hooks';
-import { docTypeLabel, indexStatus, visibilityLabel } from './labels';
+import { useCollections, useDocument, useInvalidateDocuments } from './hooks';
+import { docTypeLabel, visibilityLabel } from './labels';
 import { isUnavailable, resourceErrorMessage } from './messages';
 import { MetadataTab } from './MetadataTab';
 import { resourcePaths } from './paths';
+import { TrashDialog } from './TrashDialog';
 import { UnsavedDialog, useUnsavedGuard } from './unsaved';
 import { VersionsTab } from './VersionsTab';
 
@@ -36,12 +41,14 @@ type TabId = (typeof TABS)[number];
 
 function NotFound() {
   return (
-    <EmptyState
-      title={t('resources.doc.notFoundTitle')}
-      action={<LinkButton to={resourcePaths.root}>{t('resources.doc.backToList')}</LinkButton>}
-    >
-      {t('resources.doc.notFoundBody')}
-    </EmptyState>
+    <PageLayout width="wide">
+      <EmptyState
+        title={t('resources.doc.notFoundTitle')}
+        action={<LinkButton to={resourcePaths.root}>{t('resources.doc.backToList')}</LinkButton>}
+      >
+        {t('resources.doc.notFoundBody')}
+      </EmptyState>
+    </PageLayout>
   );
 }
 
@@ -51,15 +58,17 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
   const navigate = useNavigate();
   const invalidate = useInvalidateDocuments();
   const [params, setParams] = useSearchParams();
+  const collections = useCollections();
   const [draft, setDraft] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const dirty = draft !== null && draft !== doc.content;
   const blocker = useUnsavedGuard(dirty);
   const caps = documentCapabilities(has, doc);
-  const status = indexStatus(doc.index_status);
   const requested = params.get('tab');
   const tab: TabId = TABS.includes(requested as TabId) ? (requested as TabId) : 'content';
+  const goTo = (id: TabId) => setParams({ tab: id }, { replace: true });
+  const collection = collections.data?.find((c) => c.id === doc.collection_id);
 
   const reindex = useMutation({
     mutationFn: () => documentsApi.reindex(doc.id),
@@ -78,127 +87,172 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
     onError: (error) => toast.show(resourceErrorMessage(error)),
   });
 
-  const actions = (
+  // "Modifica" opens the editor; the shortcut does the same.
+  useShortcut('e', () => goTo('edit'), {
+    description: t('resources.shortcuts.editOpen'),
+    enabled: caps.edit && tab !== 'edit',
+  });
+  useShortcut('Delete', () => setDeleting(true), {
+    description: t('resources.shortcuts.trashOpen'),
+    enabled: caps.delete,
+  });
+
+  const menuItems: MenuItem[] = [];
+  if (caps.reindex) {
+    menuItems.push({
+      id: 'reindex',
+      label: t('resources.doc.reindex'),
+      disabled: reindex.isPending,
+      onSelect: () => reindex.mutate(),
+    });
+  }
+  if (caps.delete) {
+    menuItems.push({
+      id: 'delete',
+      label: t('resources.doc.delete'),
+      shortcut: t('resources.menu.deleteKey'),
+      danger: true,
+      separated: menuItems.length > 0,
+      onSelect: () => setDeleting(true),
+    });
+  }
+
+  const topBar = (
     <>
+      <nav aria-label={t('resources.doc.breadcrumb')} className={styles.crumbs}>
+        <Link to={resourcePaths.root}>{t('resources.title')}</Link>
+        {collection ? (
+          <>
+            <span aria-hidden="true">/</span>
+            <Link to={resourcePaths.collection(collection.id)}>{collection.name}</Link>
+          </>
+        ) : null}
+      </nav>
+      {doc.current_version !== null ? (
+        <Badge tone="muted" mono className={styles.version}>
+          {t('resources.versions.label', { number: doc.current_version })}
+          {doc.kind === 'imported' ? ` \u00b7 ${t('resources.doc.imported').toLowerCase()}` : ''}
+        </Badge>
+      ) : null}
+      <span className={styles.spacer} />
       {caps.restore ? (
-        <Button variant="primary" loading={restore.isPending} onClick={() => restore.mutate()}>
+        <Button
+          size="sm"
+          variant="primary"
+          loading={restore.isPending}
+          onClick={() => restore.mutate()}
+        >
           {t('resources.trash.restore')}
         </Button>
       ) : null}
-      {caps.reindex ? (
-        <Button loading={reindex.isPending} onClick={() => reindex.mutate()}>
-          {t('resources.doc.reindex')}
+      {caps.edit && tab !== 'edit' ? (
+        <Button size="sm" variant="primary" onClick={() => goTo('edit')}>
+          {t('resources.doc.edit')}
         </Button>
       ) : null}
-      {caps.delete ? (
-        <Button variant="danger" onClick={() => setDeleting(true)}>
-          {t('resources.doc.delete')}
-        </Button>
+      {menuItems.length > 0 ? (
+        <Menu
+          label={t('resources.doc.moreActions')}
+          alignEnd
+          trigger={<Icon name="more" size={18} />}
+          items={menuItems}
+        />
       ) : null}
     </>
   );
 
+  const notes = (
+    <ul className={styles.badges} aria-label={t('resources.doc.properties')}>
+      <li>
+        <Badge>
+          {doc.kind === 'imported' ? t('resources.doc.imported') : t('resources.doc.native')}
+        </Badge>
+      </li>
+      <li>
+        <Badge>{docTypeLabel(doc.doc_type)}</Badge>
+      </li>
+      <li>
+        <TlpBadge tlp={doc.tlp} />
+      </li>
+      <li>
+        <Badge>{visibilityLabel(doc.visibility)}</Badge>
+      </li>
+      {doc.text_modified ? (
+        <li>
+          <Badge tone="solid">{t('resources.doc.textModified')}</Badge>
+        </li>
+      ) : null}
+      {doc.deleted_at ? (
+        <li>
+          <Badge tone="solid">{t('resources.doc.deleted')}</Badge>
+        </li>
+      ) : null}
+    </ul>
+  );
+
   return (
-    <>
-      <p>
-        <Link to={resourcePaths.root} className={styles.back}>
-          {t('resources.doc.back')}
-        </Link>
-      </p>
-      <PageHeader title={doc.title} actions={actions} />
-      <ul className={styles.badges} aria-label={t('resources.doc.properties')}>
-        <li>
-          <Badge>
-            {doc.kind === 'imported' ? t('resources.doc.imported') : t('resources.doc.native')}
-          </Badge>
-        </li>
-        <li>
-          <Badge>{docTypeLabel(doc.doc_type)}</Badge>
-        </li>
-        <li>
-          <TlpBadge tlp={doc.tlp} />
-        </li>
-        <li>
-          <Badge>{visibilityLabel(doc.visibility)}</Badge>
-        </li>
-        {doc.text_modified ? (
-          <li>
-            <Badge tone="solid">{t('resources.doc.textModified')}</Badge>
-          </li>
-        ) : null}
-        <li>
-          <StatusLabel status={status.level} text={status.text} />
-        </li>
-        {doc.deleted_at ? (
-          <li>
-            <Badge tone="solid">{t('resources.doc.deleted')}</Badge>
-          </li>
-        ) : null}
-        {doc.current_version !== null ? (
-          <li>
-            <Badge tone="muted" mono>
-              {t('resources.versions.label', { number: doc.current_version })}
-            </Badge>
-          </li>
-        ) : null}
-      </ul>
+    <PageLayout width="wide" topBar={topBar}>
+      <PageHeader title={doc.title} />
+      {notes}
       {doc.index_status === 'error' && doc.index_error && caps.edit ? (
         <p role="note" className={styles.notice}>
           {t('resources.doc.indexError')} <span className={styles.mono}>{doc.index_error}</span>
         </p>
       ) : null}
 
-      <Tabs
-        label={t('resources.doc.sections')}
-        value={tab}
-        onChange={(id) => setParams({ tab: id }, { replace: true })}
-        items={[
-          { id: 'content', label: t('resources.tabs.content'), content: <ContentTab doc={doc} /> },
-          {
-            id: 'edit',
-            label: dirty ? t('resources.tabs.editDirty') : t('resources.tabs.edit'),
-            content: (
-              <EditorTab doc={doc} canEdit={caps.edit} draft={draft} onDraftChange={setDraft} />
-            ),
-          },
-          {
-            id: 'meta',
-            label: t('resources.tabs.meta'),
-            content: <MetadataTab doc={doc} caps={caps} />,
-          },
-          {
-            id: 'versions',
-            label: t('resources.tabs.versions'),
-            content: <VersionsTab doc={doc} />,
-          },
-          {
-            id: 'entities',
-            label: t('resources.tabs.entities'),
-            content: <EntitiesTab doc={doc} canEdit={caps.editEntities} />,
-          },
-        ]}
-      />
+      <div className={styles.docGrid}>
+        <div className={styles.docMain}>
+          <Tabs
+            label={t('resources.doc.sections')}
+            value={tab}
+            onChange={(id) => goTo(id as TabId)}
+            items={[
+              {
+                id: 'content',
+                label: t('resources.tabs.content'),
+                content: <ContentTab doc={doc} />,
+              },
+              {
+                id: 'edit',
+                label: dirty ? t('resources.tabs.editDirty') : t('resources.tabs.edit'),
+                content: (
+                  <EditorTab doc={doc} canEdit={caps.edit} draft={draft} onDraftChange={setDraft} />
+                ),
+              },
+              {
+                id: 'meta',
+                label: t('resources.tabs.meta'),
+                content: <MetadataTab doc={doc} caps={caps} />,
+              },
+              {
+                id: 'versions',
+                label: t('resources.tabs.versions'),
+                content: <VersionsTab doc={doc} />,
+              },
+              {
+                id: 'entities',
+                label: t('resources.tabs.entities'),
+                content: <EntitiesTab doc={doc} canEdit={caps.editEntities} />,
+              },
+            ]}
+          />
+        </div>
+        <DocumentRail doc={doc} onShowEntities={() => goTo('entities')} />
+      </div>
 
       <UnsavedDialog blocker={blocker} />
       {deleting ? (
-        <ConfirmDialog
-          title={t('resources.doc.deleteTitle')}
-          confirmLabel={t('resources.doc.delete')}
-          danger
+        <TrashDialog
+          doc={doc}
           onClose={() => setDeleting(false)}
-          onConfirm={async () => {
-            await documentsApi.remove(doc.id);
+          onTrashed={() => {
             // The text may have unsaved changes: the user just chose to delete the document.
             setDraft(null);
-            await invalidate();
-            toast.show(t('resources.doc.deletedToast', { title: doc.title }));
             void navigate(resourcePaths.trash);
           }}
-        >
-          <p>{t('resources.doc.deleteBody')}</p>
-        </ConfirmDialog>
+        />
       ) : null}
-    </>
+    </PageLayout>
   );
 }
 
@@ -208,21 +262,25 @@ export function DocumentPage() {
 
   if (document.isPending) {
     return (
-      <div role="status" aria-busy="true">
-        <span className="sr-only">{t('common.loading')}</span>
-        <Skeleton className={styles.titleSkeleton} />
-        <Skeleton className={styles.blockSkeleton} />
-      </div>
+      <PageLayout width="wide">
+        <div role="status" aria-busy="true">
+          <span className="sr-only">{t('common.loading')}</span>
+          <Skeleton className={styles.titleSkeleton} />
+          <Skeleton className={styles.blockSkeleton} />
+        </div>
+      </PageLayout>
     );
   }
   if (document.isError) {
     // A refusal and a missing document read the same: nothing hints that it exists.
     if (isUnavailable(document.error)) return <NotFound />;
     return (
-      <div role="alert" className={styles.notice}>
-        <p>{resourceErrorMessage(document.error)}</p>
-        <Button onClick={() => void document.refetch()}>{t('common.retry')}</Button>
-      </div>
+      <PageLayout width="wide">
+        <div role="alert" className={styles.notice}>
+          <p>{resourceErrorMessage(document.error)}</p>
+          <Button onClick={() => void document.refetch()}>{t('common.retry')}</Button>
+        </div>
+      </PageLayout>
     );
   }
   return <DocumentView doc={document.data} />;

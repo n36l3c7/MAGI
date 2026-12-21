@@ -1,10 +1,57 @@
-.form {
+.hero {
   display: grid;
-  gap: var(--space-5);
-  max-width: 44rem;
+  place-items: center;
+  min-height: calc(100dvh - 110px);
+}
+
+.box {
+  width: 100%;
+  max-width: 760px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0 0 var(--space-3);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(2.25rem, 7vw, 3.375rem);
+  line-height: 1.05;
+}
+
+.title em {
+  font-style: normal;
+  color: var(--color-orange);
+}
+
+.lead {
+  margin: 0 0 var(--space-5);
+  color: var(--color-text-muted);
+}
+
+.field {
+  width: 100%;
+  min-height: 3.5rem;
+  max-height: 16rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.90625rem;
+  line-height: 1.6;
+  resize: none;
+}
+
+.field::placeholder {
+  color: var(--color-text-faint);
+}
+
+.field:focus {
+  outline: none;
 }
 
 .hint {
+  margin: 0;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
 }
@@ -34,17 +81,66 @@
 
 .skeleton {
   display: block;
-  height: 6rem;
+  height: 5rem;
 }
 
-.error {
+.error,
+.state {
   display: grid;
   gap: var(--space-2);
   justify-items: start;
 }
 
-.actions {
-  display: flex;
-  gap: var(--space-2);
-  justify-content: flex-end;
+.state {
+  margin-top: var(--space-3);
+  padding: var(--space-4);
+  border: 1px dashed var(--color-control);
+  border-radius: var(--radius);
+}
+
+.detail {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.starter {
+  display: grid;
+  gap: 2px;
+  align-content: start;
+  width: 100%;
+  height: 100%;
+  min-height: var(--control-lg);
+  padding: 12px;
+  background: transparent;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.starter b {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.starter:hover {
+  background: var(--color-surface);
+  border-color: var(--color-line-strong);
+}
+
+@media (max-width: 700px) {
+  .starters {
+    grid-template-columns: 1fr;
+  }
 }

@@ -164,6 +164,7 @@ describe('sources panel', () => {
       }),
     });
     const panel = await openPanel(user);
+    await user.click(await within(panel).findByRole('tab', { name: 'Collezioni della sessione' }));
     expect(await within(panel).findByText(/Nessuna scelta/)).toBeInTheDocument();
     expect(within(panel).getByText('AT FIELD')).toBeInTheDocument();
     await user.click(within(panel).getByRole('checkbox', { name: 'Procedure' }));

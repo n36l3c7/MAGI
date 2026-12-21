@@ -5,20 +5,26 @@ import { queryKeys } from '../../api/keys';
 import { usersApi } from '../../api/resources';
 import type { User } from '../../api/types';
 import {
+  Badge,
   Button,
+  Card,
   ConfirmDialog,
+  ContextMenu,
   DataTable,
   Icon,
+  KeyValue,
   Menu,
   Pagination,
   Skeleton,
+  useContextMenu,
   useToast,
   type Column,
+  type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { ChangeRoleDialog, CreateMemberDialog, type PasswordReveal } from './MemberDialogs';
-import { useRoleList } from './hooks';
+import { permissionsOf, useRoleList } from './hooks';
 import { teamErrorMessage } from './messages';
 import styles from './Team.module.css';
 import { TemporaryPasswordDialog } from './TemporaryPasswordDialog';
@@ -38,6 +44,8 @@ export function MembersTab() {
   const [action, setAction] = useState<Action | null>(null);
   const [reveal, setReveal] = useState<PasswordReveal | null>(null);
   const roleList = useRoleList();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const menu = useContextMenu<User>();
 
   const params = { limit: PAGE_SIZE, offset };
   const users = useQuery({
@@ -56,6 +64,45 @@ export function MembersTab() {
     await client.invalidateQueries({ queryKey: ['users'] });
     await client.invalidateQueries({ queryKey: ['roles'] });
   };
+
+  const userItems = (u: User): MenuItem[] => {
+    const self = me?.user.id === u.id;
+    return [
+      {
+        id: 'role',
+        label: t('team.members.changeRole'),
+        disabled: self,
+        onSelect: () => setAction({ kind: 'role', user: u }),
+      },
+      u.is_active
+        ? {
+            id: 'deactivate',
+            label: t('team.members.deactivate'),
+            disabled: self,
+            onSelect: () => setAction({ kind: 'deactivate', user: u }),
+          }
+        : {
+            id: 'reactivate',
+            label: t('team.members.reactivate'),
+            onSelect: () => setAction({ kind: 'reactivate', user: u }),
+          },
+      {
+        id: 'resetPassword',
+        label: t('team.members.resetPassword'),
+        separated: true,
+        onSelect: () => setAction({ kind: 'resetPassword', user: u }),
+      },
+      {
+        id: 'resetMfa',
+        label: t('team.members.resetMfa'),
+        onSelect: () => setAction({ kind: 'resetMfa', user: u }),
+      },
+    ];
+  };
+
+  const selected = users.data?.items.find((u) => u.id === selectedId) ?? null;
+  const selectedRole = selected ? roleList.roles?.find((r) => r.id === selected.role_id) : null;
+  const selectedPermissions = selectedRole ? permissionsOf(selectedRole) : null;
 
   const columns: Column<User>[] = [
     {
@@ -97,47 +144,14 @@ export function MembersTab() {
     {
       key: 'actions',
       header: t('team.members.columns.actions'),
-      render: (u) => {
-        const self = me?.user.id === u.id;
-        return (
-          <Menu
-            label={t('team.members.actionsFor', { name: u.display_name })}
-            alignEnd
-            trigger={<Icon name="more" />}
-            items={[
-              {
-                id: 'role',
-                label: t('team.members.changeRole'),
-                disabled: self,
-                onSelect: () => setAction({ kind: 'role', user: u }),
-              },
-              u.is_active
-                ? {
-                    id: 'deactivate',
-                    label: t('team.members.deactivate'),
-                    disabled: self,
-                    onSelect: () => setAction({ kind: 'deactivate', user: u }),
-                  }
-                : {
-                    id: 'reactivate',
-                    label: t('team.members.reactivate'),
-                    onSelect: () => setAction({ kind: 'reactivate', user: u }),
-                  },
-              {
-                id: 'resetPassword',
-                label: t('team.members.resetPassword'),
-                separated: true,
-                onSelect: () => setAction({ kind: 'resetPassword', user: u }),
-              },
-              {
-                id: 'resetMfa',
-                label: t('team.members.resetMfa'),
-                onSelect: () => setAction({ kind: 'resetMfa', user: u }),
-              },
-            ]}
-          />
-        );
-      },
+      render: (u) => (
+        <Menu
+          label={t('team.members.actionsFor', { name: u.display_name })}
+          alignEnd
+          trigger={<Icon name="more" />}
+          items={userItems(u)}
+        />
+      ),
     },
   ];
 
@@ -164,22 +178,109 @@ export function MembersTab() {
         </div>
       ) : null}
       {users.data ? (
-        <>
-          <DataTable
-            caption={t('team.members.caption')}
-            columns={columns}
-            rows={users.data.items}
-            getRowKey={(u) => u.id}
-            empty={t('team.members.empty')}
-          />
-          <Pagination
-            total={users.data.total}
-            limit={users.data.limit}
-            offset={users.data.offset}
-            onChange={setOffset}
-          />
-        </>
+        <div className={styles.split}>
+          <div className={styles.splitMain}>
+            <DataTable
+              caption={t('team.members.caption')}
+              columns={columns}
+              rows={users.data.items}
+              getRowKey={(u) => u.id}
+              empty={t('team.members.empty')}
+              getRowProps={(u) => ({
+                ...menu.bind(u),
+                tabIndex: 0,
+                'aria-selected': selectedId === u.id || undefined,
+                onClick: (event) => {
+                  if ((event.target as Element).closest('a, button, [role="menu"]')) return;
+                  setSelectedId(u.id);
+                },
+                onKeyDown: (event) => {
+                  menu.bind(u).onKeyDown(event);
+                  if (event.key === 'Enter' && event.target === event.currentTarget) {
+                    setSelectedId(u.id);
+                  }
+                },
+              })}
+            />
+            <Pagination
+              total={users.data.total}
+              limit={users.data.limit}
+              offset={users.data.offset}
+              onChange={setOffset}
+            />
+          </div>
+          <div className={styles.rail}>
+            {selected ? (
+              <>
+                <Card
+                  title={selected.display_name}
+                  aria-label={t('team.members.detail')}
+                  footer={
+                    <>
+                      {userItems(selected).map((item) => (
+                        <Button
+                          key={item.id}
+                          size="sm"
+                          disabled={item.disabled}
+                          variant={item.id === 'deactivate' ? 'danger' : 'secondary'}
+                          onClick={item.onSelect}
+                        >
+                          {item.label}
+                        </Button>
+                      ))}
+                    </>
+                  }
+                >
+                  <KeyValue
+                    plain
+                    items={[
+                      { label: t('team.members.username'), value: selected.username },
+                      { label: t('team.members.columns.role'), value: roleName(selected) },
+                      {
+                        label: t('team.members.columns.state'),
+                        value: selected.is_active
+                          ? t('team.members.active')
+                          : t('team.members.inactive'),
+                      },
+                      {
+                        label: t('team.members.columns.mfa'),
+                        value: selected.mfa_enabled
+                          ? t('team.members.mfaOn')
+                          : t('team.members.mfaOff'),
+                      },
+                      {
+                        label: t('team.members.createdAt'),
+                        value: formatDateTime(selected.created_at),
+                      },
+                    ]}
+                  />
+                </Card>
+                {selectedPermissions ? (
+                  <Card title={t('team.members.permissionsOf', { role: roleName(selected) })}>
+                    {selectedPermissions.length === 0 ? (
+                      <p className={styles.muted}>{t('team.members.noPermissions')}</p>
+                    ) : (
+                      <ul className={styles.perms}>
+                        {selectedPermissions.map((name) => (
+                          <li key={name}>
+                            <Badge mono tone="muted">
+                              {name}
+                            </Badge>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Card>
+                ) : null}
+              </>
+            ) : (
+              <p className={styles.muted}>{t('team.members.pickOne')}</p>
+            )}
+          </div>
+        </div>
       ) : null}
+
+      <ContextMenu menu={menu} label={t('team.members.menuLabel')} items={userItems} />
 
       {action?.kind === 'create' ? (
         <CreateMemberDialog

@@ -6,6 +6,7 @@ import { mockAuthServer } from '../../test/authServer';
 import { ALL_PERMISSIONS, errorBody, makeMe, makeRole, makeUser, page } from '../../test/fixtures';
 import { renderApp } from '../../test/render';
 import { server } from '../../test/server';
+import { chooseOption, openSelect } from '../../test/select';
 
 const ME_ID = '11111111-1111-4111-8111-111111111111';
 const EDITOR_ID = '22222222-2222-4222-8222-222222222222';
@@ -306,10 +307,7 @@ describe('Team: Membri', () => {
     const form = within(screen.getByRole('dialog'));
     await user.type(form.getByLabelText('Nome utente'), 'dario');
     await user.type(form.getByLabelText('Nome visualizzato'), 'Dario Gialli');
-    await waitFor(() =>
-      expect(within(form.getByLabelText('Ruolo')).getAllByRole('option').length).toBeGreaterThan(2),
-    );
-    await user.selectOptions(form.getByLabelText('Ruolo'), 'editor');
+    await chooseOption(user, form.getByLabelText('Ruolo'), 'editor');
     await user.click(form.getByRole('button', { name: 'Crea il membro' }));
 
     const dialog = within(
@@ -354,11 +352,12 @@ describe('Team: Membri', () => {
     const { user } = renderApp('/team');
     await user.click(await screen.findByRole('button', { name: 'Nuovo membro' }));
     const select = within(screen.getByRole('dialog')).getByLabelText('Ruolo');
-    const admin = await within(select).findByRole('option', {
-      name: /admin \(permessi che non possiedi\)/,
-    });
-    expect(admin).toBeDisabled();
-    expect(within(select).getByRole('option', { name: 'editor' })).toBeEnabled();
+    const options = await openSelect(user, select);
+    const admin = options.find((o) =>
+      /admin \(permessi che non possiedi\)/.test(o.textContent ?? ''),
+    );
+    expect(admin).toHaveAttribute('aria-disabled', 'true');
+    expect(options.find((o) => o.textContent === 'editor')).not.toHaveAttribute('aria-disabled');
   });
 
   it.each([
@@ -371,10 +370,7 @@ describe('Team: Membri', () => {
     const form = within(screen.getByRole('dialog'));
     await user.type(form.getByLabelText('Nome utente'), 'dario');
     await user.type(form.getByLabelText('Nome visualizzato'), 'Dario');
-    await waitFor(() =>
-      expect(within(form.getByLabelText('Ruolo')).getAllByRole('option').length).toBeGreaterThan(2),
-    );
-    await user.selectOptions(form.getByLabelText('Ruolo'), 'editor');
+    await chooseOption(user, form.getByLabelText('Ruolo'), 'editor');
     await user.click(form.getByRole('button', { name: 'Crea il membro' }));
     expect(await form.findByRole('alert')).toHaveTextContent(text);
     expect(screen.queryByRole('dialog', { name: /Password temporanea/ })).toBeNull();
@@ -384,12 +380,7 @@ describe('Team: Membri', () => {
     const { user } = renderApp('/team');
     await openMenu(user, 'Azioni per Bruno Verdi', 'Cambia ruolo');
     const dialog = within(screen.getByRole('dialog'));
-    await waitFor(() =>
-      expect(within(dialog.getByLabelText('Ruolo')).getAllByRole('option').length).toBeGreaterThan(
-        1,
-      ),
-    );
-    await user.selectOptions(dialog.getByLabelText('Ruolo'), 'admin');
+    await chooseOption(user, dialog.getByLabelText('Ruolo'), 'admin');
     await user.click(dialog.getByRole('button', { name: 'Assegna il ruolo' }));
     await waitFor(() =>
       expect(callsTo('PATCH', `/users/${BRUNO_ID}`)[0]?.body).toEqual({ role_id: ADMIN_ID }),
@@ -401,12 +392,7 @@ describe('Team: Membri', () => {
     const { user } = renderApp('/team');
     await openMenu(user, 'Azioni per Bruno Verdi', 'Cambia ruolo');
     const dialog = within(screen.getByRole('dialog'));
-    await waitFor(() =>
-      expect(within(dialog.getByLabelText('Ruolo')).getAllByRole('option').length).toBeGreaterThan(
-        1,
-      ),
-    );
-    await user.selectOptions(dialog.getByLabelText('Ruolo'), 'admin');
+    await chooseOption(user, dialog.getByLabelText('Ruolo'), 'admin');
     await user.click(dialog.getByRole('button', { name: 'Assegna il ruolo' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
       'Non puoi concedere o modificare permessi che non possiedi',
@@ -492,9 +478,11 @@ describe('Team: Membri without roles.manage', () => {
     expect(screen.queryByText(/Senza il permesso di gestione dei ruoli/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Nuovo membro' }));
     const select = within(screen.getByRole('dialog')).getByLabelText('Ruolo');
-    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(4));
-    expect(within(select).getByRole('option', { name: 'admin' })).toBeEnabled();
-    expect(within(select).getByRole('option', { name: 'custom' })).toBeEnabled();
+    await openSelect(user, select);
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
+    const options = screen.getAllByRole('option');
+    expect(options.find((o) => o.textContent === 'admin')).not.toHaveAttribute('aria-disabled');
+    expect(options.find((o) => o.textContent === 'custom')).not.toHaveAttribute('aria-disabled');
     // The backend refuses an escalation; the Ruoli tab is not offered.
     expect(screen.queryByRole('tab', { name: 'Ruoli' })).toBeNull();
   });
@@ -697,17 +685,20 @@ describe('Team: Registro attività', () => {
     expect(rows[2]).toHaveTextContent('—');
   });
 
-  it('filters by actor, action, target type and date range, then resets', async () => {
+  it('filters by actor, action, target type and date range through the filter bar, then resets', async () => {
     const { user } = renderApp('/team');
     await screen.findByRole('table', { name: 'Eventi del registro attività' });
-    const filters = within(screen.getByRole('form', { name: 'Filtri del registro' }));
-    await user.type(filters.getByLabelText('Autore (nome utente)'), 'alice');
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Autore (nome utente)' }),
+      'alice{Enter}',
+    );
+    await user.click(screen.getByRole('button', { name: 'Filtri · 1' }));
+    const filters = within(await screen.findByRole('dialog', { name: 'Filtri di ricerca' }));
     await waitFor(() => expect(filters.getByLabelText('Azione')).toBeEnabled());
-    await user.selectOptions(filters.getByLabelText('Azione'), 'user.created');
-    await user.selectOptions(filters.getByLabelText('Tipo di destinazione'), 'user');
+    await chooseOption(user, filters.getByLabelText('Azione'), 'user.created');
+    await chooseOption(user, filters.getByLabelText('Tipo di destinazione'), 'user');
     await user.type(filters.getByLabelText('Dal'), '2026-12-01');
     await user.type(filters.getByLabelText('Al'), '2026-12-20');
-    await user.click(filters.getByRole('button', { name: 'Applica i filtri' }));
 
     await waitFor(() => {
       const last = callsTo('GET', '/audit').pop()!;
@@ -723,25 +714,31 @@ describe('Team: Registro attività', () => {
       expect(last.query['offset']).toBe('0');
     });
 
-    await user.click(filters.getByRole('button', { name: 'Azzera i filtri' }));
+    // A chip removes one filter.
+    await user.click(
+      screen.getByRole('button', { name: 'Rimuovi il filtro Azione: user.created' }),
+    );
+    await waitFor(() => expect(callsTo('GET', '/audit').pop()!.query['action']).toBeUndefined());
+
+    await user.click(screen.getByRole('button', { name: 'Azzera i filtri' }));
     await waitFor(() => {
       const last = callsTo('GET', '/audit').pop()!;
       expect(last.query['actor']).toBeUndefined();
-      expect(last.query['action']).toBeUndefined();
+      expect(last.query['target_type']).toBeUndefined();
     });
-    expect(filters.getByLabelText('Autore (nome utente)')).toHaveValue('');
+    expect(screen.getByRole('searchbox', { name: 'Autore (nome utente)' })).toHaveValue('');
   });
 
   it('refuses an inverted date range without asking the server', async () => {
     const { user } = renderApp('/team');
     await screen.findByRole('table', { name: 'Eventi del registro attività' });
-    const before = callsTo('GET', '/audit').length;
-    const filters = within(screen.getByRole('form', { name: 'Filtri del registro' }));
+    await user.click(screen.getByRole('button', { name: 'Filtri' }));
+    const filters = within(await screen.findByRole('dialog', { name: 'Filtri di ricerca' }));
     await user.type(filters.getByLabelText('Dal'), '2026-12-20');
+    const before = callsTo('GET', '/audit').length;
     await user.type(filters.getByLabelText('Al'), '2026-12-01');
-    await user.click(filters.getByRole('button', { name: 'Applica i filtri' }));
     expect(await screen.findByText('La data iniziale è dopo quella finale.')).toBeInTheDocument();
-    expect(callsTo('GET', '/audit')).toHaveLength(before);
+    expect(callsTo('GET', '/audit').length).toBe(before);
   });
 
   it('pages through the events', async () => {
@@ -760,9 +757,10 @@ describe('Team: Registro attività', () => {
         HttpResponse.json(errorBody('boom'), { status: 500 }),
       ),
     );
-    renderApp('/team');
+    const { user } = renderApp('/team');
     expect(await screen.findByText(/L’elenco delle azioni non è disponibile/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Azione')).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Filtri' }));
+    expect(await screen.findByLabelText('Azione')).toBeDisabled();
     expect(screen.getByRole('table', { name: 'Eventi del registro attività' })).toBeInTheDocument();
   });
 
@@ -770,5 +768,69 @@ describe('Team: Registro attività', () => {
     world.audit = [];
     renderApp('/team');
     expect(await screen.findByText('Nessun evento corrisponde ai filtri.')).toBeInTheDocument();
+  });
+});
+
+describe('Team: context menus and detail', () => {
+  it('opens the member menu with right click and Shift+F10, and runs an action', async () => {
+    install(ALL_PERMISSIONS);
+    const { user } = renderApp('/team');
+    const table = await screen.findByRole('table', { name: 'Elenco dei membri' });
+    const row = (await within(table).findByText('Bruno Verdi')).closest('tr')!;
+
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    const menu = await screen.findByRole('menu', { name: 'Azioni sul membro' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Cambia ruolo', 'Disattiva', 'Reimposta la password', 'Reimposta la MFA']);
+    await user.keyboard('{Escape}');
+
+    row.focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    await user.click(await screen.findByRole('menuitem', { name: 'Cambia ruolo' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('does not offer the member menu to a role without users.manage', async () => {
+    install(['roles.manage']);
+    renderApp('/team');
+    await screen.findByRole('tab', { name: 'Ruoli' });
+    expect(screen.queryByRole('table', { name: 'Elenco dei membri' })).not.toBeInTheDocument();
+  });
+
+  it('shows the detail card and the permissions of the role of the selected member', async () => {
+    install(ALL_PERMISSIONS);
+    const { user } = renderApp('/team');
+    const table = await screen.findByRole('table', { name: 'Elenco dei membri' });
+    await user.click((await within(table).findByText('Bruno Verdi')).closest('tr')!);
+    const card = await screen.findByRole('region', { name: 'Dettaglio del membro' });
+    expect(within(card).getByRole('heading', { name: 'Bruno Verdi' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Cambia ruolo' })).toBeEnabled();
+    expect(screen.getByRole('heading', { name: /^Permessi di «/ })).toBeInTheDocument();
+  });
+
+  it('opens the role menu with right click and keeps delete disabled for a role in use', async () => {
+    install(ALL_PERMISSIONS);
+    const { user } = renderApp('/team');
+    await user.click(await screen.findByRole('tab', { name: 'Ruoli' }));
+    const table = await screen.findByRole('table', { name: 'Elenco dei ruoli' });
+    const row = (await within(table).findByText('editor')).closest('tr')!;
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    const menu = await screen.findByRole('menu', { name: 'Azioni sul ruolo' });
+    expect(within(menu).getByRole('menuitem', { name: 'Elimina' })).toBeDisabled();
+    expect(within(menu).getByRole('menuitem', { name: 'Modifica' })).toBeEnabled();
+  });
+
+  it('filters the audit log by the actor of a row from its context menu', async () => {
+    install(['audit.read']);
+    world.audit = [event(1, {})];
+    const { user } = renderApp('/team');
+    const table = await screen.findByRole('table', { name: 'Eventi del registro attività' });
+    await user.pointer({ keys: '[MouseRight]', target: within(table).getAllByRole('row')[1]! });
+    await user.click(await screen.findByRole('menuitem', { name: 'Filtra per questo autore' }));
+    await waitFor(() => expect(callsTo('GET', '/audit').pop()!.query['actor']).toBe('alice'));
+    expect(screen.getByRole('button', { name: /Rimuovi il filtro Autore/ })).toBeInTheDocument();
   });
 });
