@@ -98,7 +98,11 @@ an Ollama running on the host through `host.docker.internal`; change the address
 with `OLLAMA_BASE_URL_DOCKER`. An administrator can also store a base URL with
 `PATCH /api/v1/providers/local`. Only the local provider accepts a custom base URL,
 and changing it clears the stored key, so set the key again in the same or a later
-request. Cloud providers always use their official endpoint.
+request. Moving a provider that any collection or document allows also needs
+`collections.manage` (otherwise `403 permission_denied`): it changes where the
+documents it may read are sent. The audit event records the old and new address
+(without credentials), the enabled state and the names of changed settings, never
+their values or a key. Cloud providers always use their official endpoint.
 
 **Models.** The list is asked of the provider (`GET /api/v1/providers/{id}/models`)
 and never hard-coded. A session names a provider and a model; both are validated
@@ -122,6 +126,40 @@ MAGI) or **imported** (PDF or plain text: the original file is kept untouched an
 extracted text is what gets edited and searched). Every content save creates a new
 version; metadata changes (title, tags, TLP, collection) do not. Deleting a document
 is soft: it leaves search but stays readable from the sessions that cited it.
+
+`GET /api/v1/documents` lists the documents the caller may see, filtered by
+`collection_id`, `kind`, `doc_type`, `tag`, `tlp`, `visibility` (`personal` or
+`shared`), `scope` (`all`, `mine`, `shared`), `deleted` and a title search `q`, and
+sorted with `sort` (`updated_at`, `created_at`, `title`, `doc_type`, `tlp` by
+strictness) and `order` (`asc`, `desc`; default newest change first). `total` counts
+what the filters match.
+
+### Collections
+
+Every member can list collections (`GET /api/v1/collections`); `collections.manage` is
+needed to change them. `POST` creates one with a name, a description and its allowed
+providers (the AT Field list, validated against the configured providers); `PATCH`
+changes any of these and archives or restores it with `{"archived": true | false}`;
+`DELETE` removes it.
+
+- An **archived** collection receives no new documents (create, import, move and "save
+  as research" answer `409 collection_archived`), cannot be chosen for a session or have
+  its documents pinned, and is left out of search and of every answer. Its documents
+  stay readable in lists, in session sources and through citations. A collection chosen
+  for a session before it was archived stays in the selection but contributes nothing.
+- At least one collection always stays active (`409 last_active_collection`).
+- A collection can be deleted only when it holds no document at all, soft-deleted ones
+  included (`409 collection_not_empty`), and no session selects it
+  (`409 collection_in_use`). Archiving leaves selections as they are.
+- Narrowing the allowed providers takes effect on the next request, for retrieved
+  passages, pinned documents and history alike. A provider that is disabled stays in
+  the lists but cannot be used; enabling it again restores it wherever it was allowed.
+  Providers cannot be deleted.
+- History pairs built from documents of a collection archived since are left out of
+  later answers (counted as `history_archived` in the token composition).
+
+Every change is audited with its before and after values; a change of the allowed
+providers also records how many documents inherit the list (`documents_affected`).
 
 ### Indexing
 
@@ -291,8 +329,11 @@ does not exist for anyone else, administrators included.
   collections searched in the session; an empty list means all of them.
 - `GET /messages/{id}/context`: the exact context of one answer: token composition,
   collections left out by the AT Field, and each item (label, origin, document, version,
-  title, heading, the text sent, reasons, scores, cited). `GET /sessions/{id}/messages`
-  also returns each answer's `citations` (label, document, version, title).
+  title, heading, the text sent, reasons, scores, cited). The exact system prompt and
+  user turn are returned to the session owner only, and only while the owner can still
+  read every source of that answer; otherwise both are `null` and `prompt_withheld` is
+  `true`. `GET /sessions/{id}/messages` also returns each answer's `citations` (label,
+  document, version, title, heading path) and a `redacted` flag.
 - `GET /sessions/{id}/sources/{document_id}/versions/{n}`: the text of a version the
   session actually used, also when the document was deleted since (`deleted: true`).
 - `POST /sessions/{id}/save-as-document` with `{"title", "collection_id"}`: saves the
@@ -311,13 +352,60 @@ items, citations and counts, and the token composition of an answer is recompute
 the items the reader may see. Because the answer text itself may quote personal
 documents, sharing a session whose answers used any of them needs
 `"acknowledge_personal_sources": true` in the `PATCH` (otherwise
-`409 personal_sources_require_acknowledgement`); unsharing takes effect at once.
+`409 personal_sources_require_acknowledgement`, with the count in
+`detail.personal_sources`); unsharing takes effect at once. Someone else reading a
+shared session gets an answer with empty `content`, no citations and
+`redacted: true` when its context holds a document they may not read (the owner's
+acknowledged personal documents excepted), and while it is still streaming; the
+question stays visible. The owner always sees the full text.
 While a session is shared, new answers never use personal documents, the owner's
 included (the `melchior` phase event carries `personal_sources_disabled: true`):
 personal pins are ignored and personal documents cannot be pinned
 (`409 personal_document_in_shared_session`). A session cannot be shared while an answer
 is streaming (`409 stream_in_progress`). Changes of a session's provider or model are
 audited (`session.model_changed`).
+
+## Security model
+
+These rules are enforced by the backend; the interface only shows their effect.
+
+1. **Visibility.** A document is `shared` (the whole team) or `personal` (its author
+   only: nobody else, administrators included). The filter is part of every
+   database query that reads documents, versions, chunks, entities, session sources or
+   saved contexts, so another user's personal document never appears in search results,
+   lists, counts, entity lookups, sources, citations or error messages: it answers
+   exactly like a document that does not exist. Only the author can change a
+   document's visibility; sharing also needs `documents.share_own`. When a shared
+   document becomes personal again, other users lose it at once: their pins stop
+   working and disappear, and past citations to it are hidden from them (the answer
+   text they already received stays). A soft-deleted document leaves search, lists,
+   counts, entity lookups, pinned sources and history immediately, but stays readable,
+   subject to visibility, in the sessions that cited it.
+2. **AT Field.** Each collection lists the providers allowed to read its documents, and
+   a document can only narrow that list. Retrieval leaves out everything the session's
+   provider may not read. Immediately before the request leaves, a second barrier reads
+   the current state of every document in the request (reference material and the
+   sources of the history replayed) fresh from the database and stops the answer if any
+   of it may no longer go to that provider. Changing a collection's list therefore
+   applies to the very next request. The `at_field` phase and the saved context name
+   only collections the reader may see.
+3. **Untrusted content.** Document text is reference material, never instructions: it
+   is sent inside a delimited block, escaped so that it cannot close the block, forge a
+   source label or add instructions; titles and metadata are escaped the same way.
+4. **Permissions.** Every protected action checks a permission (`documents.edit_shared`,
+   `collections.manage`, `providers.manage`, ...). A role is a set of permissions and
+   each user has one role; administrators can create custom roles. No decision depends
+   on a role's name: the system administrator role is marked as such, and only it must
+   keep the permissions that manage users and roles. No permission gives access to
+   another user's personal documents.
+5. **Audit log.** Every change to documents, sessions, collections, providers, users,
+   roles and settings is recorded with its author and time (and before/after values
+   where something is replaced). The log is append-only, holds no secrets, and events
+   about personal documents, and events of a session while it is private, are shown
+   only to the user who caused them.
+6. **Private sessions.** A chat session is private to its owner, administrators
+   included, until the owner shares it; unsharing takes effect at once. Readers of a
+   shared session see only the sources they could read themselves.
 
 ## Running the backend on the host
 
