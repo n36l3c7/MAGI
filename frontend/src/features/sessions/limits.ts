@@ -4,3 +4,5 @@ export const MESSAGE_MAX_LENGTH = 100_000;
 export const DRAFT_MAX_LENGTH = 8_000;
 /** From this share of the limit the counter becomes visible. */
 export const COUNTER_THRESHOLD = 0.8;
+/** Longest feedback note the API accepts. */
+export const FEEDBACK_NOTE_MAX = 2000;

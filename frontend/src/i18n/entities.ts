@@ -27,6 +27,13 @@ export const entitiesStrings = {
     email: 'Email',
     filename: 'File',
   },
+  sessionMenu: {
+    label: 'Azioni sulla sessione',
+    open: 'Apri',
+    newTab: 'Apri in una nuova scheda',
+    copyLink: 'Copia il link',
+    copied: 'Link copiato',
+  },
   page: {
     breadcrumb: 'Percorso',
     back: 'Tutte le entità',

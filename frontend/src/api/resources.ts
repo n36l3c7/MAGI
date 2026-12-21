@@ -2,7 +2,8 @@
  * Thin typed functions over the REST resources. They return the parsed body and throw
  * ApiError; caching and invalidation are left to the caller (see `queryKeys`).
  */
-import { api } from './client';
+import { api, baseHeaders, buildUrl, failureFromResponse } from './client';
+import { ApiError, ErrorCode, networkError } from './errors';
 import type {
   AuditCatalogue,
   AuditEvent,
@@ -24,6 +25,10 @@ import type {
   DocumentSummary,
   DocumentVersion,
   DocumentVersionDetail,
+  EvalCase,
+  EvalCaseBody,
+  EvalRun,
+  EvalRunCreate,
   EntityDetail,
   EntityOverride,
   EntityOverrideIn,
@@ -31,10 +36,15 @@ import type {
   EntitySearchParams,
   EntityType,
   EntityTypeCount,
+  FeedbackBody,
+  FeedbackItem,
+  FeedbackListParams,
+  FeedbackSummaryRow,
   MemberCandidate,
   MemberLevel,
   Message,
   MessageContext,
+  MyFeedback,
   Page,
   PageParams,
   PermissionOut,
@@ -238,4 +248,89 @@ export const auditApi = {
 
 export const statusApi = {
   get: (o?: Signal) => api.get<SystemStatusResponse>('/status', undefined, withSignal(o)),
+};
+
+// --- answer feedback --------------------------------------------------------------------
+export const feedbackApi = {
+  put: (sessionId: Uuid, messageId: Uuid, body: FeedbackBody) =>
+    api.put<MyFeedback>(`/sessions/${sessionId}/messages/${messageId}/feedback`, body),
+  remove: (sessionId: Uuid, messageId: Uuid) =>
+    api.delete(`/sessions/${sessionId}/messages/${messageId}/feedback`),
+  list: (params: FeedbackListParams = {}, o?: Signal) =>
+    api.get<{ items: FeedbackItem[]; total: number }>('/feedback', { ...params }, withSignal(o)),
+  summary: (params: { from?: string; to?: string } = {}, o?: Signal) =>
+    api.get<FeedbackSummaryRow[]>('/feedback/summary', { ...params }, withSignal(o)),
+};
+
+// --- evaluation -------------------------------------------------------------------------
+/** The collections come as a bare list or as a page: both are accepted. */
+export function itemsOf<T>(body: T[] | { items?: T[] | null } | null | undefined): T[] {
+  if (Array.isArray(body)) return body;
+  return body?.items ?? [];
+}
+
+/** A text request (YAML in or out): the JSON client does not fit. */
+async function textRequest(
+  path: string,
+  options: { method: 'GET' | 'POST'; body?: string; accept: string },
+): Promise<string> {
+  const headers: Record<string, string> = {
+    Accept: options.accept,
+    ...baseHeaders(options.method),
+  };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/yaml';
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(path), {
+      method: options.method,
+      headers,
+      body: options.body,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+  } catch (cause) {
+    throw networkError(cause);
+  }
+  if (!response.ok) throw await failureFromResponse(response);
+  return response.text();
+}
+
+export interface CasesImported {
+  imported?: number;
+  created?: number;
+  updated?: number;
+}
+
+export const evaluationApi = {
+  cases: (o?: Signal) =>
+    api.get<{ items: EvalCase[]; total: number }>('/evaluation/cases', undefined, withSignal(o)),
+  createCase: (body: EvalCaseBody) => api.post<EvalCase>('/evaluation/cases', body),
+  updateCase: (id: Uuid, body: Partial<EvalCaseBody>) =>
+    api.patch<EvalCase>(`/evaluation/cases/${id}`, body),
+  removeCase: (id: Uuid) => api.delete(`/evaluation/cases/${id}`),
+  /** A case draft built from one piece of feedback; nothing is saved. */
+  caseFromFeedback: (feedbackId: Uuid) =>
+    api.post<Omit<EvalCaseBody, 'enabled'>>('/evaluation/cases/from-feedback', {
+      feedback_id: feedbackId,
+    }),
+  exportYaml: () =>
+    textRequest('/evaluation/cases/export', { method: 'GET', accept: 'application/yaml' }),
+  importYaml: async (yaml: string): Promise<CasesImported> => {
+    const text = await textRequest('/evaluation/cases/import', {
+      method: 'POST',
+      body: yaml,
+      accept: 'application/json',
+    });
+    if (!text) return {};
+    try {
+      return JSON.parse(text) as CasesImported;
+    } catch {
+      throw new ApiError(200, ErrorCode.badResponse, 'The response was not valid JSON');
+    }
+  },
+  runs: (params: PageParams = {}, o?: Signal) =>
+    api.get<{ items: EvalRun[]; total: number }>('/evaluation/runs', { ...params }, withSignal(o)),
+  run: (id: Uuid, o?: Signal) =>
+    api.get<EvalRun>(`/evaluation/runs/${id}`, undefined, withSignal(o)),
+  createRun: (body: EvalRunCreate) => api.post<EvalRun>('/evaluation/runs', body),
 };

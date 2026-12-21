@@ -8,8 +8,6 @@ import {
   Card,
   ContextMenu,
   LinkButton,
-  PageHeader,
-  PageLayout,
   StatusLabel,
   StripeBand,
   useContextMenu,
@@ -19,6 +17,7 @@ import {
 import { t } from '../../i18n';
 import type { ModuleId } from '../shell/useSystemStatus';
 import { formatClock, isFailing, orderModules, type ModuleView, type ProviderCell } from './board';
+import { StatusFrame } from './StatusFrame';
 import { DeliberationBoard } from './DeliberationBoard';
 import { BalthasarDetails, CasperDetails, MelchiorDetails } from './ModuleDetails';
 import styles from './StatusPage.module.css';
@@ -26,7 +25,7 @@ import { useBoard, useProviderMenu, useRefresh } from './useBoard';
 
 const cardId = (id: ModuleId) => `status-card-${id}`;
 
-export function StatusPage() {
+export function StatusBoard() {
   const { query, model } = useBoard();
   const { refresh, refreshing } = useRefresh();
   const navigate = useNavigate();
@@ -71,24 +70,22 @@ export function StatusPage() {
   const detailsById = (id: ModuleId) => query.data?.[id].details ?? null;
 
   return (
-    <PageLayout width="wide">
-      <PageHeader
-        title={t('status.title')}
-        description={
-          model.checkedAt
-            ? t('status.checkDescription', { time: formatClock(model.checkedAt) })
-            : t('status.autoRefresh')
-        }
-        actions={
-          <>
-            <Button loading={refreshing || query.isFetching} onClick={() => void refresh()}>
-              {t('status.refresh')}
-            </Button>
-            <LinkButton to={paths.statusConsole}>{t('status.consoleView')}</LinkButton>
-          </>
-        }
-      />
-
+    <StatusFrame
+      active="board"
+      description={
+        model.checkedAt
+          ? t('status.checkDescription', { time: formatClock(model.checkedAt) })
+          : t('status.autoRefresh')
+      }
+      actions={
+        <>
+          <Button loading={refreshing || query.isFetching} onClick={() => void refresh()}>
+            {t('status.refresh')}
+          </Button>
+          <LinkButton to={paths.statusConsole}>{t('status.consoleView')}</LinkButton>
+        </>
+      }
+    >
       {model.critical ? (
         <div className={styles.band}>
           <StripeBand>
@@ -127,7 +124,7 @@ export function StatusPage() {
 
       <ContextMenu menu={moduleMenu} items={moduleItems} label={t('status.cards.label')} />
       <ContextMenu menu={providerMenu} items={providerItems} />
-    </PageLayout>
+    </StatusFrame>
   );
 }
 

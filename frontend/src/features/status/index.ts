@@ -1,2 +1,2 @@
 export { ConsolePage } from './ConsolePage';
-export { StatusPage } from './StatusPage';
+export { StatusPage } from './StatusSection';

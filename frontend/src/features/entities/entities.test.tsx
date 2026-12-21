@@ -228,6 +228,45 @@ describe('entity chip menu', () => {
   });
 });
 
+describe('session rows on the entity page', () => {
+  it('open a menu with Apri, a new tab and the link, by right click and Shift+F10', async () => {
+    const app = renderResources(`/entita/ip?v=${encodeURIComponent(IP)}`, undefined, () =>
+      mockEntities(),
+    );
+    const list = await screen.findByRole('list', {
+      name: 'Sessioni che hanno citato questi documenti',
+    });
+    const row = within(list).getByText('Triage beacon').closest('li')!;
+    await app.user.pointer({ keys: '[MouseRight]', target: row });
+    let menu = await screen.findByRole('menu', { name: 'Azioni sulla sessione' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Apri', 'Apri in una nuova scheda', 'Copia il link']);
+
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    await app.user.click(within(menu).getByRole('menuitem', { name: 'Apri in una nuova scheda' }));
+    expect(open).toHaveBeenCalledWith('/sessioni/s1', '_blank', 'noopener');
+    open.mockRestore();
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    row.focus();
+    await app.user.keyboard('{Shift>}{F10}{/Shift}');
+    menu = await screen.findByRole('menu', { name: 'Azioni sulla sessione' });
+    await app.user.click(within(menu).getByRole('menuitem', { name: 'Copia il link' }));
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/sessioni/s1`),
+    );
+
+    row.focus();
+    await app.user.keyboard('{Shift>}{F10}{/Shift}');
+    await app.user.click(await screen.findByRole('menuitem', { name: 'Apri' }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe('/sessioni/s1'));
+  });
+});
+
 describe('navigation and palette', () => {
   it('has the sidebar entry and opens with g e', async () => {
     const { user, router } = renderResources('/risorse', undefined, () => mockEntities());

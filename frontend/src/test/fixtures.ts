@@ -33,6 +33,7 @@ interface MeOptions {
   mfaRequired?: boolean;
   roleName?: string;
   displayName?: string;
+  modelKnowledgeDefault?: boolean;
 }
 
 export function makeMe(options: MeOptions = {}): Me {
@@ -53,6 +54,7 @@ export function makeMe(options: MeOptions = {}): Me {
     role: { id: '22222222-2222-4222-8222-222222222222', name: options.roleName ?? 'editor' },
     permissions: options.permissions ?? READER_PERMISSIONS,
     mfa_required: options.mfaRequired ?? false,
+    model_knowledge_default: options.modelKnowledgeDefault ?? true,
     session: {
       state: restriction ? 'restricted' : 'full',
       restriction,

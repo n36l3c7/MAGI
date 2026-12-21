@@ -1,0 +1,33 @@
+import { ErrorCode, isApiError } from '../../api/errors';
+import { type StringKey } from '../../i18n';
+import { apiErrorMessage } from '../../lib/errorText';
+import { apiErrorText } from '../sessions/errors';
+
+const CODES: Record<string, StringKey> = {
+  expected_document_not_shared: 'quality.errors.expected_document_not_shared',
+  collection_not_found: 'quality.errors.collection_not_found',
+  invalid_case: 'quality.errors.invalid_case',
+  invalid_yaml: 'quality.errors.invalid_yaml',
+  no_cases: 'quality.errors.no_cases',
+  invalid_date: 'quality.errors.invalid_date',
+  run_in_progress: 'quality.errors.run_in_progress',
+  eval_case_not_found: 'quality.errors.eval_case_not_found',
+  eval_run_not_found: 'quality.errors.eval_run_not_found',
+  feedback_not_found: 'quality.errors.feedback_not_found',
+  unknown_provider: 'quality.errors.unknown_provider',
+  payload_too_large: 'quality.errors.payload_too_large',
+  unsupported_media_type: 'quality.errors.unsupported_media_type',
+  [ErrorCode.network]: 'sessions.errors.network',
+};
+
+/** Italian text for a failure of the feedback and evaluation routes. */
+export function qualityErrorText(error: unknown): string {
+  if (isApiError(error) && !(error.code in CODES) && error.status !== 404 && error.status !== 403) {
+    return apiErrorText(error);
+  }
+  return apiErrorMessage(error, {
+    codes: CODES,
+    notFound: 'quality.errors.notFound',
+    forbidden: 'quality.errors.forbidden',
+  });
+}

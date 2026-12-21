@@ -24,6 +24,9 @@ export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   ],
   // GET /status answers any member; the page itself shows the details only to those who may.
   [paths.status]: [],
+  // Tabs of Stato, each behind its own permission.
+  [paths.statusFeedback]: [PERMISSIONS.feedbackRead],
+  [paths.statusEvaluation]: [PERMISSIONS.evaluationRead],
   [paths.account]: [],
 };
 

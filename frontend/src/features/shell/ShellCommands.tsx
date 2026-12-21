@@ -64,6 +64,27 @@ export function ShellCommands() {
     shortcut: CHORDS[item.path],
     onSelect: () => void navigate(item.path),
   }));
+  // Tabs of Stato the role may open: reachable from the palette, `g x` stays on Stato.
+  const qualityTabs: CommandItem[] = [
+    {
+      path: paths.statusFeedback,
+      label: t('quality.palette.feedback'),
+      keywords: ['riscontri', 'feedback', 'giudizi'],
+    },
+    {
+      path: paths.statusEvaluation,
+      label: t('quality.palette.evaluation'),
+      keywords: ['valutazione', 'casi', 'esecuzioni'],
+    },
+  ]
+    .filter((tab) => canAccessRoute(tab.path, permissions))
+    .map((tab) => ({
+      id: tab.path,
+      label: tab.label,
+      icon: 'status' as const,
+      keywords: tab.keywords,
+      onSelect: () => void navigate(tab.path),
+    }));
   const actions: CommandItem[] = canChat
     ? [
         {
@@ -81,7 +102,7 @@ export function ShellCommands() {
   useCommandItems({
     id: 'shell-navigation',
     group: t('shell.palette.groupNavigation'),
-    items: navigation,
+    items: [...navigation, ...qualityTabs],
   });
 
   return (

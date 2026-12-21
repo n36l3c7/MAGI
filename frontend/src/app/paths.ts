@@ -12,6 +12,8 @@ export const paths = {
   team: '/team',
   status: '/stato',
   statusConsole: '/stato/console',
+  statusFeedback: '/stato/riscontri',
+  statusEvaluation: '/stato/valutazione',
   account: '/account',
 } as const;
 

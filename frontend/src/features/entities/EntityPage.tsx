@@ -13,9 +13,13 @@ import {
   LinkButton,
   PageHeader,
   PageLayout,
+  ContextMenu,
   Skeleton,
   TlpBadge,
+  useContextMenu,
+  useToast,
   type Column,
+  type MenuItem,
 } from '../../components';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { t } from '../../i18n';
@@ -61,6 +65,31 @@ export function EntityPage() {
       },
     ],
   });
+
+  const toast = useToast();
+  const sessionMenu = useContextMenu<{ id: string; title: string }>();
+  const sessionItems = (s: { id: string }): MenuItem[] => [
+    {
+      id: 'open',
+      label: t('entities.sessionMenu.open'),
+      onSelect: () => void navigate(sessionPath(s.id)),
+    },
+    {
+      id: 'new-tab',
+      label: t('entities.sessionMenu.newTab'),
+      onSelect: () => window.open(sessionPath(s.id), '_blank', 'noopener'),
+    },
+    {
+      id: 'copy-link',
+      label: t('entities.sessionMenu.copyLink'),
+      separated: true,
+      onSelect: () => {
+        void navigator.clipboard
+          ?.writeText(`${window.location.origin}${sessionPath(s.id)}`)
+          .then(() => toast.show(t('entities.sessionMenu.copied')));
+      },
+    },
+  ];
 
   const detail = useQuery({
     queryKey: queryKeys.entityDetail(type, value),
@@ -204,7 +233,13 @@ export function EntityPage() {
           ) : (
             <ul className={styles.sessionList} aria-label={t('entities.page.sessionsList')}>
               {data.sessions.map((s) => (
-                <li key={s.session_id} className={styles.sessionItem}>
+                <li
+                  key={s.session_id}
+                  className={styles.sessionItem}
+                  // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+                  tabIndex={0}
+                  {...sessionMenu.bind({ id: s.session_id, title: s.title })}
+                >
                   <Link to={sessionPath(s.session_id)}>{s.title}</Link>
                   <span className={styles.muted}>
                     {t('entities.page.lastCited', { date: formatDateTime(s.last_cited_at) })}
@@ -216,6 +251,11 @@ export function EntityPage() {
         </Card>
       </div>
       {menu.node}
+      <ContextMenu
+        menu={sessionMenu}
+        items={sessionItems}
+        label={t('entities.sessionMenu.label')}
+      />
     </PageLayout>
   );
 }
