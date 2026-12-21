@@ -14,8 +14,10 @@ from magi.casper.clock import SystemClock
 from magi.casper.errors import install_error_handlers
 from magi.casper.health import router as health_router
 from magi.casper.routes import api_router
+from magi.casper.upload_limit import UploadLimitMiddleware
 from magi.config import get_settings
 from magi.db import dispose_engine, get_sessionmaker
+from magi.melchior import embedding, indexer
 from magi.orchestrator import store
 
 log = logging.getLogger(__name__)
@@ -31,13 +33,35 @@ async def close_stale_streams() -> int:
     return closed
 
 
+async def check_embedding_model() -> None:
+    """Log a clear error at start-up if the configured embedding model is not the one
+    the index was built with. Indexing and search refuse to run in that case."""
+    runner = embedding.get_runner()
+    async with get_sessionmaker()() as db:
+        try:
+            await embedding.verify_model(db, runner.model_name, runner.dimension)
+        except embedding.EmbeddingModelMismatch as exc:
+            log.error("%s Indexing and search are disabled.", exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     try:
         await close_stale_streams()
     except Exception as exc:  # the database may not be up yet; requests sweep too
         log.warning("Stale stream sweep skipped: %s", type(exc).__name__)
+    try:
+        await check_embedding_model()
+    except Exception as exc:  # the database may not be up yet; the indexer checks too
+        log.warning("Embedding model check skipped: %s", type(exc).__name__)
+    worker: indexer.IndexerWorker | None = None
+    if get_settings().indexer_enabled:
+        worker = indexer.IndexerWorker()
+        worker.start()
     yield
+    if worker is not None:
+        await worker.stop()
+    embedding.close_runner()
     await registry.aclose()
     await dispose_engine()
 
@@ -47,6 +71,11 @@ def create_app() -> FastAPI:
     register_all(registry)
     app = FastAPI(title="MAGI", version=__version__, lifespan=lifespan)
     install_error_handlers(app)
+    app.add_middleware(
+        UploadLimitMiddleware,
+        path="/api/v1/documents/import",
+        max_bytes=lambda: get_settings().max_upload_mb * 1024 * 1024,
+    )
     app.include_router(health_router)
     app.include_router(api_router)
     return app

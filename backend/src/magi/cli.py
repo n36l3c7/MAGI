@@ -5,6 +5,7 @@ Usage::
     python -m magi.cli create-admin --username <name>
     python -m magi.cli reset-password --username <name>
     python -m magi.cli unlock --username <name>
+    python -m magi.cli reindex --all | --document <id>
 """
 
 import argparse
@@ -12,6 +13,7 @@ import asyncio
 import getpass
 import os
 import sys
+import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 
@@ -23,6 +25,8 @@ from magi.casper import audit, auth_service, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import Role, User
 from magi.config import ConfigurationError, get_settings
+from magi.melchior import indexer
+from magi.melchior.models import Document
 
 ADMIN_PASSWORD_ENV = "MAGI_ADMIN_PASSWORD"  # noqa: S105
 CLI_ACTOR = "cli"
@@ -134,6 +138,46 @@ async def unlock(db: AsyncSession, username: str) -> User:
     return user
 
 
+async def reindex(db: AsyncSession, document_id: uuid.UUID | None) -> int:
+    """Queue live documents (all, or one) for indexing. Commits; returns how many."""
+    doc: Document | None = None
+    if document_id is not None:
+        doc = (
+            await db.execute(
+                select(Document).where(Document.id == document_id, Document.deleted_at.is_(None))
+            )
+        ).scalar_one_or_none()
+        if doc is None:
+            raise CliError(f"Document {document_id} does not exist")
+    queued = await indexer.queue_reindex(db, document_id)
+    now = datetime.now(UTC)
+    if doc is not None and queued:
+        audit.record(
+            db,
+            None,
+            AuditAction.DOCUMENT_REINDEX_REQUESTED,
+            AuditTarget.DOCUMENT,
+            document_id,
+            actor_username=CLI_ACTOR,
+            at=now,
+            personal=doc.visibility == "personal",
+        )
+    elif document_id is None:
+        audit.record(
+            db,
+            None,
+            AuditAction.DOCUMENT_REINDEX_REQUESTED,
+            AuditTarget.DOCUMENT,
+            None,
+            {"all": True, "queued": queued},
+            actor_username=CLI_ACTOR,
+            at=now,
+            personal=False,
+        )
+    await db.commit()
+    return queued
+
+
 def _read_password() -> str:
     from_env = os.environ.get(ADMIN_PASSWORD_ENV)
     if from_env:
@@ -170,6 +214,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     reset.add_argument("--username", required=True)
     unlock_cmd = sub.add_parser("unlock", help="Clear a login lockout")
     unlock_cmd.add_argument("--username", required=True)
+    reindex_cmd = sub.add_parser("reindex", help="Queue documents for indexing")
+    target = reindex_cmd.add_mutually_exclusive_group(required=True)
+    target.add_argument("--all", action="store_true", help="Every live document")
+    target.add_argument("--document", type=uuid.UUID, help="One document id")
     args = parser.parse_args(argv)
 
     try:
@@ -191,6 +239,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "unlock":
             asyncio.run(_with_session(lambda db: unlock(db, args.username)))
             print(f"User {args.username!r} unlocked.")
+        elif args.command == "reindex":
+            box: list[int] = []
+
+            async def _queue(db: AsyncSession) -> None:
+                box.append(await reindex(db, None if args.all else args.document))
+
+            asyncio.run(_with_session(_queue))
+            print(f"{box[0]} document(s) queued for indexing.")
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

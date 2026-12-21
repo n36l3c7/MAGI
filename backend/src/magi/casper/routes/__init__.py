@@ -6,9 +6,13 @@ from magi.casper.routes import (
     audit,
     auth,
     chat_sessions,
+    collections,
+    documents,
+    entities,
     messages,
     providers,
     roles,
+    search,
     settings,
     users,
 )
@@ -21,4 +25,8 @@ api_router.include_router(settings.router)
 api_router.include_router(chat_sessions.router)
 api_router.include_router(messages.router)
 api_router.include_router(providers.router)
+api_router.include_router(collections.router)
+api_router.include_router(documents.router)
+api_router.include_router(entities.router)
+api_router.include_router(search.router)
 api_router.include_router(audit.router)
