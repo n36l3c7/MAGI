@@ -19,7 +19,8 @@ class ATFieldViolation(Exception):
 
 
 def check(provider_id: str, items: Sequence[ContextItem]) -> None:
-    """Raise ``ATFieldViolation`` if any item's collection does not allow ``provider_id``."""
+    """Raise ``ATFieldViolation`` if any item's effective list does not allow
+    ``provider_id``. The exception names the items' collections, never their content."""
     blocked = sorted(
         {item.collection_id for item in items if provider_id not in item.allowed_providers}
     )

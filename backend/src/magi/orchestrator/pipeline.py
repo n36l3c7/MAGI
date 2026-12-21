@@ -1,0 +1,677 @@
+"""The pipeline of one answer: search, AT Field, context, second barrier, save.
+
+Each step that touches the database runs in a short transaction of its own; none is
+held open while the embedding model or the provider works. Retrieval always acts with
+the identity of the session owner.
+"""
+
+import logging
+import re
+import uuid
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import anyio
+from sqlalchemy import and_, any_, case, exists, func, literal, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from magi.balthasar.registry import ProviderLease, registry
+from magi.balthasar.types import ContextItem
+from magi.casper import permissions
+from magi.casper.models import ChatSession, Role, SessionVisibility, User
+from magi.config import get_settings
+from magi.db import get_sessionmaker
+from magi.melchior import access
+from magi.melchior.embedding import EmbeddingModelMismatch, get_runner, verify_model
+from magi.melchior.models import (
+    Chunk,
+    Collection,
+    Document,
+    DocumentVersion,
+    DocumentVisibility,
+    VersionChunk,
+)
+from magi.melchior.search import SearchHit, SearchRequest, search
+from magi.orchestrator import context, prompt
+from magi.orchestrator.context import Assembly, Passage, PinnedDocument
+from magi.orchestrator.history import Pair, collect_pairs, estimate_tokens
+from magi.orchestrator.models import (
+    MessageContext,
+    MessageContextItem,
+    SessionCollection,
+    SessionSource,
+    SourceState,
+)
+
+log = logging.getLogger(__name__)
+
+# Waiting longer than this for the provider's model list falls back to the configured cap.
+MODEL_INFO_TIMEOUT_SECONDS = 5.0
+MIN_BUDGET_TOKENS = 256
+WARNING_SEMANTIC_UNAVAILABLE = {
+    "code": "semantic_unavailable",
+    "message": "Search by meaning is unavailable; only exact and entity matches were used",
+}
+_WORD = re.compile(r"\w+")
+
+
+@dataclass(frozen=True, slots=True)
+class PastMessage:
+    id: uuid.UUID
+    role: str
+    content: str
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
+class TurnInput:
+    """Everything the pipeline needs, captured when the question was accepted."""
+
+    session_id: uuid.UUID
+    owner_id: uuid.UUID
+    include_shared: bool
+    provider_id: str
+    model: str
+    max_tokens: int
+    question: str
+    question_message_id: uuid.UUID
+    previous: Sequence[PastMessage] = ()
+    # A shared session never uses personal documents, not even the owner's.
+    session_shared: bool = False
+
+    @property
+    def own_personal(self) -> bool:
+        return not self.session_shared
+
+
+@dataclass(slots=True)
+class Retrieval:
+    search_query: str
+    warnings: list[dict[str, str]] = field(default_factory=list)
+    at_field_excluded: list[dict[str, str]] = field(default_factory=list)
+    pinned: list[PinnedDocument] = field(default_factory=list)
+    retrieved: list[Passage] = field(default_factory=list)
+    pairs: list[Pair] = field(default_factory=list)
+    dropped: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class PreparedContext:
+    input: TurnInput
+    retrieval: Retrieval
+    assembly: Assembly
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentAccess:
+    collection_id: uuid.UUID
+    # Effective allowed providers (collection ∩ document); empty when not visible.
+    effective: frozenset[str]
+
+
+# --- query and embedding -------------------------------------------------------------
+
+
+def search_query(question: str, previous: Sequence[PastMessage], followup_words: int) -> str:
+    """The question; a short follow-up also carries the previous question."""
+    if len(_WORD.findall(question)) >= followup_words:
+        return question
+    for message in reversed(previous):
+        if message.role == "user" and message.status == "complete":
+            return f"{message.content}\n{question}"
+    return question
+
+
+async def embed_query(query: str) -> tuple[list[float] | None, list[dict[str, str]]]:
+    """The query embedding, computed outside any transaction. ``None`` with a warning
+    when the model is unavailable or does not match the index; ``None`` without one
+    when nothing was ever embedded."""
+    try:
+        runner = get_runner()
+        async with get_sessionmaker()() as db:
+            recorded = await verify_model(db, runner.model_name, runner.dimension)
+        if not recorded:
+            return None, []
+        return await runner.embed_query(query), []
+    except EmbeddingModelMismatch:
+        log.warning("Embedding model mismatch: semantic search skipped for this answer")
+    except Exception as exc:
+        log.warning("Query embedding failed (%s): semantic search skipped", type(exc).__name__)
+    return None, [dict(WARNING_SEMANTIC_UNAVAILABLE)]
+
+
+async def context_budget(lease: ProviderLease, model: str, max_tokens: int) -> int:
+    """The model's context window minus the answer and a safety margin, capped."""
+    settings = get_settings()
+    cap = settings.context_token_budget
+    window: int | None = None
+    try:
+        with anyio.fail_after(MODEL_INFO_TIMEOUT_SECONDS):
+            models = await registry.list_models(lease.config)
+        window = next((m.context_window for m in models if m.id == model), None)
+    except Exception as exc:
+        log.info("Model information unavailable (%s); using the budget cap", type(exc).__name__)
+    if not window:
+        return cap
+    return max(MIN_BUDGET_TOKENS, min(cap, window - max_tokens - settings.context_safety_margin))
+
+
+# --- access read fresh ---------------------------------------------------------------
+
+
+async def fresh_access(
+    db: AsyncSession,
+    owner_id: uuid.UUID,
+    include_shared: bool,
+    document_ids: Iterable[uuid.UUID],
+    *,
+    include_own_personal: bool = True,
+) -> dict[uuid.UUID, DocumentAccess]:
+    """One query: collection, effective providers and visibility of every document."""
+    ids = list(set(document_ids))
+    if not ids:
+        return {}
+    predicate = access.visible_to(
+        owner_id, include_shared=include_shared, include_own_personal=include_own_personal
+    )
+    visible = case((predicate, True), else_=False)
+    rows = (
+        await db.execute(
+            select(
+                Document.id,
+                Document.collection_id,
+                Collection.allowed_providers,
+                Document.allowed_providers,
+                visible,
+            )
+            .join(Collection, Collection.id == Document.collection_id)
+            .where(Document.id.in_(ids))
+        )
+    ).all()
+    result: dict[uuid.UUID, DocumentAccess] = {}
+    for doc_id, collection_id, collection_list, document_list, is_visible in rows:
+        effective = set(collection_list or ())
+        if document_list is not None:
+            effective &= set(document_list)
+        result[doc_id] = DocumentAccess(
+            collection_id, frozenset(effective) if is_visible else frozenset()
+        )
+    return result
+
+
+async def _owner_permissions(db: AsyncSession, owner_id: uuid.UUID) -> frozenset[str] | None:
+    """The owner's current permissions; ``None`` if the account is gone or disabled."""
+    row = (
+        await db.execute(
+            select(Role.permissions)
+            .join(User, User.role_id == Role.id)
+            .where(User.id == owner_id, User.is_active.is_(True))
+        )
+    ).first()
+    return None if row is None else permissions.effective(row[0])
+
+
+async def _recorded_contexts(db: AsyncSession, message_ids: Sequence[uuid.UUID]) -> set[uuid.UUID]:
+    if not message_ids:
+        return set()
+    rows = await db.execute(
+        select(MessageContext.message_id).where(MessageContext.message_id.in_(list(message_ids)))
+    )
+    return set(rows.scalars())
+
+
+async def _history_documents(
+    db: AsyncSession, message_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, set[uuid.UUID]]:
+    if not message_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(MessageContextItem.message_id, MessageContextItem.document_id)
+            .where(MessageContextItem.message_id.in_(list(message_ids)))
+            .distinct()
+        )
+    ).all()
+    result: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for message_id, document_id in rows:
+        result.setdefault(message_id, set()).add(document_id)
+    return result
+
+
+def _visible(inp: TurnInput) -> Any:
+    return access.visible_to(
+        inp.owner_id, include_shared=inp.include_shared, include_own_personal=inp.own_personal
+    )
+
+
+def _allowed(entry: DocumentAccess | None, provider_id: str) -> bool:
+    return entry is not None and provider_id in entry.effective
+
+
+# --- retrieval -----------------------------------------------------------------------
+
+
+async def _at_field_excluded(
+    db: AsyncSession, inp: TurnInput, chosen: list[uuid.UUID]
+) -> list[dict[str, str]]:
+    """Chosen collections (or, with none chosen, the collections holding a document the
+    owner can see) whose AT Field does not allow the session's provider."""
+    stmt = select(Collection.id, Collection.name).where(
+        ~(literal(inp.provider_id) == any_(Collection.allowed_providers))
+    )
+    if chosen:
+        stmt = stmt.where(Collection.id.in_(chosen))
+    else:
+        stmt = stmt.where(
+            exists().where(
+                Document.collection_id == Collection.id,
+                _visible(inp),
+            )
+        )
+    rows = (await db.execute(stmt.order_by(Collection.name))).all()
+    return [{"id": str(row[0]), "name": row[1]} for row in rows]
+
+
+async def _load_pinned(
+    db: AsyncSession, inp: TurnInput, pinned_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, Passage]:
+    """Whole current version of each pinned document still visible and allowed."""
+    if not pinned_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                Document.id,
+                Document.current_version_id,
+                Document.collection_id,
+                Document.title,
+                DocumentVersion.content,
+            )
+            .join(Collection, Collection.id == Document.collection_id)
+            .join(DocumentVersion, DocumentVersion.id == Document.current_version_id)
+            .where(
+                Document.id.in_(pinned_ids),
+                Document.current_version_id.is_not(None),
+                _visible(inp),
+                access.allowed_for(inp.provider_id),
+            )
+        )
+    ).all()
+    return {
+        row[0]: Passage(
+            document_id=row[0],
+            version_id=row[1],  # type: ignore[arg-type]  # joined on: never NULL
+            collection_id=row[2],
+            title=row[3],
+            text=row[4],
+        )
+        for row in rows
+    }
+
+
+async def _chunk_texts(
+    db: AsyncSession, inp: TurnInput, chunk_ids: Iterable[uuid.UUID]
+) -> dict[uuid.UUID, tuple[str, int]]:
+    """Chunk id -> (content, ordinal in the current version), filter applied again."""
+    ids = list(set(chunk_ids))
+    if not ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(Chunk.id, Chunk.content, func.min(VersionChunk.ordinal))
+            .join(Document, Document.id == Chunk.document_id)
+            .join(Collection, Collection.id == Document.collection_id)
+            .join(
+                VersionChunk,
+                and_(
+                    VersionChunk.chunk_id == Chunk.id,
+                    VersionChunk.version_id == Document.current_version_id,
+                ),
+            )
+            .where(
+                Chunk.id.in_(ids),
+                _visible(inp),
+                access.allowed_for(inp.provider_id),
+            )
+            .group_by(Chunk.id, Chunk.content)
+        )
+    ).all()
+    return {row[0]: (row[1], int(row[2])) for row in rows}
+
+
+async def _first_chunks(
+    db: AsyncSession, inp: TurnInput, document_ids: list[uuid.UUID], limit: int
+) -> list[Passage]:
+    """The first ``limit`` chunks of each document's current version (document order)."""
+    if not document_ids:
+        return []
+    rows = (
+        await db.execute(
+            select(
+                Chunk.id,
+                Chunk.content,
+                Chunk.heading_path,
+                VersionChunk.ordinal,
+                Document.id,
+                Document.current_version_id,
+                Document.collection_id,
+                Document.title,
+            )
+            .join(Document, Document.id == Chunk.document_id)
+            .join(Collection, Collection.id == Document.collection_id)
+            .join(
+                VersionChunk,
+                and_(
+                    VersionChunk.chunk_id == Chunk.id,
+                    VersionChunk.version_id == Document.current_version_id,
+                ),
+            )
+            .where(
+                Document.id.in_(document_ids),
+                VersionChunk.ordinal < limit,
+                _visible(inp),
+                access.allowed_for(inp.provider_id),
+            )
+            .order_by(Document.id, VersionChunk.ordinal)
+        )
+    ).all()
+    return [
+        Passage(
+            document_id=row[4],
+            version_id=row[5],  # type: ignore[arg-type]  # joined on: never NULL
+            collection_id=row[6],
+            title=row[7],
+            text=row[1],
+            chunk_id=row[0],
+            ordinal=int(row[3]),
+            heading_path=row[2],
+        )
+        for row in rows
+    ]
+
+
+async def _search(
+    db: AsyncSession,
+    inp: TurnInput,
+    request: SearchRequest,
+    vector: list[float] | None,
+    warnings: list[dict[str, str]],
+) -> list[SearchHit]:
+    try:
+        return await search(
+            db,
+            request,
+            user_id=inp.owner_id,
+            include_shared=inp.include_shared,
+            semantic=vector is not None,
+            query_vector=vector,
+        )
+    except EmbeddingModelMismatch:
+        # The recorded model changed since the query was embedded: degrade, do not fail.
+        if WARNING_SEMANTIC_UNAVAILABLE not in warnings:
+            warnings.append(dict(WARNING_SEMANTIC_UNAVAILABLE))
+        return await search(
+            db, request, user_id=inp.owner_id, include_shared=inp.include_shared, semantic=False
+        )
+
+
+def _passages(hits: Sequence[SearchHit], texts: dict[uuid.UUID, tuple[str, int]]) -> list[Passage]:
+    passages: list[Passage] = []
+    for hit in hits:
+        found = texts.get(hit.chunk_id)
+        if found is None:
+            continue
+        passages.append(
+            Passage(
+                document_id=hit.document_id,
+                version_id=hit.version_id,
+                collection_id=hit.collection_id,
+                title=hit.title,
+                text=found[0],
+                chunk_id=hit.chunk_id,
+                ordinal=found[1],
+                heading_path=hit.heading_path,
+                reasons=tuple(hit.reasons),
+                scores=dict(hit.scores),
+                score=hit.score,
+            )
+        )
+    return passages
+
+
+async def retrieve(
+    inp: TurnInput,
+    query: str,
+    vector: list[float] | None,
+    warnings: list[dict[str, str]],
+) -> Retrieval:
+    """Search, pinned documents, AT Field report and history filter, in one transaction."""
+    settings = get_settings()
+    result = Retrieval(search_query=query, warnings=warnings)
+    async with get_sessionmaker()() as db:
+        chosen = list(
+            (
+                await db.execute(
+                    select(SessionCollection.collection_id).where(
+                        SessionCollection.session_id == inp.session_id
+                    )
+                )
+            ).scalars()
+        )
+        sources = (
+            await db.execute(
+                select(SessionSource.document_id, SessionSource.state)
+                .where(SessionSource.session_id == inp.session_id)
+                .order_by(SessionSource.set_at, SessionSource.document_id)
+            )
+        ).all()
+        pinned_ids = [d for d, state in sources if state == SourceState.PINNED.value]
+        excluded_ids = [d for d, state in sources if state == SourceState.EXCLUDED.value]
+
+        result.at_field_excluded = await _at_field_excluded(db, inp, chosen)
+
+        main_hits = await _search(
+            db,
+            inp,
+            SearchRequest(
+                query=query,
+                collection_ids=chosen or None,
+                provider_id=inp.provider_id,
+                exclude_document_ids=[*excluded_ids, *pinned_ids],
+                limit=settings.context_retrieved_limit,
+                include_own_personal=inp.own_personal,
+            ),
+            vector,
+            warnings,
+        )
+        wholes = await _load_pinned(db, inp, pinned_ids)
+        pinned_hits: list[SearchHit] = []
+        if wholes:
+            pinned_hits = await _search(
+                db,
+                inp,
+                SearchRequest(
+                    query=query,
+                    provider_id=inp.provider_id,
+                    document_ids=list(wholes),
+                    limit=min(50, settings.context_pinned_chunks * len(wholes)),
+                    include_own_personal=inp.own_personal,
+                ),
+                vector,
+                warnings,
+            )
+        texts = await _chunk_texts(db, inp, [h.chunk_id for h in [*main_hits, *pinned_hits]])
+        result.retrieved = _passages(main_hits, texts)
+
+        fallback: dict[uuid.UUID, list[Passage]] = {}
+        for passage in _passages(pinned_hits, texts):
+            bucket = fallback.setdefault(passage.document_id, [])
+            if len(bucket) < settings.context_pinned_chunks:
+                bucket.append(passage)
+        # A pinned document no chunk of which matches the question: its first chunks.
+        unmatched = [d for d in wholes if d not in fallback]
+        for passage in await _first_chunks(db, inp, unmatched, settings.context_pinned_chunks):
+            fallback.setdefault(passage.document_id, []).append(passage)
+        result.pinned = [
+            PinnedDocument(wholes[d], tuple(fallback.get(d, ()))) for d in pinned_ids if d in wholes
+        ]
+        missing = [d for d in pinned_ids if d not in wholes]
+        personal = 0
+        if missing and inp.session_shared:
+            # The owner's personal pins are kept but ignored while the session is shared.
+            personal = int(
+                (
+                    await db.execute(
+                        select(func.count()).where(
+                            Document.id.in_(missing),
+                            Document.author_id == inp.owner_id,
+                            Document.visibility == DocumentVisibility.PERSONAL.value,
+                        )
+                    )
+                ).scalar_one()
+            )
+        result.dropped[context.DROP_PINNED_PERSONAL] = personal
+        result.dropped[context.DROP_PINNED_UNAVAILABLE] = len(missing) - personal
+
+        # History: drop a pair whose answer has no saved context (what it was built from
+        # is unknown), or whose saved sources may not reach this provider (read fresh).
+        pairs = collect_pairs(inp.previous)
+        answer_ids = [p.answer_id for p in pairs if p.answer_id is not None]
+        recorded = await _recorded_contexts(db, answer_ids)
+        used = await _history_documents(db, answer_ids)
+        docs = await fresh_access(
+            db,
+            inp.owner_id,
+            inp.include_shared,
+            {d for ids in used.values() for d in ids},
+            include_own_personal=inp.own_personal,
+        )
+        with_context = [p for p in pairs if p.answer_id in recorded]
+        kept = [
+            p
+            for p in with_context
+            if all(_allowed(docs.get(d), inp.provider_id) for d in used.get(p.answer_id, ()))  # type: ignore[arg-type]
+        ]
+        result.pairs = kept
+        result.dropped[context.DROP_HISTORY_NO_CONTEXT] = len(pairs) - len(with_context)
+        result.dropped[context.DROP_HISTORY_AT_FIELD] = len(with_context) - len(kept)
+    return result
+
+
+def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
+    settings = get_settings()
+    assembly = context.assemble(
+        budget=budget,
+        question=inp.question,
+        pinned=retrieval.pinned,
+        retrieved=retrieval.retrieved,
+        pairs=retrieval.pairs,
+        history_cap=max(0, settings.chat_history_token_budget - estimate_tokens(inp.question)),
+        dropped=retrieval.dropped,
+    )
+    assembly.composition["warnings"] = [w["code"] for w in retrieval.warnings]
+    return assembly
+
+
+# --- second barrier ------------------------------------------------------------------
+
+
+async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem]:
+    """Re-read, immediately before sending, every document whose material is in the
+    request (reference items and history pairs): deleted, visible to the owner, and the
+    effective allowed providers, and whether the session is shared now (then no personal
+    document qualifies). Nothing carried from retrieval is trusted. The result feeds the
+    AT Field check inside ``dispatch``."""
+    doc_ids = {item.passage.document_id for item in assembly.items}
+    async with get_sessionmaker()() as db:
+        history = await _history_documents(db, assembly.history_message_ids)
+        for ids in history.values():
+            doc_ids |= ids
+        if not doc_ids:
+            return []
+        granted = await _owner_permissions(db, inp.owner_id)
+        include_shared = granted is not None and permissions.DOCUMENTS_READ_SHARED in granted
+        visibility = (
+            await db.execute(select(ChatSession.visibility).where(ChatSession.id == inp.session_id))
+        ).scalar_one_or_none()
+        shared_now = visibility != SessionVisibility.PRIVATE.value
+        docs = await fresh_access(
+            db,
+            inp.owner_id,
+            include_shared,
+            doc_ids,
+            include_own_personal=not (shared_now or inp.session_shared),
+        )
+    items: list[ContextItem] = []
+    for doc_id in sorted(doc_ids, key=str):
+        entry = docs.get(doc_id)
+        allowed = entry.effective if entry is not None and granted is not None else frozenset()
+        collection = str(entry.collection_id) if entry is not None else "unknown"
+        items.append(ContextItem(collection, allowed, str(doc_id)))
+    return items
+
+
+# --- saving --------------------------------------------------------------------------
+
+
+def add_context(
+    db: AsyncSession,
+    prepared: PreparedContext,
+    message_id: uuid.UUID,
+    cited: Sequence[str],
+) -> None:
+    """Add the context and its items to ``db`` (the caller's transaction)."""
+    inp, assembly = prepared.input, prepared.assembly
+    db.add(
+        MessageContext(
+            message_id=message_id,
+            question_message_id=inp.question_message_id,
+            provider=inp.provider_id,
+            model=inp.model,
+            prompt_version=prompt.PROMPT_VERSION,
+            budget_tokens=assembly.budget,
+            composition=assembly.composition,
+            at_field_excluded=prepared.retrieval.at_field_excluded,
+            search_query=prepared.retrieval.search_query,
+            system_prompt=assembly.system,
+            user_turn=assembly.user_turn,
+        )
+    )
+    cited_set = set(cited)
+    db.add_all(
+        MessageContextItem(
+            message_id=message_id,
+            ordinal=item.ordinal,
+            label=item.label,
+            origin=item.origin,
+            document_id=item.passage.document_id,
+            version_id=item.passage.version_id,
+            chunk_id=item.passage.chunk_id,
+            title=item.passage.title,
+            heading_path=item.passage.heading_path,
+            content=item.content,
+            token_count=item.token_count,
+            reasons=list(item.passage.reasons),
+            scores=dict(item.passage.scores),
+            cited=item.label in cited_set,
+        )
+        for item in assembly.items
+    )
+
+
+def citations(assembly: Assembly, cited: Sequence[str]) -> list[dict[str, Any]]:
+    """One entry per cited label, in label order."""
+    first: dict[str, context.Item] = {}
+    for item in assembly.items:
+        first.setdefault(item.label, item)
+    return [
+        {
+            "label": label,
+            "document_id": str(first[label].passage.document_id),
+            "version_id": str(first[label].passage.version_id),
+            "title": first[label].passage.title,
+            "heading_path": first[label].passage.heading_path,
+        }
+        for label in sorted(set(cited) & set(first), key=lambda lb: int(lb[1:]))
+    ]

@@ -1,26 +1,34 @@
-"""Run one chat turn: stream the answer to the client and persist it.
+"""Run one chat turn: build the context, stream the answer, persist both.
 
-No database connection is held while waiting for the provider: partial text and
-the final state are written in short transactions of their own.
+Phases are streamed as they start: ``melchior`` (search), ``at_field`` (collections
+left out for this provider), ``balthasar`` (the second barrier and the model). No
+database connection is held while waiting for the embedding model or the provider:
+partial text and the final state are written in short transactions of their own. The
+context actually sent is saved in the transaction that closes the answer, whatever
+the outcome (complete, error or cancelled).
 """
 
 import logging
 import time
 import uuid
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import anyio
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.at_field import ATFieldViolation
 from magi.balthasar.dispatch import dispatch
 from magi.balthasar.registry import ProviderLease
-from magi.balthasar.types import ChatRequest, ContextItem, Done, ProviderError, TextDelta, Usage
+from magi.balthasar.types import ChatRequest, Done, ProviderError, TextDelta, Usage
+from magi.casper import audit
+from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
-from magi.casper.models import MessageStatus
+from magi.casper.models import MessageStatus, User
 from magi.casper.sse import Emit, sse_comment, sse_event
+from magi.config import get_settings
 from magi.db import get_sessionmaker
-from magi.orchestrator import store
+from magi.orchestrator import pipeline, prompt, store
+from magi.orchestrator.pipeline import PreparedContext, TurnInput
 
 log = logging.getLogger(__name__)
 
@@ -43,10 +51,9 @@ class Turn:
     session_id: uuid.UUID
     message_id: uuid.UUID
     lease: ProviderLease
-    request: ChatRequest
+    input: TurnInput
     clock: Clock
     heartbeat_seconds: float
-    items: Sequence[ContextItem] = ()
 
     @property
     def provider_id(self) -> str:
@@ -60,6 +67,14 @@ class _Progress:
     stop_reason: str | None = None
     last_emit: float = field(default_factory=time.monotonic)
     last_persist: float = field(default_factory=time.monotonic)
+    context: PreparedContext | None = None
+    # True once the request may have left (the AT Field check passed): from then on the
+    # context is saved with the answer.
+    dispatched: bool = False
+    blocked: ATFieldViolation | None = None
+    cited: list[str] = field(default_factory=list)
+    # The context (and audit event) are written once, with the first successful close.
+    saved: bool = False
 
     @property
     def text(self) -> str:
@@ -73,38 +88,79 @@ async def _write_partial(turn: Turn, progress: _Progress) -> None:
         await db.commit()
 
 
+def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, owner: User | None) -> None:
+    if progress.saved:
+        return
+    if progress.dispatched and progress.context is not None:
+        pipeline.add_context(db, progress.context, turn.message_id, progress.cited)
+    if progress.blocked is not None:
+        audit.record(
+            db,
+            owner,
+            AuditAction.AT_FIELD_BLOCKED,
+            AuditTarget.SESSION,
+            turn.session_id,
+            {
+                "provider": progress.blocked.provider_id,
+                "collection_ids": list(progress.blocked.collection_ids),
+                "message_id": str(turn.message_id),
+            },
+            at=turn.clock.now(),
+        )
+
+
+async def _close(
+    turn: Turn,
+    progress: _Progress,
+    status: MessageStatus,
+    error_kind: str | None,
+    *,
+    minimal: bool,
+    extras: bool,
+) -> None:
+    usage = progress.usage
+    async with get_sessionmaker()() as db:
+        await store.finalize(
+            db,
+            turn.message_id,
+            status=status,
+            content=progress.text.replace("\x00", "") if minimal else progress.text,
+            now=turn.clock.now(),
+            stop_reason=None if minimal else progress.stop_reason,
+            input_tokens=None if minimal or not usage else usage.input_tokens,
+            output_tokens=None if minimal or not usage else usage.output_tokens,
+            error_kind=(error_kind[:32] if error_kind else None) if minimal else error_kind,
+        )
+        if extras:
+            owner = await db.get(User, turn.input.owner_id) if progress.blocked else None
+            _record_extras(db, turn, progress, owner)
+        await db.commit()
+        if extras:
+            progress.saved = True
+
+
 async def _finalize(
     turn: Turn, progress: _Progress, status: MessageStatus, error_kind: str | None = None
-) -> None:
-    """Close the answer row. If that fails (a value the database rejects), retry once
-    with minimal data so the row is never left ``streaming``."""
-    usage = progress.usage
+) -> MessageStatus:
+    """Close the answer row, with the context sent and any audit event, in one
+    transaction. If the database rejects a value, retry with minimal message data (the
+    context still in the same transaction); if even that fails, close the row alone, and
+    never as ``complete`` when the context of a dispatched request was lost: such an
+    answer would enter history without a record of its sources."""
     try:
-        async with get_sessionmaker()() as db:
-            await store.finalize(
-                db,
-                turn.message_id,
-                status=status,
-                content=progress.text,
-                now=turn.clock.now(),
-                stop_reason=progress.stop_reason,
-                input_tokens=usage.input_tokens if usage else None,
-                output_tokens=usage.output_tokens if usage else None,
-                error_kind=error_kind,
-            )
-            await db.commit()
+        await _close(turn, progress, status, error_kind, minimal=False, extras=True)
+        return status
     except Exception as exc:
         log.warning("Finalizing with full data failed (%s); retrying minimal", type(exc).__name__)
-        async with get_sessionmaker()() as db:
-            await store.finalize(
-                db,
-                turn.message_id,
-                status=status,
-                content=progress.text.replace("\x00", ""),
-                now=turn.clock.now(),
-                error_kind=error_kind[:32] if error_kind else None,
-            )
-            await db.commit()
+    try:
+        await _close(turn, progress, status, error_kind, minimal=True, extras=True)
+        return status
+    except Exception as exc:
+        log.warning("Saving the context failed (%s); closing the answer", type(exc).__name__)
+    if progress.dispatched and not progress.saved:
+        status, error_kind = MessageStatus.ERROR, "internal"
+    await _close(turn, progress, status, error_kind, minimal=True, extras=False)
+    return status
 
 
 async def abort_turn(turn: Turn) -> None:
@@ -134,6 +190,85 @@ async def _heartbeat(turn: Turn, emit: Emit, progress: _Progress) -> None:
                 log.warning("Could not refresh a streaming message: %s", type(exc).__name__)
 
 
+async def _prepare(turn: Turn, send: Emit) -> PreparedContext:
+    """Phases ``melchior`` and ``at_field``: search and context assembly."""
+    inp = turn.input
+    query = pipeline.search_query(inp.question, inp.previous, get_settings().context_followup_words)
+    vector, warnings = await pipeline.embed_query(query)
+    await send(
+        sse_event(
+            "phase",
+            {
+                "phase": "melchior",
+                "warnings": list(warnings),
+                # A shared session never uses personal documents.
+                "personal_sources_disabled": inp.session_shared,
+            },
+        )
+    )
+    budget = await pipeline.context_budget(turn.lease, inp.model, inp.max_tokens)
+    retrieval = await pipeline.retrieve(inp, query, vector, warnings)
+    await send(sse_event("phase", {"phase": "at_field", "excluded": retrieval.at_field_excluded}))
+    assembly = pipeline.assemble(inp, retrieval, budget)
+    return PreparedContext(inp, retrieval, assembly)
+
+
+async def _generate(turn: Turn, prepared: PreparedContext, send: Emit, progress: _Progress) -> None:
+    """Phase ``balthasar``: second barrier, then stream the answer. Raises on failure."""
+    inp, assembly = turn.input, prepared.assembly
+    items = await pipeline.second_barrier(inp, assembly)
+    request = ChatRequest(
+        model=inp.model,
+        system=assembly.system,
+        messages=assembly.messages,
+        max_tokens=inp.max_tokens,
+    )
+    progress.context = prepared
+    progress.dispatched = True
+    try:
+        async for event in dispatch(turn.lease.provider, turn.provider_id, request, items):
+            if isinstance(event, TextDelta):
+                text = event.text.replace("\x00", "")
+                if not text:
+                    continue
+                progress.parts.append(text)
+                await send(sse_event("delta", {"text": text}))
+                if time.monotonic() - progress.last_persist >= PERSIST_INTERVAL_SECONDS:
+                    await _write_partial(turn, progress)
+            elif isinstance(event, Usage):
+                progress.usage = event
+            elif isinstance(event, Done):
+                progress.stop_reason = event.stop_reason
+    except ATFieldViolation as exc:
+        # Raised before anything was sent.
+        progress.dispatched = False
+        progress.blocked = exc
+        raise
+
+
+def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
+    usage = progress.usage
+    assembly = progress.context.assembly if progress.context else None
+    cited_items = (
+        sum(1 for item in assembly.items if item.label in progress.cited) if assembly else 0
+    )
+    return {
+        "message_id": str(turn.message_id),
+        "stop_reason": progress.stop_reason,
+        "usage": (
+            {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+            if usage
+            else None
+        ),
+        "citations": pipeline.citations(assembly, progress.cited) if assembly else [],
+        "context": {
+            "total_tokens": assembly.composition["total"] if assembly else 0,
+            "items": len(assembly.items) if assembly else 0,
+            "cited": cited_items,
+        },
+    }
+
+
 async def run_turn(turn: Turn, emit: Emit) -> None:
     """Producer for ``EventStreamResponse``. Never raises except on cancellation."""
     progress = _Progress()
@@ -143,66 +278,53 @@ async def run_turn(turn: Turn, emit: Emit) -> None:
         await emit(chunk)
 
     try:
-        await send(sse_event("phase", {"phase": "balthasar"}))
         failure: str | None = None
-        async with anyio.create_task_group() as tg:
-            tg.start_soon(_heartbeat, turn, send, progress)
-            try:
-                async for event in dispatch(
-                    turn.lease.provider, turn.provider_id, turn.request, turn.items
-                ):
-                    if isinstance(event, TextDelta):
-                        if not event.text:
-                            continue
-                        progress.parts.append(event.text)
-                        await send(sse_event("delta", {"text": event.text}))
-                        if time.monotonic() - progress.last_persist >= PERSIST_INTERVAL_SECONDS:
-                            await _write_partial(turn, progress)
-                    elif isinstance(event, Usage):
-                        progress.usage = event
-                    elif isinstance(event, Done):
-                        progress.stop_reason = event.stop_reason
-            except ProviderError as exc:
-                failure = exc.kind
-            except ATFieldViolation:
-                failure = "at_field"
-            except Exception as exc:
-                log.error("Chat turn failed: %s", type(exc).__name__)
-                failure = "internal"
-            finally:
-                tg.cancel_scope.cancel()
+        prepared: PreparedContext | None = None
+        try:
+            prepared = await _prepare(turn, send)
+        except Exception as exc:
+            log.error("Building the context failed: %s", type(exc).__name__)
+            failure = "internal"
 
-        if failure is None:
-            await _finalize(turn, progress, MessageStatus.COMPLETE)
-            usage = progress.usage
-            await send(
-                sse_event(
-                    "done",
-                    {
-                        "message_id": str(turn.message_id),
-                        "stop_reason": progress.stop_reason,
-                        "usage": (
-                            {
-                                "input_tokens": usage.input_tokens,
-                                "output_tokens": usage.output_tokens,
-                            }
-                            if usage
-                            else None
-                        ),
-                    },
+        if prepared is not None:
+            await send(sse_event("phase", {"phase": "balthasar"}))
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(_heartbeat, turn, send, progress)
+                try:
+                    await _generate(turn, prepared, send, progress)
+                except ProviderError as exc:
+                    failure = exc.kind
+                except ATFieldViolation:
+                    failure = "at_field"
+                except Exception as exc:
+                    log.error("Chat turn failed: %s", type(exc).__name__)
+                    failure = "internal"
+                finally:
+                    tg.cancel_scope.cancel()
+
+        if failure is None and prepared is not None:
+            progress.cited = prompt.parse_citations(progress.text, prepared.assembly.labels())
+            closed = await _finalize(turn, progress, MessageStatus.COMPLETE)
+            if closed is MessageStatus.COMPLETE:
+                await send(sse_event("done", _done_payload(turn, progress)))
+            else:
+                await send(
+                    sse_event("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})
                 )
-            )
         else:
+            failure = failure or "internal"
             await _finalize(turn, progress, MessageStatus.ERROR, error_kind=failure)
             message = ERROR_MESSAGES.get(failure, ERROR_MESSAGES["internal"])
             await send(sse_event("error", {"kind": failure, "message": message}))
     except anyio.get_cancelled_exc_class():
         with anyio.CancelScope(shield=True):
+            progress.cited = []
             await _safe_finalize(turn, progress, MessageStatus.CANCELLED)
         raise
     except Exception as exc:
         log.error("Chat turn could not be saved: %s", type(exc).__name__)
         with anyio.CancelScope(shield=True):
+            progress.cited = []
             await _safe_finalize(turn, progress, MessageStatus.ERROR, "internal")
     finally:
         with anyio.CancelScope(shield=True):

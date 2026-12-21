@@ -1,0 +1,280 @@
+"""Read helpers over saved contexts, for the sources and context endpoints.
+
+Every function takes a *viewer* (who may differ from the session owner, for a shared
+session) and applies ``access.readable_in_sessions`` inside the SQL: material of a
+personal document of someone else never comes back, not even as a count. Soft-deleted
+documents stay readable where the session used them. Callers check first that the
+viewer may see the session at all.
+"""
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import Select, and_, distinct, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
+
+from magi.casper.models import Message
+from magi.melchior import access
+from magi.melchior.models import Document, DocumentVersion, DocumentVisibility
+from magi.orchestrator import prompt
+from magi.orchestrator.history import estimate_tokens
+from magi.orchestrator.models import (
+    ItemOrigin,
+    MessageContext,
+    MessageContextItem,
+    SessionSource,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Viewer:
+    user_id: uuid.UUID
+    # Whether the viewer may read shared documents (``documents.read_shared``).
+    include_shared: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MessageContextView:
+    context: MessageContext
+    # Items the viewer may read, by ordinal. Composition and ``at_field_excluded`` are
+    # returned as saved: redact them for a viewer who is not the owner.
+    items: list[MessageContextItem]
+
+
+@dataclass(frozen=True, slots=True)
+class SourceUsage:
+    document_id: uuid.UUID
+    title: str
+    deleted: bool
+    # Answers whose context held the document, and those that cited it.
+    times_retrieved: int
+    times_cited: int
+    # ``pinned``, ``excluded`` or None.
+    state: str | None
+    last_used_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class CitedSource:
+    label: str
+    document_id: uuid.UUID
+    version: int
+    title: str
+
+
+def _readable(viewer: Viewer) -> ColumnElement[bool]:
+    return access.readable_in_sessions(viewer.user_id, include_shared=viewer.include_shared)
+
+
+async def message_citations(
+    db: AsyncSession, message_ids: Sequence[uuid.UUID], viewer: Viewer
+) -> dict[uuid.UUID, list[CitedSource]]:
+    """Cited sources of the given answers that ``viewer`` may read, by label order."""
+    if not message_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                MessageContextItem.message_id,
+                MessageContextItem.label,
+                MessageContextItem.document_id,
+                DocumentVersion.number,
+                MessageContextItem.title,
+            )
+            .join(Document, Document.id == MessageContextItem.document_id)
+            .join(DocumentVersion, DocumentVersion.id == MessageContextItem.version_id)
+            .where(
+                MessageContextItem.message_id.in_(list(message_ids)),
+                MessageContextItem.cited.is_(True),
+                _readable(viewer),
+            )
+            .distinct()
+        )
+    ).all()
+    result: dict[uuid.UUID, list[CitedSource]] = {}
+    for message_id, label, document_id, number, title in rows:
+        result.setdefault(message_id, []).append(CitedSource(label, document_id, number, title))
+    for cited in result.values():
+        cited.sort(key=lambda c: (int(c.label[1:]) if c.label[1:].isdigit() else 0, c.label))
+    return result
+
+
+async def visible_collection_ids(
+    db: AsyncSession, collection_ids: Sequence[uuid.UUID], viewer: Viewer
+) -> set[uuid.UUID]:
+    """Of ``collection_ids``, those holding at least one live document ``viewer`` can see.
+    A collection known only through someone else's personal documents is not returned."""
+    if not collection_ids:
+        return set()
+    rows = (
+        await db.execute(
+            select(Document.collection_id)
+            .where(
+                Document.collection_id.in_(list(collection_ids)),
+                access.visible_to(viewer.user_id, include_shared=viewer.include_shared),
+            )
+            .distinct()
+        )
+    ).scalars()
+    return set(rows)
+
+
+async def personal_source_count(db: AsyncSession, session_id: uuid.UUID) -> int:
+    """Personal documents (of their author, the session owner) held by the saved
+    contexts of the session."""
+    return int(
+        (
+            await db.execute(
+                select(func.count(distinct(MessageContextItem.document_id)))
+                .join(Message, Message.id == MessageContextItem.message_id)
+                .join(Document, Document.id == MessageContextItem.document_id)
+                .where(
+                    Message.session_id == session_id,
+                    Document.visibility == DocumentVisibility.PERSONAL.value,
+                )
+            )
+        ).scalar_one()
+    )
+
+
+def viewer_composition(
+    saved: dict[str, Any], items: Sequence[MessageContextItem]
+) -> dict[str, Any]:
+    """The composition as seen by someone who is not the session owner: the per-part
+    numbers are recomputed from the items the viewer may read, so nothing in them
+    reveals a hidden source. Counts of dropped material are not carried over."""
+    pinned = sum(i.token_count for i in items if i.origin == ItemOrigin.PINNED.value)
+    retrieved = sum(i.token_count for i in items if i.origin == ItemOrigin.RETRIEVED.value)
+    system = estimate_tokens(prompt.system_prompt(bool(items)))
+    overhead = estimate_tokens(f"<{prompt.BLOCK_TAG}>\n\n</{prompt.BLOCK_TAG}>\n\n")
+    instructions = system + (overhead if items else 0)
+    history = int(saved.get("history", 0))
+    question = int(saved.get("question", 0))
+    return {
+        "instructions": instructions,
+        "pinned": pinned,
+        "retrieved": retrieved,
+        "history": history,
+        "question": question,
+        "total": instructions + pinned + retrieved + history + question,
+        "history_pairs": int(saved.get("history_pairs", 0)),
+    }
+
+
+async def message_context(
+    db: AsyncSession, message_id: uuid.UUID, viewer: Viewer
+) -> MessageContextView | None:
+    """The saved context of one answer, items filtered for ``viewer``."""
+    ctx = (
+        await db.execute(select(MessageContext).where(MessageContext.message_id == message_id))
+    ).scalar_one_or_none()
+    if ctx is None:
+        return None
+    items = (
+        await db.execute(
+            select(MessageContextItem)
+            .join(Document, Document.id == MessageContextItem.document_id)
+            .where(MessageContextItem.message_id == message_id, _readable(viewer))
+            .order_by(MessageContextItem.ordinal)
+        )
+    ).scalars()
+    return MessageContextView(ctx, list(items))
+
+
+def _session_items(session_id: uuid.UUID, viewer: Viewer) -> Select[Any]:
+    return (
+        select(MessageContextItem.document_id)
+        .join(Message, Message.id == MessageContextItem.message_id)
+        .join(Document, Document.id == MessageContextItem.document_id)
+        .where(Message.session_id == session_id, _readable(viewer))
+    )
+
+
+async def session_sources(
+    db: AsyncSession, session_id: uuid.UUID, viewer: Viewer
+) -> list[SourceUsage]:
+    """Documents used in the session (or pinned / excluded in it) that ``viewer`` may
+    read, with how many answers retrieved and cited each. Most used first."""
+    usage_rows = (
+        await db.execute(
+            select(
+                MessageContextItem.document_id,
+                func.count(distinct(MessageContextItem.message_id)),
+                func.count(distinct(MessageContextItem.message_id)).filter(
+                    MessageContextItem.cited.is_(True)
+                ),
+                func.max(Message.created_at),
+            )
+            .join(Message, Message.id == MessageContextItem.message_id)
+            .join(Document, Document.id == MessageContextItem.document_id)
+            .where(Message.session_id == session_id, _readable(viewer))
+            .group_by(MessageContextItem.document_id)
+        )
+    ).all()
+    usage = {row[0]: (int(row[1]), int(row[2]), row[3]) for row in usage_rows}
+    states = dict(
+        (
+            await db.execute(
+                select(SessionSource.document_id, SessionSource.state)
+                .join(Document, Document.id == SessionSource.document_id)
+                .where(SessionSource.session_id == session_id, _readable(viewer))
+            )
+        ).all()
+    )
+    ids = set(usage) | set(states)
+    if not ids:
+        return []
+    docs = (
+        await db.execute(
+            select(Document.id, Document.title, Document.deleted_at).where(
+                Document.id.in_(list(ids)), _readable(viewer)
+            )
+        )
+    ).all()
+    result = [
+        SourceUsage(
+            document_id=doc_id,
+            title=title,
+            deleted=deleted_at is not None,
+            times_retrieved=usage.get(doc_id, (0, 0, None))[0],
+            times_cited=usage.get(doc_id, (0, 0, None))[1],
+            state=states.get(doc_id),
+            last_used_at=usage.get(doc_id, (0, 0, None))[2],
+        )
+        for doc_id, title, deleted_at in docs
+    ]
+    result.sort(
+        key=lambda s: (-s.times_retrieved, -s.times_cited, s.title.lower(), str(s.document_id))
+    )
+    return result
+
+
+async def session_used_version(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    document_id: uuid.UUID,
+    version_number: int,
+    viewer: Viewer,
+) -> DocumentVersion | None:
+    """Version ``version_number`` of the document, only if an answer of this session
+    really had it in its context and ``viewer`` may read the document (soft-deleted
+    documents included)."""
+    used = _session_items(session_id, viewer).where(
+        MessageContextItem.document_id == document_id,
+        MessageContextItem.version_id == DocumentVersion.id,
+    )
+    return (
+        await db.execute(
+            select(DocumentVersion).where(
+                and_(
+                    DocumentVersion.document_id == document_id,
+                    DocumentVersion.number == version_number,
+                    used.exists(),
+                )
+            )
+        )
+    ).scalar_one_or_none()

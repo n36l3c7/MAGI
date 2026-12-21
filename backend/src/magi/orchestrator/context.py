@@ -1,0 +1,295 @@
+"""Context assembly within a token budget. Pure: no database, no provider.
+
+Priority: instructions, question, pinned documents (the whole current version if it
+fits, otherwise its best chunks for the question), retrieved chunks by fused score,
+then history (newest first). What does not fit is dropped and counted.
+
+Retrieved chunks are de-duplicated against pinned material and against each other.
+Passages of the same document form one source with one label; inside it they are in
+document order, and the overlap a chunk repeats from the one before it is sent once.
+"""
+
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from magi.balthasar.types import ChatMessage
+from magi.orchestrator import prompt
+from magi.orchestrator.history import Pair, TokenEstimator, estimate_tokens
+from magi.orchestrator.models import ItemOrigin
+
+# Overlap looked for between consecutive chunks (characters). Shorter repeats are a
+# coincidence, not the chunker's overlap.
+MAX_OVERLAP_CHARS = 4000
+MIN_OVERLAP_CHARS = 16
+
+DROP_PINNED_UNAVAILABLE = "pinned_unavailable"
+# Personal pins of the owner, ignored while the session is shared.
+DROP_PINNED_PERSONAL = "pinned_personal"
+DROP_PINNED_TOO_LARGE = "pinned_too_large"
+DROP_PINNED_CHUNKS = "pinned_chunks"
+DROP_RETRIEVED_BUDGET = "retrieved_budget"
+DROP_DUPLICATE = "duplicate"
+DROP_HISTORY_BUDGET = "history_budget"
+DROP_HISTORY_AT_FIELD = "history_at_field"
+# Answers without a saved context: what they were built from cannot be checked.
+DROP_HISTORY_NO_CONTEXT = "history_no_context"
+
+
+@dataclass(frozen=True, slots=True)
+class Passage:
+    """A candidate piece of document text (raw, not yet escaped)."""
+
+    document_id: uuid.UUID
+    version_id: uuid.UUID
+    collection_id: uuid.UUID
+    title: str
+    text: str
+    # Chunk of the current version; None for a whole document.
+    chunk_id: uuid.UUID | None = None
+    # Position in the version (chunk ordinal); -1 for a whole document.
+    ordinal: int = -1
+    heading_path: str = ""
+    reasons: tuple[str, ...] = ()
+    scores: dict[str, float] = field(default_factory=dict)
+    score: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class PinnedDocument:
+    whole: Passage
+    # Best chunks for the question, best first; used when ``whole`` does not fit.
+    fallback: Sequence[Passage] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Item:
+    """A passage as sent: ``content`` is the exact (escaped) text in the prompt."""
+
+    ordinal: int
+    label: str
+    origin: str
+    passage: Passage
+    content: str
+    token_count: int
+
+
+@dataclass(slots=True)
+class Assembly:
+    budget: int
+    system: str
+    user_turn: str
+    history: list[ChatMessage]
+    items: list[Item]
+    # Assistant message ids of the history pairs sent.
+    history_message_ids: list[uuid.UUID]
+    composition: dict[str, Any]
+
+    @property
+    def messages(self) -> list[ChatMessage]:
+        return [*self.history, ChatMessage(role="user", content=self.user_turn)]
+
+    def labels(self) -> list[str]:
+        seen: list[str] = []
+        for item in self.items:
+            if item.label not in seen:
+                seen.append(item.label)
+        return seen
+
+
+def trim_overlap(previous: str, current: str, limit: int = MAX_OVERLAP_CHARS) -> str:
+    """``current`` without the longest prefix (of at least ``MIN_OVERLAP_CHARS``) that
+    ``previous`` ends with."""
+    longest = min(len(previous), len(current), limit)
+    for size in range(longest, MIN_OVERLAP_CHARS - 1, -1):
+        if previous.endswith(current[:size]):
+            return current[size:].lstrip()
+    return current
+
+
+@dataclass(slots=True)
+class _Group:
+    document_id: uuid.UUID
+    origin: str
+    title: str
+    passages: list[Passage] = field(default_factory=list)
+
+
+def _overhead(title: str, origin: str, estimate: TokenEstimator) -> int:
+    return estimate(prompt.source_open("S000", title, origin) + prompt.source_close()) + 1
+
+
+def _cost(passage: Passage, estimate: TokenEstimator) -> int:
+    return estimate(prompt.section_line(passage.heading_path) + prompt.escape_text(passage.text))
+
+
+def assemble(
+    *,
+    budget: int,
+    question: str,
+    pinned: Sequence[PinnedDocument],
+    retrieved: Sequence[Passage],
+    pairs: Sequence[Pair],
+    history_cap: int,
+    dropped: dict[str, int] | None = None,
+    estimate: TokenEstimator = estimate_tokens,
+) -> Assembly:
+    """Fill ``budget`` tokens. ``dropped`` carries counts decided earlier (pinned
+    documents no longer available, history pairs refused by the AT Field)."""
+    drops: dict[str, int] = {
+        DROP_PINNED_UNAVAILABLE: 0,
+        DROP_PINNED_PERSONAL: 0,
+        DROP_PINNED_TOO_LARGE: 0,
+        DROP_PINNED_CHUNKS: 0,
+        DROP_RETRIEVED_BUDGET: 0,
+        DROP_DUPLICATE: 0,
+        DROP_HISTORY_BUDGET: 0,
+        DROP_HISTORY_AT_FIELD: 0,
+        DROP_HISTORY_NO_CONTEXT: 0,
+    }
+    for key, value in (dropped or {}).items():
+        drops[key] = drops.get(key, 0) + value
+
+    # The system prompt variant depends on whether material is sent; reserve the longer.
+    instructions = max(estimate(prompt.system_prompt(True)), estimate(prompt.system_prompt(False)))
+    block_overhead = estimate(f"<{prompt.BLOCK_TAG}>\n\n</{prompt.BLOCK_TAG}>\n\n")
+    question_tokens = estimate(question)
+    used = instructions + block_overhead + question_tokens
+
+    groups: list[_Group] = []
+    by_doc: dict[uuid.UUID, _Group] = {}
+    taken_chunks: set[uuid.UUID] = set()
+    taken_texts: set[str] = set()
+    whole_docs: set[uuid.UUID] = set()
+
+    def admit(passage: Passage, origin: str) -> bool:
+        nonlocal used
+        group = by_doc.get(passage.document_id)
+        cost = _cost(passage, estimate)
+        if group is None:
+            cost += _overhead(passage.title, origin, estimate)
+        if used + cost > budget:
+            return False
+        used += cost
+        if group is None:
+            group = _Group(passage.document_id, origin, passage.title)
+            by_doc[passage.document_id] = group
+            groups.append(group)
+        group.passages.append(passage)
+        if passage.chunk_id is not None:
+            taken_chunks.add(passage.chunk_id)
+        taken_texts.add(passage.text.strip())
+        return True
+
+    for doc in pinned:
+        if admit(doc.whole, ItemOrigin.PINNED.value):
+            whole_docs.add(doc.whole.document_id)
+            continue
+        admitted = 0
+        for passage in doc.fallback:
+            if passage.chunk_id in taken_chunks:
+                continue
+            if admit(passage, ItemOrigin.PINNED.value):
+                admitted += 1
+            else:
+                drops[DROP_PINNED_CHUNKS] += 1
+        if admitted == 0:
+            drops[DROP_PINNED_TOO_LARGE] += 1
+
+    for passage in sorted(retrieved, key=lambda p: -p.score):
+        if (
+            passage.document_id in whole_docs
+            or passage.chunk_id in taken_chunks
+            or passage.text.strip() in taken_texts
+        ):
+            drops[DROP_DUPLICATE] += 1
+            continue
+        group = by_doc.get(passage.document_id)
+        if group is not None and group.origin != ItemOrigin.RETRIEVED.value:
+            drops[DROP_DUPLICATE] += 1
+            continue
+        if not admit(passage, ItemOrigin.RETRIEVED.value):
+            drops[DROP_RETRIEVED_BUDGET] += 1
+
+    # History: newest first, contiguous, within what is left and the history cap.
+    allowance = min(budget - used, history_cap)
+    kept: list[Pair] = []
+    history_tokens = 0
+    for index, pair in enumerate(reversed(pairs)):
+        cost = estimate(pair.question) + estimate(pair.answer)
+        if history_tokens + cost > allowance:
+            drops[DROP_HISTORY_BUDGET] += len(pairs) - index
+            break
+        history_tokens += cost
+        kept.append(pair)
+    kept.reverse()
+
+    # Render: labels in order (pinned first, then retrieved by best score).
+    sources: list[prompt.RenderedSource] = []
+    items: list[Item] = []
+    part_tokens = {ItemOrigin.PINNED.value: 0, ItemOrigin.RETRIEVED.value: 0}
+    for number, group in enumerate(groups, start=1):
+        label = f"S{number}"
+        ordered = sorted(group.passages, key=lambda p: p.ordinal)
+        parts: list[prompt.RenderedPart] = []
+        previous: Passage | None = None
+        for passage in ordered:
+            raw = passage.text
+            if previous is not None and passage.ordinal == previous.ordinal + 1:
+                raw = trim_overlap(previous.text, raw)
+            content = prompt.escape_text(raw)
+            parts.append(prompt.RenderedPart(passage.heading_path, content))
+            tokens = estimate(content)
+            items.append(
+                Item(
+                    ordinal=len(items),
+                    label=label,
+                    origin=group.origin,
+                    passage=passage,
+                    content=content,
+                    token_count=tokens,
+                )
+            )
+            previous = passage
+        source = prompt.RenderedSource(label, group.title, group.origin, parts)
+        sources.append(source)
+        part_tokens[group.origin] += estimate(prompt.render_source(source))
+
+    system = prompt.system_prompt(bool(sources))
+    turn = prompt.user_turn(sources, question)
+    history: list[ChatMessage] = []
+    for pair in kept:
+        # Old turns may hold delimiter-like text (an answer quoting a source): neutralized
+        # like the live question, so they can never open or close the reference block.
+        history.append(
+            ChatMessage(role="user", content=prompt.neutralize_delimiters(pair.question))
+        )
+        history.append(
+            ChatMessage(role="assistant", content=prompt.neutralize_delimiters(pair.answer))
+        )
+
+    instructions_tokens = estimate(system) + (block_overhead if sources else 0)
+    composition: dict[str, Any] = {
+        "instructions": instructions_tokens,
+        "pinned": part_tokens[ItemOrigin.PINNED.value],
+        "retrieved": part_tokens[ItemOrigin.RETRIEVED.value],
+        "history": history_tokens,
+        "question": question_tokens,
+        "total": instructions_tokens
+        + part_tokens[ItemOrigin.PINNED.value]
+        + part_tokens[ItemOrigin.RETRIEVED.value]
+        + history_tokens
+        + question_tokens,
+        "history_pairs": len(kept),
+        "dropped": drops,
+    }
+    return Assembly(
+        budget=budget,
+        system=system,
+        user_turn=turn,
+        history=history,
+        items=items,
+        history_message_ids=[p.answer_id for p in kept if p.answer_id is not None],
+        composition=composition,
+    )
