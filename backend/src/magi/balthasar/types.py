@@ -34,6 +34,12 @@ class TextDelta:
 
 
 @dataclass(frozen=True)
+class TextReset:
+    """Discard all text emitted so far for this answer: it turned out to be reasoning
+    the model wrote without an opening tag. Only the OpenAI-compatible adapter emits it."""
+
+
+@dataclass(frozen=True)
 class Usage:
     input_tokens: int | None
     output_tokens: int | None
@@ -44,7 +50,7 @@ class Done:
     stop_reason: str | None
 
 
-StreamEvent = TextDelta | Usage | Done
+StreamEvent = TextDelta | TextReset | Usage | Done
 
 
 @dataclass(frozen=True)

@@ -28,6 +28,11 @@ class ProviderRow(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+    # Last recorded health check. Written by the health monitor and the test endpoint;
+    # writing it never changes ``updated_at``.
+    health_status: Mapped[str | None] = mapped_column(String(16))
+    health_detail: Mapped[str | None] = mapped_column(String(200))
+    health_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
