@@ -223,7 +223,17 @@ async def test_the_at_field_of_the_chosen_provider_applies(
         "hit_rank": None,
         "retrieved": [],
         "passed": False,
+        # A retrieval run writes no answer.
+        "answer": None,
+        "answer_error": None,
+        "answer_withheld": False,
+        "judge_status": None,
+        "faithfulness": None,
+        "faithfulness_reason": None,
+        "coverage": None,
+        "coverage_reason": None,
     }
+    assert on_claude["mode"] == "retrieval" and "answer" not in on_claude["metrics"]
     assert on_claude["metrics"]["overall"]["recall_at_10"] == 0.0
     assert without["results"][0]["hit_rank"] == 1
 

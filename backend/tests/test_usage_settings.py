@@ -29,8 +29,8 @@ from tests.test_orchestrator_api import KERBEROS, ask, new_session, shared_doc
 pytestmark = pytest.mark.integration
 
 API = "/api/v1"
-USAGE_KEYS = {"key", "label", "answers", "input_tokens", "output_tokens", "cost"}
-TOTAL_KEYS = {"answers", "input_tokens", "output_tokens", "cost"}
+USAGE_KEYS = {"key", "label", "answers", "calls", "input_tokens", "output_tokens", "cost"}
+TOTAL_KEYS = {"answers", "calls", "input_tokens", "output_tokens", "cost"}
 
 
 def at(day: int, hour: int = 12) -> datetime:
@@ -580,6 +580,9 @@ EXPECTED_EDITABLE = {
         "search_weight_entity": "float",
         "search_branch_limit": "int",
         "search_semantic_min_similarity": "float",
+        "rerank_enabled": "bool",
+        "rerank_model": "string",
+        "rerank_top_n": "int",
     },
     "uploads": {
         "max_upload_mb": "int",
@@ -598,7 +601,13 @@ EXPECTED_EDITABLE = {
         "status_cache_seconds": "float",
         "status_history_days": "int",
     },
-    "chat": {"model_knowledge_default": "bool", "chat_max_tokens": "int"},
+    "chat": {
+        "model_knowledge_default": "bool",
+        "chat_max_tokens": "int",
+        "suggestions_enabled": "bool",
+        "history_summary_enabled": "bool",
+    },
+    "evaluation": {"eval_judge_provider": "string", "eval_judge_model": "string"},
     "governance": {"currency": "string", "api_key_max_days": "int"},
 }
 

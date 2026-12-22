@@ -99,6 +99,7 @@ async def surfaces(c: AsyncClient, sid: str, events: list[tuple[str, Any]]) -> s
     messages = (await c.get(f"{API}/sessions/{sid}/messages")).json()["items"]
     parts.append(json.dumps(messages))
     parts.append((await c.get(f"{API}/sessions/{sid}/sources")).text)
+    parts.append((await c.get(f"{API}/sessions/{sid}/summary")).text)
     for m in messages:
         if m["role"] == "assistant":
             parts.append((await c.get(f"{API}/messages/{m['id']}/context")).text)

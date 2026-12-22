@@ -63,6 +63,7 @@ PROBES = [
     Probe("messages", "GET", "/sessions/{sid}/messages", reads=True),
     Probe("post_message", "POST", "/sessions/{sid}/messages", {"content": "hello"}),
     Probe("sources", "GET", "/sessions/{sid}/sources", reads=True),
+    Probe("summary", "GET", "/sessions/{sid}/summary", reads=True),
     Probe("pin", "PUT", "/sessions/{sid}/sources/{doc}", {"state": "pinned"}),
     Probe("exclude", "PUT", "/sessions/{sid}/sources/{doc}", {"state": "excluded"}),
     Probe("clear", "PUT", "/sessions/{sid}/sources/{doc}", {"state": "none"}),

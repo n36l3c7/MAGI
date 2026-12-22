@@ -65,6 +65,8 @@ PROTECTED_MODELS = frozenset(
         "MessageContextItem",
         "MessageProvenance",
         "SessionSource",
+        "SessionSummary",
+        "SessionSummaryAnswer",
     }
 )
 PROTECTED_TABLES = (
@@ -79,6 +81,8 @@ PROTECTED_TABLES = (
     "message_context_items",
     "message_provenance",
     "session_sources",
+    "session_summaries",
+    "session_summary_answers",
 )
 BUILDERS = frozenset({"select", "update", "delete", "exists", "insert", "pg_insert"})
 SQLALCHEMY_MODULES = frozenset({"sa", "sqlalchemy"})

@@ -1,6 +1,6 @@
 """A scripted provider for tests. No network."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 import anyio
@@ -28,6 +28,8 @@ class FakeProvider:
     - ``error_after=n``: raise ``error`` after ``n`` deltas.
     - ``delay``: seconds to wait before each delta.
     - ``hang_after=n``: after ``n`` deltas, wait until ``release`` is set.
+    - ``script``: given the request, the text of that one answer, or an exception to raise
+      (``deltas`` is then not used).
     - ``models``: what ``list_models`` returns; ``None`` makes it raise ``unavailable``.
     """
 
@@ -42,6 +44,7 @@ class FakeProvider:
     delay: float = 0.0
     hang_after: int | None = None
     models: list[ModelInfo] | None = None
+    script: Callable[[ChatRequest], str | Exception] | None = None
 
     requests: list[ChatRequest] = field(default_factory=list)
     built_for: list[str] = field(default_factory=list)
@@ -64,8 +67,14 @@ class FakeProvider:
     async def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
         self.requests.append(request)
         self.streams_opened += 1
+        deltas = self.deltas
+        if self.script is not None:
+            scripted = self.script(request)
+            if isinstance(scripted, Exception):
+                raise scripted
+            deltas = [scripted]
         try:
-            for i, text in enumerate(self.deltas):
+            for i, text in enumerate(deltas):
                 if self.error_after is not None and i == self.error_after:
                     raise self.error
                 if self.hang_after is not None and i == self.hang_after:
@@ -79,9 +88,9 @@ class FakeProvider:
                     continue
                 self.sent.append(text)
                 yield TextDelta(text)
-            if self.error_after is not None and self.error_after >= len(self.deltas):
+            if self.error_after is not None and self.error_after >= len(deltas):
                 raise self.error
-            if self.hang_after is not None and self.hang_after >= len(self.deltas):
+            if self.hang_after is not None and self.hang_after >= len(deltas):
                 self.started.set()
                 await self.release.wait()
             if self.usage is not None:
