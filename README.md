@@ -490,6 +490,23 @@ ranks above chunks that only match in meaning. Defanged indicators in the query
 documents of other users, deleted documents and collections that do not allow the
 given provider are excluded inside the search queries.
 
+### Re-ranking (optional)
+
+With `MAGI_RERANK_ENABLED` (default off, editable in the web app) the first
+`MAGI_RERANK_TOP_N` results of the hybrid search (default 30) are read again, together with
+the question, by a small multilingual cross-encoder and put in a better order. Each result
+then also carries `rerank_score`; the original `score`, `scores` and `reasons` do not change.
+Identifier and entity matches always stay on top, and a full-text match is never moved below
+a match in meaning that it was above.
+
+The model (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`, about 470 MB) runs locally on CPU
+with the same runtime as the embedding model and is downloaded to the same cache the first
+time a search needs it. Another one can be set with `MAGI_RERANK_MODEL` as
+`owner/name@<commit hash>`; the repository must hold `onnx/model.onnx` and `tokenizer.json`.
+A model whose two files take more than 2 GiB is refused before the download.
+While the model is loading, or if it is missing or too slow, searches keep the hybrid order,
+and the status page details (`reranker`) say why.
+
 ### Embedding model
 
 Embeddings come from `intfloat/multilingual-e5-base` (768 dimensions, Italian and
@@ -529,7 +546,8 @@ announced as it starts:
    provider reports it, minus `MAGI_CHAT_MAX_TOKENS` and `MAGI_CONTEXT_SAFETY_MARGIN`,
    capped by `MAGI_CONTEXT_TOKEN_BUDGET`), in this priority: instructions, the question,
    pinned documents (whole if they fit, otherwise their best chunks), retrieved chunks by
-   score, then history, newest first. Duplicates are removed; chunks of one document are
+   score, then history, newest first. When older turns no longer fit, a summary takes
+   their place (see below). Duplicates are removed; chunks of one document are
    sent together, in document order, as one source.
 4. `phase` `{"phase": "balthasar"}`: immediately before the request leaves, every
    document in it (sources and the history turns that used documents) is read again
@@ -655,15 +673,41 @@ audited (`session.model_changed`).
   Reviewers (`feedback.read`) see a list and counts per model, only for answers they may read
   themselves: private sessions and withheld answers never show up.
 - **Evaluation set.** Cases (a question, what retrieval should find or that nothing relevant
-  exists) are kept in the database, exported to and imported from YAML, and can be drafted
+  exists, and optionally the facts a good answer states and notes for the judge) are kept in the database, exported to and imported from YAML, and can be drafted
   from a piece of feedback. Expected documents must be live shared documents.
-- **Runs.** A run tests retrieval only (no provider call, no tokens), as a reader of shared
-  documents only: nobody's personal document is ever searched. The chosen provider's AT Field
+- **Runs.** A run works as a reader of shared documents only: nobody's personal document is ever searched. The chosen provider's AT Field
   applies. Metrics: recall at 5 and 10, MRR and off-topic rejection, overall and by kind.
-  One run at a time; it runs in the background and ends `done` or `failed`.
+  One run at a time; it runs in the background and ends `done`, `failed` or
+  `stopped_budget`. Runs record whether re-ranking was on.
+- **Answers with a judge.** A `retrieval` run makes no provider call. An `answer` run also
+  writes an answer to every case with the chosen provider and model, and has a second model,
+  the judge (`MAGI_EVAL_JUDGE_PROVIDER` and `MAGI_EVAL_JUDGE_MODEL`; unset: not available),
+  score its faithfulness to the passages and its coverage of the expected facts, 0 to 1.
+  The AT Field and the TLP policy apply to the judge too: passages its provider may not read
+  are left out before the answer is written (`judge_partial`), and if it may read none it is
+  not asked (`judge_skipped`). Expected facts and notes reach the judge only while every
+  expected document of the case is shared and open to its provider (`judge_partial`
+  otherwise), and are hidden in the case and its export once one is no longer shared. The
+  facts of a case with no expected document are sent as written: do not put restricted
+  information there. A reply that is not the expected JSON after three attempts is
+  `judge_failed`. An exhausted monthly budget stops the run and keeps what is done. Answers
+  and reasons are hidden once a document behind them is no longer shared.
+- **Summary of older turns.** When the history of a session no longer fits
+  `MAGI_CHAT_HISTORY_TOKEN_BUDGET`, the session's model summarizes the older turns, from the
+  turns alone. That is one more paid call to that model from time to time;
+  `MAGI_HISTORY_SUMMARY_ENABLED=false` (also editable in the web app) switches it off, and
+  older turns are then left out. `GET /api/v1/sessions/{id}/summary` returns the latest one the caller may read.
+  A summary carries the sources of every answer in it: a reader who may not read one of those
+  answers does not get it, and it is not sent to a provider, or for a user, that may not
+  read one of those documents (another is written from the turns that may be used).
+- **Suggested questions.** With `MAGI_SUGGESTIONS_ENABLED` (default off; each session can
+  switch it off) a second small call proposes up to three follow-up questions after an answer
+  based on documents. They are plain text, withheld with the answer, and never sent by
+  themselves.
 
 ```bash
 python -m magi.cli eval run [--label <text>] [--provider <id>]   # prints the metrics table
+python -m magi.cli eval run --mode answer --provider <id> --model <name>
 python -m magi.cli eval export cases.yaml
 python -m magi.cli eval import cases.yaml
 ```
@@ -721,8 +765,10 @@ Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
 ## Governance
 
 **Usage and costs.** `GET /api/v1/usage/me` shows your own usage (answers to the
-questions you asked); `GET /api/v1/usage?group=day|provider|model|user` shows the whole
-instance and needs `usage.read`. Both take `from` and `to` (a day or a date-time, UTC;
+questions you asked); `GET /api/v1/usage?group=day|provider|model|user|purpose` shows the whole
+instance and needs `usage.read`. `purpose` (also a filter) tells answers (`answer`) from the
+calls around them: `summary`, `suggestions`, `eval_answer` and `judge`; `answers` counts the
+first, `calls` all of them. Both take `from` and `to` (a day or a date-time, UTC;
 the current month when neither is given) and return counts, tokens and a cost per
 group, plus totals and the currency. They are numbers only: no title, text or session id,
 and sessions the caller cannot read still count in the totals. A cost is the tokens times
@@ -783,7 +829,8 @@ seconds on every worker. Editable: context budgets and limits (`MAGI_CONTEXT_*`,
 and branch limit (`MAGI_SEARCH_*`), `MAGI_MAX_UPLOAD_MB`, OCR (`MAGI_OCR_*`), floor and
 draft timings, `MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS` (switching the checks on from
 `0` needs a restart), `MAGI_STATUS_CACHE_SECONDS`, `MAGI_MODEL_KNOWLEDGE_DEFAULT`,
-`MAGI_CHAT_MAX_TOKENS`, `MAGI_CURRENCY` (ISO 4217, default `EUR`) and
+`MAGI_CHAT_MAX_TOKENS`, re-ranking (`MAGI_RERANK_*`), `MAGI_SUGGESTIONS_ENABLED`,
+`MAGI_HISTORY_SUMMARY_ENABLED`, the judge (`MAGI_EVAL_JUDGE_*`), `MAGI_CURRENCY` (ISO 4217, default `EUR`) and
 `MAGI_API_KEY_MAX_DAYS` (1 to 365, default 90). Everything else (database URL, secret
 key, provider keys, proxies, paths, embedding model, indexer, extraction limits) is
 environment-only: the settings list says only whether it is set, never its value.
@@ -1007,6 +1054,18 @@ responses return `warnings` as objects (`{code, params, message}`) instead of pl
 strings. A `TLP:` marking written in the text of an imported file is now read even when
 no `tlp` is sent: it can raise the classification but never lower it below the default
 (amber), and the strictest marking anywhere in the file wins.
+
+Upgrading to 0.17.0 (migration 0016) adds answer evaluation with a judge model,
+optional re-ranking, suggested follow-ups (all off until configured) and a rolling
+summary of older turns in long sessions. The summary is on by default and costs one
+extra call to the session's model when a session outgrows its history budget; switch
+it off with `history_summary_enabled` in the instance settings if that is not wanted.
+
+Migration 0016 adds judged evaluation, session summaries, suggested questions and the purpose
+of each usage row (every earlier row is an `answer`). Sessions longer than the history budget
+now make one more model call from time to time, for the summary
+(`MAGI_HISTORY_SUMMARY_ENABLED=false` avoids it); re-ranking, suggestions and
+the judge stay off until an administrator turns them on.
 
 ## Layout
 
