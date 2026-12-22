@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
-from pydantic import BaseModel, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +21,7 @@ from magi.casper import audit, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
 from magi.casper.schemas import StrictModel
-from magi.melchior import access, service
+from magi.melchior import access, review, service
 from magi.melchior.models import Collection, Document
 from magi.orchestrator.models import SessionCollection
 
@@ -43,6 +43,9 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 
 
+ReviewInterval = Annotated[int, Field(ge=1, le=review.MAX_INTERVAL_DAYS)]
+
+
 class CollectionOut(BaseModel):
     id: uuid.UUID
     name: str
@@ -50,6 +53,8 @@ class CollectionOut(BaseModel):
     allowed_providers: list[str]
     # Documents the requesting user can see; others' personal documents are not counted.
     document_count: int
+    # How often its documents are to be reviewed; null: no schedule.
+    review_interval_days: int | None
     archived_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -59,6 +64,7 @@ class CollectionCreate(StrictModel):
     name: Name
     description: Description = ""
     allowed_providers: list[str]
+    review_interval_days: ReviewInterval | None = None
 
 
 class CollectionPatch(StrictModel):
@@ -66,10 +72,12 @@ class CollectionPatch(StrictModel):
     description: Description | None = None
     allowed_providers: list[str] | None = None
     archived: bool | None = None
+    # Null removes the schedule. Dates already set on documents do not move.
+    review_interval_days: ReviewInterval | None = None
 
     @model_validator(mode="after")
     def _no_nulls(self) -> "CollectionPatch":
-        for field in self.model_fields_set:
+        for field in self.model_fields_set - {"review_interval_days"}:
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -82,6 +90,7 @@ def _out(row: Collection, count: int) -> CollectionOut:
         description=row.description,
         allowed_providers=list(row.allowed_providers),
         document_count=count,
+        review_interval_days=row.review_interval_days,
         archived_at=row.archived_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -179,6 +188,7 @@ async def create_collection(body: CollectionCreate, ctx: Manager, db: DbSession)
         name=body.name,
         description=body.description,
         allowed_providers=providers,
+        review_interval_days=body.review_interval_days,
         created_by=ctx.user.id,
     )
     db.add(row)
@@ -240,6 +250,16 @@ async def update_collection(
             details["documents_affected"] = await _inheriting_documents(db, row.id)
             row.allowed_providers = providers
             changed.append("allowed_providers")
+    if (
+        "review_interval_days" in body.model_fields_set
+        and body.review_interval_days != row.review_interval_days
+    ):
+        details["review_interval_days"] = {
+            "before": row.review_interval_days,
+            "after": body.review_interval_days,
+        }
+        row.review_interval_days = body.review_interval_days
+        changed.append("review_interval_days")
     if body.archived is not None and body.archived != (row.archived_at is not None):
         if body.archived and _only_active(rows, row):
             raise _last_active()

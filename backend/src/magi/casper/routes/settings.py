@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from magi.casper import audit, auth_service, instance_settings, permissions
+from magi.casper import audit, auth_service, instance_settings, permissions, share_requests
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import InstanceSetting
@@ -50,6 +50,7 @@ async def put_security(body: SecuritySettings, ctx: Manager, db: DbSession) -> S
 
 CODE_UNKNOWN_SETTING = "unknown_setting"
 INSTANCE_TARGET_ID = "instance"
+SHARING_REVIEW = "sharing_review_required"
 
 
 class EditableOut(BaseModel):
@@ -147,6 +148,8 @@ async def put_instance_settings(
             db, ctx.user, AuditAction.SETTINGS_UPDATED, AuditTarget.SETTINGS,
             INSTANCE_TARGET_ID, {"changes": changes}, at=ctx.now,
         )  # fmt: skip
+    if checked.get(SHARING_REVIEW) is False:
+        await share_requests.close_all_pending(db, ctx)
     await db.commit()
     await instance_settings.load(db)
     return _out()
@@ -169,6 +172,8 @@ async def reset_instance_setting(key: str, ctx: Manager, db: DbSession) -> Respo
             db, ctx.user, AuditAction.SETTINGS_RESET, AuditTarget.SETTINGS,
             INSTANCE_TARGET_ID, {"changes": [change]}, at=ctx.now,
         )  # fmt: skip
+        if key == SHARING_REVIEW and not instance_settings.base_value(key):
+            await share_requests.close_all_pending(db, ctx)
     await db.commit()
     await instance_settings.load(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -10,9 +10,9 @@ collections, pins, exclusions) are the owner's.
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 import anyio
@@ -51,6 +51,8 @@ from magi.orchestrator.models import (
     SourceState,
 )
 from magi.orchestrator.queries import (
+    NOT_REVIEWED,
+    ReviewDates,
     Viewer,
     answers_with_unreadable_sources,
     provenance_of,
@@ -113,6 +115,8 @@ class TurnInput:
     suggestions: bool = False
     # The API key the question was asked with: it narrows the asker's permissions.
     api_key: KeyRef | None = None
+    # The instructions the session took from its template.
+    instructions: str = ""
 
     @property
     def own_personal(self) -> bool:
@@ -784,6 +788,7 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
         model_knowledge=inp.model_knowledge,
         at_field_excluded=retrieval.at_field_named,
         summary=retrieval.summary,
+        template_instructions=inp.instructions,
     )
     assembly.composition["warnings"] = [w["code"] for w in retrieval.warnings]
     return assembly
@@ -914,8 +919,10 @@ def add_provenance(
     )
 
 
-def citations(assembly: Assembly, cited: Sequence[str]) -> list[dict[str, Any]]:
-    """One entry per cited label, in label order."""
+def citations(
+    assembly: Assembly, cited: Sequence[str], reviews: Mapping[uuid.UUID, ReviewDates], today: date
+) -> list[dict[str, Any]]:
+    """One entry per cited label, in label order. ``reviews``: ``queries.review_dates``."""
     first: dict[str, context.Item] = {}
     for item in assembly.items:
         first.setdefault(item.label, item)
@@ -926,6 +933,7 @@ def citations(assembly: Assembly, cited: Sequence[str]) -> list[dict[str, Any]]:
             "version_id": str(first[label].passage.version_id),
             "title": first[label].passage.title,
             "heading_path": first[label].passage.heading_path,
+            **reviews.get(first[label].passage.document_id, NOT_REVIEWED).payload(today),
         }
         for label in sorted(set(cited) & set(first), key=lambda lb: int(lb[1:]))
     ]

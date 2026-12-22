@@ -8,9 +8,9 @@ viewer may see the session at all.
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import Select, and_, distinct, exists, func, not_, or_, select, union
@@ -21,6 +21,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from magi.casper.models import ChatSession, Message, MessageStatus
 from magi.melchior import access
 from magi.melchior.models import Document, DocumentVersion, DocumentVisibility
+from magi.melchior.review import is_overdue
 from magi.orchestrator import prompt, store
 from magi.orchestrator.history import estimate_tokens
 from magi.orchestrator.models import (
@@ -70,6 +71,40 @@ class CitedSource:
     version: int
     title: str
     heading_path: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewDates:
+    """The review state shown next to a source: it never affects ranking."""
+
+    review_by: date | None = None
+    last_reviewed_at: datetime | None = None
+
+    def payload(self, today: date) -> dict[str, Any]:
+        """As the fields of an event."""
+        at = self.last_reviewed_at
+        return {
+            "review_overdue": is_overdue(self.review_by, today),
+            "last_reviewed_at": None if at is None else at.isoformat(),
+        }
+
+
+NOT_REVIEWED = ReviewDates()
+
+
+async def review_dates(
+    db: AsyncSession, document_ids: Iterable[uuid.UUID], viewer: Viewer
+) -> dict[uuid.UUID, ReviewDates]:
+    """Review state of the documents among ``document_ids`` that ``viewer`` may read."""
+    ids = list(set(document_ids))
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(Document.id, Document.review_by, Document.last_reviewed_at).where(
+            Document.id.in_(ids), _readable(viewer)
+        )
+    )
+    return {did: ReviewDates(by, at) for did, by, at in rows.all()}
 
 
 def _readable(viewer: Viewer) -> ColumnElement[bool]:
@@ -368,15 +403,18 @@ def viewer_composition(
     instructions = system + (overhead if items else 0)
     summary = int(saved.get("summary", 0)) if summary_readable and not answer_withheld else 0
     history = 0 if answer_withheld else int(saved.get("history", 0))
+    # The session's own instructions, which every reader of the session sees.
+    template = int(saved.get("template_instructions", 0))
     question = int(saved.get("question", 0))
     return {
         "instructions": instructions,
+        "template_instructions": template,
         "pinned": pinned,
         "retrieved": retrieved,
         "summary": summary,
         "history": history,
         "question": question,
-        "total": instructions + pinned + retrieved + summary + history + question,
+        "total": instructions + template + pinned + retrieved + summary + history + question,
         "history_pairs": 0 if answer_withheld else int(saved.get("history_pairs", 0)),
     }
 

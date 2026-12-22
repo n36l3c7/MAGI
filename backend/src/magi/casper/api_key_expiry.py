@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
@@ -57,17 +58,19 @@ async def notify_expiring(now: datetime | None = None) -> int:
 
 
 class ExpirySweep:
-    """Background task: ``notify_expiring`` every hour (first run at start)."""
+    """Background task: a job every hour (first run at start), ``notify_expiring`` unless
+    another one is given."""
 
-    def __init__(self) -> None:
+    def __init__(self, job: Callable[[], Awaitable[int]] | None = None) -> None:
+        self._job = job
         self._task: asyncio.Task[None] | None = None
 
     async def _loop(self) -> None:
         while True:
             try:
-                await notify_expiring()
+                await (self._job or notify_expiring)()
             except Exception as exc:  # database down, ...
-                log.warning("API key expiry sweep failed: %s", type(exc).__name__)
+                log.warning("Hourly notice sweep failed: %s", type(exc).__name__)
             await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
 
     def start(self) -> None:

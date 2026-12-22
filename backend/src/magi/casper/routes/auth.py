@@ -163,6 +163,7 @@ async def me(ctx: SelfService) -> MeResponse:
         mfa_required=ctx.mfa_required,
         model_knowledge_default=instance_settings.effective().model_knowledge_default,
         suggestions_enabled=instance_settings.effective().suggestions_enabled,
+        sharing_review_required=instance_settings.effective().sharing_review_required,
         session=SessionInfo(
             state=ctx.state,
             restriction=ctx.restriction,

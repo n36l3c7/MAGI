@@ -168,11 +168,12 @@ def assemble(
     model_knowledge: bool = True,
     at_field_excluded: Sequence[str] = (),
     summary: Summary | None = None,
+    template_instructions: str = "",
 ) -> Assembly:
     """Fill ``budget`` tokens. ``dropped`` carries counts decided earlier (pinned
     documents no longer available, history pairs refused by the AT Field).
     ``model_knowledge`` and ``at_field_excluded`` (collection names the asker may see)
-    shape the system prompt."""
+    shape the system prompt, and so do ``template_instructions`` (the session's own)."""
     drops: dict[str, int] = {
         DROP_PINNED_UNAVAILABLE: 0,
         DROP_PINNED_PERSONAL: 0,
@@ -192,7 +193,9 @@ def assemble(
     instructions = max(estimate(v) for v in prompt.system_prompt_variants(at_field_excluded))
     block_overhead = estimate(f"<{prompt.BLOCK_TAG}>\n\n</{prompt.BLOCK_TAG}>\n\n")
     question_tokens = estimate(question)
-    used = instructions + block_overhead + question_tokens
+    template_note = prompt.instructions_note(template_instructions)
+    template_tokens = estimate(template_note) if template_note else 0
+    used = instructions + template_tokens + block_overhead + question_tokens
 
     groups: list[_Group] = []
     by_doc: dict[uuid.UUID, _Group] = {}
@@ -297,7 +300,11 @@ def assemble(
         part_tokens[group.origin] += estimate(prompt.render_source(source))
 
     system = prompt.system_prompt(
-        bool(sources), model_knowledge, at_field_excluded, summary=summary is not None
+        bool(sources),
+        model_knowledge,
+        at_field_excluded,
+        summary=summary is not None,
+        instructions=template_instructions,
     )
     turn = prompt.user_turn(sources, question, summary.text if summary is not None else None)
     history: list[ChatMessage] = []
@@ -316,12 +323,14 @@ def assemble(
     instructions_tokens = estimate(plain_system) + (block_overhead if sources else 0)
     composition: dict[str, Any] = {
         "instructions": instructions_tokens,
+        "template_instructions": template_tokens,
         "pinned": part_tokens[ItemOrigin.PINNED.value],
         "retrieved": part_tokens[ItemOrigin.RETRIEVED.value],
         "summary": summary_tokens,
         "history": history_tokens,
         "question": question_tokens,
         "total": instructions_tokens
+        + template_tokens
         + part_tokens[ItemOrigin.PINNED.value]
         + part_tokens[ItemOrigin.RETRIEVED.value]
         + summary_tokens

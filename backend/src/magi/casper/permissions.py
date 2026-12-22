@@ -25,6 +25,10 @@ EVALUATION_READ: Final = "evaluation.read"
 EVALUATION_MANAGE: Final = "evaluation.manage"
 USAGE_READ: Final = "usage.read"
 API_KEYS_USE: Final = "api_keys.use"
+COMMENTS_WRITE: Final = "comments.write"
+COMMENTS_MODERATE: Final = "comments.moderate"
+DOCUMENTS_REVIEW: Final = "documents.review"
+TEMPLATES_MANAGE: Final = "templates.manage"
 
 PERMISSIONS: Final[dict[str, str]] = {
     SESSIONS_USE: "Create and use chat sessions",
@@ -45,6 +49,10 @@ PERMISSIONS: Final[dict[str, str]] = {
     EVALUATION_MANAGE: "Manage evaluation cases and start evaluation runs",
     USAGE_READ: "Read usage and costs of every user and provider",
     API_KEYS_USE: "Create and use personal API keys",
+    COMMENTS_WRITE: "Comment on documents they can read",
+    COMMENTS_MODERATE: "Delete and resolve anyone's comments on documents they can read",
+    DOCUMENTS_REVIEW: "Decide requests to share a document, reading the submitted version",
+    TEMPLATES_MANAGE: "Create and edit session templates shared with the team",
 }
 
 ALL_PERMISSIONS: Final[frozenset[str]] = frozenset(PERMISSIONS)
@@ -56,6 +64,7 @@ READER_PERMISSIONS: Final[frozenset[str]] = frozenset(
         DOCUMENTS_READ_SHARED,
         DOCUMENTS_WRITE_OWN,
         API_KEYS_USE,
+        COMMENTS_WRITE,
     }
 )
 EDITOR_PERMISSIONS: Final[frozenset[str]] = READER_PERMISSIONS | {
@@ -63,13 +72,16 @@ EDITOR_PERMISSIONS: Final[frozenset[str]] = READER_PERMISSIONS | {
     DOCUMENTS_SHARE_OWN,
     ENTITIES_EDIT,
     EVALUATION_READ,
+    TEMPLATES_MANAGE,
 }
 ADMIN_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS
 
 # Permissions the system `admin` role can never lose, so the instance stays manageable.
 ADMIN_LOCKED_PERMISSIONS: Final[frozenset[str]] = frozenset({USERS_MANAGE, ROLES_MANAGE})
 
-# What a personal API key may ever carry, whatever its owner holds.
+# What a personal API key may ever carry, whatever its owner holds. Reviewing discloses
+# someone else's personal document and moderating removes other people's words: both are
+# left to a person who is signed in.
 KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
     USERS_MANAGE,
     ROLES_MANAGE,
@@ -77,6 +89,8 @@ KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
     SETTINGS_MANAGE,
     COLLECTIONS_MANAGE,
     AUDIT_READ,
+    DOCUMENTS_REVIEW,
+    COMMENTS_MODERATE,
 }
 
 

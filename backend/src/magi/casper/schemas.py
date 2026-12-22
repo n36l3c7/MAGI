@@ -91,6 +91,9 @@ class MeResponse(BaseModel):
     model_knowledge_default: bool
     # Whether the instance allows suggested follow-ups (each session has its own switch).
     suggestions_enabled: bool
+    # Whether making a personal document shared needs somebody's review. Who holds
+    # ``documents.review`` shares their own without one.
+    sharing_review_required: bool
 
 
 class PasswordChangeRequest(BaseModel):
@@ -268,14 +271,28 @@ ModelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 
 class ChatSessionCreate(StrictModel):
-    title: SessionTitle
-    provider: ProviderName
-    model: ModelName
+    """Without a template, ``title``, ``provider`` and ``model`` are required. With one, what
+    is given here wins over the template's value (``provider`` and ``model`` together)."""
+
+    template_id: uuid.UUID | None = None
+    title: SessionTitle | None = None
+    provider: ProviderName | None = None
+    model: ModelName | None = None
     # Answers may add the model's general knowledge, always labelled. Omitted: the
     # instance default (``MAGI_MODEL_KNOWLEDGE_DEFAULT``).
     model_knowledge: bool | None = None
-    # Suggested follow-ups in this session, while the instance allows them.
-    suggestions_enabled: bool = True
+    # Suggested follow-ups in this session, while the instance allows them. Omitted: on.
+    suggestions_enabled: bool | None = None
+
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        if self.template_id is None:
+            for name in ("title", "provider", "model"):
+                if getattr(self, name) is None:
+                    raise ValueError(f"{name} is required")
+        elif (self.provider is None) != (self.model is None):
+            raise ValueError("provider and model are chosen together")
+        return self
 
 
 class ChatSessionUpdate(StrictModel):
@@ -319,9 +336,32 @@ class ChatSessionOut(BaseModel):
     my_level: SessionLevel
     model_knowledge: bool
     suggestions_enabled: bool
+    # Sent to the model with every question; copied from a template, null without them.
+    instructions: str | None
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
+
+
+class TemplateAppliedOut(BaseModel):
+    """What a new session took from its template, and how much of it was left out."""
+
+    template_id: uuid.UUID
+    # A first question to propose: it was not sent.
+    first_message: str | None
+    # Collections deleted or archived since.
+    collections_dropped: int
+    # Pinned documents the caller cannot read (or deleted since)...
+    pins_unavailable: int
+    # ...that the session's provider may not read or whose collection is archived...
+    pins_not_allowed: int
+    # ...or beyond the limit of pinned documents.
+    pins_over_limit: int
+
+
+class ChatSessionCreatedOut(ChatSessionOut):
+    # Null without a template.
+    template: TemplateAppliedOut | None = None
 
 
 MemberLevelName = Literal["read", "write"]
@@ -388,6 +428,9 @@ class CitationOut(BaseModel):
     version: int
     title: str
     heading_path: str = ""
+    # State of the document's review now.
+    review_overdue: bool = False
+    last_reviewed_at: datetime | None = None
 
 
 GroundingName = Literal["sourced", "partial", "none"]

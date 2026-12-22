@@ -2,7 +2,7 @@
 
 import enum
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
@@ -10,6 +10,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Computed,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -103,6 +104,13 @@ class OverrideOrigin(enum.StrEnum):
     IMPORT = "import"  # the structured fields of an imported file
 
 
+class ShareRequestStatus(enum.StrEnum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+
+
 def _in(column: str, enum_type: type[enum.StrEnum]) -> str:
     return f"{column} IN ({', '.join(repr(m.value) for m in enum_type)})"
 
@@ -150,6 +158,8 @@ class Collection(Base):
     # Archived: receives no new documents, cannot be chosen for a session and is left
     # out of search and retrieval. Its documents stay readable (lists, citations).
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How often its documents are to be reviewed. NULL: no schedule.
+    review_interval_days: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 
@@ -164,6 +174,9 @@ class Document(Base):
         CheckConstraint(_in("index_status", IndexStatus), name="ck_documents_index_status"),
         CheckConstraint(_in("text_source", TextSource), name="ck_documents_text_source"),
         CheckConstraint(_in("import_format", ImportFormat), name="ck_documents_import_format"),
+        Index(
+            "ix_documents_review_by", "review_by", postgresql_where=text("review_by IS NOT NULL")
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -218,6 +231,19 @@ class Document(Base):
     )
     # Structured imports only: the detected format.
     import_format: Mapped[str | None] = mapped_column(String(16))
+    # Review schedule: metadata only, never a new version or a new index.
+    review_by: Mapped[date | None] = mapped_column(Date)
+    # Who is told about it; NULL: the author.
+    review_owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    last_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # The ``review_by`` each notice was sent for: another date sends them again.
+    review_soon_notified_for: Mapped[date | None] = mapped_column(Date)
+    review_due_notified_for: Mapped[date | None] = mapped_column(Date)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
@@ -381,4 +407,98 @@ class DocumentEntityOverride(Base):
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+    created_at: Mapped[datetime] = _created_at()
+
+
+class DocumentComment(Base):
+    """A comment on a document, or a reply to one (one level). It is read by whoever may
+    read the document now, and by nobody else (its author included), except that a private
+    one is only ever read by the author of the document: every query joins ``Document``
+    with ``access.comment_open_to``. Untrusted text, never sent to a model, never
+    indexed."""
+
+    __tablename__ = "document_comments"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # The version the comment was written on.
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("document_comments.id", ondelete="CASCADE"), index=True
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    # ``{"quote", "prefix", "suffix"}``: the passage it is about.
+    anchor: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # A private note: written while the document was personal, or in the thread of such a
+    # one. Never changes, whatever becomes of the document. No default: a writer that
+    # forgets it fails.
+    written_while_personal: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # Users chosen by the author who could read the comment when it was saved.
+    mentions: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]")
+    )
+    created_at: Mapped[datetime] = _created_at()
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ShareRequest(Base):
+    """An author's request to make a personal document shared, at one version. Who may read
+    it: ``access.share_request_open_to``. At most one pending per document.
+
+    The metadata is a copy taken when it was asked: a reviewer sees that, never what the
+    document became later, and approves only while the two are equal."""
+
+    __tablename__ = "share_requests"
+    __table_args__ = (
+        CheckConstraint(_in("status", ShareRequestStatus), name="ck_share_requests_status"),
+        Index(
+            "uq_share_requests_one_pending",
+            "document_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_share_requests_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    doc_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    tags: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False)
+    tlp: Mapped[str] = mapped_column(String(16), nullable=False)
+    # A copy, not a reference: it does not keep the collection from being deleted.
+    collection_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    collection_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    allowed_providers: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    requested_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=ShareRequestStatus.PENDING.value
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     created_at: Mapped[datetime] = _created_at()

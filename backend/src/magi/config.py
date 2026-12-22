@@ -284,6 +284,11 @@ class Settings(BaseSettings):
         default=90, ge=1, le=365, validation_alias="MAGI_API_KEY_MAX_DAYS"
     )
 
+    # Sharing a personal document needs the approval of another person (`documents.review`).
+    sharing_review_required: bool = Field(
+        default=False, validation_alias="MAGI_SHARING_REVIEW_REQUIRED"
+    )
+
     @property
     def resolved_model_cache_dir(self) -> Path:
         return self.model_cache_dir or (self.data_dir / "models")

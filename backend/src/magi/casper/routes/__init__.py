@@ -9,6 +9,7 @@ from magi.casper.routes import (
     auth,
     chat_sessions,
     collections,
+    comments,
     documents,
     entities,
     evaluation,
@@ -20,7 +21,9 @@ from magi.casper.routes import (
     providers,
     roles,
     search,
+    session_templates,
     settings,
+    share_requests,
     sources,
     status,
     tlp_policy,
@@ -35,6 +38,7 @@ api_router.include_router(users.router)
 api_router.include_router(roles.router)
 api_router.include_router(settings.router)
 api_router.include_router(chat_sessions.router)
+api_router.include_router(session_templates.router)
 api_router.include_router(messages.router)
 api_router.include_router(feedback.router)
 api_router.include_router(evaluation.router)
@@ -47,6 +51,8 @@ api_router.include_router(collections.router)
 api_router.include_router(tlp_policy.router)
 api_router.include_router(usage.router)
 api_router.include_router(documents.router)
+api_router.include_router(comments.router)
+api_router.include_router(share_requests.router)
 api_router.include_router(entities.router)
 api_router.include_router(search.router)
 api_router.include_router(audit.router)

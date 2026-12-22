@@ -33,8 +33,10 @@ from magi.casper.sse import Emit, EventStreamResponse
 from magi.orchestrator import feedback, store
 from magi.orchestrator.pipeline import PastMessage, TurnInput
 from magi.orchestrator.queries import (
+    NOT_REVIEWED,
     Viewer,
     message_citations,
+    review_dates,
     withheld_answers,
 )
 from magi.orchestrator.turn import Turn, abort_turn
@@ -76,6 +78,9 @@ async def list_messages(
     # Citations come back filtered for the caller in SQL: a personal source of the
     # owner never shows up for someone else reading a shared session.
     cited = await message_citations(db, answers, viewer)
+    reviews = await review_dates(
+        db, {c.document_id for sources in cited.values() for c in sources}, viewer
+    )
     # Answers withheld from this reader (see ``queries.withheld_answers``).
     redacted = await withheld_answers(db, chat, viewer, messages)
     mine, counts = await feedback.mine_and_counts(
@@ -126,6 +131,7 @@ async def list_messages(
                         version=c.version,
                         title=c.title,
                         heading_path=c.heading_path,
+                        **reviews.get(c.document_id, NOT_REVIEWED).payload(ctx.now.date()),
                     )
                     for c in cited.get(m.id, [])
                 ],
@@ -234,6 +240,7 @@ async def post_message(
             session_shared=chat.visibility == SessionVisibility.SHARED.value,
             model_knowledge=chat.model_knowledge,
             suggestions=settings.suggestions_enabled and chat.suggestions_enabled,
+            instructions=chat.instructions or "",
             api_key=ctx.key_ref,
         )
     except BaseException:

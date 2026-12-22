@@ -24,7 +24,7 @@ from magi.casper.models import User
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import StrictModel
 from magi.melchior import access, evaluation
-from magi.melchior.eval_models import EvalCase, EvalResult, EvalRun
+from magi.melchior.eval_models import EvalCase, EvalCaseKind, EvalResult, EvalRun
 from magi.melchior.evaluation import CaseBody, EvaluationError, Kind, Mode
 from magi.melchior.models import Document
 from magi.orchestrator import feedback as feedback_queries
@@ -374,16 +374,20 @@ async def update_case(
     live = await evaluation.shared_live_ids(db, stored["expected_document_ids"])
     closed = [d for d in stored["expected_document_ids"] if d not in live]
     stored["expected_document_ids"] = [d for d in stored["expected_document_ids"] if d in live]
-    # Facts and notes held back because of such a document must not surface once its id is
-    # gone: they are cleared unless the caller writes them, or, when the change is about
-    # something else, kept hidden together with the id.
+    # A change about something else keeps them stored, still hidden. Otherwise they go, and
+    # so do the facts and notes held back because of them, unless the caller writes those.
     texts = {"expected_facts", "expected_answer_notes"}
-    keep_closed = False
-    if closed and any(stored[t] for t in texts):
-        keep_closed = not changes.keys() & {*texts, "expected_document_ids"}
-        if not keep_closed:
-            stored |= {"expected_facts": [], "expected_answer_notes": ""}
+    keep_closed = (
+        bool(closed)
+        and not changes.keys() & {*texts, "expected_document_ids"}
+        and changes.get("kind") != EvalCaseKind.OFF_TOPIC.value
+    )
+    if closed and not keep_closed:
+        stored |= {"expected_facts": [], "expected_answer_notes": ""}
     merged = {**stored, **changes}
+    if keep_closed and "expected_phrases" not in changes:
+        # They still count as what the case expects.
+        merged["expected_document_ids"] = [*stored["expected_document_ids"], *closed]
     try:
         try:
             full = CaseBody.model_validate(merged)
@@ -402,7 +406,7 @@ async def update_case(
     for name, value in evaluation.case_values(full).items():
         setattr(row, name, value)
     if keep_closed:
-        row.expected_document_ids = [*full.expected_document_ids, *closed]
+        row.expected_document_ids = [*stored["expected_document_ids"], *closed]
     audit.record(
         db,
         ctx.user,

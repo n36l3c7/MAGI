@@ -86,6 +86,7 @@ _GROUPS: dict[str, str] = {
     "eval_judge_model": "evaluation",
     "currency": "governance",
     "api_key_max_days": "governance",
+    "sharing_review_required": "governance",
 }
 
 # Tighter lower bounds for a value set in the web app than for the environment: the

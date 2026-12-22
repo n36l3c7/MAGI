@@ -6,18 +6,31 @@ must use ``visible_to`` and ``allowed_for`` in the same ``WHERE``.
 """
 
 import uuid
+from typing import Any
 
 from sqlalchemy import and_, any_, case, exists, func, literal, or_, select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from magi.balthasar.models import ProviderRow, TlpPolicyRow
 from magi.balthasar.tlp_policy import LEVEL_COLUMNS, LOCALITY_RANKS, RULE_RANKS
-from magi.melchior.models import Collection, Document, DocumentVisibility
+from magi.casper import permissions
+from magi.casper.models import Role, User
+from magi.melchior.models import (
+    Collection,
+    Document,
+    DocumentComment,
+    DocumentVisibility,
+    ShareRequest,
+    ShareRequestStatus,
+)
 
 
 def visible_to(
-    user_id: uuid.UUID, *, include_shared: bool = True, include_own_personal: bool = True
+    user_id: uuid.UUID | InstrumentedAttribute[uuid.UUID],
+    *,
+    include_shared: bool = True,
+    include_own_personal: bool = True,
 ) -> ColumnElement[bool]:
     """Live documents the user may see: shared ones (unless ``include_shared`` is false)
     and their own. A personal document of someone else is never visible, to anybody.
@@ -30,6 +43,54 @@ def visible_to(
     if include_shared:
         own = or_(own, Document.visibility == DocumentVisibility.SHARED.value)
     return and_(Document.deleted_at.is_(None), own)
+
+
+def readable_by_account() -> ColumnElement[bool]:
+    """``visible_to`` for the accounts of a query instead of one caller: the active
+    ``User`` (joined to their ``Role``) may read ``Document`` with the permissions they
+    hold now. Decides who can be mentioned, notified or made review owner."""
+    read_shared = literal(permissions.DOCUMENTS_READ_SHARED) == any_(Role.permissions)
+    write_own = literal(permissions.DOCUMENTS_WRITE_OWN) == any_(Role.permissions)
+    return and_(
+        User.is_active.is_(True),
+        or_(
+            and_(read_shared, visible_to(User.id)),
+            and_(write_own, visible_to(User.id, include_shared=False)),
+        ),
+    )
+
+
+def comment_open_to(
+    user_id: uuid.UUID, *, include_shared: bool = True, comment: Any = DocumentComment
+) -> ColumnElement[bool]:
+    """Comments the user may read (requires ``Document`` joined to ``comment``, the entity or
+    an alias of it): those of the documents they may read, without the private ones of
+    somebody else's document. A note written while a document was personal stays with the
+    author of the document for good, shared later or not."""
+    return and_(
+        visible_to(user_id, include_shared=include_shared),
+        or_(comment.written_while_personal.is_(False), Document.author_id == user_id),
+    )
+
+
+def share_request_open_to(user_id: uuid.UUID, *, review: bool) -> ColumnElement[bool]:
+    """Share requests the user may read (requires ``ShareRequest`` joined to its ``Document``):
+    their own, and with ``review`` (they hold ``documents.review`` and sharing needs a
+    review: ``share_requests.reviewing``) those still pending on a live personal document.
+    The second part is the only disclosure of someone else's personal document in the
+    application: the author asked for it, it covers the requested version alone, and it ends
+    when the request is closed or the document deleted."""
+    own = ShareRequest.requested_by == user_id
+    if not review:
+        return own
+    return or_(
+        own,
+        and_(
+            ShareRequest.status == ShareRequestStatus.PENDING.value,
+            Document.deleted_at.is_(None),
+            Document.visibility == DocumentVisibility.PERSONAL.value,
+        ),
+    )
 
 
 def shared_live() -> ColumnElement[bool]:

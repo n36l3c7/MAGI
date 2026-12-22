@@ -7,8 +7,8 @@ the finer rules (own vs shared, sharing) are checked against the loaded document
 
 import re
 import uuid
-from datetime import datetime
-from typing import Annotated, Any, Literal
+from datetime import date, datetime
+from typing import Annotated, Any, Literal, Protocol
 
 import anyio.to_thread
 from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, status
@@ -20,20 +20,23 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from magi.balthasar import tlp_policy
 from magi.balthasar.models import ProviderRow
-from magi.casper import audit, instance_settings, live, permissions
+from magi.casper import audit, instance_settings, live, permissions, share_requests
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
-from magi.casper.models import User
+from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import Page, StrictModel
-from magi.melchior import access, extraction, service, storage
+from magi.melchior import access, extraction, review, service, storage
 from magi.melchior.formats import base as base_formats
 from magi.melchior.models import (
     Collection,
     Document,
+    DocumentComment,
     DocumentKind,
     DocumentVersion,
     DocumentVisibility,
+    ShareRequest,
+    ShareRequestStatus,
     Tlp,
 )
 
@@ -118,9 +121,36 @@ class DocumentOut(BaseModel):
     ocr: OcrOut | None
     # Structured imports: stix, misp, ioc_list.
     import_format: str | None
+    # Comments (replies included) and threads still open; zero while deleted.
+    comment_count: int
+    open_threads: int
+    # Review schedule. ``review_owner_id`` null: the author is told.
+    review_by: date | None
+    review_overdue: bool
+    review_owner_id: uuid.UUID | None
+    review_owner_name: str | None
+    last_reviewed_at: datetime | None
+    last_reviewed_by: uuid.UUID | None
+    last_reviewed_by_name: str | None
+    # The author's request to share it that waits for a decision.
+    pending_share_request_id: uuid.UUID | None
     deleted_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class ReviewCountsOut(BaseModel):
+    """Live documents the caller may read, by review state: ``due`` within a week (today
+    included), ``overdue`` past their date, ``none`` without one."""
+
+    due: int
+    overdue: int
+    none: int
+
+
+class ReviewedBody(StrictModel):
+    # The next date; omitted: today plus the collection's interval, or no date without one.
+    review_by: date | None = None
 
 
 class ImportWarningOut(BaseModel):
@@ -204,10 +234,13 @@ class DocumentPatch(_Fields):
     tlp: TlpName | None = None
     visibility: VisibilityName | None = None
     allowed_providers: list[str] | None = None
+    review_by: date | None = None
+    review_owner_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def _no_nulls(self) -> "DocumentPatch":
-        for field in self.model_fields_set - {"allowed_providers"}:
+        nullable = {"allowed_providers", "review_by", "review_owner_id"}
+        for field in self.model_fields_set - nullable:
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -281,36 +314,63 @@ async def _load_for_edit(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> 
     return doc
 
 
-def _select_out() -> Select[Any, Any, Any, Any, Any]:
+def _select_out(user_id: uuid.UUID) -> Select[*tuple[Any, ...]]:
+    """Statement whose rows ``_from_row`` serializes, for the user ``user_id``."""
     first = aliased(DocumentVersion)
+    comment = aliased(DocumentComment)
+    review_owner, reviewer = aliased(User), aliased(User)
     # access: fragment — callers add access.visible_to or load an authorized id first
     first_note = (
         select(first.note)
         .where(first.document_id == Document.id, first.number == 1)
         .scalar_subquery()
     )
+    comments = select(func.count()).where(
+        comment.document_id == Document.id,
+        comment.deleted_at.is_(None),
+        access.comment_open_to(user_id, comment=comment),
+    )
+    open_threads = comments.where(comment.parent_id.is_(None), comment.resolved_at.is_(None))
+    # access: fragment — callers add access.visible_to or load an authorized id first
+    pending = (
+        select(ShareRequest.id)
+        .where(
+            ShareRequest.document_id == Document.id,
+            ShareRequest.status == ShareRequestStatus.PENDING.value,
+        )
+        .scalar_subquery()
+    )
     # access: fragment — callers add access.visible_to or load an authorized id first
     return (
-        select(Document, User.display_name, DocumentVersion.number, first_note, DocumentVersion.ocr)
+        select(
+            Document,
+            User.display_name.label("author_name"),
+            DocumentVersion.number.label("version"),
+            first_note.label("note"),
+            DocumentVersion.ocr.label("ocr"),
+            comments.correlate(Document).scalar_subquery().label("comment_count"),
+            open_threads.correlate(Document).scalar_subquery().label("open_threads"),
+            pending.label("pending_request"),
+            review_owner.display_name.label("review_owner_name"),
+            reviewer.display_name.label("reviewer_name"),
+        )
         .join(User, User.id == Document.author_id)
         .outerjoin(DocumentVersion, DocumentVersion.id == Document.current_version_id)
+        .outerjoin(review_owner, review_owner.id == Document.review_owner_id)
+        .outerjoin(reviewer, reviewer.id == Document.last_reviewed_by)
     )
 
 
-def _build(
-    doc: Document,
-    author_name: str,
-    version: int | None,
-    note: str | None,
-    me: uuid.UUID,
-    ocr: Any = None,
-) -> DocumentOut:
+def _from_row(row: Any, ctx: AuthContext) -> DocumentOut:
+    """One row of ``_select_out``, for the caller."""
+    doc: Document = row[0]
+    owned = doc.author_id == ctx.user.id
     return DocumentOut(
         id=doc.id,
         collection_id=doc.collection_id,
         author_id=doc.author_id,
-        author_display_name=author_name,
-        owned=doc.author_id == me,
+        author_display_name=row.author_name,
+        owned=owned,
         title=doc.title,
         kind=doc.kind,
         doc_type=doc.doc_type,
@@ -319,24 +379,41 @@ def _build(
         visibility=doc.visibility,
         allowed_providers=None if doc.allowed_providers is None else list(doc.allowed_providers),
         current_version_id=doc.current_version_id,
-        current_version=version,
+        current_version=row.version,
         index_status=doc.index_status,
         index_error=doc.index_error,
         original_mime=doc.original_mime,
         original_size=doc.original_size,
         original_sha256=doc.original_sha256,
         text_modified=doc.text_modified,
-        import_note=note,
+        import_note=row.note,
         text_source=doc.text_source,
-        ocr=_ocr_out(ocr),
+        ocr=_ocr_out(row.ocr),
         import_format=doc.import_format,
+        comment_count=row.comment_count,
+        open_threads=row.open_threads,
+        review_by=doc.review_by,
+        review_overdue=review.is_overdue(doc.review_by, ctx.now.date()),
+        review_owner_id=doc.review_owner_id,
+        review_owner_name=row.review_owner_name,
+        last_reviewed_at=doc.last_reviewed_at,
+        last_reviewed_by=doc.last_reviewed_by,
+        last_reviewed_by_name=row.reviewer_name,
+        pending_share_request_id=row.pending_request if owned else None,
         deleted_at=doc.deleted_at,
         created_at=doc.created_at,
         updated_at=doc.updated_at,
     )
 
 
-async def attach_reach(db: DbSession, items: list[DocumentOut]) -> list[DocumentOut]:
+class Reaching(Protocol):
+    collection_id: uuid.UUID
+    allowed_providers: list[str] | None
+    tlp: str
+    providers: list[ProviderReach]
+
+
+async def attach_reach[T: Reaching](db: DbSession, items: list[T]) -> list[T]:
     """Fill ``providers`` of each item: the collection's providers narrowed by the
     document's own list, each with whether the TLP policy excludes it (one query for the
     collections, one for the localities, the policy from its cache)."""
@@ -371,10 +448,9 @@ async def attach_reach(db: DbSession, items: list[DocumentOut]) -> list[Document
 async def document_out(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> DocumentOut:
     """Serialize a document the caller has already been authorized for."""
     # access: authorized — every caller loaded or created this id through a predicate
-    stmt = _select_out().where(Document.id == doc_id)
+    stmt = _select_out(ctx.user.id).where(Document.id == doc_id)
     row = (await db.execute(stmt)).one()
-    out = _build(row[0], row[1], row[2], row[3], ctx.user.id, row[4])
-    return (await attach_reach(db, [out]))[0]
+    return (await attach_reach(db, [_from_row(row, ctx)]))[0]
 
 
 def _filename(title: str, mime: str | None) -> str:
@@ -394,8 +470,35 @@ def _effective_providers(collection: Collection, allowed: list[str] | None) -> s
 
 
 def _check_share_rights(ctx: AuthContext) -> None:
+    """Every way of making a document shared directly passes here. While sharing needs a
+    review, only who could decide one shares their own documents without it."""
     if not ctx.has(permissions.DOCUMENTS_SHARE_OWN):
         raise _denied("Sharing a document needs the documents.share_own permission")
+    if instance_settings.effective().sharing_review_required and not ctx.has(
+        permissions.DOCUMENTS_REVIEW
+    ):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN,
+            "sharing_review_required",
+            "Sharing a document needs a review: send a share request",
+        )
+
+
+async def _check_review_owner(db: DbSession, doc: Document, user_id: uuid.UUID) -> None:
+    """422 unless ``user_id`` is an active user who may read the document. The same answer
+    for an unknown user, so a refusal says nothing about anybody."""
+    found = await db.execute(
+        select(User.id)
+        .join(Role, Role.id == User.role_id)
+        .join(Document, Document.id == doc.id)
+        .where(User.id == user_id, access.readable_by_account())
+    )
+    if found.scalar_one_or_none() is None:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "review_owner_not_allowed",
+            "The review owner must be an active user who can read the document",
+        )
 
 
 # --- listing, creation, import -------------------------------------------------------
@@ -408,6 +511,7 @@ _SORT_KEYS: dict[str, Any] = {
     "title": func.lower(Document.title),
     "doc_type": Document.doc_type,
     "tlp": case({t.value: i for i, t in enumerate(Tlp)}, value=Document.tlp),
+    "review_by": Document.review_by,
 }
 
 
@@ -425,8 +529,11 @@ async def list_documents(
     deleted: bool = False,
     tlp: TlpName | None = None,
     visibility: VisibilityName | None = None,
-    sort: Literal["updated_at", "title", "created_at", "doc_type", "tlp"] = "updated_at",
+    sort: Literal[
+        "updated_at", "title", "created_at", "doc_type", "tlp", "review_by"
+    ] = "updated_at",
     order: Literal["asc", "desc"] = "desc",
+    review_state: Annotated[review.ReviewState | None, Query(alias="review")] = None,
 ) -> Page[DocumentOut]:
     conditions: list[ColumnElement[bool]] = [
         access.deleted_for(ctx.user.id, edit_shared=ctx.has(permissions.DOCUMENTS_EDIT_SHARED))
@@ -452,14 +559,16 @@ async def list_documents(
         conditions.append(Document.tlp == tlp)
     if visibility is not None:
         conditions.append(Document.visibility == visibility)
+    if review_state is not None:
+        conditions.append(review.condition(review_state, ctx.now.date()))
     key = _SORT_KEYS[sort]
-    ordering = key.asc() if order == "asc" else key.desc()
+    ordering = (key.asc() if order == "asc" else key.desc()).nulls_last()
     total = (
         await db.execute(select(func.count()).select_from(Document).where(*conditions))
     ).scalar_one()
     rows = (
         await db.execute(
-            _select_out()
+            _select_out(ctx.user.id)
             .where(*conditions)
             .order_by(ordering, Document.id)
             .limit(page.limit)
@@ -467,9 +576,7 @@ async def list_documents(
         )
     ).all()
     return Page(
-        items=await attach_reach(
-            db, [_build(r[0], r[1], r[2], r[3], ctx.user.id, r[4]) for r in rows]
-        ),
+        items=await attach_reach(db, [_from_row(r, ctx) for r in rows]),
         total=total,
         limit=page.limit,
         offset=page.offset,
@@ -663,6 +770,29 @@ async def import_document(
     )
 
 
+# Declared before ``/{doc_id}``: it must not be taken for a document id.
+@router.get("/review-counts")
+async def review_counts(
+    ctx: Reader, db: DbSession, collection_id: uuid.UUID | None = None
+) -> ReviewCountsOut:
+    conditions = [access.visible_to(ctx.user.id, include_shared=_include_shared(ctx))]
+    if collection_id is not None:
+        conditions.append(Document.collection_id == collection_id)
+    today = ctx.now.date()
+    due, overdue, none = (
+        await db.execute(
+            select(
+                func.count().filter(review.condition("due", today)),
+                func.count().filter(review.condition("overdue", today)),
+                func.count().filter(review.condition("none", today)),
+            )
+            .select_from(Document)
+            .where(*conditions)
+        )
+    ).one()
+    return ReviewCountsOut(due=due, overdue=overdue, none=none)
+
+
 # --- one document --------------------------------------------------------------------
 
 
@@ -735,12 +865,22 @@ async def update_document(
         doc.allowed_providers = providers
         changed.append("allowed_providers")
 
+    if "review_by" in fields and body.review_by != doc.review_by:
+        doc.review_by = body.review_by
+        changed.append("review_by")
+    if "review_owner_id" in fields and body.review_owner_id != doc.review_owner_id:
+        if body.review_owner_id is not None:
+            await _check_review_owner(db, doc, body.review_owner_id)
+        doc.review_owner_id = body.review_owner_id
+        changed.append("review_owner_id")
+
     visibility_changed = False
     if body.visibility is not None and body.visibility != doc.visibility:
         if doc.author_id != ctx.user.id:
             raise _denied("Only the author can change the visibility")
         if body.visibility == DocumentVisibility.SHARED.value:
             _check_share_rights(ctx)
+            await share_requests.close_pending(db, ctx, doc)
         audit.record(
             db,
             ctx.user,
@@ -788,6 +928,7 @@ async def update_document(
 @router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Response:
     doc = await _load_for_edit(db, ctx, doc_id)
+    await share_requests.close_pending(db, ctx, doc)
     doc.deleted_at = ctx.now
     doc.deleted_by = ctx.user.id
     audit.record(
@@ -923,6 +1064,37 @@ async def restore_version(
         version_number=saved.version.number,
         document=await document_out(db, ctx, doc.id),
     )
+
+
+@router.post("/{doc_id}/reviewed")
+async def mark_reviewed(
+    doc_id: uuid.UUID, ctx: Editor, db: DbSession, body: ReviewedBody | None = None
+) -> DocumentOut:
+    """The document was checked and is still right: metadata only, no version, no index."""
+    doc = await _load_for_edit(db, ctx, doc_id)
+    if body is not None and "review_by" in body.model_fields_set:
+        next_date = body.review_by
+    else:
+        collection = await service.get_collection(db, doc.collection_id)
+        next_date = review.next_date(collection.review_interval_days, ctx.now.date())
+    before, doc.review_by = doc.review_by, next_date
+    doc.last_reviewed_at = ctx.now
+    doc.last_reviewed_by = ctx.user.id
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_REVIEWED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        {
+            "before": None if before is None else before.isoformat(),
+            "after": None if next_date is None else next_date.isoformat(),
+        },
+        at=ctx.now,
+        personal=_personal(doc),
+    )
+    await db.commit()
+    return await document_out(db, ctx, doc.id)
 
 
 @router.post("/{doc_id}/reindex", status_code=status.HTTP_202_ACCEPTED)

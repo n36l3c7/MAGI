@@ -16,13 +16,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import service as provider_service
 from magi.balthasar.registry import ProviderUnavailable, registry
-from magi.casper import audit, instance_settings, live, notify, permissions, session_access
+from magi.casper import (
+    audit,
+    instance_settings,
+    live,
+    notify,
+    permissions,
+    session_access,
+    session_templates,
+)
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, SessionMember, SessionVisibility, TeamAccess, User
 from magi.casper.routes.common import Pagination, date_bound
 from magi.casper.schemas import (
     ChatSessionCreate,
+    ChatSessionCreatedOut,
     ChatSessionOut,
     ChatSessionUpdate,
     MemberCandidateOut,
@@ -31,10 +40,12 @@ from magi.casper.schemas import (
     SessionMemberPut,
     SessionSearchHitOut,
     SessionSearchOut,
+    TemplateAppliedOut,
 )
 from magi.casper.session_access import Level, effective_level, raw_level, require_owner
 from magi.config import get_settings
 from magi.orchestrator import session_search, store
+from magi.orchestrator.models import SessionCollection, SessionSource, SourceState
 from magi.orchestrator.queries import Viewer, personal_source_count
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -64,6 +75,7 @@ def _out(chat: ChatSession, owner_name: str, level: Level) -> ChatSessionOut:
         my_level=level.value,  # type: ignore[arg-type]  # never NONE: the session was read
         model_knowledge=chat.model_knowledge,
         suggestions_enabled=chat.suggestions_enabled,
+        instructions=chat.instructions,
         created_at=chat.created_at,
         updated_at=chat.updated_at,
         archived_at=chat.archived_at,
@@ -220,24 +232,77 @@ async def list_sessions(
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) -> ChatSessionOut:
-    await validate_selection(db, body.provider, body.model)
+async def create_session(
+    body: ChatSessionCreate, ctx: Member, db: DbSession
+) -> ChatSessionCreatedOut:
+    """A session, from a template if one is given: its values are copied, checked as if the
+    caller had chosen each of them now, and never follow the template afterwards."""
+    template = None
+    if body.template_id is not None:
+        template = await session_templates.load(db, ctx, body.template_id)
+        if template is None:
+            raise api_error(status.HTTP_404_NOT_FOUND, "template_not_found", "Template not found")
+    provider, model = body.provider, body.model
+    if template is not None and provider is None:
+        provider, model = template.provider_id, template.model
+    if provider is None or model is None:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "model_required",
+            "The template names no model: choose one",
+        )
+    await validate_selection(db, provider, model)
+    if template is not None:
+        # That ended the transaction: the template may have changed or gone meanwhile.
+        template = await session_templates.load(db, ctx, template.id)
+        if template is None:
+            raise api_error(status.HTTP_404_NOT_FOUND, "template_not_found", "Template not found")
+    knowledge, suggestions = body.model_knowledge, body.suggestions_enabled
+    if template is not None:
+        knowledge = template.model_knowledge if knowledge is None else knowledge
+        suggestions = template.suggestions_enabled if suggestions is None else suggestions
     chat = ChatSession(
         owner_id=ctx.user.id,
-        title=body.title,
-        provider=body.provider,
-        model=body.model,
+        title=body.title or (template.name if template is not None else ""),
+        provider=provider,
+        model=model,
         visibility=SessionVisibility.PRIVATE.value,
         team_access=TeamAccess.NONE.value,
         model_knowledge=(
-            body.model_knowledge
-            if body.model_knowledge is not None
+            knowledge
+            if knowledge is not None
             else instance_settings.effective().model_knowledge_default
         ),
-        suggestions_enabled=body.suggestions_enabled,
+        suggestions_enabled=True if suggestions is None else suggestions,
+        instructions=(template.instructions or None) if template is not None else None,
+        template_id=template.id if template is not None else None,
     )
     db.add(chat)
     await db.flush()
+    taken = None
+    if template is not None:
+        found = await session_templates.apply(db, ctx, template, provider)
+        db.add_all(
+            SessionCollection(session_id=chat.id, collection_id=c) for c in found.collection_ids
+        )
+        db.add_all(
+            SessionSource(
+                session_id=chat.id,
+                document_id=d,
+                state=SourceState.PINNED.value,
+                set_by=ctx.user.id,
+                set_at=ctx.now,
+            )
+            for d in found.pinned_ids
+        )
+        taken = TemplateAppliedOut(
+            template_id=template.id,
+            first_message=template.first_message,
+            collections_dropped=found.collections_dropped,
+            pins_unavailable=found.pins_unavailable,
+            pins_not_allowed=found.pins_not_allowed,
+            pins_over_limit=found.pins_over_limit,
+        )
     audit.record(
         db,
         ctx.user,
@@ -249,13 +314,23 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
             "model": chat.model,
             "model_knowledge": chat.model_knowledge,
             "suggestions_enabled": chat.suggestions_enabled,
+            **(
+                {
+                    "template_id": str(chat.template_id),
+                    "collection_ids": [str(c) for c in found.collection_ids],
+                    "pinned_document_ids": [str(d) for d in found.pinned_ids],
+                }
+                if taken is not None
+                else {}
+            ),
         },
         at=ctx.now,
         personal=True,  # a new session is private
     )
     await db.commit()
     await db.refresh(chat)
-    return _out(chat, ctx.user.display_name, Level.OWNER)
+    out = _out(chat, ctx.user.display_name, Level.OWNER)
+    return ChatSessionCreatedOut(**out.model_dump(), template=taken)
 
 
 # Declared before ``/{session_id}``: "search" must not be taken for a session id.
