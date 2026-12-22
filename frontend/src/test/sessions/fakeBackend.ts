@@ -8,6 +8,7 @@ import type {
   ProviderModel,
   SessionMember,
   SessionSource,
+  SessionSummary,
   UsedVersion,
 } from '../../api/types';
 import { errorBody, makeMe, makeProvider } from '../fixtures';
@@ -227,6 +228,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       claude: [{ id: 'claude-test', display_name: 'Claude Test', context_window: 200000 }],
     },
     contexts: {},
+    summaries: {},
     versions: {},
     stream: null,
     calls: [],
@@ -314,6 +316,9 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       backend.sessions = backend.sessions.filter((s) => s.id !== params['id']);
       return new HttpResponse(null, { status: 204 });
     }),
+    http.get(`${BASE}/sessions/:id/summary`, ({ params }) =>
+      HttpResponse.json({ summary: backend.summaries[String(params['id'])] ?? null }),
+    ),
     http.get(`${BASE}/sessions/:id/messages`, ({ params }) => {
       const items = backend.messages[String(params['id'])] ?? [];
       return HttpResponse.json({ items, total: items.length, limit: 200, offset: 0 });
@@ -497,6 +502,7 @@ export interface Backend {
   sessionCollections: Record<string, string[]>;
   providers: ReturnType<typeof makeProvider>[];
   models: Record<string, ProviderModel[]>;
+  summaries: Record<string, SessionSummary>;
   contexts: Record<string, MessageContext>;
   versions: Record<string, UsedVersion>;
   stream: StreamScript | null;

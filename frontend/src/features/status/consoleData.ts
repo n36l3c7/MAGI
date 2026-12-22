@@ -11,6 +11,7 @@ import { useTlpPolicy } from '../resources/tlp';
 import { actionLabel } from '../team/actionLabels';
 import type { ReadBlock } from './consoleLayout';
 import { readMelchior, readRuntime } from './details';
+import { rerankStateText } from './labels';
 
 const EVENT_COUNT = 5;
 
@@ -98,6 +99,14 @@ export function readBlocks(
       rows.push(
         row(t('status.console.errors'), formatNumber(melchior.error), {
           short: { label: t('status.console.errorsShort') },
+        }),
+      );
+    }
+    if (melchior.reranker) {
+      rows.push(
+        row(t('status.console.reranker'), rerankStateText(melchior.reranker.state), {
+          short: { label: t('status.console.rerankerShort') },
+          optional: true,
         }),
       );
     }

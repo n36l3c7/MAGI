@@ -80,6 +80,12 @@ function Hit({
             <span className={styles.muted}>{t('resources.search.score')} </span>
             <span className={styles.mono}>{hit.score.toFixed(3)}</span>
           </span>
+          {typeof hit.rerank_score === 'number' ? (
+            <span className={styles.score}>
+              <span className={styles.muted}>{t('resources.search.rerank')} </span>
+              <span className={styles.mono}>{hit.rerank_score.toFixed(3)}</span>
+            </span>
+          ) : null}
           {grouped && hit.matched_chunks > 1 ? (
             <span className={styles.muted}>
               {t('resources.search.matchedChunks', { count: hit.matched_chunks })}

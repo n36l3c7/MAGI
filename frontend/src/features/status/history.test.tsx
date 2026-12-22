@@ -5,6 +5,7 @@ import { mockAuthServer } from '../../test/authServer';
 import { makeMe } from '../../test/fixtures';
 import { renderApp } from '../../test/render';
 import { server } from '../../test/server';
+import { buildModules } from './board';
 import { fitReadouts, type ReadBlock } from './consoleLayout';
 import { detailedStatus } from './testing';
 
@@ -59,6 +60,30 @@ describe('uptime and history', () => {
     expect(uptime).toHaveTextContent('100% (non noto per 2 h)');
     expect(screen.getByText('Risposte in corso')).toBeInTheDocument();
     expect(screen.getByText(/12.* liberi su 100/)).toBeInTheDocument();
+  });
+
+  it('leads with "non noto" when most of a period was not observed', async () => {
+    const body = detailedStatus();
+    body.casper.details = {
+      ...body.casper.details,
+      uptime: { '24h': window(100, 80000), '7d': window(99, 100), '30d': window(null, 2592000) },
+    };
+    body.melchior.details = {
+      ...body.melchior.details,
+      reranker: { enabled: true, model: 'reranker-x', state: 'unavailable', note: null },
+    };
+    mockAuthServer(makeMe({ permissions: ['sessions.use', 'providers.manage'] }));
+    server.use(
+      http.get('/api/v1/status', () => HttpResponse.json(body)),
+      http.get('/api/v1/status/history', () => HttpResponse.json({ total: 0, items: [] })),
+    );
+    renderApp('/stato');
+    const uptime = await screen.findByRole('group', { name: 'Disponibilità' });
+    expect(uptime).toHaveTextContent('24 orenon noto (100% sul tempo noto, non noto per 22 h)');
+    expect(screen.getByText('Riordino dei risultati (rerank)')).toBeInTheDocument();
+    expect(screen.getByText('reranker-x')).toBeInTheDocument();
+    // The boards (console included) take their line from the same rule.
+    expect(buildModules(body)[0]!.uptime).toBe('24h non noto (100% sul noto)');
   });
 
   it('lists the changes of state and filters by module from the context menu', async () => {

@@ -81,7 +81,15 @@ export function KeysTable({ keys, caption, onRevoke }: KeysTableProps) {
   };
 
   const columns: Column<ApiKey>[] = [
-    { key: 'name', header: t('apiKeys.columns.name'), render: (k) => <strong>{k.name}</strong> },
+    {
+      key: 'name',
+      header: t('apiKeys.columns.name'),
+      render: (k) => (
+        <strong className={styles.name} title={k.name}>
+          {k.name}
+        </strong>
+      ),
+    },
     {
       key: 'prefix',
       header: t('apiKeys.columns.prefix'),

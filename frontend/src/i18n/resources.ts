@@ -176,6 +176,7 @@ export const resourcesStrings = {
     reasons: 'Motivo del risultato:',
     reason: { exact: 'Esatto', semantic: 'Semantico', entity: 'Entità' },
     score: 'Punteggio',
+    rerank: 'Rerank',
     matchedChunks: '{count} sezioni trovate',
   },
   doc: {

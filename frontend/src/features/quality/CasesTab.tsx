@@ -31,6 +31,27 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(url);
 }
 
+/** What a good answer to the case contains, folded; nothing when the case expects none. */
+function ExpectedAnswer({ value }: { value: EvalCase }) {
+  const facts = value.expected_facts ?? [];
+  const notes = value.expected_answer_notes ?? '';
+  if (value.facts_withheld) {
+    return <p className={styles.muted}>{t('quality.cases.factsWithheld')}</p>;
+  }
+  if (facts.length === 0 && !notes) return null;
+  return (
+    <details className={styles.details}>
+      <summary>{t('quality.cases.expectedAnswer', { count: facts.length })}</summary>
+      <ol>
+        {facts.map((fact) => (
+          <li key={fact}>{fact}</li>
+        ))}
+      </ol>
+      {notes ? <p className={styles.modelText}>{notes}</p> : null}
+    </details>
+  );
+}
+
 /** `Casi`: the evaluation cases, with import and export of the whole set as YAML. */
 export function CasesTab() {
   const queryClient = useQueryClient();
@@ -79,7 +100,12 @@ export function CasesTab() {
     {
       key: 'question',
       header: t('quality.cases.columns.question'),
-      render: (c) => <span className={styles.excerpt}>{c.question}</span>,
+      render: (c) => (
+        <>
+          <span className={styles.excerpt}>{c.question}</span>
+          <ExpectedAnswer value={c} />
+        </>
+      ),
     },
     { key: 'kind', header: t('quality.cases.columns.kind'), render: (c) => kindLabel(c.kind) },
     {
@@ -106,6 +132,7 @@ export function CasesTab() {
             onSelect: () => {
               setDialog({
                 mode: 'create',
+                factsWithheld: c.facts_withheld,
                 initial: {
                   question: c.question,
                   kind: c.kind,
@@ -114,6 +141,8 @@ export function CasesTab() {
                   expected_phrases: c.expected_phrases,
                   notes: c.notes,
                   enabled: c.enabled,
+                  expected_facts: c.expected_facts,
+                  expected_answer_notes: c.expected_answer_notes,
                 },
               });
             },

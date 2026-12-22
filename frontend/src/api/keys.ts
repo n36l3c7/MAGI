@@ -40,6 +40,7 @@ export const queryKeys = {
   memberCandidates: (sessionId: Uuid, q: string) =>
     ['sessions', 'detail', sessionId, 'member-candidates', q] as const,
   sources: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'sources'] as const,
+  sessionSummary: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'summary'] as const,
   sessionCollections: (sessionId: Uuid) =>
     ['sessions', 'detail', sessionId, 'collections'] as const,
   messageEntities: (messageId: Uuid) => ['messages', messageId, 'entities'] as const,

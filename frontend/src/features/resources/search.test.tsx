@@ -44,6 +44,16 @@ describe('search', () => {
     },
   );
 
+  it('shows the rerank score when the second stage ordered the results', async () => {
+    const { user } = renderResources('/risorse', undefined, ({ state: s }) => {
+      s.hits = [makeHit({ rerank_score: 0.912 })];
+    });
+    await user.type(await screen.findByLabelText('Cerca nei documenti'), 'ransomware{Enter}');
+    const hit = await screen.findByRole('article', { name: 'Runbook ransomware' });
+    expect(within(hit).getByText('0.912')).toBeInTheDocument();
+    expect(within(hit).getByText('Rerank')).toBeInTheDocument();
+  });
+
   it('groups by document and shows how many sections matched', async () => {
     const { user, state } = renderResources('/risorse', undefined, ({ state: s }) => {
       s.hits = [makeHit({ matched_chunks: 3, reasons: ['entity'] })];

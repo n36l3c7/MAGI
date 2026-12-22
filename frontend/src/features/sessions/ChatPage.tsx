@@ -171,6 +171,18 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const data = session.data;
   if (!data) return null;
 
+  // Offered to who may write, while both switches are on and the field is open.
+  const suggestable =
+    canType &&
+    !data.archived_at &&
+    me?.suggestions_enabled === true &&
+    data.suggestions_enabled !== false;
+  // Never sends, and never throws away what was already typed.
+  const suggest = (text: string) => {
+    setDraft((current) => (current.trim() === '' ? text : `${current}\n${text}`));
+    document.querySelector<HTMLTextAreaElement>('[data-composer] textarea')?.focus();
+  };
+
   const send = () => {
     const content = draft;
     setDraft('');
@@ -258,6 +270,8 @@ function ChatView({ sessionId }: { sessionId: string }) {
             onStop={stop}
             onOpenCitation={openCitation}
             onOpenContext={setContextFor}
+            onSuggest={suggestable ? suggest : null}
+            liveSuggestions={events.suggestions ?? null}
           />
         )}
       </PanelBoundary>

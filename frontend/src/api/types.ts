@@ -84,6 +84,8 @@ export interface Me {
   session: SessionInfo;
   /** The instance default of the model-knowledge switch for a new session. */
   model_knowledge_default: boolean;
+  /** Whether the instance allows suggested follow-ups. */
+  suggestions_enabled?: boolean;
 }
 
 /** What the client knows about the login session. Cached under one query key. */
@@ -583,6 +585,8 @@ export interface SearchHit {
   reasons: (MatchReason | string)[];
   scores: Record<string, number>;
   score: number;
+  /** Score of the second stage (0..1), when it ordered the results. */
+  rerank_score?: number | null;
   tlp: string;
   doc_type: string;
   tags: string[];
@@ -620,6 +624,8 @@ export interface ChatSession {
   archived_at: IsoDateTime | null;
   /** The answer may come from the model's own knowledge when sources are missing. */
   model_knowledge?: boolean | null;
+  /** Suggested follow-ups in this session, while the instance allows them. */
+  suggestions_enabled?: boolean;
 }
 
 export interface SessionMember {
@@ -642,6 +648,7 @@ export interface ChatSessionCreate {
 }
 
 export interface ChatSessionUpdate {
+  suggestions_enabled?: boolean;
   model_knowledge?: boolean;
   title?: string;
   provider?: string;
@@ -697,6 +704,8 @@ export interface Message {
   grounding?: Grounding | null;
   /** The knowledge switch as it was for that turn. */
   model_knowledge?: boolean | null;
+  /** Up to three follow-up questions written by a model: plain text, never sent for the user. */
+  suggestions?: string[];
   my_feedback?: MyFeedback | null;
   feedback_summary?: FeedbackCounts | null;
 }
@@ -768,10 +777,18 @@ export interface EvalCaseBody {
   expected_phrases: string[];
   notes: string;
   enabled: boolean;
+  /** Statements a good answer contains (answer runs only). */
+  expected_facts?: string[];
+  expected_answer_notes?: string;
 }
 
 export interface EvalCase extends EvalCaseBody {
   id: Uuid;
+  /**
+   * Facts and notes exist but arrive blank: an expected document they restate is no longer
+   * shared. They must not be sent back unless the user replaces them.
+   */
+  facts_withheld?: boolean;
 }
 
 export interface EvalMetrics {
@@ -780,6 +797,31 @@ export interface EvalMetrics {
   mrr?: number | null;
   off_topic_rejection?: number | null;
   cases?: number | null;
+}
+
+export interface EvalAnswerMetrics {
+  faithfulness: number | null;
+  coverage: number | null;
+  judged: number;
+  judge_partial: number;
+  judge_skipped: number;
+  judge_failed: number;
+  answer_errors: number;
+}
+
+export type EvalMode = 'retrieval' | 'answer';
+export type JudgeStatus = 'judged' | 'judge_partial' | 'judge_skipped' | 'judge_failed';
+
+export interface EvalJudge {
+  provider_id: string;
+  model: string;
+}
+
+export interface EvalRunList {
+  items: EvalRun[];
+  total: number;
+  /** The configured judge; null: answer runs are not available. */
+  judge?: EvalJudge | null;
 }
 
 export interface EvalRetrieved {
@@ -798,12 +840,25 @@ export interface EvalResult {
   hit_rank: number | null;
   retrieved: EvalRetrieved[];
   passed: boolean;
+  /** Answer runs only. The answer and the reasons are untrusted model text. */
+  answer?: string | null;
+  answer_withheld?: boolean;
+  answer_error?: string | null;
+  judge_status?: JudgeStatus | null;
+  faithfulness?: number | null;
+  faithfulness_reason?: string | null;
+  coverage?: number | null;
+  coverage_reason?: string | null;
 }
 
 export interface EvalRun {
   id: Uuid;
   label: string | null;
-  status: 'pending' | 'running' | 'done' | 'failed';
+  status: 'pending' | 'running' | 'done' | 'failed' | 'stopped_budget';
+  mode?: EvalMode;
+  model?: string | null;
+  judge_provider?: string | null;
+  judge_model?: string | null;
   provider_id?: string | null;
   started_at: IsoDateTime;
   finished_at: IsoDateTime | null;
@@ -811,11 +866,17 @@ export interface EvalRun {
   started_by?: string | null;
   error?: string | null;
   settings?: Record<string, unknown> | null;
-  metrics?: { overall?: EvalMetrics | null; by_kind?: Record<string, EvalMetrics> | null } | null;
+  metrics?: {
+    overall?: EvalMetrics | null;
+    by_kind?: Record<string, EvalMetrics> | null;
+    answer?: EvalAnswerMetrics | null;
+  } | null;
   results?: EvalResult[] | null;
 }
 
 export interface EvalRunCreate {
+  mode?: EvalMode;
+  model?: string;
   provider_id?: string;
   case_ids?: Uuid[];
   label?: string;
@@ -884,6 +945,8 @@ export interface ContextComposition {
   history: number;
   question: number;
   total: number;
+  /** Tokens of the summary of older turns, when one was sent. */
+  summary?: number;
   history_pairs?: number;
   dropped?: unknown;
   warnings?: string[];
@@ -907,6 +970,19 @@ export interface MessageContext {
   user_turn: string | null;
   /** The prompt is not shown to this viewer (null prompts above). */
   prompt_withheld?: boolean;
+  summary?: SessionSummary | null;
+}
+
+/** Older turns summarized by a model and sent in their place: untrusted plain text. */
+export interface SessionSummary {
+  id: Uuid;
+  text: string;
+  turns: number;
+  up_to_message_id: Uuid;
+  provider: string;
+  model: string;
+  created_at: IsoDateTime;
+  sources: { document_id: Uuid; version: number; title: string }[];
 }
 
 export interface UsedVersion {

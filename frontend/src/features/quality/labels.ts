@@ -26,12 +26,13 @@ export function groundingLabel(grounding: Grounding | null | undefined): string 
   return grounding ? t(`quality.grounding.${grounding}`) : t('quality.grounding.unknown');
 }
 
-export type RunPhase = 'running' | 'done' | 'failed';
+export type RunPhase = 'running' | 'done' | 'failed' | 'stopped';
 
 /** `pending` and `running` both mean the run is not over. */
 export function runPhase(run: Pick<EvalRun, 'status'>): RunPhase {
   if (run.status === 'failed') return 'failed';
   if (run.status === 'done') return 'done';
+  if (run.status === 'stopped_budget') return 'stopped';
   return 'running';
 }
 
@@ -66,6 +67,48 @@ export function formatDelta(key: MetricKey, delta: number): string {
       ? DECIMAL.format(size)
       : `${new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 }).format(size * 100)} pt`;
   return `${sign}${text}`;
+}
+
+const SHARE = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 1 });
+
+/** A faithfulness or coverage score (0 to 1). */
+export function formatShare(value: number | null | undefined): string {
+  return typeof value === 'number' ? SHARE.format(value) : t('quality.common.notAvailable');
+}
+
+export const ANSWER_METRIC_KEYS = ['faithfulness', 'coverage'] as const;
+
+export const JUDGE_STATUSES = ['judged', 'judge_partial', 'judge_skipped', 'judge_failed'] as const;
+export const judgeStatusLabel = (status: string) =>
+  known('quality.runs.judgeStatus', status, JUDGE_STATUSES);
+
+const ANSWER_ERRORS = [
+  'auth',
+  'rate_limit',
+  'unavailable',
+  'bad_request',
+  'unknown',
+  'at_field',
+  'empty',
+] as const;
+export const answerErrorLabel = (kind: string) =>
+  known('quality.runs.answerErrors', kind, ANSWER_ERRORS);
+
+export const modeLabel = (mode: string | undefined) =>
+  known('quality.runs.modes', mode ?? 'retrieval', ['retrieval', 'answer']);
+
+/** The rerank setting recorded with a run; null when the run does not say. */
+export function rerankOf(
+  settings: Record<string, unknown> | null | undefined,
+): { enabled: boolean; model: string | null; fallbacks: number } | null {
+  const raw = settings?.['rerank'];
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as { enabled?: unknown; model?: unknown; fallbacks?: unknown };
+  return {
+    enabled: value.enabled === true,
+    model: typeof value.model === 'string' ? value.model : null,
+    fallbacks: typeof value.fallbacks === 'number' ? value.fallbacks : 0,
+  };
 }
 
 export const evalPaths = {

@@ -66,7 +66,7 @@ function ContextBody({ messageId }: { messageId: string }) {
   return <ContextDetails context={query.data} />;
 }
 
-const PARTS = ['instructions', 'pinned', 'retrieved', 'history', 'question'] as const;
+const PARTS = ['instructions', 'pinned', 'retrieved', 'summary', 'history', 'question'] as const;
 type Part = (typeof PARTS)[number];
 
 interface PartRow {
@@ -81,11 +81,16 @@ function formatScore(value: unknown): string {
 
 function ContextDetails({ context }: { context: MessageContext }) {
   const { composition } = context;
+  // The summary is a part only when one was sent.
+  const parts = PARTS.filter((key) => key !== 'summary' || (composition.summary ?? 0) > 0);
+  const summary = context.summary ?? null;
+  const excluded = context.at_field_excluded.length > 0 ? 1 : 0;
+  const cardsBefore = 1 + excluded + ((composition.warnings ?? []).length > 0 ? 1 : 0);
   const rows: PartRow[] = [
-    ...PARTS.map((key) => ({
+    ...parts.map((key) => ({
       key,
       label: t(`sessions.context.parts.${key}`),
-      tokens: composition[key],
+      tokens: composition[key] ?? 0,
     })),
     { key: 'total', label: t('sessions.context.parts.total'), tokens: composition.total },
   ];
@@ -145,7 +150,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
           <ul className={styles.scores}>
             {entries.map(([name, value]) => (
               <li key={name}>
-                {name} {formatScore(value)}
+                {name === 'rerank_score' ? 'rerank' : name} {formatScore(value)}
               </li>
             ))}
           </ul>
@@ -185,12 +190,12 @@ function ContextDetails({ context }: { context: MessageContext }) {
 
       <Card index={1} title={t('sessions.context.composition')} className={styles.card}>
         <div className={styles.bar} aria-hidden="true">
-          {PARTS.map((key) => (
+          {parts.map((key) => (
             <span
               key={key}
               className={styles.segment}
               data-part={key}
-              style={{ width: `${(composition[key] / total) * 100}%` }}
+              style={{ width: `${((composition[key] ?? 0) / total) * 100}%` }}
             />
           ))}
         </div>
@@ -256,8 +261,21 @@ function ContextDetails({ context }: { context: MessageContext }) {
         </Card>
       ) : null}
 
+      {summary ? (
+        <Card
+          index={cardsBefore + 1}
+          title={t('sessions.context.summaryTitle')}
+          className={styles.card}
+        >
+          <p className={styles.note}>
+            {t('sessions.context.summaryNote', { model: summary.model, count: summary.turns })}
+          </p>
+          <pre className={styles.pre}>{summary.text}</pre>
+        </Card>
+      ) : null}
+
       <Card
-        index={2 + (context.at_field_excluded.length > 0 ? 1 : 0) + (warnings.length > 0 ? 1 : 0)}
+        index={cardsBefore + (summary ? 2 : 1)}
         title={t('sessions.context.itemsTitle')}
         className={styles.card}
       >

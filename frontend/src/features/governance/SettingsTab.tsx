@@ -9,6 +9,7 @@ import {
   type SettingValue,
 } from '../../api/governance';
 import { queryKeys } from '../../api/keys';
+import { providersApi } from '../../api/resources';
 import {
   Badge,
   Button,
@@ -42,14 +43,92 @@ import {
 
 type Drafts = Record<string, string | boolean>;
 
+const JUDGE_PROVIDER = 'eval_judge_provider';
+const JUDGE_MODEL = 'eval_judge_model';
+
+/** The judge of answer evaluations is chosen among the providers, never typed. */
+function JudgeField({
+  setting,
+  draft,
+  error,
+  providerId,
+  onChange,
+}: {
+  setting: EditableSetting;
+  draft: string;
+  error: string | undefined;
+  providerId: string;
+  onChange: (value: string) => void;
+}) {
+  const isModel = setting.key === JUDGE_MODEL;
+  const providers = useQuery({
+    queryKey: queryKeys.providers,
+    queryFn: ({ signal }) => providersApi.list({ signal }),
+    retry: false,
+  });
+  const models = useQuery({
+    queryKey: queryKeys.providerModels(providerId),
+    queryFn: ({ signal }) => providersApi.models(providerId, { signal }),
+    enabled: isModel && providerId !== '',
+    retry: false,
+  });
+  const label = settingLabel(setting.key) ?? setting.key;
+  const hint = settingDescription(setting.key);
+  // Without the lists the value can still be seen and typed.
+  if (isModel ? models.isError : providers.isError) {
+    return (
+      <TextField
+        label={label}
+        hint={t('governance.settings.judgeModelsFailed')}
+        error={error}
+        mono
+        value={draft}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  }
+  const known = isModel
+    ? (models.data ?? []).map((m) => ({ value: m.id, label: m.display_name || m.id }))
+    : (providers.data ?? [])
+        .filter((p) => p.enabled && p.configured)
+        .map((p) => ({ value: p.id, label: p.display_name }));
+  const options = [
+    {
+      value: '',
+      label: t(
+        isModel && providerId !== ''
+          ? 'governance.settings.chooseJudgeModel'
+          : 'governance.settings.noJudge',
+      ),
+    },
+    ...known,
+    ...(draft !== '' && !known.some((o) => o.value === draft)
+      ? [{ value: draft, label: draft }]
+      : []),
+  ];
+  return (
+    <Select
+      label={label}
+      hint={hint}
+      error={error}
+      value={draft}
+      options={options}
+      disabled={isModel && providerId === ''}
+      onValueChange={onChange}
+    />
+  );
+}
+
 function SettingField({
   setting,
   draft,
   error,
+  judgeProvider,
   onChange,
   onReset,
   resetting,
 }: {
+  judgeProvider: string;
   setting: EditableSetting;
   draft: string | boolean;
   error: string | undefined;
@@ -63,7 +142,15 @@ function SettingField({
   const name = settingLabel(setting.key) ?? setting.key;
   return (
     <>
-      {kind === 'boolean' ? (
+      {setting.key === JUDGE_PROVIDER || setting.key === JUDGE_MODEL ? (
+        <JudgeField
+          setting={setting}
+          draft={String(draft)}
+          error={error}
+          providerId={judgeProvider}
+          onChange={onChange}
+        />
+      ) : kind === 'boolean' ? (
         <Switch
           label={label}
           hint={error ?? hint}
@@ -181,8 +268,18 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
 
   const groups = [...new Set(data.editable.map((s) => s.group))];
 
+  const providerSetting = data.editable.find((s) => s.key === JUDGE_PROVIDER);
+  const judgeProvider = String(
+    drafts[JUDGE_PROVIDER] ?? (providerSetting ? initialDraft(providerSetting) : ''),
+  );
+
   const setDraft = (key: string, value: string | boolean) => {
-    setDrafts((current) => ({ ...current, [key]: value }));
+    // A model belongs to its provider: choosing another one (or none) forgets it.
+    setDrafts((current) => ({
+      ...current,
+      [key]: value,
+      ...(key === JUDGE_PROVIDER ? { [JUDGE_MODEL]: '' } : {}),
+    }));
     setErrors((current) => Object.fromEntries(Object.entries(current).filter(([k]) => k !== key)));
   };
 
@@ -203,6 +300,11 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
       const parsed = parseDraft(setting, drafts[setting.key] ?? initialDraft(setting));
       if (parsed.ok) body[setting.key] = parsed.value;
       else found[setting.key] = parsed.message;
+    }
+    const judgeModel = settings.find((s) => s.key === JUDGE_MODEL);
+    if (judgeModel && judgeProvider !== '') {
+      const chosen = drafts[JUDGE_MODEL] ?? initialDraft(judgeModel);
+      if (chosen === '') found[JUDGE_MODEL] = t('governance.settings.judgeModelRequired');
     }
     setGroupErrors((current) =>
       Object.fromEntries(Object.entries(current).filter(([k]) => k !== group)),
@@ -298,6 +400,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
                     setting={setting}
                     draft={drafts[setting.key] ?? initialDraft(setting)}
                     error={errors[setting.key]}
+                    judgeProvider={judgeProvider}
                     onChange={(value) => setDraft(setting.key, value)}
                     onReset={() => void reset(setting)}
                     resetting={resetting === setting.key}

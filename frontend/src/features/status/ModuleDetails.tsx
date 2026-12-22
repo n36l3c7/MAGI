@@ -4,7 +4,7 @@ import { t } from '../../i18n';
 import { formatBytes, formatDateTime, formatNumber } from '../../lib/format';
 import { providersFromDetails, type ProviderCell } from './board';
 import { readBalthasar, readCasper, readMelchior, readRuntime, readUptime } from './details';
-import { formatAge, uptimeText } from './labels';
+import { formatAge, rerankStateText, uptimeParts } from './labels';
 import styles from './StatusPage.module.css';
 
 export function Fact({
@@ -34,17 +34,21 @@ export function UptimeDetails({ details }: { details: Record<string, unknown> | 
     <div role="group" aria-label={t('status.uptime.title')}>
       <p className={styles.sub}>{t('status.uptime.title')}</p>
       <dl className={styles.facts}>
-        {periods.map((u) => (
-          <Fact key={u.period} label={t(`status.uptime.periods.${u.period}`)} data>
-            {uptimeText(u.percent)}
-            {u.percent !== null && u.unknownSeconds >= 60 ? (
-              <span className={styles.note}>
-                {' '}
-                ({t('status.uptime.gap', { time: formatAge(u.unknownSeconds) })})
-              </span>
-            ) : null}
-          </Fact>
-        ))}
+        {periods.map((u) => {
+          const { main, known } = uptimeParts(u.period, u.percent, u.unknownSeconds);
+          return (
+            <Fact key={u.period} label={t(`status.uptime.periods.${u.period}`)} data>
+              {main}
+              {u.percent !== null && u.unknownSeconds >= 60 ? (
+                <span className={styles.note}>
+                  {' '}
+                  ({known ? `${t('status.uptime.known', { value: known })}, ` : ''}
+                  {t('status.uptime.gap', { time: formatAge(u.unknownSeconds) })})
+                </span>
+              ) : null}
+            </Fact>
+          );
+        })}
       </dl>
     </div>
   );
@@ -126,6 +130,15 @@ export function MelchiorDetails({ details }: { details: Record<string, unknown> 
           </Fact>
         ) : null}
         <Fact label={t('status.details.melchior.indexer')}>{indexer}</Fact>
+        {d.reranker ? (
+          <Fact label={t('status.details.melchior.reranker')}>
+            {rerankStateText(d.reranker.state)}
+            {d.reranker.enabled && d.reranker.model ? (
+              <span className={`${styles.note} ${styles.data}`}> {d.reranker.model}</span>
+            ) : null}
+            {d.reranker.note ? <span className={styles.note}> ({d.reranker.note})</span> : null}
+          </Fact>
+        ) : null}
       </dl>
       {d.hasCounts ? (
         <>

@@ -25,6 +25,8 @@ import { useSourceItems } from './sourceActions';
 import { canGiveFeedback, useAnswerFeedback } from './useAnswerFeedback';
 import { atFieldCountText, isTlpExclusion, tlpExclusionText } from './atField';
 import styles from './Thread.module.css';
+import { Suggestions } from './Suggestions';
+import { SummaryStrip, useSessionSummary } from './SummaryStrip';
 import type { LiveAnswer } from './liveState';
 
 /** What the reader needs to open a source: any citation carries it. */
@@ -45,6 +47,10 @@ interface Props {
   onStop: () => void;
   onOpenCitation: OpenCitation;
   onOpenContext: (messageId: string) => void;
+  /** Puts a suggested question in the composer; null when suggestions are not offered. */
+  onSuggest?: ((text: string) => void) | null;
+  /** Suggestions that arrived on the live channel. */
+  liveSuggestions?: { messageId: string; items: string[] } | null;
 }
 
 /** Distance from the bottom, in pixels, within which the thread follows new text. */
@@ -83,6 +89,8 @@ export function Thread({
   onStop,
   onOpenCitation,
   onOpenContext,
+  onSuggest = null,
+  liveSuggestions = null,
 }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -115,6 +123,16 @@ export function Thread({
 
   // The live answer stands in for its own (still unfinished) saved copy.
   const shown = live ? messages.filter((m) => m.id !== live.messageId) : messages;
+  const summary = useSessionSummary(session.id, messages.length > 0);
+
+  // Suggestions belong to the last answer only, once nothing else is being written.
+  const last = !live && !waiting ? messages[messages.length - 1] : undefined;
+  const suggestions =
+    onSuggest && last?.role === 'assistant' && !last.redacted && last.status === 'complete'
+      ? liveSuggestions?.messageId === last.id
+        ? liveSuggestions.items
+        : (last.suggestions ?? [])
+      : [];
 
   const toggleUp = (id: string, rating: 'up' | 'down' | null) => {
     if (rating === 'up') feedback.remove(id);
@@ -224,6 +242,12 @@ export function Thread({
                   onRemoveFeedback={() => feedback.remove(message.id)}
                 />
               )}
+              {onSuggest && suggestions.length > 0 && message.id === last?.id ? (
+                <Suggestions items={suggestions} onUse={onSuggest} onCopy={copy} />
+              ) : null}
+              {summary.data?.up_to_message_id === message.id ? (
+                <SummaryStrip summary={summary.data} onCopy={copy} bindSource={citationMenu.bind} />
+              ) : null}
             </li>
           ))}
           <li className={styles.item}>

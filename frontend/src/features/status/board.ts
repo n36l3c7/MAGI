@@ -5,7 +5,7 @@ import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { MODULE_IDS, type ModuleId } from '../shell/useSystemStatus';
 import { readBalthasar, readCasper, readMelchior, readUptime } from './details';
-import { reasonText, uptimeText } from './labels';
+import { reasonText, uptimeParts } from './labels';
 
 export type QueryState = 'pending' | 'error' | 'success';
 
@@ -187,6 +187,13 @@ function balthasarFacts(details: Record<string, unknown> | null): string[] {
   return facts;
 }
 
+function uptimeLine(percent: number | null, unknownSeconds: number): string {
+  const { main, known } = uptimeParts('24h', percent, unknownSeconds);
+  return known
+    ? t('status.uptime.lineKnown', { value: main, known })
+    : t('status.uptime.line', { value: main });
+}
+
 /** The three modules in canonical order. */
 export function buildModules(data: SystemStatusResponse | undefined): ModuleView[] {
   return MODULE_IDS.map((id) => {
@@ -208,7 +215,7 @@ export function buildModules(data: SystemStatusResponse | undefined): ModuleView
       word: levelWord(level),
       reason: module ? reasonText(module.label, module.status) : null,
       facts,
-      uptime: day ? t('status.uptime.line', { value: uptimeText(day.percent) }) : null,
+      uptime: day ? uptimeLine(day.percent, day.unknownSeconds) : null,
     };
   });
 }

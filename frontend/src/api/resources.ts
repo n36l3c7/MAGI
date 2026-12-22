@@ -29,6 +29,8 @@ import type {
   EvalCaseBody,
   EvalRun,
   EvalRunCreate,
+  EvalRunList,
+  SessionSummary,
   EntityDetail,
   EntityOverride,
   EntityOverrideIn,
@@ -189,6 +191,12 @@ export const sessionsApi = {
     api.put<CollectionSelection>(`/sessions/${id}/collections`, { collection_ids: collectionIds }),
   messageContext: (messageId: Uuid, o?: Signal) =>
     api.get<MessageContext>(`/messages/${messageId}/context`, undefined, withSignal(o)),
+  summary: (id: Uuid, o?: Signal) =>
+    api.get<{ summary: SessionSummary | null }>(
+      `/sessions/${id}/summary`,
+      undefined,
+      withSignal(o),
+    ),
   usedVersion: (id: Uuid, documentId: Uuid, number: number, o?: Signal) =>
     api.get<UsedVersion>(
       `/sessions/${id}/sources/${documentId}/versions/${number}`,
@@ -337,7 +345,7 @@ export const evaluationApi = {
     }
   },
   runs: (params: PageParams = {}, o?: Signal) =>
-    api.get<{ items: EvalRun[]; total: number }>('/evaluation/runs', { ...params }, withSignal(o)),
+    api.get<EvalRunList>('/evaluation/runs', { ...params }, withSignal(o)),
   run: (id: Uuid, o?: Signal) =>
     api.get<EvalRun>(`/evaluation/runs/${id}`, undefined, withSignal(o)),
   createRun: (body: EvalRunCreate) => api.post<EvalRun>('/evaluation/runs', body),

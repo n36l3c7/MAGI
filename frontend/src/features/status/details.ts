@@ -43,6 +43,13 @@ export interface MelchiorDetails {
   ready: number | null;
   error: number | null;
   hasCounts: boolean;
+  /** The second search stage; null when the server does not send it. */
+  reranker: {
+    enabled: boolean;
+    model: string | null;
+    state: string | null;
+    note: string | null;
+  } | null;
 }
 
 export function readMelchior(details: Obj | null): MelchiorDetails {
@@ -65,6 +72,15 @@ export function readMelchior(details: Obj | null): MelchiorDetails {
     ready: num(docs['ready']),
     error: num(docs['error']),
     hasCounts: Object.keys(docs).length > 0,
+    reranker:
+      'reranker' in d
+        ? {
+            enabled: obj(d['reranker'])['enabled'] === true,
+            model: str(obj(d['reranker'])['model']),
+            state: str(obj(d['reranker'])['state']),
+            note: str(obj(d['reranker'])['note']),
+          }
+        : null,
   };
 }
 

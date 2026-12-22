@@ -20,6 +20,17 @@ export const governanceStrings = {
     groupModel: 'Modello',
     groupUser: 'Utente',
     deletedUser: 'Utente eliminato',
+    groupPurpose: 'Scopo',
+    purpose: 'Scopo',
+    anyPurpose: 'Tutti gli scopi',
+    purposes: {
+      answer: 'Risposte in chat',
+      judge: 'Giudizio delle risposte',
+      summary: 'Riassunti delle sessioni',
+      suggestions: 'Domande suggerite',
+      eval_answer: 'Risposte di valutazione',
+    },
+    calls: 'Chiamate',
     totals: 'Totali del periodo',
     answers: 'Risposte',
     inputTokens: 'Token in ingresso',
@@ -98,6 +109,10 @@ export const governanceStrings = {
     copied: 'Chiave copiata.',
     copyFailed: 'Non riesco a copiare negli appunti.',
     empty: 'Nessuna impostazione disponibile.',
+    noJudge: 'Nessun giudice',
+    chooseJudgeModel: 'Scegli il modello del giudice',
+    judgeModelRequired: 'Scegli il modello del giudice, oppure «Nessun giudice».',
+    judgeModelsFailed: 'Non riesco a elencare i modelli: scrivi il nome a mano.',
     groups: {
       context: 'Contesto',
       search: 'Ricerca',
@@ -105,9 +120,16 @@ export const governanceStrings = {
       live: 'Sessioni dal vivo',
       system: 'Sistema',
       chat: 'Chat',
+      evaluation: 'Valutazione',
       governance: 'Governo',
     },
     labels: {
+      rerank_enabled: 'Riordino dei risultati (rerank)',
+      rerank_model: 'Modello di riordino',
+      rerank_top_n: 'Risultati da riordinare',
+      suggestions_enabled: 'Domande suggerite dopo le risposte',
+      eval_judge_provider: 'Provider del giudice',
+      eval_judge_model: 'Modello del giudice',
       context_token_budget: 'Budget di token del contesto',
       context_safety_margin: 'Margine di sicurezza dei token',
       context_retrieved_limit: 'Passaggi trovati nel contesto',
@@ -134,10 +156,21 @@ export const governanceStrings = {
       status_history_days: 'Conservazione dello storico dello stato (giorni)',
       model_knowledge_default: 'Conoscenza del modello: valore predefinito',
       chat_max_tokens: 'Token massimi di una risposta',
+      history_summary_enabled: 'Riassumi i turni vecchi nelle sessioni lunghe',
       currency: 'Valuta dei costi',
       api_key_max_days: 'Durata massima delle chiavi API (giorni)',
     },
     descriptions: {
+      rerank_enabled:
+        'Un secondo modello locale riordina i risultati della ricerca. Al primo uso viene scaricato (circa 470 MB).',
+      rerank_model:
+        'Ogni modello diverso da quello predefinito va indicato con il suo commit: nome/modello@<40 caratteri esadecimali>.',
+      rerank_top_n: 'Quanti dei migliori risultati il secondo modello riordina.',
+      suggestions_enabled:
+        'Dopo una risposta propone fino a tre domande (una piccola chiamata in più al modello della sessione).',
+      eval_judge_provider:
+        'Il modello che dà i voti nelle valutazioni delle risposte. Il giudice legge solo ciò che il suo provider può leggere.',
+      eval_judge_model: 'Il modello del giudice tra quelli del provider scelto.',
       context_token_budget: 'Quanti token al massimo si mandano al modello a ogni domanda.',
       context_safety_margin: 'Token lasciati liberi per non sforare il limite del modello.',
       context_retrieved_limit: 'Quanti passaggi trovati entrano al massimo nel contesto.',
@@ -167,6 +200,8 @@ export const governanceStrings = {
       model_knowledge_default:
         'Se le nuove sessioni possono usare le conoscenze del modello oltre ai documenti.',
       chat_max_tokens: 'Lunghezza massima di una risposta del modello.',
+      history_summary_enabled:
+        'Se attivo, le sessioni lunghe fanno una chiamata in più, a pagamento, al modello della sessione; se disattivo, i turni vecchi escono dal contesto.',
       currency: 'Codice della valuta dei prezzi: tre lettere maiuscole, per esempio EUR.',
       api_key_max_days: 'Dopo quanti giorni una chiave API scade al massimo.',
     },
