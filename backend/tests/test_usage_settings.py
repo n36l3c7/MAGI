@@ -608,7 +608,11 @@ EXPECTED_EDITABLE = {
         "history_summary_enabled": "bool",
     },
     "evaluation": {"eval_judge_provider": "string", "eval_judge_model": "string"},
-    "governance": {"currency": "string", "api_key_max_days": "int"},
+    "governance": {
+        "currency": "string",
+        "api_key_max_days": "int",
+        "sharing_review_required": "bool",
+    },
 }
 
 

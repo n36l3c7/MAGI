@@ -45,6 +45,7 @@ async def test_seeded_roles_have_exact_permissions(db_session: AsyncSession) -> 
         "documents.read_shared",
         "documents.write_own",
         "api_keys.use",
+        "comments.write",
     }
     assert set(roles["editor"].permissions) == {
         "sessions.use",
@@ -56,6 +57,8 @@ async def test_seeded_roles_have_exact_permissions(db_session: AsyncSession) -> 
         "entities.edit",
         "evaluation.read",
         "api_keys.use",
+        "comments.write",
+        "templates.manage",
     }
     assert set(roles["admin"].permissions) == permissions.ALL_PERMISSIONS
     assert set(roles["reader"].permissions) == permissions.READER_PERMISSIONS

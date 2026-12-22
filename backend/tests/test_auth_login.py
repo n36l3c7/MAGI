@@ -90,6 +90,7 @@ async def test_login_success_returns_full_session(
             "documents.read_shared",
             "documents.write_own",
             "api_keys.use",
+            "comments.write",
         ]
     )
     assert data["session"]["state"] == "full"

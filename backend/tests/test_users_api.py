@@ -20,6 +20,7 @@ READER = [
     "documents.read_shared",
     "documents.write_own",
     "api_keys.use",
+    "comments.write",
 ]
 
 

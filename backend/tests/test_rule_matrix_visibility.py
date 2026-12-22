@@ -93,6 +93,24 @@ DOC_PROBES = [
         "/documents/{doc}/entities/overrides",
         params={"type": "ip", "value": IP_P},
     ),
+    Probe("comments", "GET", "/documents/{doc}/comments"),
+    Probe("comment", "POST", "/documents/{doc}/comments", {"body": "hello @author"}),
+    Probe("mentionable", "GET", "/documents/{doc}/mentionable"),
+    Probe("reviewed", "POST", "/documents/{doc}/reviewed"),
+    Probe("review_date", "PATCH", "/documents/{doc}", {"review_by": "2030-01-01"}),
+    Probe("share_request", "POST", "/documents/{doc}/share-requests", {}),
+    Probe(
+        "pin_in_template",
+        "POST",
+        "/session-templates",
+        {"name": "Probe", "pinned_document_ids": ["{doc}"]},
+    ),
+    Probe(
+        "pin_in_shared_template",
+        "POST",
+        "/session-templates",
+        {"name": "Probe", "visibility": "shared", "pinned_document_ids": ["{doc}"]},
+    ),
     Probe("pin", "PUT", "/sessions/{sid}/sources/{doc}", {"state": "pinned"}),
     Probe("exclude", "PUT", "/sessions/{sid}/sources/{doc}", {"state": "excluded"}),
     Probe("clear", "PUT", "/sessions/{sid}/sources/{doc}", {"state": "none"}),
@@ -102,7 +120,8 @@ DOC_PROBES = [
 
 async def run(a: Actor, p: Probe, doc: str) -> Any:
     ids = {"doc": doc, "sid": a.session_id or new_id()}
-    return await send(a.client, p.method, p.path, ids, json=p.json, params=p.params)
+    body = json.loads(json.dumps(p.json).replace("{doc}", doc))
+    return await send(a.client, p.method, p.path, ids, json=body, params=p.params)
 
 
 GROUPS = {
@@ -119,6 +138,16 @@ GROUPS = {
         "reindex",
     ),
     "entity_overrides": ("entity_override_add", "entity_override_clear"),
+    "team_work": (
+        "comments",
+        "comment",
+        "mentionable",
+        "reviewed",
+        "review_date",
+        "share_request",
+        "pin_in_template",
+        "pin_in_shared_template",
+    ),
     "session_sources": ("pin", "exclude", "clear", "cited_version"),
 }
 
@@ -210,6 +239,13 @@ async def snapshot(w: World, actor: Actor) -> tuple[dict[str, Any], list[str]]:
         await get("audit_p", "/audit", target_id=w.docs["personal"])
         await get("audit_dp", "/audit", target_id=w.docs["deleted_personal"])
     await get("sessions", "/sessions")
+    for state in ("none", "due", "overdue"):
+        await get(f"review_{state}", "/documents", review=state)
+    await get("review_counts", "/documents/review-counts")
+    await get("templates", "/session-templates")
+    if actor.name != "reader":
+        await get("share_requests", "/share-requests")
+    await get("notifications", "/notifications", limit=100)
     return out, raw
 
 
@@ -229,6 +265,8 @@ def check_snapshot(w: World, actor: Actor, snap: dict[str, Any], raw: list[str])
         failures.append(f"{actor.name}: collection filter")
     if {x["id"] for x in snap["trash"]["items"]} - {w.docs["deleted_shared"]}:
         failures.append(f"{actor.name}: trash lists someone else's deleted document")
+    if snap["review_counts"] != {"due": 0, "overdue": 0, "none": len(shared_live)}:
+        failures.append(f"{actor.name}: review counts {snap['review_counts']}")
     unknown = snap[f"entity_ip_{UNKNOWN_IP}"]
     for kind, value in (("ip", IP_P), ("hash", HASH_P), ("cve", CVE_P)):
         if snap[f"entity_{kind}_{value}"] != unknown:
@@ -256,6 +294,12 @@ async def test_personal_document_never_shows_in_lists_counts_search_or_audit(wor
     for query in SEARCHES:
         ids, _ = await hit_ids(author, query, False)
         assert w.docs["personal"] in ids, query
+
+    # It has comments and a review date long past: neither may surface anywhere.
+    url = f"{API}/documents/{w.docs['personal']}"
+    r = await author.post(f"{url}/comments", json={"body": f"note {CANARY_P}"})
+    assert r.status_code == 201, r.text
+    assert (await author.patch(url, json={"review_by": "2020-01-01"})).status_code == 200
 
     first: dict[str, tuple[dict[str, Any], list[str]]] = {}
     failures: list[str] = []

@@ -38,6 +38,12 @@ ALL_KINDS = {
     "evaluation.run_finished",
     "budget.warning",
     "api_key.expiring",
+    "comment.mention",
+    "comment.reply",
+    "comment.on_my_document",
+    "share_request.created",
+    "share_request.decided",
+    "document.review_due",
 }
 # Every kind is on, the opt-in switch is off.
 DEFAULTS = {**dict.fromkeys(ALL_KINDS, True), "session.team_shared": False}

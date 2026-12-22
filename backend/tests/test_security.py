@@ -213,6 +213,10 @@ def test_permission_catalogue() -> None:
         "evaluation.manage",
         "usage.read",
         "api_keys.use",
+        "comments.write",
+        "comments.moderate",
+        "documents.review",
+        "templates.manage",
     }
     assert permissions.effective(["sessions.use", "bogus"]) == {"sessions.use"}
     assert permissions.unknown_permissions(["bogus", "audit.read"]) == {"bogus"}

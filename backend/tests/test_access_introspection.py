@@ -67,6 +67,8 @@ PROTECTED_MODELS = frozenset(
         "SessionSource",
         "SessionSummary",
         "SessionSummaryAnswer",
+        "DocumentComment",
+        "ShareRequest",
     }
 )
 PROTECTED_TABLES = (
@@ -83,6 +85,8 @@ PROTECTED_TABLES = (
     "session_sources",
     "session_summaries",
     "session_summary_answers",
+    "document_comments",
+    "share_requests",
 )
 BUILDERS = frozenset({"select", "update", "delete", "exists", "insert", "pg_insert"})
 SQLALCHEMY_MODULES = frozenset({"sa", "sqlalchemy"})
@@ -92,6 +96,11 @@ AUTHORIZING_HELPERS: frozenset[tuple[str, str]] = frozenset(
     {
         ("casper/routes/documents.py", "_load"),
         ("casper/routes/documents.py", "_load_for_edit"),
+        ("casper/routes/comments.py", "_readable"),
+        ("casper/routes/share_requests.py", "_open_to"),
+        ("casper/routes/share_requests.py", "_select"),
+        ("casper/session_templates.py", "_visible"),
+        ("casper/notify.py", "_readers"),
         ("melchior/search.py", "documents"),
         ("melchior/search.py", "chunks"),
         ("melchior/search.py", "select_chunks"),

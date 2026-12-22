@@ -167,6 +167,8 @@ async def test_full_pipeline(
             "version_id": str(s1.version_id),
             "title": s1.title,
             "heading_path": s1.heading_path,
+            "review_overdue": False,
+            "last_reviewed_at": None,
         }
     ]
     assert done["context"] == {

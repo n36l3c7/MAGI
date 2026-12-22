@@ -62,6 +62,7 @@ class Env:
     clock: FakeClock
     general_id: str
     make_user: MakeUser
+    client_for: ClientFor
 
     async def ok(self, r: httpx.Response) -> Any:
         assert r.status_code < 300, r.text
@@ -423,7 +424,98 @@ async def _revoke_user_key(e: Env) -> httpx.Response:
     return await e.c.delete(f"{API}/users/{e.admin.id}/api-keys/{key['id']}")
 
 
+async def _comment(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/documents/{await e.doc()}/comments", json={"body": "why?"})
+
+
+async def _comment_url(e: Env) -> str:
+    return f"{API}/comments/{(await e.ok(await _comment(e)))['id']}"
+
+
+async def _edit_comment(e: Env) -> httpx.Response:
+    return await e.c.patch(await _comment_url(e), json={"body": "because"})
+
+
+async def _delete_comment(e: Env) -> httpx.Response:
+    return await e.c.delete(await _comment_url(e))
+
+
+async def _resolve_comment(e: Env) -> httpx.Response:
+    return await e.c.post(f"{await _comment_url(e)}/resolve")
+
+
+async def _reopen_comment(e: Env) -> httpx.Response:
+    url = await _comment_url(e)
+    await e.ok(await e.c.post(f"{url}/resolve"))
+    return await e.c.post(f"{url}/reopen")
+
+
+async def _reviewed(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/documents/{await e.doc()}/reviewed")
+
+
+async def _require_review(e: Env) -> None:
+    await e.ok(await e.c.put(f"{API}/settings", json={"sharing_review_required": True}))
+
+
+async def _ask_to_share(e: Env) -> httpx.Response:
+    await _require_review(e)
+    return await e.c.post(f"{API}/documents/{await e.doc()}/share-requests", json={})
+
+
+async def _request_of_another(e: Env) -> str:
+    """A pending request the admin may decide."""
+    await _require_review(e)
+    c = await e.client_for(await e.make_user(role="editor"))
+    body = {"title": "Theirs", "collection_id": e.general_id, "content": "x"}
+    did = (await e.ok(await c.post(f"{API}/documents", json=body)))["id"]
+    request = await e.ok(await c.post(f"{API}/documents/{did}/share-requests", json={}))
+    return f"{API}/share-requests/{request['id']}"
+
+
+async def _approve(e: Env) -> httpx.Response:
+    return await e.c.post(f"{await _request_of_another(e)}/approve")
+
+
+async def _reject(e: Env) -> httpx.Response:
+    return await e.c.post(f"{await _request_of_another(e)}/reject", json={"note": "not yet"})
+
+
+async def _withdraw(e: Env) -> httpx.Response:
+    request = await e.ok(await _ask_to_share(e))
+    return await e.c.post(f"{API}/share-requests/{request['id']}/withdraw")
+
+
+async def _create_template(e: Env) -> httpx.Response:
+    return await e.c.post(
+        f"{API}/session-templates", json={"name": "Triage", "visibility": "shared"}
+    )
+
+
+async def _update_template(e: Env) -> httpx.Response:
+    template = await e.ok(await _create_template(e))
+    return await e.c.patch(f"{API}/session-templates/{template['id']}", json={"name": "Renamed"})
+
+
+async def _delete_template(e: Env) -> httpx.Response:
+    template = await e.ok(await _create_template(e))
+    return await e.c.delete(f"{API}/session-templates/{template['id']}")
+
+
 RECIPES: dict[str, Recipe] = {
+    "POST /api/v1/documents/{doc_id}/comments": _comment,
+    "PATCH /api/v1/comments/{comment_id}": _edit_comment,
+    "DELETE /api/v1/comments/{comment_id}": _delete_comment,
+    "POST /api/v1/comments/{comment_id}/resolve": _resolve_comment,
+    "POST /api/v1/comments/{comment_id}/reopen": _reopen_comment,
+    "POST /api/v1/documents/{doc_id}/reviewed": _reviewed,
+    "POST /api/v1/documents/{doc_id}/share-requests": _ask_to_share,
+    "POST /api/v1/share-requests/{request_id}/approve": _approve,
+    "POST /api/v1/share-requests/{request_id}/reject": _reject,
+    "POST /api/v1/share-requests/{request_id}/withdraw": _withdraw,
+    "POST /api/v1/session-templates": _create_template,
+    "PATCH /api/v1/session-templates/{template_id}": _update_template,
+    "DELETE /api/v1/session-templates/{template_id}": _delete_template,
     "POST /api/v1/api-keys": _create_key,
     "DELETE /api/v1/api-keys/{key_id}": _revoke_key,
     "DELETE /api/v1/users/{user_id}/api-keys/{key_id}": _revoke_user_key,
@@ -516,7 +608,7 @@ async def test_mutating_route_writes_an_audit_event(
     fake_embedder: Any,
 ) -> None:
     admin = await make_user("boss", role="admin")
-    env = Env(await client_for(admin), admin, db_session, clock, general_id, make_user)
+    env = Env(await client_for(admin), admin, db_session, clock, general_id, make_user, client_for)
     recipe = RECIPES[route]
     # The recipe arranges what it needs (writing events of its own) and makes the call
     # under test last: snapshot the event ids right before every request it sends.
