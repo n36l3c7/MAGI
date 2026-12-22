@@ -40,7 +40,9 @@ type KindKey =
   | 'document_index_failed'
   | 'feedback_received'
   | 'provider_down'
-  | 'evaluation_run_finished';
+  | 'evaluation_run_finished'
+  | 'budget_warning'
+  | 'api_key_expiring';
 type Filter = 'all' | 'unread';
 
 const failure = (error: unknown) =>

@@ -11,6 +11,7 @@ export const NOTIFICATION_KINDS = [
   'provider.down',
   'evaluation.run_finished',
   'budget.warning',
+  'api_key.expiring',
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
@@ -23,10 +24,11 @@ export interface NotificationParams {
   provider_name?: string;
   run_label?: string;
   percent?: number | string;
+  key_name?: string;
 }
 
 export interface NotificationLink {
-  type: 'session' | 'document' | 'run' | 'provider';
+  type: 'session' | 'document' | 'run' | 'provider' | 'api_keys';
   id: string;
   message_id?: string;
 }

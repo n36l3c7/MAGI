@@ -52,6 +52,7 @@ export const notificationsStrings = {
     provider_down: 'Provider non raggiungibili',
     evaluation_run_finished: 'Esecuzioni di valutazione terminate',
     budget_warning: 'Budget dei provider vicino al limite',
+    api_key_expiring: 'Chiavi API in scadenza',
   },
   sentences: {
     someone: 'Qualcuno',
@@ -75,6 +76,8 @@ export const notificationsStrings = {
     runFinished: 'L’esecuzione «{label}» è terminata.',
     budgetWarning: 'Il budget mensile di {name} ha superato la soglia di avviso.',
     budgetWarningPercent: 'Il budget mensile di {name} ha raggiunto il {percent}%.',
+    apiKeyExpiring: 'La chiave «{key_name}» scade tra pochi giorni.',
+    apiKeyExpiringPlain: 'Una tua chiave API scade tra pochi giorni.',
     runFinishedPlain: 'Un’esecuzione di valutazione è terminata.',
   },
   goShortcut: 'Vai alle notifiche',

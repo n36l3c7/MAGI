@@ -61,6 +61,10 @@ export function notificationText(item: NotificationItem): string {
         ? t('notifications.sentences.budgetWarningPercent', { name, percent: String(p.percent) })
         : t('notifications.sentences.budgetWarning', { name });
     }
+    case 'api_key.expiring':
+      return p.key_name
+        ? t('notifications.sentences.apiKeyExpiring', { key_name: p.key_name })
+        : t('notifications.sentences.apiKeyExpiringPlain');
     case 'evaluation.run_finished':
       return p.run_label
         ? t('notifications.sentences.runFinished', { label: p.run_label })
@@ -84,6 +88,8 @@ export function notificationPath(link: NotificationLink | null): string | null {
       return evalPaths.run(link.id);
     case 'provider':
       return paths.models;
+    case 'api_keys':
+      return paths.profileKeys;
     default:
       return null;
   }

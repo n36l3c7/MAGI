@@ -32,6 +32,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [paths.statusSettings]: [PERMISSIONS.settingsManage],
   // Everyone may see their own usage.
   [paths.profileUsage]: [],
+  // Personal API keys.
+  [paths.profileKeys]: [PERMISSIONS.apiKeysUse],
   [paths.account]: [],
   // Every signed-in user has notifications.
   [paths.notifications]: [],

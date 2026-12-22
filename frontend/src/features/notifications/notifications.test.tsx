@@ -393,7 +393,7 @@ describe('notifications page', () => {
     const { user } = render('/notifiche');
     const group = await screen.findByRole('group', { name: 'Eventi' });
     const switches = within(group).getAllByRole('switch');
-    expect(switches).toHaveLength(8);
+    expect(switches).toHaveLength(9);
     switches.forEach((s) => expect(s).toBeChecked());
     const save = screen.getByRole('button', { name: 'Salva le preferenze' });
     expect(save).toBeDisabled();
@@ -404,7 +404,7 @@ describe('notifications page', () => {
     const put = state.calls.find((c) => c.method === 'PUT')!;
     expect(put.path).toBe('/notifications/preferences');
     expect(put.body).toMatchObject({ 'provider.down': false, 'document.changed': true });
-    expect(Object.keys(put.body as object)).toHaveLength(8);
+    expect(Object.keys(put.body as object)).toHaveLength(9);
     expect(await screen.findByText('Preferenze salvate.')).toBeInTheDocument();
     expect(save).toBeDisabled();
   });
