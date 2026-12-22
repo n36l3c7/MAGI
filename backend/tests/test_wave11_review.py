@@ -71,7 +71,7 @@ async def test_feedback_audit_of_a_private_session_is_for_its_actor_only(
     ).status_code == 200
     assert (await put(actor, sid, mid, rating="up")).status_code == 200
     seen = await audit_actions(auditor, "feedback.")
-    assert [e["action"] for e in seen] == ["feedback.set"] and "N" not in str(seen)
+    assert [e["action"] for e in seen] == ["feedback.set"] and "'N'" not in str(seen)
 
 
 # --- 2. summary counts only readable answers -----------------------------------------------

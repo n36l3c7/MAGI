@@ -11,7 +11,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from magi.casper.deps import required_permission
+from magi.casper.deps import current_user, required_permission
 from magi.casper.models import LoginState, User
 from magi.main import create_app
 from tests.conftest import TEST_DATABASE_URL, ClientFor, MakeUser
@@ -19,7 +19,13 @@ from tests.helpers import audit_events, role_id
 
 pytestmark = pytest.mark.integration
 
-READER = ["sessions.use", "sessions.collaborate", "documents.read_shared", "documents.write_own"]
+READER = [
+    "sessions.use",
+    "sessions.collaborate",
+    "documents.read_shared",
+    "documents.write_own",
+    "api_keys.use",
+]
 TEMP_PASSWORD = "temporary passphrase 1"  # noqa: S105
 
 
@@ -181,19 +187,32 @@ def _api_routes(router: Any) -> list[tuple[Any, APIRoute]]:
     return found
 
 
+# Routes that need a full login session and no permission: the caller's own API keys are
+# listed and revoked even by an owner whose role lost ``api_keys.use``.
+OWN_ONLY = {("GET", "list_own_keys"), ("DELETE", "revoke_own_key")}
+
+
 def test_every_management_route_requires_a_permission() -> None:
     from magi.casper.routes import api_router
     from magi.casper.routes import auth as auth_routes
 
     checked = 0
+    own_only = set()
     for owner, route in _api_routes(api_router):
         if owner is auth_routes.router:
             continue
         perms = [p for p in map(required_permission, _calls(route.dependant)) if p]
+        if not perms and {(m, route.name) for m in route.methods or ()} <= OWN_ONLY:
+            assert current_user in _calls(route.dependant)
+            own_only |= {(m, route.name) for m in route.methods or ()}
+            checked += 1
+            continue
         assert perms, (
             f"{sorted(route.methods or [])} {owner.prefix}{route.path} has no require(...)"
         )
         checked += 1
+
+    assert own_only == OWN_ONLY
 
     # Cross-check against what the application actually serves.
     paths = create_app().openapi()["paths"]
