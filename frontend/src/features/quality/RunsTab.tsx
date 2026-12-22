@@ -16,6 +16,7 @@ import { formatDateTime } from '../../lib/format';
 import { qualityErrorText } from './errors';
 import { evalPaths, formatMetric, modeLabel, runPhase, runPhaseLabel } from './labels';
 import { NewRunDialog } from './NewRunDialog';
+import { RunProgress } from './RunProgress';
 import styles from './Quality.module.css';
 import { runName, useRuns } from './runs';
 
@@ -135,6 +136,16 @@ export function RunsTab() {
           {t('quality.runs.compareSelected', { count: chosen.length })}
         </Button>
       </div>
+      {(runs.data ?? [])
+        .filter((run) => runPhase(run) === 'running' && run.steps?.length)
+        .map((run) => (
+          <div key={run.id} className={styles.stack}>
+            <Link to={evalPaths.run(run.id)} {...menu.bind(run)}>
+              {t('quality.runs.inProgress', { name: runName(run, formatDateTime(run.started_at)) })}
+            </Link>
+            <RunProgress run={run} />
+          </div>
+        ))}
       {runs.isError ? (
         <div role="alert" className={styles.notice}>
           <p>{qualityErrorText(runs.error)}</p>

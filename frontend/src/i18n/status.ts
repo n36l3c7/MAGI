@@ -1,5 +1,6 @@
 /** Italian strings of the Stato page. */
 export const statusStrings = {
+  frameDescription: 'Salute dei moduli e gestione dell’istanza',
   title: 'Stato',
   checkDescription: 'controllo {time} · ogni 30 s',
   consoleView: 'Vista console',
@@ -135,6 +136,10 @@ export const statusStrings = {
     votes: 'Voti',
     alerts: 'Avvisi',
     instanceTitle: 'Istanza',
+    processTitle: 'Processi',
+    instanceId: 'Processo che risponde',
+    processes: 'Processi API',
+    connections: 'Connessioni dal vivo',
     versionLabel: 'Versione',
     embedding: 'Embedding',
     documents: 'Documenti pronti',

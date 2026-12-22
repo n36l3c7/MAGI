@@ -2,7 +2,7 @@ import { ErrorCode } from '../../api/errors';
 import { type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
-const CODE_MESSAGES: Record<string, StringKey> = {
+export const TEAM_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.insufficientPrivilege]: 'team.errors.insufficientPrivilege',
   [ErrorCode.lastUserManager]: 'team.errors.lastUserManager',
   [ErrorCode.lastRoleManager]: 'team.errors.lastRoleManager',
@@ -16,13 +16,20 @@ const CODE_MESSAGES: Record<string, StringKey> = {
   system_role_protected: 'team.errors.systemRoleProtected',
   admin_permissions_locked: 'team.errors.adminLocked',
   user_not_found: 'team.errors.notFound',
+  answer_in_progress: 'team.errors.answerInProgress',
+  invalid_password: 'team.errors.invalidPassword',
+  mfa_code_required: 'team.errors.mfaCodeRequired',
+  invalid_mfa_code: 'team.errors.invalidMfaCode',
+  too_many_requests: 'team.errors.tooManyRequests',
   role_not_found: 'team.errors.notFound',
+  delete_requires_manage: 'team.errors.deleteNeedsManage',
+  account_reactivated: 'team.errors.accountReactivated',
 };
 
 /** A message in Italian for any failure of this page; the backend's English is never shown. */
 export function teamErrorMessage(error: unknown): string {
   return apiErrorMessage(error, {
-    codes: CODE_MESSAGES,
+    codes: TEAM_ERROR_CODES,
     notFound: 'team.errors.notFound',
     forbidden: 'team.errors.forbidden',
     extra: (e) => (e.code === ErrorCode.validation ? 'team.errors.validation' : null),

@@ -12,6 +12,8 @@ import type {
 export interface LiveAnswer {
   messageId: Uuid;
   askerId: Uuid | null;
+  /** When the server started the answer (epoch ms); null until it says. */
+  startedAt: number | null;
   phase: StreamPhase | null;
   warnings: string[];
   personalSourcesDisabled: boolean;
@@ -84,6 +86,7 @@ function freshAnswer(messageId: Uuid, askerId: Uuid | null): LiveAnswer {
   return {
     messageId,
     askerId,
+    startedAt: null,
     phase: null,
     warnings: [],
     personalSourcesDisabled: false,
@@ -102,8 +105,50 @@ function answerFor(state: LiveState, messageId: Uuid): LiveAnswer {
   return state.live?.messageId === messageId ? state.live : freshAnswer(messageId, null);
 }
 
+/** `started_at` of an answer event (ISO, UTC). */
+function startedOf(data: Record<string, unknown>): number | null {
+  const at = Date.parse(str(data['started_at']) ?? '');
+  return Number.isNaN(at) ? null : at;
+}
+
 function isPhase(value: unknown): value is StreamPhase {
   return value === 'melchior' || value === 'at_field' || value === 'balthasar';
+}
+
+/** One `phase` event on top of what is known of the answer. */
+function applyPhase(current: LiveAnswer, data: Record<string, unknown>): LiveAnswer {
+  const event = data as unknown as PhaseEvent;
+  const count = data['retrieved_count'];
+  const retrieved = typeof count === 'number' ? count : current.retrieved;
+  switch (event.phase) {
+    case 'melchior':
+      return {
+        ...current,
+        phase: 'melchior',
+        // The server sends `{code, message}`; the English message is never shown.
+        warnings: (event.warnings ?? []).map((w) => (typeof w === 'string' ? w : w.code)),
+        personalSourcesDisabled: Boolean(event.personal_sources_disabled),
+      };
+    case 'at_field':
+      return { ...current, phase: 'at_field', excluded: event.excluded ?? [], retrieved };
+    case 'balthasar':
+      return { ...current, phase: 'balthasar', retrieved };
+    default:
+      return current;
+  }
+}
+
+/** The `phases` of a connection frame, replayed in order; `phase` is where it stands. */
+function replay(start: LiveAnswer, data: Record<string, unknown>): LiveAnswer {
+  const list: unknown[] = Array.isArray(data['phases']) ? data['phases'] : [];
+  const answer = list.reduce<LiveAnswer>(
+    (acc, item) =>
+      item !== null && typeof item === 'object'
+        ? applyPhase(acc, item as Record<string, unknown>)
+        : acc,
+    start,
+  );
+  return isPhase(data['phase']) ? { ...answer, phase: data['phase'] } : answer;
 }
 
 function applyAnswerEvent(
@@ -119,43 +164,26 @@ function applyAnswerEvent(
       return {
         ...state,
         outcome: null,
-        live: freshAnswer(messageId, str(data['asker_id'])),
+        live: { ...freshAnswer(messageId, str(data['asker_id'])), startedAt: startedOf(data) },
       };
-    case 'answer.snapshot':
+    case 'answer.snapshot': {
+      // Everything so far, as if this reader had listened from the start.
+      const replayed = replay(freshAnswer(messageId, str(data['asker_id'])), data);
+      const count = data['retrieved_count'];
       return {
         ...state,
         live: {
-          ...freshAnswer(messageId, str(data['asker_id'])),
-          phase: isPhase(data['phase']) ? data['phase'] : null,
+          ...replayed,
+          startedAt: startedOf(data) ?? current.startedAt,
+          retrieved: typeof count === 'number' ? count : replayed.retrieved,
           text: current.withheld ? '' : (str(data['text']) ?? ''),
           withheld: current.withheld,
         },
       };
+    }
     case 'answer.phase': {
-      const event = data as unknown as PhaseEvent;
-      const count = data['retrieved_count'];
-      const retrieved = typeof count === 'number' ? count : current.retrieved;
-      if (event.phase === 'melchior') {
-        return {
-          ...state,
-          live: {
-            ...current,
-            phase: 'melchior',
-            warnings: event.warnings ?? [],
-            personalSourcesDisabled: Boolean(event.personal_sources_disabled),
-          },
-        };
-      }
-      if (event.phase === 'at_field') {
-        return {
-          ...state,
-          live: { ...current, phase: 'at_field', excluded: event.excluded ?? [], retrieved },
-        };
-      }
-      if (event.phase === 'balthasar') {
-        return { ...state, live: { ...current, phase: 'balthasar', retrieved } };
-      }
-      return state;
+      const next = applyPhase(current, data);
+      return next === current ? state : { ...state, live: next };
     }
     case 'answer.delta': {
       const text = str(data['text']);
@@ -165,8 +193,14 @@ function applyAnswerEvent(
     }
     case 'answer.reset':
       return { ...state, live: { ...current, text: '' } };
-    case 'answer.withheld':
-      return { ...state, live: { ...current, withheld: true, text: '' } };
+    case 'answer.withheld': {
+      // On connect it carries the phases so far; during the answer only the id.
+      const base = Array.isArray(data['phases'])
+        ? replay(freshAnswer(messageId, str(data['asker_id'])), data)
+        : current;
+      const startedAt = startedOf(data) ?? current.startedAt;
+      return { ...state, live: { ...base, startedAt, withheld: true, text: '', retrieved: null } };
+    }
     case 'answer.error': {
       const errorKind = str(data['code']) ?? 'internal';
       return {

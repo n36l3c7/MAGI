@@ -1,4 +1,5 @@
 import type {
+  Capabilities,
   Me,
   ModuleLevel,
   ModuleStatusOut,
@@ -36,6 +37,21 @@ interface MeOptions {
   modelKnowledgeDefault?: boolean;
 }
 
+/** What the server answers in `capabilities` for these permissions (`schemas.Capabilities`). */
+export function capabilitiesOf(permissions: readonly string[]): Capabilities {
+  const any = (...wanted: string[]) => wanted.some((p) => permissions.includes(p));
+  const documents = any('documents.read_shared', 'documents.write_own');
+  return {
+    evaluation:
+      permissions.includes('evaluation.read') && permissions.includes('documents.read_shared'),
+    resources: documents,
+    entities: documents,
+    reviews: any('documents.share_own', 'documents.review'),
+    session_templates: any('sessions.use', 'templates.manage'),
+    team: any('users.manage', 'roles.manage', 'audit.read', 'settings.manage'),
+  };
+}
+
 export function makeMe(options: MeOptions = {}): Me {
   const restriction = options.restriction ?? null;
   return {
@@ -53,6 +69,7 @@ export function makeMe(options: MeOptions = {}): Me {
     },
     role: { id: '22222222-2222-4222-8222-222222222222', name: options.roleName ?? 'editor' },
     permissions: options.permissions ?? READER_PERMISSIONS,
+    capabilities: capabilitiesOf(options.permissions ?? READER_PERMISSIONS),
     mfa_required: options.mfaRequired ?? false,
     model_knowledge_default: options.modelKnowledgeDefault ?? true,
     session: {

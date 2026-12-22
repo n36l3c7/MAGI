@@ -9,6 +9,7 @@ import { Markdown } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { useChatSession, useMessages } from '../sessions/queries';
+import { personName } from '../../lib/person';
 import styles from './Print.module.css';
 import { PrintFrame, PrintStatus } from './PrintFrame';
 
@@ -18,7 +19,9 @@ function MessageBlock({ message }: { message: Message }) {
       <li className={styles.message}>
         <h2 className={styles.who}>
           {t('exports.printPage.question')}
-          {message.author_display_name ? ` · ${message.author_display_name}` : ''}
+          {message.author_display_name
+            ? ` · ${personName(message.author_display_name, message.author_deleted)}`
+            : ''}
         </h2>
         <p className={styles.question}>{message.content}</p>
       </li>
@@ -98,7 +101,10 @@ export function SessionPrintPage() {
       tlp={tlp}
       ready={settled}
       meta={[
-        { label: t('exports.printPage.owner'), value: data.owner_display_name },
+        {
+          label: t('exports.printPage.owner'),
+          value: personName(data.owner_display_name, data.owner_deleted),
+        },
         { label: t('exports.printPage.model'), value: `${data.provider} · ${data.model}` },
         { label: t('exports.printPage.date'), value: formatDateTime(data.created_at) },
       ]}

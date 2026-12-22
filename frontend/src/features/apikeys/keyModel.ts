@@ -1,4 +1,4 @@
-import { KEY_FORBIDDEN_SCOPES, type ApiKey } from '../../api/apiKeys';
+import type { ApiKey } from '../../api/apiKeys';
 import { ErrorCode } from '../../api/errors';
 import { t, type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
@@ -30,11 +30,14 @@ export function expiryText(key: ApiKey, now: number = Date.now()): string {
 }
 
 /** Permissions a key may carry, out of the ones the owner holds. */
-export function allowedScopes(permissions: readonly string[]): string[] {
-  return permissions.filter((p) => !KEY_FORBIDDEN_SCOPES.includes(p)).sort();
+export function allowedScopes(
+  permissions: readonly string[],
+  forbidden: readonly string[],
+): string[] {
+  return permissions.filter((p) => !forbidden.includes(p)).sort();
 }
 
-const CODES: Record<string, StringKey> = {
+export const KEY_ERROR_CODES: Record<string, StringKey> = {
   invalid_password: 'apiKeys.errors.invalid_password',
   mfa_code_required: 'apiKeys.errors.mfa_code_required',
   invalid_mfa_code: 'apiKeys.errors.invalid_mfa_code',
@@ -54,7 +57,7 @@ const CODES: Record<string, StringKey> = {
 /** Italian text for a failure of the key routes. */
 export function keysErrorText(error: unknown): string {
   return apiErrorMessage(error, {
-    codes: CODES,
+    codes: KEY_ERROR_CODES,
     notFound: 'apiKeys.errors.notFound',
     forbidden: 'apiKeys.errors.forbidden',
     extra: (e) =>

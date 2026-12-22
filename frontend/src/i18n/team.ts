@@ -82,6 +82,24 @@ export const teamStrings = {
     resetMfaBody:
       'La verifica in due passaggi del membro viene disattivata e i suoi codici di recupero annullati. Potrà configurarla di nuovo. Tutte le sue chiavi API personali vengono revocate per sempre.',
     mfaReset: 'MFA reimpostata.',
+    remove: {
+      action: 'Elimina utente',
+      title: 'Eliminare {name}?',
+      confirm: 'Elimina per sempre',
+      done: 'Utente eliminato.',
+      kept: 'Resta a disposizione del team, con il nome «Utente eliminato»:',
+      documents: 'Documenti condivisi',
+      sessions: 'Sessioni condivise',
+      templates: 'Modelli di sessione condivisi',
+      comments: 'Commenti',
+      destroyed:
+        'I documenti personali, le sessioni private e le note private vengono eliminati per sempre e non si possono recuperare.',
+      ended: 'L’account viene chiuso:',
+      logins: 'Accessi attivi da chiudere',
+      keys: 'Chiavi API da revocare',
+      code: 'Il tuo codice di verifica',
+      password: 'La tua password attuale',
+    },
   },
   temporary: {
     createdTitle: 'Password temporanea di {name}',
@@ -120,6 +138,7 @@ export const teamStrings = {
     actionsFor: 'Azioni per il ruolo «{name}»',
     dialog: {
       createTitle: 'Nuovo ruolo',
+      deleteNeedsManage: 'richiede anche users.manage',
       editTitle: 'Ruolo «{name}»',
       name: 'Nome',
       nameRequired: 'Inserisci il nome del ruolo.',
@@ -159,6 +178,7 @@ export const teamStrings = {
       'collections.manage': 'Gestire le collezioni',
       'providers.manage': 'Gestire i provider di modelli',
       'users.manage': 'Gestire i membri',
+      'users.delete': 'Eliminare definitivamente gli utenti',
       'roles.manage': 'Gestire i ruoli',
       'audit.read': 'Leggere il registro attività',
       'settings.manage': 'Gestire le impostazioni di sicurezza',
@@ -211,6 +231,8 @@ export const teamStrings = {
       'user.updated': 'Membro modificato',
       'user.deactivated': 'Membro disattivato',
       'user.unlocked': 'Membro sbloccato',
+      'user.deleted': 'Utente eliminato',
+      'settings.encryption_key_rotated': 'Chiave di cifratura ruotata',
       'role.created': 'Ruolo creato',
       'role.updated': 'Ruolo modificato',
       'role.deleted': 'Ruolo eliminato',
@@ -316,6 +338,14 @@ export const teamStrings = {
     rangeInvalid: 'La data iniziale è dopo quella finale.',
   },
   errors: {
+    answerInProgress:
+      'L’account è già stato chiuso, ma una sua risposta è ancora in corso: ripeti l’eliminazione tra qualche istante.',
+    accountReactivated:
+      'L’account è stato riattivato nel frattempo: l’eliminazione è stata interrotta. Controlla e ripeti.',
+    invalidPassword: 'La password attuale manca o non è corretta.',
+    mfaCodeRequired: 'Serve il codice di verifica a sei cifre.',
+    invalidMfaCode: 'Il codice di verifica non è valido.',
+    tooManyRequests: 'Troppi tentativi: aspetta qualche minuto e riprova.',
     forbidden: 'Non hai i permessi per questa azione.',
     notFound: 'L’elemento non esiste più. Aggiorna l’elenco.',
     insufficientPrivilege:
@@ -330,6 +360,8 @@ export const teamStrings = {
     adminLocked:
       'Il ruolo di amministrazione deve mantenere i permessi di gestione di membri e ruoli.',
     validation: 'Un valore non è valido. Controlla i campi.',
+    deleteNeedsManage:
+      'Per eliminare gli utenti il ruolo deve anche poterli gestire: aggiungi «Gestire i membri».',
     passwordPolicy: 'La password non rispetta le regole. Riprova.',
   },
 } as const;

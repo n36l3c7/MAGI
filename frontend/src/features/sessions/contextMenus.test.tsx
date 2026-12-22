@@ -178,6 +178,7 @@ describe('context menu on a person in the share dialog', () => {
         {
           user_id: OTHER_USER,
           display_name: 'Bruno Verdi',
+          deleted: false,
           level: 'read' as const,
           added_at: '2026-12-20T10:00:00Z',
         },

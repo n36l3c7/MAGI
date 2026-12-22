@@ -62,6 +62,7 @@ export function parseDraft(setting: EditableSetting, draft: string | boolean): P
   if (INTEGER_TYPES.includes(setting.type) && !Number.isInteger(value)) {
     return { ok: false, message: t('governance.settings.invalid') };
   }
+  if (setting.off_value != null && value === setting.off_value) return { ok: true, value };
   const { min, max } = setting;
   if (min != null || max != null) {
     const belowMin = min != null && (EXCLUSIVE_MIN.has(setting.key) ? value <= min : value < min);
@@ -72,8 +73,19 @@ export function parseDraft(setting: EditableSetting, draft: string | boolean): P
   return { ok: true, value };
 }
 
+/** "0 = nessun limite" for a setting that can be switched off; nothing otherwise. */
+export function offHint(setting: EditableSetting): string | undefined {
+  return setting.off_value == null
+    ? undefined
+    : t('governance.settings.offValue', { value: String(setting.off_value) });
+}
+
 /** The Italian text for a value the server refused, built from the known bounds. */
 export function boundsMessage(setting: EditableSetting): string {
+  return [rangeMessage(setting), offHint(setting)].filter(Boolean).join(' ');
+}
+
+function rangeMessage(setting: EditableSetting): string {
   const { min, max } = setting;
   if (min != null && EXCLUSIVE_MIN.has(setting.key)) {
     return t('governance.settings.invalidMinExclusive', { min: String(min) });

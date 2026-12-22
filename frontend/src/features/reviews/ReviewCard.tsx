@@ -24,6 +24,7 @@ import { formatDate } from '../../lib/format';
 import { documentCapabilities } from '../resources/capabilities';
 import { useInvalidateDocuments } from '../resources/hooks';
 import { resourceErrorMessage } from '../resources/messages';
+import { personName } from '../../lib/person';
 import { reviewNote } from './reviewNote';
 import styles from './Reviews.module.css';
 import { useMarkReviewed } from './useMarkReviewed';
@@ -72,7 +73,11 @@ export function ReviewCard({ doc, index }: { doc: DocumentDetail; index: number 
           {
             label: t('teamwork.review.last'),
             value: doc.last_reviewed_at
-              ? [formatDate(doc.last_reviewed_at), doc.last_reviewed_by_name]
+              ? [
+                  formatDate(doc.last_reviewed_at),
+                  doc.last_reviewed_by_name &&
+                    personName(doc.last_reviewed_by_name, doc.last_reviewed_by_deleted),
+                ]
                   .filter(Boolean)
                   .join(' · ')
               : t('teamwork.review.never'),

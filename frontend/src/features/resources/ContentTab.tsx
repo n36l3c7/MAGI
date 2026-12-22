@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { documentsApi } from '../../api/resources';
 import type { CommentAnchor, DocumentDetail } from '../../api/types';
 import { Button, ContextMenu, Markdown, useContextMenu, useToast } from '../../components';
@@ -19,6 +20,8 @@ interface Props {
 /** The current text, rendered as untrusted Markdown, and the original file of an import. */
 export function ContentTab({ doc, onComment, passage }: Props) {
   const imported = doc.kind === 'imported';
+  // `#h-…` of a search result, of the outline or of a copied link.
+  const { hash, key: visit } = useLocation();
   const toast = useToast();
   const menu = useContextMenu<CommentAnchor>();
   const text = useRef<HTMLDivElement>(null);
@@ -32,6 +35,19 @@ export function ContentTab({ doc, onComment, passage }: Props) {
       for (const node of found) node.removeAttribute('data-passage');
     };
   }, [passage, doc.content]);
+
+  useEffect(() => {
+    if (!hash || !text.current) return;
+    const id = hash.slice(1);
+    const heading = [...text.current.querySelectorAll<HTMLElement>('[id]')].find(
+      (node) => node.id === id,
+    );
+    if (!heading) return;
+    heading.setAttribute('data-section', '');
+    heading.scrollIntoView?.({ block: 'start' });
+    heading.focus({ preventScroll: true });
+    return () => heading.removeAttribute('data-section');
+  }, [hash, visit, doc.content]);
 
   const comment = () => {
     const anchor = anchorFromSelection(text.current);
@@ -95,7 +111,9 @@ export function ContentTab({ doc, onComment, passage }: Props) {
               if (anchor) menu.bind(anchor).onKeyDown(event);
             }}
           >
-            <Markdown className={prose.prose}>{doc.content}</Markdown>
+            <Markdown className={prose.prose} headings={doc.headings}>
+              {doc.content}
+            </Markdown>
           </div>
           <ContextMenu
             menu={menu}

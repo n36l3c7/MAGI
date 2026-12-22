@@ -18,7 +18,7 @@ import { t } from '../../i18n';
 import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerBody } from './AnswerBody';
 import { AnswerMarkdown, type CitationInfo } from './AnswerMarkdown';
-import { streamErrorText } from './errors';
+import { searchWarningText, streamErrorText } from './errors';
 import { GroundingTag } from './GroundingTag';
 import { useSources } from './queries';
 import { formatStamp } from './stamps';
@@ -39,8 +39,6 @@ interface Props {
   live: LiveAnswer | null;
   /** The caller, to tell their questions from the others'. */
   meId: string;
-  /** Connected people; with more than one, questions carry their author's name. */
-  participantCount: number;
   /** An answer is expected (the question was sent) but its first event has not arrived. */
   waiting: boolean;
   /** The caller may stop the answer being written. */
@@ -84,7 +82,6 @@ export function Thread({
   messages,
   live,
   meId,
-  participantCount,
   waiting,
   canStop,
   onStop,
@@ -225,7 +222,7 @@ export function Thread({
               {message.role === 'user' ? (
                 <UserBubble
                   message={message}
-                  author={authorName(message, meId, participantCount)}
+                  author={askerName(message, meId)}
                   menu={messageMenu}
                 />
               ) : (
@@ -276,13 +273,13 @@ export function Thread({
   );
 }
 
-/** Who asked, when it is worth saying: other people's questions, or any in a busy room. */
-function authorName(message: Message, meId: string, participantCount: number): string {
-  const mine = message.author_id === meId || !message.author_id;
-  const name = message.author_display_name;
-  if (mine && participantCount <= 1) return t('sessions.chat.you');
-  if (!name) return mine ? t('sessions.chat.you') : t('sessions.composer.someone');
-  return mine ? t('sessions.chat.authorYou', { name }) : name;
+/** Who asked: the server says, the reader's own questions read "Tu". */
+function askerName(message: Message, meId: string): string {
+  const asker = message.asked_by;
+  const id = asker?.id ?? message.author_id;
+  if (!id || id === meId) return t('sessions.chat.you');
+  if (asker?.deleted || message.author_deleted) return t('common.deletedUser');
+  return asker?.display_name || message.author_display_name || t('sessions.composer.someone');
 }
 
 type MessageMenu = ReturnType<typeof useContextMenu<MessageTarget>>;
@@ -524,9 +521,12 @@ function Barrier() {
 
 /** The three nodes with what the live events really carry, and the time spent watching. */
 function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
-  // Known only for an answer seen from its start, not one joined halfway.
-  const [start] = useState(() => (live.phase === null ? Date.now() : null));
-  const [now, setNow] = useState(start);
+  // The server says when the answer started, so a late reader counts from there too.
+  // Without it, known only for an answer seen from its start.
+  const [mounted] = useState(() => Date.now());
+  const [seenFromStart] = useState(() => live.phase === null);
+  const start = live.startedAt ?? (seenFromStart ? mounted : null);
+  const [now, setNow] = useState(mounted);
   useEffect(() => {
     if (start === null || live.finished) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -561,11 +561,44 @@ function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
       excluded={collections}
       {...(live.errorKind ? { outcome: 'error' as const } : {})}
       {...(live.cancelled ? { outcome: 'stopped' as const } : {})}
-      {...(start !== null && now !== null
-        ? { elapsed: t('phases.elapsed', { seconds: Math.round((now - start) / 1000) }) }
+      {...(start !== null
+        ? // Never negative: the two clocks may disagree.
+          {
+            elapsed: t('phases.elapsed', {
+              seconds: Math.max(0, Math.round((now - start) / 1000)),
+            }),
+          }
         : {})}
       className={styles.phases}
     />
+  );
+}
+
+/** What the AT Field kept out of the answer being written. */
+function AtFieldLines({ excluded }: { excluded: LiveAnswer['excluded'] }) {
+  const collections = excluded.filter((c) => !isTlpExclusion(c));
+  return (
+    <>
+      {collections.length > 0 ? (
+        <p className={styles.atField}>
+          <AtFieldMark size={24} rings={collections.length} state="raised">
+            <span>{atFieldCountText(collections.length)}</span>
+            <span>
+              {t('sessions.chat.atFieldExcluded', {
+                names: collections.map((c) => c.name).join(', '),
+              })}
+            </span>
+          </AtFieldMark>
+        </p>
+      ) : null}
+      {excluded.filter(isTlpExclusion).map((c) => (
+        <p key={c.id} className={styles.atField}>
+          <AtFieldMark rings={1} state="raised">
+            {tlpExclusionText(c)}
+          </AtFieldMark>
+        </p>
+      ))}
+    </>
   );
 }
 
@@ -597,6 +630,8 @@ function LiveAnswerView({
       <div className={styles.liveWrap}>
         <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
           <AnswerHead />
+          <LivePhases key={live.messageId} live={live} model={model} />
+          <AtFieldLines excluded={live.excluded} />
           <Redacted />
         </article>
         <div className={styles.liveEmpty} aria-live="polite" data-testid="live-answer" />
@@ -606,7 +641,6 @@ function LiveAnswerView({
   const target: MessageTarget | null = live
     ? { id: live.messageId, text: live.text, hasContext: false, live: true }
     : null;
-  const collections = live ? live.excluded.filter((c) => !isTlpExclusion(c)) : [];
   return (
     <div className={styles.liveWrap}>
       {live ? (
@@ -623,25 +657,7 @@ function LiveAnswerView({
             modelKnowledge={modelKnowledge}
           />
           <LivePhases key={live.messageId} live={live} model={model} />
-          {collections.length > 0 ? (
-            <p className={styles.atField}>
-              <AtFieldMark size={24} rings={collections.length} state="raised">
-                <span>{atFieldCountText(collections.length)}</span>
-                <span>
-                  {t('sessions.chat.atFieldExcluded', {
-                    names: collections.map((c) => c.name).join(', '),
-                  })}
-                </span>
-              </AtFieldMark>
-            </p>
-          ) : null}
-          {live.excluded.filter(isTlpExclusion).map((c) => (
-            <p key={c.id} className={styles.atField}>
-              <AtFieldMark rings={1} state="raised">
-                {tlpExclusionText(c)}
-              </AtFieldMark>
-            </p>
-          ))}
+          <AtFieldLines excluded={live.excluded} />
           {live.errorKind === 'at_field' ? <Barrier /> : null}
           {live.personalSourcesDisabled ? (
             <p className={styles.notice} role="status">
@@ -651,7 +667,7 @@ function LiveAnswerView({
           {live.warnings.length > 0 ? (
             <ul className={styles.warnings} aria-label={t('sessions.chat.warnings')}>
               {live.warnings.map((w) => (
-                <li key={w}>{w}</li>
+                <li key={w}>{searchWarningText(w)}</li>
               ))}
             </ul>
           ) : null}

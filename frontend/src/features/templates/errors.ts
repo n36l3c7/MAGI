@@ -1,7 +1,7 @@
 import { apiErrorMessage } from '../../lib/errorText';
 import type { StringKey } from '../../i18n';
 
-const CODES: Record<string, StringKey> = {
+export const TEMPLATE_ERROR_CODES: Record<string, StringKey> = {
   template_not_found: 'sessions.errors.templateNotFound',
   pinned_document_not_shared: 'sessions.errors.pinNotShared',
   pinned_document_not_found: 'sessions.errors.documentNotFound',
@@ -17,7 +17,7 @@ const CODES: Record<string, StringKey> = {
 
 export function templateErrorText(error: unknown): string {
   return apiErrorMessage(error, {
-    codes: CODES,
+    codes: TEMPLATE_ERROR_CODES,
     notFound: 'sessions.errors.templateNotFound',
     forbidden: 'sessions.errors.permissionDenied',
     extra: (e) => (e.status === 0 ? 'sessions.errors.network' : null),

@@ -89,6 +89,7 @@ export const governanceStrings = {
     invalidMin: 'Valore non valido: almeno {min}.',
     invalidMax: 'Valore non valido: al massimo {max}.',
     notANumber: 'Inserisci un numero.',
+    offValue: '{value} = nessun limite.',
     on: 'Attivo',
     off: 'Disattivo',
     readonly: {
@@ -292,6 +293,7 @@ export const governanceStrings = {
     unknownProvider: 'Il provider non esiste.',
     duplicate: 'Un modello compare due volte nella lista.',
     unknownSetting: 'Impostazione sconosciuta o non modificabile qui.',
+    judgeIncomplete: 'Scegli insieme il provider e il modello del giudice.',
     validation: 'Alcuni valori non sono validi.',
     invalidDate: 'Intervallo di date non valido (massimo cinque anni).',
     localityNotLocal:

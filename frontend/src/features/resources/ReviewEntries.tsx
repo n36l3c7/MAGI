@@ -22,7 +22,7 @@ const PENDING = { scope: 'to_review' as const, status: 'pending' as const, limit
 
 /** Sidebar rows of the team work: documents to review and requests to share. */
 export function ReviewEntries() {
-  const { has } = usePermissions();
+  const { has, me } = usePermissions();
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
@@ -57,7 +57,7 @@ export function ReviewEntries() {
       active: review === 'due',
     },
   ];
-  if (reviewer || has(PERMISSIONS.documentsShareOwn)) {
+  if (me?.capabilities.reviews) {
     const total = reviewer ? pending.data?.total : undefined;
     entries.push({
       to: resourcePaths.reviews,

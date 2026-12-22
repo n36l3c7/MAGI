@@ -21,6 +21,7 @@ import {
 import { useDocumentExport } from '../export/useDocumentExport';
 import { formatBytes, formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
+import { personName } from '../../lib/person';
 import { documentCapabilities } from './capabilities';
 import { DiffView } from './DiffView';
 import styles from './Document.module.css';
@@ -163,7 +164,8 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
   const author = (version: DocumentVersion): string => {
     if (version.created_by === null) return t('resources.versions.unknownAuthor');
     if (version.created_by === me?.user.id) return t('resources.versions.you');
-    if (version.created_by === doc.author_id) return doc.author_display_name;
+    if (version.created_by === doc.author_id)
+      return personName(doc.author_display_name, doc.author_deleted);
     return t('resources.versions.teamMember');
   };
 

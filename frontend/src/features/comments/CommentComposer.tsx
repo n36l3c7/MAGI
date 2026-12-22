@@ -5,6 +5,7 @@ import { commentsApi } from '../../api/teamwork';
 import type { MentionCandidate, Uuid } from '../../api/types';
 import { Button, TextArea, cx } from '../../components';
 import { t } from '../../i18n';
+import { personName } from '../../lib/person';
 import styles from './Comments.module.css';
 
 export const COMMENT_MAX = 5000;
@@ -153,7 +154,7 @@ export function CommentComposer({
                 if (event.key === 'Enter') pick(person);
               }}
             >
-              <span>{person.display_name}</span>
+              <span>{personName(person.display_name, person.deleted)}</span>
             </li>
           ))}
         </ul>

@@ -167,16 +167,14 @@ export function SearchResults({ search, onClose }: SearchResultsProps) {
             shortcut: t('resources.menu.enterKey'),
             onSelect: () => void navigate(resourcePaths.document(hit.document_id)),
           },
-          ...(hit.heading_path
+          ...(hit.heading_id
             ? [
                 {
                   id: 'section',
                   label: t('resources.menu.openSection'),
                   onSelect: () =>
                     void navigate(
-                      `${resourcePaths.document(hit.document_id)}#${encodeURIComponent(
-                        hit.heading_path ?? '',
-                      )}`,
+                      `${resourcePaths.document(hit.document_id)}#${hit.heading_id ?? ''}`,
                     ),
                 },
               ]

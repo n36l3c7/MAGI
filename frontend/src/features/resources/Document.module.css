@@ -117,7 +117,7 @@
 
 .docGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 19rem;
+  grid-template-columns: minmax(0, 1fr) 21rem;
   gap: var(--space-5);
   align-items: start;
 }
@@ -126,6 +126,10 @@
   .docGrid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.rail dl {
+  grid-template-columns: max-content minmax(0, 1fr);
 }
 
 .docMain {
@@ -318,4 +322,26 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
+}
+
+.outline {
+  max-height: 24rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.outlineLink {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+[data-section] {
+  background: var(--tint-orange-strong);
+  box-shadow: inset 2px 0 0 var(--color-orange);
+  scroll-margin-top: var(--space-6);
 }

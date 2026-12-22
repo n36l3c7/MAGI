@@ -31,10 +31,9 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
   const me = useMe();
-  const permissions = me?.permissions ?? [];
   const slotTarget = useSidebarSlotTarget();
   const openPalette = useCommandPalette();
-  const canChat = canAccessRoute(paths.sessions, permissions);
+  const canChat = me ? canAccessRoute(paths.sessions, me) : false;
   const onNavigate = drawer?.onClose;
 
   const asideRef = useRef<HTMLElement>(null);
@@ -123,7 +122,7 @@ export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
       </p>
       <nav aria-label={t('nav.main')}>
         <ul className={styles.nav}>
-          {visibleNavItems(permissions).map((item) => (
+          {(me ? visibleNavItems(me) : []).map((item) => (
             <li key={item.path}>
               <NavLink
                 to={item.path}
@@ -206,7 +205,7 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
             label: t('userMenu.myUsage'),
             onSelect: () => void navigate(paths.profileUsage),
           },
-          ...(canAccessRoute(paths.profileKeys, me.permissions)
+          ...(canAccessRoute(paths.profileKeys, me)
             ? [
                 {
                   id: 'my-keys',

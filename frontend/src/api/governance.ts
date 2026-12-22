@@ -32,6 +32,8 @@ export interface UsageTotals {
 export interface UsageItem extends UsageTotals {
   key: string;
   label: string;
+  /** By user only: the account was deleted. */
+  deleted: boolean;
 }
 
 export interface UsageReport {
@@ -99,6 +101,8 @@ export interface EditableSetting {
   max?: number | null;
   /** Allowed values of an enumeration (always null for now). */
   choices?: string[] | null;
+  /** Also accepted below `min`: it switches the limit off. */
+  off_value?: number | null;
   source: 'database' | 'environment';
 }
 

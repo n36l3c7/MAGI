@@ -20,6 +20,7 @@ function comment(overrides: Partial<Comment> = {}): Comment {
     deleted: false,
     author_id: BRUNO,
     author_display_name: 'Bruno',
+    author_deleted: false,
     own: false,
     body: 'Da controllare <img src=x onerror=alert(1)>',
     anchor: null,
@@ -28,6 +29,7 @@ function comment(overrides: Partial<Comment> = {}): Comment {
     edited_at: null,
     resolved_at: null,
     resolved_by_name: null,
+    resolved_by_deleted: false,
     can_edit: false,
     can_delete: false,
     can_resolve: true,
@@ -113,7 +115,7 @@ describe('document comments', () => {
     server.use(
       http.get('/api/v1/documents/:id/mentionable', () =>
         HttpResponse.json({
-          items: [{ user_id: BRUNO, display_name: 'Bruno Neri' }],
+          items: [{ user_id: BRUNO, display_name: 'Bruno Neri', deleted: false }],
         }),
       ),
     );
@@ -159,7 +161,7 @@ describe('document comments', () => {
           own: true,
           can_edit: true,
           body: 'ciao @Vecchio Nome',
-          mentions: [{ user_id: BRUNO, display_name: 'Bruno Neri' }],
+          mentions: [{ user_id: BRUNO, display_name: 'Bruno Neri', deleted: false }],
         }),
         replies: [],
       },
@@ -188,7 +190,7 @@ describe('document comments', () => {
           own: true,
           can_edit: true,
           body: '@Bruno Neri guarda',
-          mentions: [{ user_id: BRUNO, display_name: 'Bruno Neri' }],
+          mentions: [{ user_id: BRUNO, display_name: 'Bruno Neri', deleted: false }],
         }),
         replies: [],
       },
@@ -215,5 +217,26 @@ describe('document comments', () => {
       15,
     );
     expect(findQuote('niente', { quote: 'rosso', prefix: '', suffix: '' })).toBe(-1);
+  });
+});
+
+describe('comments of deleted accounts', () => {
+  it('names a deleted author and resolver from the flags', async () => {
+    serve([
+      {
+        ...comment({
+          author_display_name: 'Deleted user',
+          author_deleted: true,
+          resolved_at: '2026-05-02T10:00:00Z',
+          resolved_by_name: 'Deleted user',
+          resolved_by_deleted: true,
+        }),
+        replies: [],
+      },
+    ]);
+    renderResources(route(D_RUNBOOK), PERMISSIONS);
+    const article = await screen.findByRole('article', { name: 'Commento di Utente eliminato' });
+    expect(within(article).getByText('Utente eliminato')).toBeInTheDocument();
+    expect(within(article).getByText('Risolta da Utente eliminato')).toBeInTheDocument();
   });
 });

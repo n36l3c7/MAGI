@@ -56,7 +56,7 @@ export function ConsolePage() {
   const { remaining, paused, togglePause, refreshNow } = useAutoRefresh(refresh);
   const navigate = useNavigate();
   const me = useMe();
-  const canOpenModels = me ? canAccessRoute(paths.models, me.permissions) : false;
+  const canOpenModels = me ? canAccessRoute(paths.models, me) : false;
   const rootRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const size = useElementSize(stageRef);

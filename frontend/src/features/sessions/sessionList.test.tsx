@@ -222,13 +222,21 @@ describe('session list', () => {
   it('filters the list by title with the search field', async () => {
     const { user } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
     await table();
-    await user.type(screen.getByRole('searchbox', { name: 'Cerca nei titoli' }), 'dns');
+    await user.type(screen.getByRole('searchbox', { name: 'Cerca nelle sessioni' }), 'dns');
     await waitFor(async () =>
       expect(
         (await table()).queryByRole('link', { name: 'Analisi del phishing' }),
       ).not.toBeInTheDocument(),
     );
     expect((await table()).getByRole('link', { name: 'Incidente DNS' })).toBeInTheDocument();
+  });
+
+  it('asks the server to search, from the list and from the palette', async () => {
+    const { user, backend } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
+    await table();
+    await user.type(screen.getByRole('searchbox', { name: 'Cerca nelle sessioni' }), 'dns');
+    await waitFor(() => expect(backend.calls.some((c) => c.search.includes('q=dns'))).toBe(true));
+    expect(backend.calls.some((c) => c.search.includes('limit=200'))).toBe(false);
   });
 
   it('finds sessions from the command palette and opens the chosen one', async () => {

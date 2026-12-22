@@ -75,6 +75,7 @@ const PRIORITY = {
   providers: 60,
   uptime7d: 45,
   uptime30d: 40,
+  process: 35,
   history: 30,
   events: 20,
 } as const;
@@ -154,6 +155,22 @@ function instanceRows(status: SystemStatusResponse): Row[] {
   return rows;
 }
 
+/** The API processes, as the status with details says them. */
+export function processRows(status: SystemStatusResponse): Row[] {
+  const rows: Row[] = [];
+  if (status.instance_id) {
+    const id = status.instance_id;
+    rows.push(row(t('status.console.instanceId'), id.slice(0, 8)));
+  }
+  if (typeof status.processes === 'number') {
+    rows.push(row(t('status.console.processes'), formatNumber(status.processes)));
+  }
+  if (typeof status.live_connections === 'number') {
+    rows.push(row(t('status.console.connections'), formatNumber(status.live_connections)));
+  }
+  return rows;
+}
+
 function uptimeBlocks(status: SystemStatusResponse): ReadBlock[] {
   return UPTIME_PERIODS.flatMap((period) => {
     const rows = MODULE_IDS.flatMap((id) => {
@@ -225,6 +242,7 @@ export function readBlocks(
     blocks.push(
       ...block('instance', 'left', t('status.console.instanceTitle'), instanceRows(status)),
       ...uptimeBlocks(status),
+      ...block('process', 'left', t('status.console.processTitle'), processRows(status)),
       ...block('queue', 'right', t('status.console.queue'), queueRows(status)),
       ...block('system', 'right', t('status.console.system'), systemRows(status)),
     );

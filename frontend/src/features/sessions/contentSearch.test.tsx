@@ -42,7 +42,7 @@ describe('search in past sessions', () => {
       'aria-pressed',
       'true',
     );
-    expect(screen.getByRole('searchbox', { name: 'Cerca nei titoli' })).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: 'Cerca nelle sessioni' })).toBeInTheDocument();
     await user.click(within(group).getByRole('button', { name: 'Contenuto' }));
     // The switch is drawn again inside the content search: ask for it anew.
     expect(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionStatus } from '../api/types';
-import { makeMe } from '../test/fixtures';
+import { capabilitiesOf, makeMe } from '../test/fixtures';
 import { nextFromSearch, resolveRedirect, safeNext, type Area } from './access';
 import { canAccessRoute, homePath, visibleNavItems } from './navigation';
 
@@ -110,7 +110,11 @@ describe('resolveRedirect', () => {
 });
 
 describe('navigation by permission', () => {
-  const labels = (permissions: string[]) => visibleNavItems(permissions).map((i) => i.path);
+  const access = (permissions: string[]) => ({
+    permissions,
+    capabilities: capabilitiesOf(permissions),
+  });
+  const labels = (permissions: string[]) => visibleNavItems(access(permissions)).map((i) => i.path);
 
   it('shows only Stato to someone with no permission', () => {
     expect(labels([])).toEqual(['/stato']);
@@ -143,11 +147,29 @@ describe('navigation by permission', () => {
   });
 
   it('knows nothing about unlisted routes', () => {
-    expect(canAccessRoute('/segreto', ['users.manage'])).toBe(false);
+    expect(canAccessRoute('/segreto', access(['users.manage']))).toBe(false);
+  });
+
+  it('follows the capabilities of the server, not the permissions behind them', () => {
+    const granted = access(['documents.read_shared', 'users.manage', 'evaluation.read']);
+    const denied = {
+      ...granted,
+      capabilities: capabilitiesOf([]),
+    };
+    for (const path of ['/risorse', '/entita', '/team', '/stato/valutazione']) {
+      expect(canAccessRoute(path, granted)).toBe(true);
+      expect(canAccessRoute(path, denied)).toBe(false);
+    }
+    const allowed = {
+      permissions: [],
+      capabilities: { ...capabilitiesOf([]), reviews: true, session_templates: true },
+    };
+    expect(canAccessRoute('/risorse/revisioni', allowed)).toBe(true);
+    expect(canAccessRoute('/sessioni/modelli', allowed)).toBe(true);
   });
 
   it('picks the first reachable section as home', () => {
-    expect(homePath(['documents.write_own'])).toBe('/risorse');
-    expect(homePath([])).toBe('/stato');
+    expect(homePath(access(['documents.write_own']))).toBe('/risorse');
+    expect(homePath(access([]))).toBe('/stato');
   });
 });

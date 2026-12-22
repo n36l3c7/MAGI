@@ -28,7 +28,7 @@ export function TeamPage() {
     <PageLayout width="wide">
       <PageHeader title={t('team.title')} description={t('team.description')} />
       {items.length === 0 ? (
-        <EmptyState title={t('team.title')}>{t('pages.forbiddenBody')}</EmptyState>
+        <EmptyState>{t('pages.forbiddenBody')}</EmptyState>
       ) : (
         <Tabs label={t('team.tabsLabel')} items={items} />
       )}

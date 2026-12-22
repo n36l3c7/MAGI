@@ -23,6 +23,7 @@ import {
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
+import { personName } from '../../lib/person';
 import { templateErrorText } from './errors';
 import { TemplateDialog } from './TemplateDialog';
 import styles from './Templates.module.css';
@@ -128,7 +129,9 @@ function TemplateList({ scope }: { scope: 'mine' | 'shared' }) {
             >
               {template.description ? <p>{template.description}</p> : null}
               <p className={styles.muted}>
-                {t('teamwork.templates.by', { name: template.owner_display_name })}
+                {t('teamwork.templates.by', {
+                  name: personName(template.owner_display_name, template.owner_deleted),
+                })}
               </p>
               {template.collections_unavailable || template.pins_unavailable ? (
                 <p className={styles.notice}>

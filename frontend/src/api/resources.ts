@@ -2,7 +2,7 @@
  * Thin typed functions over the REST resources. They return the parsed body and throw
  * ApiError; caching and invalidation are left to the caller (see `queryKeys`).
  */
-import { api, baseHeaders, buildUrl, failureFromResponse } from './client';
+import { api, baseHeaders, buildUrl, failureFromResponse, request } from './client';
 import { ApiError, ErrorCode, networkError } from './errors';
 import type {
   AuditCatalogue,
@@ -16,6 +16,7 @@ import type {
   CollectionPatch,
   CollectionSelection,
   ContentSaved,
+  DeletionPreview,
   DocumentCreate,
   DocumentDetail,
   DocumentEntities,
@@ -42,6 +43,7 @@ import type {
   FeedbackItem,
   FeedbackListParams,
   FeedbackSummaryRow,
+  IdentityConfirmation,
   MemberCandidate,
   MemberLevel,
   Message,
@@ -237,6 +239,10 @@ export const usersApi = {
   resetPassword: (id: Uuid, password: string) =>
     api.post<User>(`/users/${id}/reset-password`, { password }),
   resetMfa: (id: Uuid) => api.post<User>(`/users/${id}/reset-mfa`),
+  deletionPreview: (id: Uuid, o?: Signal) =>
+    api.get<DeletionPreview>(`/users/${id}/deletion-preview`, undefined, withSignal(o)),
+  remove: (id: Uuid, body: IdentityConfirmation) =>
+    request<void>(`/users/${id}`, { method: 'DELETE', body }),
 };
 
 export const rolesApi = {

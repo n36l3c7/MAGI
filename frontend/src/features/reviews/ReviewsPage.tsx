@@ -25,6 +25,7 @@ import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { resourceErrorMessage } from '../resources/messages';
 import { resourcePaths } from '../resources/paths';
+import { personName } from '../../lib/person';
 import styles from './Reviews.module.css';
 import { isStale, RenewDialog, StaleNotices, WithdrawDialog } from './ShareRequestControls';
 
@@ -106,7 +107,9 @@ function RequestList({ scope }: { scope: TabId }) {
               title={
                 mine && request.document_title
                   ? request.document_title
-                  : t('teamwork.sharing.from', { name: request.requested_by_name })
+                  : t('teamwork.sharing.from', {
+                      name: personName(request.requested_by_name, request.requested_by_deleted),
+                    })
               }
               actions={<Badge mono>{t(`teamwork.sharing.status.${request.status}`)}</Badge>}
               footer={
@@ -165,10 +168,10 @@ function RequestList({ scope }: { scope: TabId }) {
 }
 
 export function ReviewsPage() {
-  const { has } = usePermissions();
+  const { has, me } = usePermissions();
   const reviewer = has(PERMISSIONS.documentsReview);
   const [tab, setTab] = useState<TabId>(reviewer ? 'queue' : 'mine');
-  if (!reviewer && !has(PERMISSIONS.documentsShareOwn)) return <ForbiddenPage />;
+  if (!me?.capabilities.reviews) return <ForbiddenPage />;
   return (
     <PageLayout>
       <PageHeader

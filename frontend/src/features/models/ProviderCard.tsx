@@ -120,10 +120,12 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
     >
       <div className={styles.plate} data-level={state.level}>
         <StatusLabel status={state.level} text={state.text} className={styles.state} />
-        <dl className={styles.locality}>
-          <dt>{t('governance.locality.label')}</dt>
-          <dd>{localityLabel(provider.locality)}</dd>
-        </dl>
+        {provider.locality ? (
+          <dl className={styles.locality}>
+            <dt>{t('governance.locality.label')}</dt>
+            <dd>{localityLabel(provider.locality)}</dd>
+          </dl>
+        ) : null}
       </div>
 
       <KeyValue

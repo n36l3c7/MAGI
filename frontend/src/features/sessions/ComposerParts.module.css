@@ -114,7 +114,7 @@ button.chip:hover {
 }
 
 .send:not(:disabled, [aria-disabled='true']):hover {
-  --fill: #ff9c42;
+  --fill: var(--color-orange-hover);
 }
 
 @media (pointer: coarse) {

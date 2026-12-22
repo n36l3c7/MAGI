@@ -16,7 +16,7 @@ export function StatusPage() {
         path="riscontri"
         element={
           <RequireRoute path={paths.statusFeedback}>
-            <StatusFrame active="feedback" description={t('quality.feedback.description')}>
+            <StatusFrame active="feedback" intro={t('quality.feedback.description')}>
               <FeedbackTab />
             </StatusFrame>
           </RequireRoute>
@@ -26,7 +26,7 @@ export function StatusPage() {
         path="valutazione/*"
         element={
           <RequireRoute path={paths.statusEvaluation}>
-            <StatusFrame active="evaluation" description={t('quality.evaluation.description')}>
+            <StatusFrame active="evaluation" intro={t('quality.evaluation.description')}>
               <EvaluationTab />
             </StatusFrame>
           </RequireRoute>
@@ -36,7 +36,7 @@ export function StatusPage() {
         path="consumi"
         element={
           <RequireRoute path={paths.statusUsage}>
-            <StatusFrame active="usage" description={t('governance.usage.description')}>
+            <StatusFrame active="usage" intro={t('governance.usage.description')}>
               <ConsumiTab />
             </StatusFrame>
           </RequireRoute>
@@ -46,7 +46,7 @@ export function StatusPage() {
         path="impostazioni"
         element={
           <RequireRoute path={paths.statusSettings}>
-            <StatusFrame active="settings" description={t('governance.settings.description')}>
+            <StatusFrame active="settings" intro={t('governance.settings.description')}>
               <SettingsTab />
             </StatusFrame>
           </RequireRoute>

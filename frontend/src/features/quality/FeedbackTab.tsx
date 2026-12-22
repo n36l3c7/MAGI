@@ -31,6 +31,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
+import { useDebounced } from '../../lib/useDebounced';
 import { Readouts } from '../governance';
 import { qualityErrorText } from './errors';
 import { sessionPath } from '../sessions/links';
@@ -90,6 +91,8 @@ export function FeedbackTab() {
   const [draft, setDraft] = useState<Partial<EvalCaseBody> | null>(null);
   const menu = useContextMenu<FeedbackItem>();
 
+  // The server searches every entry, not only the page shown.
+  const q = useDebounced(text.trim().slice(0, 200), 250);
   const range = {
     ...(filters.from ? { from: filters.from } : {}),
     ...(filters.to ? { to: filters.to } : {}),
@@ -104,6 +107,7 @@ export function FeedbackTab() {
     ...(filters.reason ? { reason: filters.reason } : {}),
     ...(filters.provider ? { provider: filters.provider } : {}),
     ...range,
+    ...(q ? { q } : {}),
     limit: PAGE_SIZE,
     offset: filters.offset,
   };
@@ -126,15 +130,7 @@ export function FeedbackTab() {
     return [...names].sort();
   }, [summary.data, filters.provider]);
 
-  const needle = text.trim().toLowerCase();
-  const rows = (list.data?.items ?? []).filter(
-    (item) =>
-      !needle ||
-      [item.question_excerpt, item.session_title, item.author_name, item.note ?? '']
-        .join('\n')
-        .toLowerCase()
-        .includes(needle),
-  );
+  const rows = list.data?.items ?? [];
 
   const columns: Column<FeedbackItem>[] = [
     {
@@ -293,7 +289,10 @@ export function FeedbackTab() {
         searchLabel={t('quality.feedback.searchLabel')}
         placeholder={t('quality.feedback.searchPlaceholder')}
         search={text}
-        onSearchChange={setText}
+        onSearchChange={(value) => {
+          setText(value);
+          update({});
+        }}
         filters={
           <div className={styles.filters}>
             <Select

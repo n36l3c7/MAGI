@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
@@ -16,6 +16,7 @@ import {
   useContextMenu,
   useToast,
 } from '../../components';
+import { useDebounced } from '../../lib/useDebounced';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { apiErrorText } from './errors';
@@ -32,15 +33,6 @@ const OWNER_LABEL = {
   mine: 'sessionSearch.ownerMine',
   shared: 'sessionSearch.ownerShared',
 } as const satisfies Record<SessionSearchOwner, string>;
-
-function useDebounced<T>(value: T, delay: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(value), delay);
-    return () => window.clearTimeout(timer);
-  }, [value, delay]);
-  return debounced;
-}
 
 /** Where a hit leads: the session, scrolled to the message. */
 export const hitPath = (hit: SessionSearchItem) =>

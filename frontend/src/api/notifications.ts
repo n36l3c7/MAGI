@@ -5,6 +5,7 @@ import type { PageParams, Uuid } from './types';
 export const NOTIFICATION_KINDS = [
   'session.invited',
   'session.level_changed',
+  'session.owner_changed',
   'document.changed',
   'document.index_failed',
   'feedback.received',
@@ -33,6 +34,8 @@ export interface NotificationParams {
   run_label?: string;
   /** Outcome of an evaluation run (strings; a metric nothing measured is left out). */
   status?: string;
+  /** How the run ended: `done`, `failed` or `stopped_budget`. */
+  outcome?: string;
   cases?: string;
   failed_cases?: string;
   recall_at_5?: string;
@@ -59,6 +62,8 @@ export interface NotificationItem {
   kind: NotificationKind | (string & {});
   created_at: string;
   read_at: string | null;
+  /** The account that caused it was deleted: its name is only a placeholder. */
+  actor_deleted?: boolean;
   /** Computed when read; empty when the target is not readable any more. */
   params: NotificationParams;
   link: NotificationLink | null;
@@ -74,7 +79,7 @@ export interface NotificationListParams extends PageParams {
   unread?: boolean;
 }
 
-/** An opt-in switch that is not a kind: off until the user turns it on. */
+/** A switch that is not a kind: on until the user turns it off. */
 export const TEAM_SHARED_PREFERENCE = 'session.team_shared';
 
 export type NotificationPreferences = Record<NotificationKind, boolean> & {

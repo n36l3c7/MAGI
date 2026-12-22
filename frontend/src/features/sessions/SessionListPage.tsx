@@ -24,7 +24,9 @@ import {
   type Column,
 } from '../../components';
 import { t } from '../../i18n';
-import { formatDateTime } from '../../lib/format';
+import { formatDate, formatDateTime } from '../../lib/format';
+import { useDebounced } from '../../lib/useDebounced';
+import { personName } from '../../lib/person';
 import { ContentSearch } from './ContentSearch';
 import { apiErrorText } from './errors';
 import { newSessionPath, sessionPath } from './links';
@@ -33,8 +35,9 @@ import { useSessionMenu } from './useSessionMenu';
 import styles from './SessionListPage.module.css';
 
 const PAGE_SIZE = 20;
-/** With a title filter the page is not enough: look through this many sessions. */
-const SEARCH_WINDOW = 200;
+/** Longest text the server searches for. */
+const SEARCH_MAX = 200;
+const SEARCH_PAUSE_MS = 250;
 type Scope = NonNullable<SessionListParams['scope']>;
 
 const SCOPE_LABEL: Record<Scope, string> = {
@@ -67,12 +70,14 @@ export function SessionListPage() {
     }
   }
 
-  const needle = search.trim().toLowerCase();
+  // The server looks through every session the caller may read.
+  const q = useDebounced(search.trim().slice(0, SEARCH_MAX), SEARCH_PAUSE_MS);
   const params: SessionListParams = {
     scope,
     include_archived: archived,
-    limit: needle ? SEARCH_WINDOW : PAGE_SIZE,
-    offset: needle ? 0 : offset,
+    limit: PAGE_SIZE,
+    offset,
+    ...(q ? { q } : {}),
   };
   const list = useQuery({
     queryKey: queryKeys.sessionList(params),
@@ -81,7 +86,7 @@ export function SessionListPage() {
     enabled: mode === 'titles',
   });
 
-  const filtered = scope !== 'all' || archived || needle !== '';
+  const filtered = scope !== 'all' || archived || q !== '';
   const active = [
     ...(scope !== 'all'
       ? [
@@ -131,7 +136,16 @@ export function SessionListPage() {
     {
       key: 'owner',
       header: t('sessions.list.columns.owner'),
-      render: (s) => (s.owned ? t('sessions.list.you') : s.owner_display_name),
+      render: (s) => (
+        <>
+          {s.owned ? t('sessions.list.you') : personName(s.owner_display_name, s.owner_deleted)}
+          {s.owner_transferred_at ? (
+            <span className={styles.transferred}>
+              {t('sessions.chat.ownerTransferred', { date: formatDate(s.owner_transferred_at) })}
+            </span>
+          ) : null}
+        </>
+      ),
     },
     {
       key: 'updated',
@@ -230,10 +244,6 @@ export function SessionListPage() {
     );
   }
 
-  const items = needle
-    ? list.data.items.filter((s) => s.title.toLowerCase().includes(needle))
-    : list.data.items;
-
   return (
     <PageLayout>
       {header}
@@ -280,14 +290,12 @@ export function SessionListPage() {
       <DataTable
         caption={t('sessions.list.caption')}
         columns={columns}
-        rows={items}
+        rows={list.data.items}
         getRowKey={(s) => s.id}
         getRowProps={getRowProps}
         empty={t('sessions.list.noMatches')}
       />
-      {needle ? null : (
-        <Pagination total={total} limit={PAGE_SIZE} offset={offset} onChange={setOffset} />
-      )}
+      <Pagination total={total} limit={PAGE_SIZE} offset={offset} onChange={setOffset} />
       <ContextMenu
         menu={rowMenu}
         label={t('sessions.menu.label')}

@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { errorBody } from '../../test/fixtures';
+import { errorBody, makeMe } from '../../test/fixtures';
 import {
   frame,
   makeMessage,
@@ -357,7 +357,7 @@ describe('the live answer for everybody', () => {
     ).toEqual(['done', 'done', 'active']);
   });
 
-  it('shows who asked when several people are in the room, and marks my own', async () => {
+  it('shows who asked each question of a shared session, my own as "Tu"', async () => {
     renderSessions('/sessioni/s1', {
       backend: {
         ...theirs('write'),
@@ -383,7 +383,7 @@ describe('the live answer for everybody', () => {
     });
     const thread = await screen.findByRole('region', { name: 'Conversazione' });
     expect(within(thread).getByRole('heading', { name: 'Bruno Verdi' })).toBeInTheDocument();
-    expect(within(thread).getByRole('heading', { name: 'Alice Rossi (tu)' })).toBeInTheDocument();
+    expect(within(thread).getByRole('heading', { name: 'Tu' })).toBeInTheDocument();
   });
 
   it('keeps plain "Tu" when I am alone in my own session', async () => {
@@ -463,7 +463,10 @@ describe('losing access', () => {
     await screen.findByText('Sola lettura');
     backend.emit('s1', 'revoked', {});
     expect(
-      await screen.findByRole('heading', { name: 'Accesso alla sessione terminato', level: 2 }),
+      await screen.findByRole('heading', {
+        name: 'Il tuo accesso a questa sessione è stato revocato',
+        level: 2,
+      }),
     ).toBeInTheDocument();
     expect(screen.getByText(/Non hai più accesso a questa sessione/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Torna alle sessioni' })).toBeInTheDocument();
@@ -475,8 +478,43 @@ describe('losing access', () => {
       backend: { ...theirs('read'), eventsDenied: { s1: 403 } },
     });
     expect(
-      await screen.findByRole('heading', { name: 'Accesso alla sessione terminato', level: 2 }),
+      await screen.findByRole('heading', {
+        name: 'Il tuo accesso a questa sessione è stato revocato',
+        level: 2,
+      }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('a question refused for lost access', () => {
+  it('shows the revoked screen with a way back', async () => {
+    const { backend } = renderSessions('/sessioni/s1', { backend: theirs('write') });
+    await screen.findByLabelText('La tua domanda');
+    const asker = makeMe().user.id;
+    backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: asker });
+    backend.emit('s1', 'answer.error', { message_id: 'a9', code: 'access_revoked' });
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Il tuo accesso a questa sessione è stato revocato',
+        level: 2,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Torna alle sessioni' })).toBeInTheDocument();
+  });
+
+  it('writes a search warning in Italian, not as the server sends it', async () => {
+    const { backend } = renderSessions('/sessioni/s1', { backend: theirs('read') });
+    await screen.findByText('Sola lettura');
+    backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: OTHER_USER });
+    backend.emit('s1', 'answer.phase', {
+      message_id: 'a9',
+      phase: 'melchior',
+      warnings: [{ code: 'semantic_unavailable', message: 'Search by meaning is unavailable' }],
+    });
+    expect(
+      await screen.findByText(/La ricerca per significato non è disponibile/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Search by meaning/)).not.toBeInTheDocument();
   });
 });
 
@@ -489,5 +527,99 @@ describe('typing is not announced', () => {
     expect(draft.closest('[aria-live]')).toBeNull();
     expect(draft.querySelector('[aria-live]')).toBeNull();
     fireEvent.focus(screen.getByLabelText('La tua domanda'));
+  });
+});
+
+describe('joining while an answer is being written', () => {
+  const asker = { id: OTHER_USER, display_name: 'Bruno Verdi' };
+  const phases = [
+    { phase: 'melchior', warnings: ['Ricerca solo testuale'] },
+    { phase: 'at_field', excluded: [{ id: 'c9', name: 'Incidenti' }] },
+    { phase: 'balthasar', retrieved_count: 2 },
+  ];
+  const question = (name: string) =>
+    makeMessage({
+      id: 'u1',
+      seq: 1,
+      content: 'Domanda in corso',
+      author_id: OTHER_USER,
+      author_display_name: name,
+      asked_by: { id: OTHER_USER, display_name: name, deleted: false },
+    });
+  const states = () =>
+    within(screen.getByRole('list', { name: 'Fasi della risposta' }))
+      .getAllByRole('listitem')
+      .map((li) => li.getAttribute('data-state'));
+
+  it('shows every phase so far, the exclusion, the text and who asked', async () => {
+    renderSessions('/sessioni/s1', {
+      backend: {
+        ...theirs('read', [
+          frame('answer.snapshot', {
+            message_id: 'a9',
+            asker_id: OTHER_USER,
+            asked_by: asker,
+            phase: 'balthasar',
+            phases,
+            retrieved_count: 2,
+            text: 'Testo scritto finora',
+          }),
+        ]),
+        messages: { s1: [question('Bruno Verdi')] },
+      },
+    });
+    const live = await screen.findByTestId('live-answer');
+    await waitFor(() => expect(live).toHaveTextContent('Testo scritto finora'));
+    const thread = screen.getByRole('region', { name: 'Conversazione' });
+    expect(within(thread).getByRole('heading', { name: 'Bruno Verdi' })).toBeInTheDocument();
+    expect(states()).toEqual(['done', 'done', 'active']);
+    expect(within(thread).getByText('2 passaggi')).toBeInTheDocument();
+    expect(within(thread).getByText('1 esclusa')).toBeInTheDocument();
+    expect(within(thread).getByText(/Incidenti/)).toBeInTheDocument();
+    expect(within(thread).getByText('Ricerca solo testuale')).toBeInTheDocument();
+  });
+
+  it('shows a withheld answer with its phases, and no text or count', async () => {
+    renderSessions('/sessioni/s1', {
+      backend: {
+        ...theirs('read', [
+          frame('answer.withheld', {
+            message_id: 'a9',
+            asker_id: OTHER_USER,
+            asked_by: asker,
+            phase: 'balthasar',
+            phases: [phases[0], phases[1], { phase: 'balthasar' }],
+          }),
+        ]),
+        messages: { s1: [question('Bruno Verdi')] },
+      },
+    });
+    const thread = await screen.findByRole('region', { name: 'Conversazione' });
+    await waitFor(() => expect(states()).toEqual(['done', 'done', 'active']));
+    expect(within(thread).getByText('1 esclusa')).toBeInTheDocument();
+    expect(within(thread).getByText(/Incidenti/)).toBeInTheDocument();
+    expect(within(thread).queryByText(/passagg/)).toBeNull();
+    expect(screen.getByTestId('live-answer')).toBeEmptyDOMElement();
+  });
+
+  it('writes a deleted account as "Utente eliminato"', async () => {
+    renderSessions('/sessioni/s1', {
+      backend: {
+        ...theirs('read'),
+        messages: {
+          s1: [
+            {
+              ...question('Deleted user'),
+              author_deleted: true,
+              asked_by: { id: OTHER_USER, display_name: 'Deleted user', deleted: true },
+            },
+          ],
+        },
+      },
+    });
+    const thread = await screen.findByRole('region', { name: 'Conversazione' });
+    expect(
+      await within(thread).findByRole('heading', { name: 'Utente eliminato' }),
+    ).toBeInTheDocument();
   });
 });

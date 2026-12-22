@@ -1,5 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useAuthActions } from '../../api/auth';
+import { api } from '../../api/client';
+import { queryKeys } from '../../api/keys';
 import { Button, FormError, PasswordField, TextField } from '../../components';
 import { t } from '../../i18n';
 import { loginErrorMessage } from './messages';
@@ -8,6 +11,17 @@ import { useSubmit } from './useSubmit';
 
 export function LoginPage() {
   const actions = useAuthActions();
+  // Public: it answers before anybody signs in. Without an answer no line is shown.
+  const health = useQuery({
+    queryKey: queryKeys.health,
+    queryFn: ({ signal }) =>
+      api.get<{ status: string; version: string }>('/health', undefined, {
+        absolute: true,
+        silent: true,
+        signal,
+      }),
+    retry: false,
+  });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [missing, setMissing] = useState<{ username?: string; password?: string }>({});
@@ -31,7 +45,15 @@ export function LoginPage() {
   };
 
   return (
-    <AuthLayout title={t('auth.login.title')} subtitle={t('auth.login.subtitle')}>
+    <AuthLayout
+      title={t('auth.login.title')}
+      subtitle={t('auth.login.subtitle')}
+      readout={
+        health.data?.version ? (
+          <p>{t('auth.login.version', { version: health.data.version })}</p>
+        ) : null
+      }
+    >
       <form onSubmit={onSubmit} noValidate className="stack">
         <FormError>{error ? loginErrorMessage(error) : null}</FormError>
         <TextField

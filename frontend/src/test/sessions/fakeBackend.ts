@@ -24,6 +24,8 @@ export function makeSession(overrides: Partial<ChatSession> = {}): ChatSession {
     id: 's1',
     owner_id: ME.id,
     owner_display_name: ME.display_name,
+    owner_deleted: false,
+    owner_transferred_at: null,
     owned,
     title: 'Analisi del phishing',
     provider: 'claude',
@@ -43,6 +45,7 @@ export function makeMessage(overrides: Partial<Message> = {}): Message {
     id: 'm1',
     seq: 1,
     role: 'user',
+    author_deleted: false,
     content: 'Domanda',
     status: 'complete',
     provider: null,
@@ -282,10 +285,12 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       const url = new URL(request.url);
       const scope = url.searchParams.get('scope') ?? 'all';
       const archived = url.searchParams.get('include_archived') === 'true';
+      const q = (url.searchParams.get('q') ?? '').toLowerCase();
       const items = backend.sessions.filter(
         (s) =>
           (scope === 'all' || (scope === 'mine' ? s.owned : !s.owned)) &&
-          (archived || !s.archived_at),
+          (archived || !s.archived_at) &&
+          s.title.toLowerCase().includes(q),
       );
       return HttpResponse.json({ items, total: items.length, limit: 20, offset: 0 });
     }),
@@ -428,6 +433,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       const member: SessionMember = {
         user_id: String(params['user']),
         display_name: name,
+        deleted: false,
         level: body.level,
         added_at: '2026-12-21T09:00:00Z',
       };

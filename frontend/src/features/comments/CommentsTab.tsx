@@ -29,6 +29,7 @@ import {
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { resourceErrorMessage } from '../resources/messages';
+import { personName } from '../../lib/person';
 import { findQuote } from './anchor';
 import { CommentComposer } from './CommentComposer';
 import { CommentText } from './CommentText';
@@ -179,7 +180,9 @@ export function CommentsTab({ doc, anchor, onClearAnchor, onShowPassage, focusId
         aria-label={
           c.deleted
             ? t('teamwork.comments.deleted')
-            : t('teamwork.comments.commentBy', { name: c.author_display_name ?? '' })
+            : t('teamwork.comments.commentBy', {
+                name: personName(c.author_display_name ?? '', c.author_deleted),
+              })
         }
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
@@ -190,7 +193,9 @@ export function CommentsTab({ doc, anchor, onClearAnchor, onShowPassage, focusId
         ) : (
           <>
             <p className={styles.head}>
-              <span className={styles.author}>{c.author_display_name}</span>
+              <span className={styles.author}>
+                {personName(c.author_display_name ?? '', c.author_deleted)}
+              </span>
               <span>{formatDateTime(c.created_at)}</span>
               <span>{t('teamwork.comments.version', { number: c.version_number })}</span>
               {c.private ? <Badge>{t('teamwork.comments.privateTag')}</Badge> : null}
@@ -198,7 +203,9 @@ export function CommentsTab({ doc, anchor, onClearAnchor, onShowPassage, focusId
               {c.resolved_at ? (
                 <Badge>
                   {c.resolved_by_name
-                    ? t('teamwork.comments.resolvedBy', { name: c.resolved_by_name })
+                    ? t('teamwork.comments.resolvedBy', {
+                        name: personName(c.resolved_by_name, c.resolved_by_deleted),
+                      })
                     : t('teamwork.comments.resolved')}
                 </Badge>
               ) : null}

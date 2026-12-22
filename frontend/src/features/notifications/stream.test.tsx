@@ -221,7 +221,7 @@ describe('wave 15 sentences', () => {
 
   it('says when a session was opened to the whole team', () => {
     expect(text('session.invited', { scope: 'team', session_title: 'S', actor_name: 'B' })).toBe(
-      'B ha condiviso con il team la sessione «S».',
+      'B ha condiviso la sessione «S» con tutto il team.',
     );
   });
 });

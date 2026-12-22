@@ -56,16 +56,16 @@ export function AreaGuard({ area }: { area: Area }) {
   );
 }
 
-/** Shows the page only when the user holds one of the route's permissions. */
+/** Shows the page only when the route is open to the user. */
 export function RequireRoute({ path, children }: { path: string; children: React.ReactNode }) {
   const me = useMe();
-  if (!me || !canAccessRoute(path, me.permissions)) return <ForbiddenPage />;
+  if (!me || !canAccessRoute(path, me)) return <ForbiddenPage />;
   return <>{children}</>;
 }
 
-/** `/`: sends the user to the first section their permissions allow. */
+/** `/`: sends the user to the first section they can open. */
 export function HomeRedirect() {
   const me = useMe();
-  const target = me ? homePath(me.permissions) : null;
+  const target = me ? homePath(me) : null;
   return target ? <Navigate to={target} replace /> : <NoAccessPage />;
 }

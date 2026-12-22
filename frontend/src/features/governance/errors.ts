@@ -2,7 +2,7 @@ import { ErrorCode, isApiError } from '../../api/errors';
 import { type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
-const CODES: Record<string, StringKey> = {
+export const GOVERNANCE_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.invalidSettings]: 'governance.errors.invalidSettings',
   [ErrorCode.network]: 'common.networkError',
   invalid_date: 'governance.errors.invalidDate',
@@ -10,12 +10,18 @@ const CODES: Record<string, StringKey> = {
   locality_not_local: 'governance.errors.localityNotLocal',
   duplicate_entry: 'governance.errors.duplicate',
   unknown_setting: 'governance.errors.unknownSetting',
+  judge_incomplete: 'governance.errors.judgeIncomplete',
+  invalid_model: 'sessions.errors.invalidModel',
+  unknown_model: 'sessions.errors.unknownModel',
+  provider_unavailable: 'sessions.errors.providerUnavailable',
+  provider_disabled: 'sessions.errors.providerUnavailable',
+  provider_not_configured: 'sessions.errors.providerUnavailable',
 };
 
 /** Italian text for a failure of the usage, settings, prices and TLP routes. */
 export function governanceErrorText(error: unknown): string {
   return apiErrorMessage(error, {
-    codes: CODES,
+    codes: GOVERNANCE_ERROR_CODES,
     notFound: 'governance.errors.notFound',
     forbidden: 'governance.errors.forbidden',
     extra: (e) => (e.code === ErrorCode.validation ? 'governance.errors.validation' : null),

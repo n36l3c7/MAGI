@@ -60,6 +60,35 @@
   );
 }
 
+.detail {
+  font-variant-numeric: tabular-nums;
+}
+
+.stopped {
+  color: var(--color-status-degraded);
+}
+
+.stopped .segment {
+  border-color: var(--color-status-degraded);
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-status-degraded) 0 4px,
+    var(--color-black) 4px 8px
+  );
+}
+
+.pulse .active .segment {
+  animation:
+    march 600ms linear infinite,
+    pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
 @keyframes march {
   to {
     background-position: 8px 0;
@@ -67,7 +96,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .active .segment {
+  .active .segment,
+  .pulse .active .segment {
     animation: none;
   }
 }

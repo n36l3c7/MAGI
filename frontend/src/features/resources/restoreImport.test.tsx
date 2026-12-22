@@ -82,6 +82,11 @@ describe('import outcome', () => {
             tlp_source: 'file',
             warnings: [
               { code: 'lines_skipped', params: { count: 3 }, message: '3 line(s) skipped' },
+              {
+                code: 'tlp_mention_found',
+                params: { level: 'RED', passage: '**non** divulgare, vedi TLP:RED' },
+                message: 'The text mentions TLP:RED',
+              },
               { code: 'something_new', params: {}, message: 'A sentence from a newer server' },
             ],
           },
@@ -104,6 +109,10 @@ describe('import outcome', () => {
       screen.getByText('Righe non riconosciute come indicatori e lasciate fuori: 3.'),
     ).toBeInTheDocument();
     expect(screen.getByText('A sentence from a newer server')).toBeInTheDocument();
+    // The passage is quoted as written, never read as markup.
+    expect(
+      screen.getByText(/«\*\*non\*\* divulgare, vedi TLP:RED»\. Il livello non è stato alzato/),
+    ).toBeInTheDocument();
     await waitFor(() => expect(tlp).toBe('as_stated'));
   });
 });

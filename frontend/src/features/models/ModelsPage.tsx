@@ -43,9 +43,7 @@ export function ModelsPage() {
         </div>
       ) : null}
 
-      {providers.data && list.length === 0 ? (
-        <EmptyState title={t('models.title')}>{t('models.empty')}</EmptyState>
-      ) : null}
+      {providers.data && list.length === 0 ? <EmptyState>{t('models.empty')}</EmptyState> : null}
 
       <div className={styles.list} role="list" aria-label={t('models.listLabel')}>
         {list.map((provider) => (

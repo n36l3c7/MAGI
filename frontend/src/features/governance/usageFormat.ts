@@ -67,9 +67,10 @@ export function rowText(item: UsageItem, currency: string, group: UsageGroup = '
   ].join('\t');
 }
 
-/** The name of a group; a deleted user has no label. */
+/** The name of a group; a deleted user is flagged by the server. */
 export function itemLabel(item: UsageItem, group: UsageGroup): string {
   if (group === 'purpose') return purposeLabel(item.key);
+  if (group === 'user' && item.deleted) return t('governance.usage.deletedUser');
   const label = item.label?.trim();
   if (label) return label;
   return group === 'user' ? t('governance.usage.deletedUser') : item.key;

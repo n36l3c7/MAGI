@@ -42,7 +42,7 @@ describe('Stato page: all operational', () => {
     expect(items[0]).toHaveTextContent('L’API e il database funzionano.');
   });
 
-  it('writes the time of the check in the header and has no stripe', async () => {
+  it('writes the time of the check under the tabs and has no stripe', async () => {
     serve(makeStatus());
     renderApp('/stato');
     await screen.findByRole('heading', { name: 'Sistema operativo' });

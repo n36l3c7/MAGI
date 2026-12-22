@@ -35,6 +35,10 @@ export const notificationsStrings = {
     emptyUnread: 'Non hai notifiche da leggere.',
     retry: 'Riprova',
   },
+  errors: {
+    notFound: 'La notifica non esiste più.',
+    unknownKind: 'Questo tipo di notifica non è riconosciuto.',
+  },
   preferences: {
     title: 'Preferenze',
     description: 'Scegli di quali eventi vuoi essere avvisato. Valgono solo per te.',
@@ -46,6 +50,7 @@ export const notificationsStrings = {
   kinds: {
     session_invited: 'Inviti alle sessioni',
     session_level_changed: 'Cambi del tuo livello in una sessione',
+    session_owner_changed: 'Sessioni di cui diventi proprietario',
     document_changed: 'Nuove versioni dei documenti che segui',
     document_index_failed: 'Indicizzazione non riuscita dei tuoi documenti',
     feedback_received: 'Riscontri sulle risposte delle tue sessioni',
@@ -75,6 +80,8 @@ export const notificationsStrings = {
     invitedNoActor: 'Sei stato aggiunto {session}.',
     levelChanged: 'Il tuo livello {session} è ora: {level}.',
     levelChangedPlain: 'Il tuo livello {session} è cambiato.',
+    ownerChanged:
+      'Ora sei il proprietario della sessione {session}: l’account di chi la possedeva è stato eliminato.',
     documentChanged: '{document} ha una nuova versione.',
     indexFailed: 'L’indicizzazione {document} non è riuscita.',
     feedbackReceived: '{actor} ha dato un riscontro a una risposta {session}.',
@@ -87,6 +94,8 @@ export const notificationsStrings = {
     runFinishedPlain: 'Un’esecuzione di valutazione è terminata.',
     runFailed: 'L’esecuzione «{label}» non è riuscita.',
     runFailedPlain: 'Un’esecuzione di valutazione non è riuscita.',
+    runStopped: 'L’esecuzione «{label}» si è fermata: il budget è esaurito.',
+    runStoppedPlain: 'Un’esecuzione di valutazione si è fermata: il budget è esaurito.',
     cases: 'casi {count}',
     commentMention: '{actor} ti ha nominato in un commento {document}.',
     commentReply: '{actor} ha risposto in una discussione {document}.',
@@ -103,8 +112,8 @@ export const notificationsStrings = {
     reviewDue: '{document} è da rivedere oggi ({date}).',
     reviewPlain: '{document} è da rivedere.',
     failedCases: 'non superati {count}',
-    teamShared: '{actor} ha condiviso con il team la sessione {session}.',
-    teamSharedNoActor: 'La sessione {session} è stata condivisa con il team.',
+    teamShared: '{actor} ha condiviso la sessione {session} con tutto il team.',
+    teamSharedNoActor: 'La sessione {session} è stata condivisa con tutto il team.',
   },
   metrics: {
     recall_at_5: 'recall@5',
@@ -114,7 +123,7 @@ export const notificationsStrings = {
   },
   teamShared: {
     label: 'Sessioni condivise con tutto il team',
-    hint: 'Spento in partenza. Se disattivi «Inviti alle sessioni» non ricevi nemmeno questi.',
+    hint: 'Attivo in partenza: spegnilo per non riceverli. Se disattivi «Inviti alle sessioni» non ricevi nemmeno questi.',
   },
   goShortcut: 'Vai alle notifiche',
 } as const;

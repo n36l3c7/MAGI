@@ -8,6 +8,7 @@ import { Markdown } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { useCollections, useDocument } from '../resources/hooks';
+import { personName } from '../../lib/person';
 import { PrintFrame, PrintStatus } from './PrintFrame';
 
 /**
@@ -52,7 +53,10 @@ export function DocumentPrintPage() {
   const shownVersion = version ?? doc.current_version;
   const collection = collections.data?.find((c) => c.id === doc.collection_id);
   const meta = [
-    { label: t('exports.printPage.owner'), value: doc.author_display_name },
+    {
+      label: t('exports.printPage.owner'),
+      value: personName(doc.author_display_name, doc.author_deleted),
+    },
     ...(collection ? [{ label: t('exports.printPage.collection'), value: collection.name }] : []),
     ...(shownVersion !== null
       ? [{ label: t('exports.printPage.version'), value: String(shownVersion) }]

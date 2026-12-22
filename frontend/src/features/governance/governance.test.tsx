@@ -44,6 +44,7 @@ const report = (overrides: Partial<UsageReport> = {}): UsageReport => ({
     {
       key: '2026-12-01',
       label: '01/12/2026',
+      deleted: false,
       answers: 3,
       calls: 3,
       input_tokens: 1000,
@@ -53,6 +54,7 @@ const report = (overrides: Partial<UsageReport> = {}): UsageReport => ({
     {
       key: '2026-12-02',
       label: '02/12/2026',
+      deleted: false,
       answers: 1,
       calls: 1,
       input_tokens: 4000,
@@ -422,6 +424,7 @@ describe('Consumi', () => {
           {
             key: 'a',
             label: 'Claude',
+            deleted: false,
             answers: 1,
             calls: 1,
             input_tokens: 1,
@@ -1188,8 +1191,9 @@ describe('security review follow-ups', () => {
       report({
         items: [
           {
-            key: 'unknown',
-            label: '',
+            key: 'u0',
+            label: 'Deleted user',
+            deleted: true,
             answers: 2,
             calls: 2,
             input_tokens: 1,
@@ -1199,6 +1203,7 @@ describe('security review follow-ups', () => {
           {
             key: 'u1',
             label: 'Bruno Verdi',
+            deleted: false,
             answers: 1,
             calls: 1,
             input_tokens: 1,

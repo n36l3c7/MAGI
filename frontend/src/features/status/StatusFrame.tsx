@@ -5,6 +5,7 @@ import { paths } from '../../app/paths';
 import { PageHeader, PageLayout, Tabs, type TabItem } from '../../components';
 import { t } from '../../i18n';
 import type { ReactNode } from 'react';
+import styles from './StatusPage.module.css';
 
 export type StatusTab = 'board' | 'feedback' | 'evaluation' | 'usage' | 'settings';
 
@@ -18,8 +19,9 @@ const TAB_PATH: Record<StatusTab, string> = {
 
 interface Props {
   active: StatusTab;
-  title?: string;
-  description?: ReactNode;
+  /** What this tab shows, first line of its content. */
+  intro?: ReactNode;
+  /** Actions of this tab, beside the intro. */
   actions?: ReactNode;
   children: ReactNode;
 }
@@ -28,31 +30,39 @@ interface Props {
  * The page of Stato: header, then the tabs the role may use. With a single tab (a plain
  * member) there is nothing to choose and the content follows the header directly.
  */
-export function StatusFrame({ active, title, description, actions, children }: Props) {
+export function StatusFrame({ active, intro, actions, children }: Props) {
   const navigate = useNavigate();
-  const { has } = usePermissions();
+  const { has, me } = usePermissions();
+  const content = (
+    <>
+      {intro !== undefined || actions ? (
+        <div className={styles.tabHead}>
+          <p className={styles.tabIntro}>{intro}</p>
+          {actions ? <div className={styles.tabActions}>{actions}</div> : null}
+        </div>
+      ) : null}
+      {children}
+    </>
+  );
   const tabs: TabItem[] = [
-    { id: 'board', label: t('quality.tabs.status'), content: children },
+    { id: 'board', label: t('quality.tabs.status'), content },
     ...(has(PERMISSIONS.feedbackRead)
-      ? [{ id: 'feedback', label: t('quality.tabs.feedback'), content: children }]
+      ? [{ id: 'feedback', label: t('quality.tabs.feedback'), content }]
       : []),
-    ...(has(PERMISSIONS.evaluationRead) && has(PERMISSIONS.documentsReadShared)
-      ? [{ id: 'evaluation', label: t('quality.tabs.evaluation'), content: children }]
+    ...(me?.capabilities.evaluation
+      ? [{ id: 'evaluation', label: t('quality.tabs.evaluation'), content }]
       : []),
     ...(has(PERMISSIONS.usageRead)
-      ? [{ id: 'usage', label: t('governance.tabs.usage'), content: children }]
+      ? [{ id: 'usage', label: t('governance.tabs.usage'), content }]
       : []),
     ...(has(PERMISSIONS.settingsManage)
-      ? [{ id: 'settings', label: t('governance.tabs.settings'), content: children }]
+      ? [{ id: 'settings', label: t('governance.tabs.settings'), content }]
       : []),
   ];
   return (
     <PageLayout width="wide">
-      <PageHeader
-        title={title ?? t('status.title')}
-        {...(description !== undefined ? { description } : {})}
-        {...(actions ? { actions } : {})}
-      />
+      {/* The same header on every tab: only the content below the tabs changes. */}
+      <PageHeader title={t('status.title')} description={t('status.frameDescription')} />
       {tabs.length > 1 ? (
         <Tabs
           label={t('quality.tabs.label')}
@@ -61,7 +71,7 @@ export function StatusFrame({ active, title, description, actions, children }: P
           items={tabs}
         />
       ) : (
-        children
+        content
       )}
     </PageLayout>
   );
