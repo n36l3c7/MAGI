@@ -830,8 +830,11 @@ and branch limit (`MAGI_SEARCH_*`), `MAGI_MAX_UPLOAD_MB`, OCR (`MAGI_OCR_*`), fl
 draft timings, `MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS` (switching the checks on from
 `0` needs a restart), `MAGI_STATUS_CACHE_SECONDS`, `MAGI_MODEL_KNOWLEDGE_DEFAULT`,
 `MAGI_CHAT_MAX_TOKENS`, re-ranking (`MAGI_RERANK_*`), `MAGI_SUGGESTIONS_ENABLED`,
-`MAGI_HISTORY_SUMMARY_ENABLED`, the judge (`MAGI_EVAL_JUDGE_*`), `MAGI_CURRENCY` (ISO 4217, default `EUR`) and
-`MAGI_API_KEY_MAX_DAYS` (1 to 365, default 90). Everything else (database URL, secret
+`MAGI_HISTORY_SUMMARY_ENABLED`, the judge (`MAGI_EVAL_JUDGE_*`), `MAGI_CURRENCY` (ISO 4217, default `EUR`),
+`MAGI_API_KEY_MAX_DAYS` (1 to 365, default 90) and `MAGI_SHARING_REVIEW_REQUIRED`
+(default off: when on, making a personal document shared needs the approval of someone
+else who holds `documents.review`; switching it off withdraws the requests still pending
+and tells who asked). Everything else (database URL, secret
 key, provider keys, proxies, paths, embedding model, indexer, extraction limits) is
 environment-only: the settings list says only whether it is set, never its value.
 
@@ -967,7 +970,17 @@ These rules are enforced by the backend; the interface only shows their effect.
    working and disappear, and past citations to it are hidden from them (the answer
    text they already received stays). A soft-deleted document leaves search, lists,
    counts, entity lookups, pinned sources and history immediately, but stays readable,
-   subject to visibility, in the sessions that cited it.
+   subject to visibility, in the sessions that cited it. Comments, their counts and
+   their notifications follow the document they are on, except private notes: a comment
+   written while the document is personal, with the replies to it, is read by the author
+   of the document only, for good, even after the document is shared. One disclosure is
+   asked for by the author: while a share request is pending, holders of
+   `documents.review` read the submitted version, with the metadata it had when it was
+   submitted, through that request only; every such reading is audited and the access ends
+   with the request, or with the review itself when it is switched off. A document whose
+   text or metadata changed since cannot be approved. Sharing, directly or by approval,
+   opens the whole document: its history from version 1, the original file and the comments
+   that are not private; the request tells the reviewer how much of each there is.
 2. **AT Field.** Each collection lists the providers allowed to read its documents, and
    a document can only narrow that list. Retrieval leaves out everything the session's
    provider may not read. Immediately before the request leaves, a second barrier reads
