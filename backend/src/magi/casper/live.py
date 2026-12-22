@@ -38,6 +38,7 @@ import anyio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.balthasar.registry import registry
 from magi.casper import api_keys, floor, notification_stream, permissions, standing
 from magi.casper.clock import Clock
 from magi.casper.floor import FREE, FloorState
@@ -52,10 +53,10 @@ from magi.casper.session_access import (
 from magi.casper.sse import Emit, sse_comment, sse_event
 from magi.config import get_settings
 from magi.db import get_sessionmaker
-from magi.orchestrator import pipeline, queries, store
+from magi.orchestrator import pipeline, queries, store, suggestions
 from magi.orchestrator.pipeline import PreparedContext
 from magi.orchestrator.queries import Viewer
-from magi.orchestrator.turn import Turn, abort_turn, run_turn
+from magi.orchestrator.turn import FinishedAnswer, Turn, abort_turn, run_turn
 
 log = logging.getLogger(__name__)
 
@@ -245,13 +246,17 @@ async def _may_read(
     user_id: uuid.UUID,
     include_shared: bool,
     narrowed: bool = False,
+    *,
+    ended: bool = False,
 ) -> bool:
     """Whether ``user_id`` may read the running answer, by the rule ``list_messages``
     applies to saved answers: every document in its context must be readable by them,
     except, for a reader other than the owner, the owner's personal documents
     (acknowledged when the session was shared). The asker always may: retrieval used
-    their own permissions (unless they listen through a narrower key, ``narrowed``)."""
-    if user_id == turn.asker_id and not narrowed:
+    their own permissions (unless they listen through a narrower key, ``narrowed``). Once
+    the answer has ``ended`` that is no longer about now: as in ``list_messages``, only the
+    owner keeps reading what they asked, a participant is checked like anybody else."""
+    if user_id == turn.asker_id and not narrowed and (not ended or user_id == turn.owner_id):
         return True
     if turn.document_ids is None:  # pragma: no cover - callers decide only once ready
         return False
@@ -262,7 +267,9 @@ async def _may_read(
     return not hidden
 
 
-async def _decide_many(turn: "LiveTurn", subs: Iterable[Subscriber]) -> dict[Subscriber, bool]:
+async def _decide_many(
+    turn: "LiveTurn", subs: Iterable[Subscriber], *, ended: bool = False
+) -> dict[Subscriber, bool]:
     """One short transaction for all; any failure withholds from everybody concerned."""
     subs = list(subs)
     result = dict.fromkeys(subs, False)
@@ -274,7 +281,7 @@ async def _decide_many(turn: "LiveTurn", subs: Iterable[Subscriber]) -> dict[Sub
             for sub in subs:
                 key = (sub.user_id, sub.include_shared, sub.narrowed)
                 if key not in cache:
-                    cache[key] = await _may_read(db, turn, *key)
+                    cache[key] = await _may_read(db, turn, *key, ended=ended)
                 result[sub] = cache[key]
     except Exception as exc:
         log.error("Could not decide who may read an answer: %s", type(exc).__name__)
@@ -456,6 +463,17 @@ class LiveTurn:
                 # Before the decision there is no text yet.
                 "text": self.text if allowed else "",
             },
+        )
+
+    async def suggest(self, suggestions: list[str]) -> None:
+        """Suggestions of the ended answer, for whoever may read it now: decided again,
+        because access may have changed since the answer was streamed."""
+        listeners = [s for s in self._listeners() if s.decisions.get(self.message_id) is not False]
+        allowed = await _decide_many(self, listeners, ended=True)
+        self._answer(
+            "answer.suggestions",
+            {"suggestions": suggestions},
+            [s for s in listeners if allowed.get(s) is True],
         )
 
     def finish(self) -> None:
@@ -1048,6 +1066,30 @@ class _Running:
     done: asyncio.Event = field(default_factory=asyncio.Event)
 
 
+async def _suggest(turn: Turn, finished: FinishedAnswer, live: LiveTurn) -> None:
+    """Ask for follow-up questions, save them with the answer, tell its readers."""
+    inp = turn.input
+    try:
+        async with get_sessionmaker()() as db:
+            config = await registry.load(db, inp.provider_id)
+        lease = await registry.acquire(config)
+        try:
+            found = await suggestions.generate(
+                inp, lease, finished.text, finished.provenance, turn.clock.now()
+            )
+        finally:
+            with anyio.CancelScope(shield=True):
+                await lease.release()
+        if not found:
+            return
+        async with get_sessionmaker()() as db:
+            await store.save_suggestions(db, turn.message_id, found)
+            await db.commit()
+        await live.suggest(found)
+    except Exception as exc:  # nobody awaits this task
+        log.warning("Suggestions failed: %s", type(exc).__name__)
+
+
 class TurnManager:
     """Runs turns in the background of the process."""
 
@@ -1096,6 +1138,10 @@ class TurnManager:
             hub.turn_ended(live)
             self._running.pop(entry.turn.message_id, None)
             entry.done.set()
+        finished = entry.turn.finished
+        if finished is not None and finished.has_material and entry.turn.input.suggestions:
+            # After the end of the answer: nobody waits for them, and the floor is free.
+            hub.spawn(_suggest(entry.turn, finished, live))
 
     async def stop(self, message_id: uuid.UUID) -> bool:
         """Stop a running answer and wait (bounded) for it to be closed. False when it is

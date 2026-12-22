@@ -109,8 +109,60 @@ class MessageContext(Base):
     # and question). Shown to the session owner only.
     system_prompt: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     user_turn: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    # The summary of older turns sent with the question, if any.
+    summary_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "session_summaries.id", ondelete="SET NULL", name="fk_message_contexts_summary_id"
+        ),
+        index=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class SessionSummary(Base):
+    """A summary of the older turns of a session, sent to the model in their place once
+    they no longer fit. It is made from answers, so it carries their sources: who may read
+    it, and which provider may receive it, is decided on its ``SessionSummaryAnswer`` rows
+    (see ``orchestrator.summary``), never on the row alone. Never a document."""
+
+    __tablename__ = "session_summaries"
+    __table_args__ = (Index("ix_session_summaries_session_seq", "session_id", "up_to_seq"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    # The last answer summarized, and its position in the session.
+    up_to_message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    up_to_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class SessionSummaryAnswer(Base):
+    """An answer a summary was made from, directly or through the summary it extends."""
+
+    __tablename__ = "session_summary_answers"
+
+    summary_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("session_summaries.id", ondelete="CASCADE"), primary_key=True
+    )
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("messages.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     )
 
 

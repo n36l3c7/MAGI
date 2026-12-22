@@ -1,6 +1,6 @@
 """Cost of answers: tokens times the price valid when the answer was made.
 
-Every number here comes from the usage ledger (``usage_events``), one row per answer
+Every number here comes from the usage ledger (``usage_events``), one row per model call
 that reported tokens, appended when the answer closes. It has no foreign key to
 messages or sessions: deleting a session or a user never lowers a cost, a report or a
 month-to-date total.

@@ -22,7 +22,7 @@ from sqlalchemy import String, cast, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import costs
-from magi.balthasar.models import ModelPrice, ProviderBudget, ProviderRow, UsageEvent
+from magi.balthasar.models import ModelPrice, ProviderBudget, ProviderRow, UsageEvent, UsagePurpose
 from magi.casper import audit, instance_settings, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
@@ -47,13 +47,17 @@ CODE_DUPLICATE = "duplicate_entry"
 PRICES_TARGET_ID = "prices"
 BUDGETS_TARGET_ID = "budgets"
 
-OwnGroup = Literal["day", "model"]
-AllGroup = Literal["day", "provider", "model", "user"]
+OwnGroup = Literal["day", "model", "purpose"]
+AllGroup = Literal["day", "provider", "model", "user", "purpose"]
+Purpose = Literal["answer", "judge", "summary", "suggestions", "eval_answer"]
 UNKNOWN_USER = "unknown"
 
 
 class UsageTotals(BaseModel):
+    # Answers to questions asked in sessions, and every model call (those, plus summaries,
+    # suggestions and evaluation runs). Tokens and cost cover every call.
     answers: int
+    calls: int
     input_tokens: int
     output_tokens: int
     cost: str | None
@@ -103,6 +107,7 @@ async def _report(
     until: datetime | None,
     *,
     only_user: uuid.UUID | None = None,
+    purpose: str | None = None,
 ) -> UsageOut:
     """Aggregates of the usage ledger (``usage_events``): deleting a session or a user
     never changes them. A deleted user's usage stays, under ``UNKNOWN_USER``."""
@@ -115,6 +120,9 @@ async def _report(
     elif group == "model":
         key = UsageEvent.model
         label = key
+    elif group == "purpose":
+        key = UsageEvent.purpose
+        label = key
     elif group == "provider":
         key = UsageEvent.provider_id
         label = func.coalesce(ProviderRow.display_name, key)
@@ -125,6 +133,7 @@ async def _report(
         select(
             key.label("key"),
             label.label("label"),
+            func.count(UsageEvent.id).filter(UsageEvent.purpose == UsagePurpose.ANSWER.value),
             func.count(UsageEvent.id),
             func.coalesce(func.sum(func.coalesce(UsageEvent.input_tokens, 0)), 0),
             func.coalesce(func.sum(func.coalesce(UsageEvent.output_tokens, 0)), 0),
@@ -140,28 +149,32 @@ async def _report(
         stmt = stmt.outerjoin(User, User.id == UsageEvent.user_id)
     if only_user is not None:
         stmt = stmt.where(UsageEvent.user_id == only_user)
+    if purpose is not None:
+        stmt = stmt.where(UsageEvent.purpose == purpose)
     if since is not None:
         stmt = stmt.where(UsageEvent.created_at >= since)
     if until is not None:
         stmt = stmt.where(UsageEvent.created_at < until)
     rows = (await db.execute(stmt.order_by(key))).all()
     items: list[UsageItem] = []
-    for k, lab, answers, tokens_in, tokens_out, total, unpriced in rows:
+    for k, lab, answers, calls, tokens_in, tokens_out, total, unpriced in rows:
         items.append(
             UsageItem(
                 key=str(k),
                 label=str(lab),
                 answers=int(answers),
+                calls=int(calls),
                 input_tokens=int(tokens_in),
                 output_tokens=int(tokens_out),
                 cost=None if unpriced else _money(Decimal(total or 0)),
             )
         )
     if group != "day":
-        items.sort(key=lambda i: (-i.answers, i.key))
+        items.sort(key=lambda i: (-i.answers, -i.calls, i.key))
     complete = all(i.cost is not None for i in items)
     totals = UsageTotals(
         answers=sum(i.answers for i in items),
+        calls=sum(i.calls for i in items),
         input_tokens=sum(i.input_tokens for i in items),
         output_tokens=sum(i.output_tokens for i in items),
         cost=_money(sum((Decimal(i.cost) for i in items if i.cost is not None), Decimal(0)))
@@ -177,10 +190,15 @@ ToParam = Annotated[str | None, Query(max_length=40)]
 
 @router.get("/me")
 async def my_usage(
-    ctx: Member, db: DbSession, from_: FromParam = None, to: ToParam = None, group: OwnGroup = "day"
+    ctx: Member,
+    db: DbSession,
+    from_: FromParam = None,
+    to: ToParam = None,
+    group: OwnGroup = "day",
+    purpose: Purpose | None = None,
 ) -> UsageOut:
     since, until = _window(from_, to, ctx.now)
-    return await _report(db, group, since, until, only_user=ctx.user.id)
+    return await _report(db, group, since, until, only_user=ctx.user.id, purpose=purpose)
 
 
 @router.get("")
@@ -190,9 +208,10 @@ async def instance_usage(
     from_: FromParam = None,
     to: ToParam = None,
     group: AllGroup = "day",
+    purpose: Purpose | None = None,
 ) -> UsageOut:
     since, until = _window(from_, to, ctx.now)
-    return await _report(db, group, since, until)
+    return await _report(db, group, since, until, purpose=purpose)
 
 
 # --- prices -----------------------------------------------------------------------------

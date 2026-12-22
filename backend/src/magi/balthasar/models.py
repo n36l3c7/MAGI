@@ -174,14 +174,28 @@ class ProviderBudget(Base):
     )
 
 
+class UsagePurpose(enum.StrEnum):
+    """What a model call was made for."""
+
+    ANSWER = "answer"
+    # The rolling summary of a session's older turns.
+    SUMMARY = "summary"
+    SUGGESTIONS = "suggestions"
+    # Evaluation runs: the answers, and the judge that scores them.
+    EVAL_ANSWER = "eval_answer"
+    JUDGE = "judge"
+
+
 class UsageEvent(Base):
-    """The usage ledger: one row per answer that reported tokens, appended when the
-    answer is closed. No foreign key to messages or sessions, so deleting either never
-    lowers usage, costs or a month-to-date total; ``user_id`` (who asked) becomes NULL
-    when the user is deleted. ``created_at`` is the answer's creation time (its price)."""
+    """The usage ledger: one row per model call that reported tokens, appended when the
+    call ends (``purpose`` says what it was for). No foreign key to messages or sessions,
+    so deleting either never lowers usage, costs or a month-to-date total; ``user_id``
+    (who asked) becomes NULL when the user is deleted. ``created_at`` is the answer's
+    creation time (its price)."""
 
     __tablename__ = "usage_events"
     __table_args__ = (
+        CheckConstraint(_in("purpose", UsagePurpose), name="ck_usage_events_purpose"),
         Index("ix_usage_events_provider_created", "provider_id", "created_at"),
         Index("ix_usage_events_user_created", "user_id", "created_at"),
         Index("ix_usage_events_created", "created_at"),
@@ -197,4 +211,7 @@ class UsageEvent(Base):
     )
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
+    purpose: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=UsagePurpose.ANSWER.value
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

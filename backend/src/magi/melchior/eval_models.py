@@ -1,9 +1,11 @@
-"""ORM models of the retrieval evaluation: cases, runs and per-case results.
+"""ORM models of the evaluation: cases, runs and per-case results.
 
 A case is a question with what retrieval should find (documents, phrases) or, for
-``off_topic`` cases, that nothing relevant exists. A run evaluates retrieval only, as a
-synthetic reader of shared documents; its results copy the question and kind of each
-case, so a run stays readable after its cases change or are deleted.
+``off_topic`` cases, that nothing relevant exists, and optionally the facts a good answer
+states. A run evaluates retrieval, as a synthetic reader of shared documents, and in
+``answer`` mode also a generated answer, scored by a judge model; its results copy the
+question and kind of each case, so a run stays readable after its cases change or are
+deleted.
 """
 
 import enum
@@ -15,6 +17,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -42,6 +45,24 @@ class EvalRunStatus(enum.StrEnum):
     RUNNING = "running"
     DONE = "done"
     FAILED = "failed"
+    # The monthly budget of a provider ran out: the cases done so far are kept.
+    STOPPED_BUDGET = "stopped_budget"
+
+
+class EvalRunMode(enum.StrEnum):
+    RETRIEVAL = "retrieval"
+    ANSWER = "answer"
+
+
+class JudgeStatus(enum.StrEnum):
+    JUDGED = "judged"
+    # Judged, but on fewer passages than retrieval found: the judge's provider may not
+    # read the others.
+    PARTIAL = "judge_partial"
+    # The judge's provider may read none of the passages: nothing was sent to it.
+    SKIPPED = "judge_skipped"
+    # No valid verdict after the retries.
+    FAILED = "judge_failed"
 
 
 def _in(column: str, enum_type: type[enum.StrEnum]) -> str:
@@ -68,6 +89,11 @@ class EvalCase(Base):
         ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
     )
     notes: Mapped[str | None] = mapped_column(Text)
+    # Short statements a good answer contains, and notes for the judge (answer runs).
+    expected_facts: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
+    expected_answer_notes: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
@@ -84,6 +110,7 @@ class EvalRun(Base):
     __tablename__ = "eval_runs"
     __table_args__ = (
         CheckConstraint(_in("status", EvalRunStatus), name="ck_eval_runs_status"),
+        CheckConstraint(_in("mode", EvalRunMode), name="ck_eval_runs_mode"),
         Index("ix_eval_runs_started_at", "started_at"),
         Index(
             "uq_eval_runs_one_active",
@@ -98,8 +125,15 @@ class EvalRun(Base):
     )
     label: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
-    # The provider whose AT Field was applied (NULL: no provider filter).
+    mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=EvalRunMode.RETRIEVAL.value
+    )
+    # The provider whose AT Field was applied (NULL: no provider filter); in ``answer``
+    # mode it also writes the answers, with ``model``.
     provider_id: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(Text)
+    judge_provider: Mapped[str | None] = mapped_column(Text)
+    judge_model: Mapped[str | None] = mapped_column(Text)
     started_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -118,7 +152,12 @@ class EvalRun(Base):
 
 class EvalResult(Base):
     __tablename__ = "eval_results"
-    __table_args__ = (CheckConstraint(_in("kind", EvalCaseKind), name="ck_eval_results_kind"),)
+    __table_args__ = (
+        CheckConstraint(_in("kind", EvalCaseKind), name="ck_eval_results_kind"),
+        CheckConstraint(_in("judge_status", JudgeStatus), name="ck_eval_results_judge_status"),
+        CheckConstraint("faithfulness BETWEEN 0 AND 1", name="ck_eval_results_faithfulness"),
+        CheckConstraint("coverage BETWEEN 0 AND 1", name="ck_eval_results_coverage"),
+    )
 
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("eval_runs.id", ondelete="CASCADE"), primary_key=True
@@ -135,4 +174,19 @@ class EvalResult(Base):
     # [{document_id, title, score, reason}] in rank order.
     retrieved: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
+    # ``answer`` runs only. The answer and the judge's reasons are untrusted text built
+    # from ``answer_document_ids`` (the expected documents too, once the judge got facts):
+    # shown only while all of them are live and shared.
+    answer: Mapped[str | None] = mapped_column(Text)
+    # Kind of provider failure when there is no answer.
+    answer_error: Mapped[str | None] = mapped_column(String(32))
+    judge_status: Mapped[str | None] = mapped_column(String(16))
+    faithfulness: Mapped[float | None] = mapped_column(Float)
+    faithfulness_reason: Mapped[str | None] = mapped_column(Text)
+    # NULL also when the case lists no expected fact.
+    coverage: Mapped[float | None] = mapped_column(Float)
+    coverage_reason: Mapped[str | None] = mapped_column(Text)
+    answer_document_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]")
     )

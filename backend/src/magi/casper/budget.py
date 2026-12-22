@@ -17,7 +17,9 @@ bounded by:
   (unknown until they close; at most the context budget each);
 - turns let in concurrently, between this check and the moment their answer row
   exists (the check takes no lock): at most one answer each, normally a handful;
-- answers on a model with no price, which cost 0 here and "unknown" in the reports.
+- answers on a model with no price, which cost 0 here and "unknown" in the reports;
+- the model calls around the answers still running (summaries, suggestions, judged
+  evaluation): they are short and have no row until they end.
 
 The warning compares the month-to-date cost alone with ``warn_at_percent``.
 """

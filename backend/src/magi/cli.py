@@ -8,6 +8,7 @@ Usage::
     python -m magi.cli reindex --all | --document <id>
     python -m magi.cli reindex-entities --all | --document <id>
     python -m magi.cli eval run [--label <text>] [--provider <id>]
+                                [--mode retrieval|answer] [--model <name>]
     python -m magi.cli eval export <file>
     python -m magi.cli eval import <file>
     python -m magi.cli backup <out> [--passphrase-file <file>] [--force]
@@ -32,11 +33,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from magi.backup import cli as backup_cli
-from magi.casper import audit, auth_service, permissions
+from magi.balthasar.adapters import register_all
+from magi.balthasar.registry import registry
+from magi.casper import audit, auth_service, instance_settings, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import Role, User
 from magi.config import ConfigurationError, get_settings
-from magi.melchior import evaluation, indexer
+from magi.db import dispose_engine
+from magi.melchior import evaluation, indexer, rerank
 from magi.melchior.embedding import EmbeddingRunner
 from magi.melchior.eval_models import EvalCase, EvalRun, EvalRunStatus
 from magi.melchior.models import Document
@@ -276,19 +280,14 @@ def metrics_table(metrics: dict[str, Any]) -> str:
 
 
 async def eval_export(db: AsyncSession) -> str:
-    """Every case as YAML, expected documents limited to live shared ones."""
+    """Every case as YAML, expected documents limited to live shared ones; facts
+    and notes that restate another one are left out."""
     rows = list(
         (await db.execute(select(EvalCase).order_by(EvalCase.created_at, EvalCase.id))).scalars()
     )
     live = await evaluation.shared_live_ids(db, [d for r in rows for d in r.expected_document_ids])
     bodies = [
-        evaluation.CaseBody.model_construct(
-            **{
-                **evaluation.stored_fields(r),
-                "expected_document_ids": [d for d in r.expected_document_ids if d in live],
-            }
-        )
-        for r in rows
+        evaluation.CaseBody.model_construct(**evaluation.shown_fields(r, live)[0]) for r in rows
     ]
     return evaluation.dump_cases(bodies)
 
@@ -366,12 +365,21 @@ async def _eval_command(args: argparse.Namespace) -> int:
         if args.eval_command == "run":
             # The runner opens its own sessions: point it at this engine.
             async with maker() as db:
-                run, case_ids = await _start_eval(db, args.label, args.provider)
-            done = await evaluation.execute_run(run.id, case_ids, maker=maker)
+                run, case_ids = await _start_eval(
+                    db, args.label, args.provider, args.mode, args.model
+                )
+            try:
+                done = await evaluation.execute_run(run.id, case_ids, maker=maker)
+            finally:
+                rerank.close_runner()
+                await registry.aclose()
+                await dispose_engine()
             if done.status != EvalRunStatus.DONE.value:
-                raise CliError(f"The run failed ({done.error})")
+                raise CliError(f"The run ended {done.status} ({done.error})")
             print(f"Run {done.id} done.")
             print(metrics_table(done.metrics or {}))
+            for name, value in (done.metrics or {}).get("answer", {}).items():
+                print(f"{name:<16}{'-' if value is None else value}")
         elif args.eval_command == "export":
             async with maker() as db:
                 text = await eval_export(db)
@@ -391,8 +399,16 @@ async def _eval_command(args: argparse.Namespace) -> int:
 
 
 async def _start_eval(
-    db: AsyncSession, label: str | None, provider: str | None
+    db: AsyncSession,
+    label: str | None,
+    provider: str | None,
+    mode: evaluation.Mode,
+    model: str | None,
 ) -> tuple[EvalRun, list[uuid.UUID]]:
+    # What an administrator set in the web app (the judge, the search tuning) counts here too.
+    await instance_settings.load(db)
+    if mode == "answer":
+        register_all(registry)
     try:
         run, case_ids = await evaluation.create_run(
             db,
@@ -401,6 +417,8 @@ async def _start_eval(
             case_ids=None,
             started_by=None,
             now=datetime.now(UTC),
+            mode=mode,
+            model=model,
         )
     except evaluation.EvaluationError as exc:
         raise CliError(exc.message) from exc
@@ -410,7 +428,7 @@ async def _start_eval(
         AuditAction.EVALUATION_RUN_STARTED,
         AuditTarget.EVALUATION_RUN,
         run.id,
-        {"cases": len(case_ids), "provider": provider},
+        evaluation.audit_details(run, len(case_ids)),
         actor_username=CLI_ACTOR,
         at=datetime.now(UTC),
     )
@@ -441,11 +459,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     entities_target = entities_cmd.add_mutually_exclusive_group(required=True)
     entities_target.add_argument("--all", action="store_true", help="Every indexed document")
     entities_target.add_argument("--document", type=uuid.UUID, help="One document id")
-    eval_cmd = sub.add_parser("eval", help="Retrieval evaluation: run, export or import cases")
+    eval_cmd = sub.add_parser("eval", help="Evaluation: run, export or import cases")
     eval_sub = eval_cmd.add_subparsers(dest="eval_command", required=True)
     eval_run_cmd = eval_sub.add_parser("run", help="Evaluate every enabled case and print metrics")
     eval_run_cmd.add_argument("--label", default=None)
     eval_run_cmd.add_argument("--provider", default=None, help="Apply this provider's AT Field")
+    eval_run_cmd.add_argument(
+        "--mode",
+        choices=["retrieval", "answer"],
+        default="retrieval",
+        help="answer: also write answers with --provider and --model and have them judged",
+    )
+    eval_run_cmd.add_argument("--model", default=None)
     eval_sub.add_parser("export", help="Write the cases to a YAML file").add_argument("file")
     eval_sub.add_parser("import", help="Add the cases of a YAML file").add_argument("file")
     backup_cli.register(sub)

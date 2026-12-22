@@ -274,6 +274,10 @@ class ChatSession(Base):
     floor_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Whether answers may add the model's general knowledge (always labelled as such).
     model_knowledge: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    # Suggested follow-up questions in this session (only while the instance allows them).
+    suggestions_enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default="true"
+    )
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -388,6 +392,11 @@ class Message(Base):
     grounding: Mapped[str | None] = mapped_column(String(16))
     # Answers: the session's model knowledge switch as it was for this turn.
     model_knowledge: Mapped[bool | None] = mapped_column(Boolean)
+    # Answers: follow-up questions a model suggested (untrusted plain text). They derive
+    # from the answer and are withheld with it.
+    suggestions: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, server_default=text("'{}'::text[]")
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     # Last write while streaming; a stale `streaming` row is a crashed stream.
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

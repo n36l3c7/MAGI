@@ -15,8 +15,8 @@ from sqlalchemy import select
 from magi.casper import permissions
 from magi.casper.deps import AuthContext, DbSession, api_error, require_any
 from magi.casper.schemas import StrictModel
+from magi.melchior import rerank, service
 from magi.melchior import search as melchior_search
-from magi.melchior import service
 from magi.melchior.embedding import EmbeddingModelMismatch
 from magi.melchior.models import Collection
 
@@ -52,6 +52,9 @@ class SearchHitOut(BaseModel):
     reasons: list[str]
     scores: dict[str, float]
     score: float
+    # Score of the second stage in 0..1, when it ordered the results (``rerank_enabled``);
+    # ``score`` keeps the hybrid value.
+    rerank_score: float | None
     tlp: str
     doc_type: str
     tags: list[str]
@@ -86,7 +89,7 @@ async def search(body: SearchIn, ctx: Reader, db: DbSession) -> SearchOut:
         collection_ids=body.collection_ids,
         provider_id=body.provider_id,
         exclude_document_ids=body.exclude_document_ids,
-        limit=body.limit,
+        limit=rerank.candidates(body.limit),
         group_by_document=body.group_by_document,
     )
     try:
@@ -103,4 +106,9 @@ async def search(body: SearchIn, ctx: Reader, db: DbSession) -> SearchOut:
             "Search is unavailable: the configured embedding model differs from the "
             "one the index was built with",
         ) from None
-    return SearchOut(items=[SearchHitOut.model_validate(h, from_attributes=True) for h in hits])
+    # No connection is held while the second stage works.
+    await db.close()
+    ranked = await rerank.rerank(body.query, hits, body.limit)
+    return SearchOut(
+        items=[SearchHitOut.model_validate(h, from_attributes=True) for h in ranked.hits]
+    )

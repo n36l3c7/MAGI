@@ -1,21 +1,23 @@
-"""Retrieval evaluation: cases, runs and the YAML exchange.
+"""Evaluation: cases, runs (retrieval, or answers scored by a judge) and the YAML exchange.
 
 Reading needs ``evaluation.read``, changing anything ``evaluation.manage``. Neither gives
 access to a document or an answer: expected documents must be live shared documents, a
 draft built from feedback starts only from an answer the caller may read, and run results
-show the title of a document only while it is still live and shared.
+show the title of a document only while it is still live and shared; the same goes for an
+answer and the judge's words, for every document the answer was built from.
 """
 
 import uuid
+from collections.abc import Set
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, StringConstraints, ValidationError
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import audit, permissions
+from magi.casper import audit, instance_settings, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
 from magi.casper.models import User
@@ -23,7 +25,7 @@ from magi.casper.routes.common import Pagination
 from magi.casper.schemas import StrictModel
 from magi.melchior import access, evaluation
 from magi.melchior.eval_models import EvalCase, EvalResult, EvalRun
-from magi.melchior.evaluation import CaseBody, EvaluationError, Kind
+from magi.melchior.evaluation import CaseBody, EvaluationError, Kind, Mode
 from magi.melchior.models import Document
 from magi.orchestrator import feedback as feedback_queries
 from magi.orchestrator.models import MessageContextItem
@@ -61,6 +63,11 @@ class CaseOut(BaseModel):
     expected_phrases: list[str]
     notes: str
     enabled: bool
+    expected_facts: list[str]
+    expected_answer_notes: str
+    # Facts or notes exist but are blank here: an expected document they restate is no
+    # longer live and shared.
+    facts_withheld: bool
 
 
 class CaseList(BaseModel):
@@ -79,6 +86,8 @@ class CasePatch(StrictModel):
     expected_phrases: list[str] | None = None
     notes: str | None = None
     enabled: bool | None = None
+    expected_facts: list[str] | None = None
+    expected_answer_notes: str | None = None
 
 
 class CaseCreate(CaseBody):
@@ -104,6 +113,10 @@ class Imported(BaseModel):
 
 
 class RunCreate(StrictModel):
+    # ``answer`` also answers each case with ``provider_id`` and ``model`` (then both
+    # required) and has the answers scored by the configured judge.
+    mode: Mode = "retrieval"
+    model: Annotated[str, StringConstraints(min_length=1, max_length=200)] | None = None
     provider_id: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
     case_ids: list[uuid.UUID] | None = None
     label: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
@@ -123,13 +136,28 @@ class ResultOut(BaseModel):
     hit_rank: int | None
     retrieved: list[RetrievedOut]
     passed: bool
+    # Answer runs only. ``answer`` and the reasons are untrusted text written by a model:
+    # plain text. They are None with ``answer_withheld`` once a document the answer was
+    # built from is no longer live and shared; the scores stay.
+    answer: str | None = None
+    answer_error: str | None = None
+    answer_withheld: bool = False
+    judge_status: Literal["judged", "judge_partial", "judge_skipped", "judge_failed"] | None = None
+    faithfulness: float | None = None
+    faithfulness_reason: str | None = None
+    coverage: float | None = None
+    coverage_reason: str | None = None
 
 
 class RunOut(BaseModel):
     id: uuid.UUID
     label: str | None
     status: str
+    mode: Mode
     provider_id: str | None
+    model: str | None
+    judge_provider: str | None
+    judge_model: str | None
     started_at: datetime
     finished_at: datetime | None
     started_by: str | None
@@ -139,9 +167,16 @@ class RunOut(BaseModel):
     results: list[ResultOut] | None = None
 
 
+class JudgeOut(BaseModel):
+    provider_id: str
+    model: str
+
+
 class RunList(BaseModel):
     items: list[RunOut]
     total: int
+    # The configured judge; None: answer runs are not available.
+    judge: JudgeOut | None
 
 
 # --- cases ---------------------------------------------------------------------------
@@ -149,21 +184,13 @@ class RunList(BaseModel):
 
 async def _case_out(db: AsyncSession, rows: list[EvalCase]) -> list[CaseOut]:
     """Cases for display: expected documents that are no longer live and shared are left
-    out (their ids are not the reader's to know)."""
+    out (their ids are not the reader's to know), and then so are the facts and notes."""
     live = await evaluation.shared_live_ids(db, [d for r in rows for d in r.expected_document_ids])
-    return [
-        CaseOut(
-            id=r.id,
-            question=r.question,
-            kind=r.kind,  # type: ignore[arg-type]
-            collection_ids=list(r.collection_ids),
-            expected_document_ids=[d for d in r.expected_document_ids if d in live],
-            expected_phrases=list(r.expected_phrases),
-            notes=r.notes or "",
-            enabled=r.enabled,
-        )
-        for r in rows
-    ]
+    result = []
+    for r in rows:
+        fields, withheld = evaluation.shown_fields(r, live)
+        result.append(CaseOut(id=r.id, facts_withheld=withheld, **fields))
+    return result
 
 
 async def _get_case(db: AsyncSession, case_id: uuid.UUID, *, lock: bool = False) -> EvalCase:
@@ -199,6 +226,8 @@ async def export_cases(ctx: Reader, db: DbSession) -> Response:
             expected_phrases=c.expected_phrases,
             notes=c.notes,
             enabled=c.enabled,
+            expected_facts=c.expected_facts,
+            expected_answer_notes=c.expected_answer_notes,
         )
         for c in shown
     ]
@@ -343,7 +372,17 @@ async def update_case(
     # Ids of documents no longer live and shared are dropped before anything is merged:
     # a refusal or a result must never depend on a document the caller cannot see.
     live = await evaluation.shared_live_ids(db, stored["expected_document_ids"])
+    closed = [d for d in stored["expected_document_ids"] if d not in live]
     stored["expected_document_ids"] = [d for d in stored["expected_document_ids"] if d in live]
+    # Facts and notes held back because of such a document must not surface once its id is
+    # gone: they are cleared unless the caller writes them, or, when the change is about
+    # something else, kept hidden together with the id.
+    texts = {"expected_facts", "expected_answer_notes"}
+    keep_closed = False
+    if closed and any(stored[t] for t in texts):
+        keep_closed = not changes.keys() & {*texts, "expected_document_ids"}
+        if not keep_closed:
+            stored |= {"expected_facts": [], "expected_answer_notes": ""}
     merged = {**stored, **changes}
     try:
         try:
@@ -362,6 +401,8 @@ async def update_case(
         raise _error(exc) from None
     for name, value in evaluation.case_values(full).items():
         setattr(row, name, value)
+    if keep_closed:
+        row.expected_document_ids = [*full.expected_document_ids, *closed]
     audit.record(
         db,
         ctx.user,
@@ -396,6 +437,20 @@ async def delete_case(case_id: uuid.UUID, ctx: Manager, db: DbSession, clock: Cl
 # --- runs ----------------------------------------------------------------------------
 
 
+def _answer_out(result: EvalResult, live: Set[uuid.UUID]) -> dict[str, Any]:
+    shown = set(result.answer_document_ids) <= live
+    return {
+        "answer": result.answer if shown else None,
+        "answer_error": result.answer_error,
+        "answer_withheld": not shown,
+        "judge_status": result.judge_status,
+        "faithfulness": result.faithfulness,
+        "faithfulness_reason": result.faithfulness_reason if shown else None,
+        "coverage": result.coverage,
+        "coverage_reason": result.coverage_reason if shown else None,
+    }
+
+
 async def _run_out(
     db: AsyncSession, rows: list[tuple[EvalRun, str | None]], *, with_results: bool
 ) -> list[RunOut]:
@@ -416,6 +471,8 @@ async def _run_out(
             for items in results.values()
             for result in items
             for item in result.retrieved
+        } | {
+            d for items in results.values() for result in items for d in result.answer_document_ids
         }
         if ids:
             # A document deleted or made personal since shows without its title.
@@ -451,6 +508,7 @@ async def _run_out(
                         if uuid.UUID(i["document_id"]) in titles
                     ],
                     passed=r.passed,
+                    **_answer_out(r, titles.keys()),
                 )
                 for r in results.get(run.id, [])
             ]
@@ -459,7 +517,11 @@ async def _run_out(
                 id=run.id,
                 label=run.label,
                 status=run.status,
+                mode=run.mode,  # type: ignore[arg-type]
                 provider_id=run.provider_id,
+                model=run.model,
+                judge_provider=run.judge_provider,
+                judge_model=run.judge_model,
                 started_at=run.started_at,
                 finished_at=run.finished_at,
                 started_by=starter,
@@ -487,6 +549,8 @@ async def create_run(body: RunCreate, ctx: Manager, db: DbSession, clock: ClockD
             case_ids=body.case_ids,
             started_by=ctx.user.id,
             now=clock.now(),
+            mode=body.mode,
+            model=body.model,
         )
     except EvaluationError as exc:
         raise _error(exc) from None
@@ -496,7 +560,7 @@ async def create_run(body: RunCreate, ctx: Manager, db: DbSession, clock: ClockD
         AuditAction.EVALUATION_RUN_STARTED,
         AuditTarget.EVALUATION_RUN,
         run.id,
-        {"cases": len(case_ids), "provider": body.provider_id},
+        evaluation.audit_details(run, len(case_ids)),
         at=clock.now(),
     )
     await db.commit()
@@ -515,8 +579,14 @@ async def list_runs(ctx: Reader, db: DbSession, page: Pagination) -> RunList:
             .offset(page.offset)
         )
     ).all()
+    settings = instance_settings.effective()
+    judge = None
+    if settings.eval_judge_provider and settings.eval_judge_model:
+        judge = JudgeOut(provider_id=settings.eval_judge_provider, model=settings.eval_judge_model)
     return RunList(
-        items=await _run_out(db, [(r, n) for r, n in rows], with_results=False), total=int(total)
+        items=await _run_out(db, [(r, n) for r, n in rows], with_results=False),
+        total=int(total),
+        judge=judge,
     )
 
 

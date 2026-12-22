@@ -351,26 +351,33 @@ async def personal_source_count(
 
 
 def viewer_composition(
-    saved: dict[str, Any], items: Sequence[MessageContextItem]
+    saved: dict[str, Any],
+    items: Sequence[MessageContextItem],
+    *,
+    answer_withheld: bool,
+    summary_readable: bool,
 ) -> dict[str, Any]:
     """The composition as seen by someone who is not the session owner: the per-part
     numbers are recomputed from the items the viewer may read, so nothing in them
-    reveals a hidden source. Counts of dropped material are not carried over."""
+    reveals a hidden source. Counts of dropped material are not carried over. The sizes of
+    the history and of the summary are for whoever may read the answer (and the summary)."""
     pinned = sum(i.token_count for i in items if i.origin == ItemOrigin.PINNED.value)
     retrieved = sum(i.token_count for i in items if i.origin == ItemOrigin.RETRIEVED.value)
     system = estimate_tokens(prompt.system_prompt(bool(items)))
     overhead = estimate_tokens(f"<{prompt.BLOCK_TAG}>\n\n</{prompt.BLOCK_TAG}>\n\n")
     instructions = system + (overhead if items else 0)
-    history = int(saved.get("history", 0))
+    summary = int(saved.get("summary", 0)) if summary_readable and not answer_withheld else 0
+    history = 0 if answer_withheld else int(saved.get("history", 0))
     question = int(saved.get("question", 0))
     return {
         "instructions": instructions,
         "pinned": pinned,
         "retrieved": retrieved,
+        "summary": summary,
         "history": history,
         "question": question,
-        "total": instructions + pinned + retrieved + history + question,
-        "history_pairs": int(saved.get("history_pairs", 0)),
+        "total": instructions + pinned + retrieved + summary + history + question,
+        "history_pairs": 0 if answer_withheld else int(saved.get("history_pairs", 0)),
     }
 
 

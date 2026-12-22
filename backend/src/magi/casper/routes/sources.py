@@ -35,7 +35,7 @@ from magi.melchior.models import (
     DocumentVisibility,
     Tlp,
 )
-from magi.orchestrator import pipeline, queries, store
+from magi.orchestrator import pipeline, queries, store, summary
 from magi.orchestrator.models import (
     SessionCollection,
     SessionSource,
@@ -117,6 +117,33 @@ class AtFieldExcludedOut(BaseModel):
     count: int | None = None
 
 
+class SummarySourceOut(BaseModel):
+    document_id: uuid.UUID
+    version: int
+    title: str
+
+
+class SummaryOut(BaseModel):
+    """A summary of older turns, sent to the model in their place. ``text`` was written by
+    a model from the conversation: untrusted plain text."""
+
+    id: uuid.UUID
+    text: str
+    # Answered turns it stands for, and the last answer among them.
+    turns: int
+    up_to_message_id: uuid.UUID
+    provider: str
+    model: str
+    created_at: datetime
+    # Document versions those answers cited, among those the caller may read.
+    sources: list[SummarySourceOut]
+
+
+class SessionSummaryOut(BaseModel):
+    # None: no older turn was summarized, or the caller may not read the summary.
+    summary: SummaryOut | None
+
+
 class MessageContextOut(BaseModel):
     message_id: uuid.UUID
     question_message_id: uuid.UUID | None
@@ -137,6 +164,9 @@ class MessageContextOut(BaseModel):
     # True when the asker's saved prompt is held back because one of its sources is no
     # longer readable by them. Always false for other readers (never offered).
     prompt_withheld: bool = False
+    # The summary of older turns sent with the question; None also when it was made from
+    # an answer withheld from the caller.
+    summary: SummaryOut | None = None
 
 
 class UsedVersionOut(BaseModel):
@@ -397,6 +427,33 @@ async def put_collections(
 # --- saved context of an answer ------------------------------------------------------
 
 
+def _summary_out(found: summary.ReadableSummary | None) -> SummaryOut | None:
+    if found is None:
+        return None
+    return SummaryOut(
+        id=found.row.id,
+        text=found.row.text,
+        turns=found.turns,
+        up_to_message_id=found.row.up_to_message_id,
+        provider=found.row.provider,
+        model=found.row.model,
+        created_at=found.row.created_at,
+        sources=[
+            SummarySourceOut(document_id=s.document_id, version=s.version, title=s.title)
+            for s in found.sources
+        ],
+    )
+
+
+@router.get("/sessions/{session_id}/summary")
+async def get_session_summary(
+    session_id: uuid.UUID, ctx: Member, db: DbSession
+) -> SessionSummaryOut:
+    """The latest summary of older turns the caller may read."""
+    chat = (await session_access.load(db, ctx, session_id)).chat
+    return SessionSummaryOut(summary=_summary_out(await summary.readable(db, chat, _viewer(ctx))))
+
+
 @router.get("/messages/{message_id}/context")
 async def get_message_context(
     message_id: uuid.UUID, ctx: Member, db: DbSession
@@ -408,7 +465,7 @@ async def get_message_context(
     if session_id is None:
         raise not_found
     try:
-        await session_access.load(db, ctx, session_id)
+        chat = (await session_access.load(db, ctx, session_id)).chat
     except HTTPException:
         raise not_found from None
     viewer = _viewer(ctx)
@@ -443,9 +500,18 @@ async def get_message_context(
     )
     excluded = list(saved.at_field_excluded)
     composition = dict(saved.composition)
-    if not owner:
+    answer = await db.get(Message, message_id)
+    hidden = answer is None or bool(await queries.withheld_answers(db, chat, viewer, [answer]))
+    readable = await summary.readable(db, chat, viewer, message_id=message_id)
+    if not owner or hidden:
         # Reduced to what the viewer could have computed from the items they may read.
-        composition = queries.viewer_composition(composition, view.items)
+        composition = queries.viewer_composition(
+            composition,
+            view.items,
+            answer_withheld=hidden,
+            summary_readable=readable is not None,
+        )
+    if not owner:
         # TLP entries count documents the asker could read: theirs alone.
         excluded = pipeline.collection_entries(excluded)
         ids = [uuid.UUID(e["id"]) for e in excluded]
@@ -474,6 +540,7 @@ async def get_message_context(
         system_prompt=saved.system_prompt if show_prompt else None,
         user_turn=saved.user_turn if show_prompt else None,
         prompt_withheld=withheld,
+        summary=_summary_out(readable),
         items=[
             ContextItemOut(
                 ordinal=i.ordinal,

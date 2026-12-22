@@ -32,7 +32,7 @@ from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.registry import registry
 from magi.casper import instance_settings
 from magi.config import get_settings
-from magi.melchior import access, embedding, indexer
+from magi.melchior import access, embedding, indexer, rerank
 from magi.melchior.models import Document, IndexStatus
 
 log = logging.getLogger(__name__)
@@ -165,6 +165,8 @@ async def _melchior(db: AsyncSession) -> tuple[ModuleResult, bool]:
     details: dict[str, Any] = {
         "embedding": embedding_details,
         "indexer": {"enabled": enabled, "alive": alive},
+        # Informative only: without its model the search keeps the hybrid order.
+        "reranker": rerank.status(),
     }
     critical = False
     if state == "mismatch":
