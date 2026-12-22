@@ -22,6 +22,12 @@ _ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
 SECRET_KEY_MIN_LENGTH = 32
 DEFAULT_EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
+# Small multilingual cross-encoder; its revision is pinned in ``melchior.rerank``.
+DEFAULT_RERANK_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+RERANK_MODEL_PATTERN = (
+    rf"^({re.escape(DEFAULT_RERANK_MODEL)}"
+    r"|[A-Za-z0-9][A-Za-z0-9._\-]*/[A-Za-z0-9][A-Za-z0-9._\-]*@[0-9a-f]{40})$"
+)
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SECRET_KEY_PLACEHOLDERS = frozenset({"change_me", "changeme"})
 _SECRET_KEY_HINT = 'generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'  # noqa: S105
@@ -96,6 +102,14 @@ class Settings(BaseSettings):
     )
     chat_max_tokens: int = Field(
         default=2048, ge=1, le=32000, validation_alias="MAGI_CHAT_MAX_TOKENS"
+    )
+    # Up to three suggested follow-up questions after an answer (one more small call to
+    # the session's model); each session can switch them off.
+    suggestions_enabled: bool = Field(default=False, validation_alias="MAGI_SUGGESTIONS_ENABLED")
+    # Summarize the older turns of a session when they no longer fit the history budget (one
+    # more call to the session's model from time to time); off: they are dropped.
+    history_summary_enabled: bool = Field(
+        default=True, validation_alias="MAGI_HISTORY_SUMMARY_ENABLED"
     )
     chat_history_token_budget: int = Field(
         default=8000, ge=1, le=200_000, validation_alias="MAGI_CHAT_HISTORY_TOKEN_BUDGET"
@@ -239,6 +253,28 @@ class Settings(BaseSettings):
     # unrelated ~0.66-0.76).
     search_semantic_min_similarity: float = Field(
         default=0.78, ge=-1, le=1, validation_alias="MAGI_SEARCH_SEMANTIC_MIN_SIMILARITY"
+    )
+
+    # Second stage of the search: a local cross-encoder scores the question against each of
+    # the best ``rerank_top_n`` results and orders them. Off by default: the model is
+    # downloaded (about 470 MB) the first time it is needed. Any model but the default one
+    # needs its commit, `owner/name@<40 hex characters>`: weights are always pinned.
+    rerank_enabled: bool = Field(default=False, validation_alias="MAGI_RERANK_ENABLED")
+    rerank_model: str = Field(
+        default=DEFAULT_RERANK_MODEL,
+        pattern=RERANK_MODEL_PATTERN,
+        max_length=200,
+        validation_alias="MAGI_RERANK_MODEL",
+    )
+    rerank_top_n: int = Field(default=30, ge=2, le=50, validation_alias="MAGI_RERANK_TOP_N")
+
+    # Evaluation runs that judge answers: the provider and model of the judge. Both empty:
+    # such runs are not available.
+    eval_judge_provider: str = Field(
+        default="", max_length=64, validation_alias="MAGI_EVAL_JUDGE_PROVIDER"
+    )
+    eval_judge_model: str = Field(
+        default="", max_length=200, validation_alias="MAGI_EVAL_JUDGE_MODEL"
     )
 
     # Governance. ISO 4217 code shown next to costs (the prices entered by the admin are

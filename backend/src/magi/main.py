@@ -20,7 +20,7 @@ from magi.casper.routes import api_router
 from magi.casper.upload_limit import UploadLimitMiddleware
 from magi.config import get_settings
 from magi.db import dispose_engine, get_sessionmaker
-from magi.melchior import embedding, evaluation, indexer
+from magi.melchior import embedding, evaluation, indexer, rerank
 from magi.orchestrator import store
 
 log = logging.getLogger(__name__)
@@ -83,6 +83,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if worker is not None:
         await worker.stop()
     embedding.close_runner()
+    rerank.close_runner()
     await registry.aclose()
     await dispose_engine()
 

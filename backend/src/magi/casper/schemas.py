@@ -89,6 +89,8 @@ class MeResponse(BaseModel):
     session: SessionInfo
     # Instance default of the model knowledge switch of new sessions.
     model_knowledge_default: bool
+    # Whether the instance allows suggested follow-ups (each session has its own switch).
+    suggestions_enabled: bool
 
 
 class PasswordChangeRequest(BaseModel):
@@ -272,6 +274,8 @@ class ChatSessionCreate(StrictModel):
     # Answers may add the model's general knowledge, always labelled. Omitted: the
     # instance default (``MAGI_MODEL_KNOWLEDGE_DEFAULT``).
     model_knowledge: bool | None = None
+    # Suggested follow-ups in this session, while the instance allows them.
+    suggestions_enabled: bool = True
 
 
 class ChatSessionUpdate(StrictModel):
@@ -284,6 +288,7 @@ class ChatSessionUpdate(StrictModel):
     team_access: Literal["none", "read", "write"] | None = None
     archived: bool | None = None
     model_knowledge: bool | None = None
+    suggestions_enabled: bool | None = None
     # Needed to share a session whose answers used documents that are still personal.
     acknowledge_personal_sources: bool = False
 
@@ -313,6 +318,7 @@ class ChatSessionOut(BaseModel):
     # The caller's effective level (``write`` only with ``sessions.collaborate``).
     my_level: SessionLevel
     model_knowledge: bool
+    suggestions_enabled: bool
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
@@ -431,6 +437,9 @@ class MessageOut(BaseModel):
     grounding: GroundingName | None = None
     # Answers: the session's model knowledge switch for that turn; None when withheld.
     model_knowledge: bool | None = None
+    # Answers: up to three suggested follow-up questions. Text written by a model:
+    # show it as plain text, never send it without the user. Empty when withheld.
+    suggestions: list[str] = Field(default_factory=list)
     # Answers the caller may read: their own feedback and the counts of all feedback.
     my_feedback: MyFeedbackOut | None = None
     feedback_summary: FeedbackSummaryOut | None = None

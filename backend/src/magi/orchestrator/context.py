@@ -2,7 +2,8 @@
 
 Priority: instructions, question, pinned documents (the whole current version if it
 fits, otherwise its best chunks for the question), retrieved chunks by fused score,
-then history (newest first). What does not fit is dropped and counted.
+then history (the summary of older turns if there is one, then turns, newest first).
+What does not fit is dropped and counted.
 
 Retrieved chunks are de-duplicated against pinned material and against each other.
 Passages of the same document form one source with one label; inside it they are in
@@ -59,6 +60,8 @@ class Passage:
     reasons: tuple[str, ...] = ()
     scores: dict[str, float] = field(default_factory=dict)
     score: float = 0.0
+    # Order given by the second stage of the search (lower first); 0 everywhere without it.
+    rank: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +83,20 @@ class Item:
     token_count: int
 
 
+@dataclass(frozen=True, slots=True)
+class Summary:
+    """The stored summary sent in place of older turns, with the answers it was made
+    from: their provenance is the summary's (see ``orchestrator.summary``)."""
+
+    id: uuid.UUID
+    text: str
+    answer_ids: frozenset[uuid.UUID]
+
+
+def summary_cost(text: str, estimate: TokenEstimator = estimate_tokens) -> int:
+    return estimate(prompt.summary_block(text)) + estimate(prompt.SUMMARY_NOTE)
+
+
 @dataclass(slots=True)
 class Assembly:
     budget: int
@@ -90,6 +107,15 @@ class Assembly:
     # Assistant message ids of the history pairs sent.
     history_message_ids: list[uuid.UUID]
     composition: dict[str, Any]
+    # Tokens history (summary included) could use.
+    history_allowance: int = 0
+    summary: Summary | None = None
+
+    @property
+    def past_answer_ids(self) -> list[uuid.UUID]:
+        """Every earlier answer whose text, whole or summarized, is in the request."""
+        summarized = self.summary.answer_ids if self.summary is not None else frozenset()
+        return [*self.history_message_ids, *sorted(summarized, key=str)]
 
     @property
     def messages(self) -> list[ChatMessage]:
@@ -141,6 +167,7 @@ def assemble(
     estimate: TokenEstimator = estimate_tokens,
     model_knowledge: bool = True,
     at_field_excluded: Sequence[str] = (),
+    summary: Summary | None = None,
 ) -> Assembly:
     """Fill ``budget`` tokens. ``dropped`` carries counts decided earlier (pinned
     documents no longer available, history pairs refused by the AT Field).
@@ -207,7 +234,7 @@ def assemble(
         if admitted == 0:
             drops[DROP_PINNED_TOO_LARGE] += 1
 
-    for passage in sorted(retrieved, key=lambda p: -p.score):
+    for passage in sorted(retrieved, key=lambda p: (p.rank, -p.score)):
         if (
             passage.document_id in whole_docs
             or passage.chunk_id in taken_chunks
@@ -223,12 +250,15 @@ def assemble(
             drops[DROP_RETRIEVED_BUDGET] += 1
 
     # History: newest first, contiguous, within what is left and the history cap.
-    allowance = min(budget - used, history_cap)
+    allowance = max(0, min(budget - used, history_cap))
+    summary_tokens = summary_cost(summary.text, estimate) if summary is not None else 0
+    if summary_tokens > allowance:
+        summary, summary_tokens = None, 0
     kept: list[Pair] = []
     history_tokens = 0
     for index, pair in enumerate(reversed(pairs)):
         cost = estimate(pair.question) + estimate(pair.answer)
-        if history_tokens + cost > allowance:
+        if summary_tokens + history_tokens + cost > allowance:
             drops[DROP_HISTORY_BUDGET] += len(pairs) - index
             break
         history_tokens += cost
@@ -266,8 +296,10 @@ def assemble(
         sources.append(source)
         part_tokens[group.origin] += estimate(prompt.render_source(source))
 
-    system = prompt.system_prompt(bool(sources), model_knowledge, at_field_excluded)
-    turn = prompt.user_turn(sources, question)
+    system = prompt.system_prompt(
+        bool(sources), model_knowledge, at_field_excluded, summary=summary is not None
+    )
+    turn = prompt.user_turn(sources, question, summary.text if summary is not None else None)
     history: list[ChatMessage] = []
     for pair in kept:
         # Old turns may hold delimiter-like text (an answer quoting a source): neutralized
@@ -279,16 +311,20 @@ def assemble(
             ChatMessage(role="assistant", content=prompt.neutralize_delimiters(pair.answer))
         )
 
-    instructions_tokens = estimate(system) + (block_overhead if sources else 0)
+    # The summary's own note counts as part of the summary.
+    plain_system = prompt.system_prompt(bool(sources), model_knowledge, at_field_excluded)
+    instructions_tokens = estimate(plain_system) + (block_overhead if sources else 0)
     composition: dict[str, Any] = {
         "instructions": instructions_tokens,
         "pinned": part_tokens[ItemOrigin.PINNED.value],
         "retrieved": part_tokens[ItemOrigin.RETRIEVED.value],
+        "summary": summary_tokens,
         "history": history_tokens,
         "question": question_tokens,
         "total": instructions_tokens
         + part_tokens[ItemOrigin.PINNED.value]
         + part_tokens[ItemOrigin.RETRIEVED.value]
+        + summary_tokens
         + history_tokens
         + question_tokens,
         "history_pairs": len(kept),
@@ -302,4 +338,6 @@ def assemble(
         items=items,
         history_message_ids=[p.answer_id for p in kept if p.answer_id is not None],
         composition=composition,
+        history_allowance=allowance,
+        summary=summary,
     )

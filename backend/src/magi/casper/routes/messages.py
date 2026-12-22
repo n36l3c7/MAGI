@@ -102,6 +102,7 @@ async def list_messages(
                     "model": None,
                     "grounding": None,
                     "model_knowledge": None,
+                    "suggestions": [],
                     "my_feedback": None,
                     "feedback_summary": None,
                 }
@@ -232,6 +233,7 @@ async def post_message(
             # become shared while this answer streams (sharing waits, then refuses).
             session_shared=chat.visibility == SessionVisibility.SHARED.value,
             model_knowledge=chat.model_knowledge,
+            suggestions=settings.suggestions_enabled and chat.suggestions_enabled,
             api_key=ctx.key_ref,
         )
     except BaseException:

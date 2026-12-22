@@ -63,6 +63,7 @@ def _out(chat: ChatSession, owner_name: str, level: Level) -> ChatSessionOut:
         team_access=TeamAccess(chat.team_access).value,
         my_level=level.value,  # type: ignore[arg-type]  # never NONE: the session was read
         model_knowledge=chat.model_knowledge,
+        suggestions_enabled=chat.suggestions_enabled,
         created_at=chat.created_at,
         updated_at=chat.updated_at,
         archived_at=chat.archived_at,
@@ -233,6 +234,7 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
             if body.model_knowledge is not None
             else instance_settings.effective().model_knowledge_default
         ),
+        suggestions_enabled=body.suggestions_enabled,
     )
     db.add(chat)
     await db.flush()
@@ -242,7 +244,12 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
         AuditAction.SESSION_CREATED,
         AuditTarget.SESSION,
         chat.id,
-        {"provider": chat.provider, "model": chat.model, "model_knowledge": chat.model_knowledge},
+        {
+            "provider": chat.provider,
+            "model": chat.model,
+            "model_knowledge": chat.model_knowledge,
+            "suggestions_enabled": chat.suggestions_enabled,
+        },
         at=ctx.now,
         personal=True,  # a new session is private
     )
@@ -373,6 +380,12 @@ async def update_session(
         assert body.model_knowledge is not None  # noqa: S101 - checked just above
         chat.model_knowledge = body.model_knowledge
         updated.append("model_knowledge")
+    if (
+        body.suggestions_enabled is not None
+        and body.suggestions_enabled != chat.suggestions_enabled
+    ):
+        chat.suggestions_enabled = body.suggestions_enabled
+        updated.append("suggestions_enabled")
     if "archived" in fields and body.archived is not None:
         if body.archived and chat.archived_at is None:
             chat.archived_at = ctx.now
@@ -391,6 +404,11 @@ async def update_session(
                 "changed": updated,
                 "archived": chat.archived_at is not None,
                 **({"model_knowledge": chat.model_knowledge} if knowledge_changed else {}),
+                **(
+                    {"suggestions_enabled": chat.suggestions_enabled}
+                    if "suggestions_enabled" in updated
+                    else {}
+                ),
             },
             at=ctx.now,
             personal=private(chat),

@@ -162,6 +162,7 @@ async def me(ctx: SelfService) -> MeResponse:
         permissions=sorted(ctx.permissions),
         mfa_required=ctx.mfa_required,
         model_knowledge_default=instance_settings.effective().model_knowledge_default,
+        suggestions_enabled=instance_settings.effective().suggestions_enabled,
         session=SessionInfo(
             state=ctx.state,
             restriction=ctx.restriction,

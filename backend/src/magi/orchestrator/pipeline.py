@@ -27,7 +27,7 @@ from magi.casper.api_keys import KeyRef
 from magi.casper.models import ChatSession, Role, SessionVisibility, User
 from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
 from magi.db import get_sessionmaker
-from magi.melchior import access
+from magi.melchior import access, rerank
 from magi.melchior.embedding import EmbeddingModelMismatch, get_runner, verify_model
 from magi.melchior.models import (
     Chunk,
@@ -109,6 +109,8 @@ class TurnInput:
     session_shared: bool = False
     # The session's model knowledge switch when the question was accepted.
     model_knowledge: bool = True
+    # Suggest follow-up questions after the answer (instance and session switches).
+    suggestions: bool = False
     # The API key the question was asked with: it narrows the asker's permissions.
     api_key: KeyRef | None = None
 
@@ -132,7 +134,10 @@ class Retrieval:
     pinned: list[PinnedDocument] = field(default_factory=list)
     retrieved: list[Passage] = field(default_factory=list)
     pairs: list[Pair] = field(default_factory=list)
-    # Provenance closure of each answer in ``pairs`` (see ``queries.provenance_of``).
+    # The summary sent in place of the turns before ``pairs``.
+    summary: context.Summary | None = None
+    # Provenance closure of each answer in ``pairs`` or in ``summary`` (see
+    # ``queries.provenance_of``).
     history_provenance: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
     dropped: dict[str, int] = field(default_factory=dict)
 
@@ -150,10 +155,11 @@ class PreparedContext:
     @property
     def provenance(self) -> frozenset[uuid.UUID]:
         """Every document whose text reaches the model with this request: the reference
-        items, and the provenance of each history answer actually sent. Who may read the
-        answer is decided on this, never on the items alone."""
+        items, and the provenance of each earlier answer actually sent, as it was or
+        within the summary. Who may read the answer is decided on this, never on the items
+        alone."""
         ids = {item.passage.document_id for item in self.assembly.items}
-        for message_id in self.assembly.history_message_ids:
+        for message_id in self.assembly.past_answer_ids:
             ids |= self.retrieval.history_provenance.get(message_id, set())
         return frozenset(ids)
 
@@ -549,13 +555,14 @@ async def _search(
         )
 
 
-def _passages(hits: Sequence[SearchHit], texts: dict[uuid.UUID, tuple[str, int]]) -> list[Passage]:
-    passages: list[Passage] = []
-    for hit in hits:
+def passages(hits: Sequence[SearchHit], texts: dict[uuid.UUID, tuple[str, int]]) -> list[Passage]:
+    found_passages: list[Passage] = []
+    reranked = any(hit.rerank_score is not None for hit in hits)
+    for position, hit in enumerate(hits):
         found = texts.get(hit.chunk_id)
         if found is None:
             continue
-        passages.append(
+        found_passages.append(
             Passage(
                 document_id=hit.document_id,
                 version_id=hit.version_id,
@@ -566,11 +573,88 @@ def _passages(hits: Sequence[SearchHit], texts: dict[uuid.UUID, tuple[str, int]]
                 ordinal=found[1],
                 heading_path=hit.heading_path,
                 reasons=tuple(hit.reasons),
-                scores=dict(hit.scores),
+                scores={
+                    **hit.scores,
+                    **({} if hit.rerank_score is None else {"rerank_score": hit.rerank_score}),
+                },
                 score=hit.score,
+                rank=position if reranked else 0,
             )
         )
-    return passages
+    return found_passages
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryCheck:
+    """Which earlier answers may go into this request, whole or summarized."""
+
+    # Why an answer may not (a ``DROP_HISTORY_*`` key).
+    refused: dict[uuid.UUID, str]
+    # Provenance closure of the others.
+    provenance: dict[uuid.UUID, set[uuid.UUID]]
+
+
+async def check_history(
+    db: AsyncSession, inp: TurnInput, answer_ids: Sequence[uuid.UUID]
+) -> HistoryCheck:
+    """The one rule for earlier answers, whether sent as they are, summarized, or already
+    part of a stored summary. Refused: an answer with no saved context (what it was built
+    from is unknown), one withheld from the asker, and one whose sources (its provenance
+    closure) are archived or may not reach this provider, read fresh."""
+    refused: dict[uuid.UUID, str] = {}
+    recorded = await _recorded_contexts(db, answer_ids)
+    for answer in answer_ids:
+        if answer not in recorded:
+            refused[answer] = context.DROP_HISTORY_NO_CONTEXT
+    # Fail closed: an answer withheld from the asker when they read the session never
+    # reaches the model as their history, and neither does the question it answered. The
+    # rule of ``list_messages``: a participant is checked on every answer (the owner's
+    # acknowledged personal documents aside); the owner on the answers others asked.
+    candidates = [a for a in answer_ids if a not in refused]
+    acknowledged: uuid.UUID | None = inp.owner_id
+    if inp.asked_by_owner:
+        askers = await store.answer_askers(db, candidates)
+        candidates = [a for a in candidates if askers.get(a) != inp.owner_id]
+        acknowledged = None
+    for answer in await answers_with_unreadable_sources(
+        db,
+        candidates,
+        Viewer(inp.asker_id, inp.include_shared),
+        acknowledged_author=acknowledged,
+    ):
+        refused[answer] = context.DROP_HISTORY_UNREADABLE
+    used = await _history_documents(db, [a for a in answer_ids if a not in refused])
+    docs = await fresh_access(
+        db,
+        inp.asker_id,
+        inp.include_shared,
+        {d for ids in used.values() for d in ids},
+        include_own_personal=inp.own_personal,
+    )
+    for answer in answer_ids:
+        if answer in refused:
+            continue
+        sources = [docs.get(d) for d in used.get(answer, ())]
+        if any(e and e.archived for e in sources):
+            refused[answer] = context.DROP_HISTORY_ARCHIVED
+        elif not all(_allowed(e, inp.provider_id) for e in sources):
+            refused[answer] = context.DROP_HISTORY_AT_FIELD
+    return HistoryCheck(refused, {a: set(used.get(a, ())) for a in answer_ids if a not in refused})
+
+
+def apply_history(result: Retrieval, pairs: Sequence[Pair], check: HistoryCheck) -> None:
+    """Keep the admitted pairs in ``result`` and count the others by reason."""
+    result.pairs = [p for p in pairs if p.answer_id in check.provenance]
+    result.history_provenance = dict(check.provenance)
+    for reason in (
+        context.DROP_HISTORY_NO_CONTEXT,
+        context.DROP_HISTORY_UNREADABLE,
+        context.DROP_HISTORY_ARCHIVED,
+        context.DROP_HISTORY_AT_FIELD,
+    ):
+        result.dropped[reason] = sum(
+            1 for p in pairs if p.answer_id is not None and check.refused.get(p.answer_id) == reason
+        )
 
 
 async def retrieve(
@@ -579,7 +663,8 @@ async def retrieve(
     vector: list[float] | None,
     warnings: list[dict[str, str]],
 ) -> Retrieval:
-    """Search, pinned documents, AT Field report and history filter, in one transaction."""
+    """Search, pinned documents, AT Field report and history filter, in one transaction;
+    then, outside it, the optional second stage of the search."""
     settings = instance_settings.effective()
     result = Retrieval(search_query=query, warnings=warnings)
     async with get_sessionmaker()() as db:
@@ -615,7 +700,7 @@ async def retrieve(
                 collection_ids=chosen or None,
                 provider_id=inp.provider_id,
                 exclude_document_ids=[*excluded_ids, *pinned_ids],
-                limit=settings.context_retrieved_limit,
+                limit=rerank.candidates(settings.context_retrieved_limit),
                 include_own_personal=inp.own_personal,
             ),
             vector,
@@ -638,10 +723,9 @@ async def retrieve(
                 warnings,
             )
         texts = await _chunk_texts(db, inp, [h.chunk_id for h in [*main_hits, *pinned_hits]])
-        result.retrieved = _passages(main_hits, texts)
 
         fallback: dict[uuid.UUID, list[Passage]] = {}
-        for passage in _passages(pinned_hits, texts):
+        for passage in passages(pinned_hits, texts):
             bucket = fallback.setdefault(passage.document_id, [])
             if len(bucket) < settings.context_pinned_chunks:
                 bucket.append(passage)
@@ -678,54 +762,12 @@ async def retrieve(
             result.dropped[context.DROP_PINNED_PERSONAL] = 0
             result.dropped[context.DROP_PINNED_UNAVAILABLE] = 0
 
-        # History: drop a pair whose answer has no saved context (what it was built from
-        # is unknown), or whose sources (its provenance closure) may not reach this
-        # provider (read fresh). Everything is decided for the asker.
-        pairs = collect_pairs(inp.previous)
+        # History, decided for the asker and this provider.
+        pairs = [p for p in collect_pairs(inp.previous) if p.answer_id is not None]
         answer_ids = [p.answer_id for p in pairs if p.answer_id is not None]
-        recorded = await _recorded_contexts(db, answer_ids)
-        with_context = [p for p in pairs if p.answer_id in recorded]
-        result.dropped[context.DROP_HISTORY_NO_CONTEXT] = len(pairs) - len(with_context)
-        # Fail closed: an answer withheld from the asker when they read the session
-        # never reaches the model as their history, and neither does the question it
-        # answered. The rule of ``list_messages``: a participant is checked on every
-        # answer (the owner's acknowledged personal documents aside); the owner on the
-        # answers others asked.
-        candidates = [p.answer_id for p in with_context if p.answer_id is not None]
-        acknowledged: uuid.UUID | None = inp.owner_id
-        if inp.asked_by_owner:
-            askers = await store.answer_askers(db, candidates)
-            candidates = [a for a in candidates if askers.get(a) != inp.owner_id]
-            acknowledged = None
-        withheld = await answers_with_unreadable_sources(
-            db,
-            candidates,
-            Viewer(inp.asker_id, inp.include_shared),
-            acknowledged_author=acknowledged,
-        )
-        readable = [p for p in with_context if p.answer_id not in withheld]
-        result.dropped[context.DROP_HISTORY_UNREADABLE] = len(with_context) - len(readable)
-        with_context = readable
-        used = await _history_documents(db, [p.answer_id for p in with_context if p.answer_id])
-        docs = await fresh_access(
-            db,
-            inp.asker_id,
-            inp.include_shared,
-            {d for ids in used.values() for d in ids},
-            include_own_personal=inp.own_personal,
-        )
-
-        def sources_of(pair: Pair) -> list[DocumentAccess | None]:
-            return [docs.get(d) for d in used.get(pair.answer_id, ())]  # type: ignore[arg-type]
-
-        live = [p for p in with_context if not any(e and e.archived for e in sources_of(p))]
-        kept = [p for p in live if all(_allowed(e, inp.provider_id) for e in sources_of(p))]
-        result.pairs = kept
-        result.history_provenance = {
-            p.answer_id: set(used.get(p.answer_id, ())) for p in kept if p.answer_id is not None
-        }
-        result.dropped[context.DROP_HISTORY_ARCHIVED] = len(with_context) - len(live)
-        result.dropped[context.DROP_HISTORY_AT_FIELD] = len(live) - len(kept)
+        apply_history(result, pairs, await check_history(db, inp, answer_ids))
+    ranked = await rerank.rerank(query, main_hits, settings.context_retrieved_limit)
+    result.retrieved = passages(ranked.hits, texts)
     return result
 
 
@@ -741,6 +783,7 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
         dropped=retrieval.dropped,
         model_knowledge=inp.model_knowledge,
         at_field_excluded=retrieval.at_field_named,
+        summary=retrieval.summary,
     )
     assembly.composition["warnings"] = [w["code"] for w in retrieval.warnings]
     return assembly
@@ -750,16 +793,27 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
 
 
 async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem]:
-    """Re-read, immediately before sending, every document whose material is in the
-    request (reference items and history pairs): deleted, visible to the asker with
-    their current permissions, and the effective allowed providers, and whether the
-    session is shared now (then no personal document qualifies). Nothing carried from
-    retrieval is trusted. The result feeds the AT Field check inside ``dispatch``.
+    """``barrier`` for the answer itself: the reference items, the history pairs and the
+    answers behind the summary."""
+    return await barrier(
+        inp, {item.passage.document_id for item in assembly.items}, assembly.past_answer_ids
+    )
+
+
+async def barrier(
+    inp: TurnInput, document_ids: Iterable[uuid.UUID], answer_ids: Sequence[uuid.UUID]
+) -> list[ContextItem]:
+    """Re-read, immediately before sending, every document whose material is in a request
+    made for this turn (``document_ids``, and the provenance of ``answer_ids``): deleted,
+    visible to the asker with their current permissions, and the effective allowed
+    providers, and whether the session is shared now (then no personal document
+    qualifies). Nothing carried from retrieval is trusted. The result feeds the AT Field
+    check inside ``dispatch``.
 
     The asker must still be allowed to ask in the session (the owner, or the ``write``
     level with ``sessions.collaborate``), read fresh, and the API key they asked with must
     still be valid: ``AskerRevoked`` otherwise."""
-    doc_ids = {item.passage.document_id for item in assembly.items}
+    doc_ids = set(document_ids)
     async with get_sessionmaker()() as db:
         granted = await _current_permissions(db, inp.asker_id, inp.api_key)
         if inp.api_key is not None and granted is None:
@@ -775,7 +829,7 @@ async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem
             level = Level.NONE if raw is None or granted is None else effective_level(raw, granted)
             if not at_least(level, Level.WRITE):
                 raise AskerRevoked
-        history = await _history_documents(db, assembly.history_message_ids)
+        history = await _history_documents(db, answer_ids)
         for ids in history.values():
             doc_ids |= ids
         if not doc_ids:
@@ -825,6 +879,7 @@ def add_context(
             search_query=prepared.retrieval.search_query,
             system_prompt=assembly.system,
             user_turn=assembly.user_turn,
+            summary_id=assembly.summary.id if assembly.summary is not None else None,
         )
     )
     cited_set = set(cited)

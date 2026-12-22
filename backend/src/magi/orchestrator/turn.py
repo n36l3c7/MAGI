@@ -1,17 +1,17 @@
 """Run one chat turn: build the context, stream the answer, persist both.
 
-A turn runs on its own, not tied to the request that asked: events go to a
-``TurnSink`` (the live hub), which fans them out to whoever is listening. Phases are
-streamed as they start: ``melchior`` (search), ``at_field`` (collections
-left out for this provider), ``balthasar`` (the second barrier and the model). No
-database connection is held while waiting for the embedding model or the provider:
-partial text and the final state are written in short transactions of their own. The
-context actually sent is saved in the transaction that closes the answer, whatever
-the outcome (complete, error or cancelled). The answer's provenance closure (the
-documents of its context and of the history answers sent with it) is written as soon as
-the context is assembled, before the provider is called: whatever text the row ever
-holds, even after a crash, is covered by it. The sink then learns the assembled context,
-so it can decide who may read the answer before any text.
+A turn runs on its own, not tied to the request that asked: events go to a ``TurnSink``
+(the live hub), which fans them out to whoever is listening. Phases are streamed as they
+start: ``melchior`` (search), ``at_field`` (collections left out for this provider;
+older turns that do not fit are then summarized), ``balthasar`` (the second barrier and
+the model). No database connection is held while waiting for the embedding model or the
+provider: partial text and the final state are written in short transactions of their
+own. The context actually sent is saved in the transaction that closes the answer,
+whatever the outcome (complete, error or cancelled). The answer's provenance closure
+(the documents of its context and of the history answers sent with it) is written as
+soon as the context is assembled, before the provider is called: whatever text the row
+ever holds, even after a crash, is covered by it. The sink then learns the assembled
+context, so it can decide who may read the answer before any text.
 """
 
 import logging
@@ -33,7 +33,7 @@ from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
 from magi.casper.models import MessageStatus, User
 from magi.db import get_sessionmaker
-from magi.orchestrator import pipeline, prompt, store
+from magi.orchestrator import pipeline, prompt, store, summary
 from magi.orchestrator.grounding import grounding_of
 from magi.orchestrator.pipeline import PreparedContext, TurnInput
 
@@ -72,10 +72,21 @@ class Turn:
     input: TurnInput
     clock: Clock
     heartbeat_seconds: float
+    # Set once the answer is saved as complete: what the suggestions are made from.
+    finished: "FinishedAnswer | None" = None
 
     @property
     def provider_id(self) -> str:
         return self.lease.config.id
+
+
+@dataclass(frozen=True)
+class FinishedAnswer:
+    text: str
+    # Provenance closure of the answer (``PreparedContext.provenance``).
+    provenance: frozenset[uuid.UUID]
+    # Whether it was given any reference material.
+    has_material: bool
 
 
 @dataclass
@@ -235,8 +246,9 @@ async def _heartbeat(turn: Turn, progress: _Progress) -> None:
 Send = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
-async def _prepare(turn: Turn, send: Send) -> PreparedContext:
-    """Phases ``melchior`` and ``at_field``: search and context assembly."""
+async def _prepare(turn: Turn, send: Send, progress: _Progress) -> PreparedContext:
+    """Phases ``melchior`` and ``at_field``: search and context assembly, with a summary of
+    the older turns when they do not fit."""
     inp = turn.input
     query = pipeline.search_query(
         inp.question, inp.previous, instance_settings.effective().context_followup_words
@@ -263,6 +275,13 @@ async def _prepare(turn: Turn, send: Send) -> PreparedContext:
         },
     )
     assembly = pipeline.assemble(inp, retrieval, budget)
+    async with anyio.create_task_group() as tg:
+        # A model may be writing the summary: the answer row must not look abandoned.
+        tg.start_soon(_heartbeat, turn, progress)
+        assembly = await summary.extend(
+            inp, retrieval, assembly, turn.lease, budget, turn.clock.now()
+        )
+        tg.cancel_scope.cancel()
     return PreparedContext(inp, retrieval, assembly)
 
 
@@ -347,7 +366,7 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
         failure: str | None = None
         prepared: PreparedContext | None = None
         try:
-            prepared = await _prepare(turn, send)
+            prepared = await _prepare(turn, send, progress)
         except Exception as exc:
             log.error("Building the context failed: %s", type(exc).__name__)
             failure = "internal"
@@ -383,6 +402,9 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
             closed = await _finalize(turn, progress, MessageStatus.COMPLETE)
             await _announce_closed(send, progress)
             if closed is MessageStatus.COMPLETE:
+                turn.finished = FinishedAnswer(
+                    progress.text, prepared.provenance, bool(prepared.assembly.items)
+                )
                 await send("done", _done_payload(turn, progress))
             else:
                 await send("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})

@@ -35,6 +35,8 @@ class Pair:
     question: str
     answer: str
     answer_id: uuid.UUID | None = None
+    # Position of the answer in the session (0: unknown).
+    seq: int = 0
 
 
 def collect_pairs(previous: Sequence[StoredMessage]) -> list[Pair]:
@@ -55,7 +57,14 @@ def collect_pairs(previous: Sequence[StoredMessage]) -> list[Pair]:
             # An answer belongs to the question right before it; a failed or
             # cancelled answer leaves that question unanswered.
             if complete and pending_user is not None:
-                pairs.append(Pair(pending_user, message.content, getattr(message, "id", None)))
+                pairs.append(
+                    Pair(
+                        pending_user,
+                        message.content,
+                        getattr(message, "id", None),
+                        getattr(message, "seq", 0),
+                    )
+                )
             pending_user = None
     return pairs
 

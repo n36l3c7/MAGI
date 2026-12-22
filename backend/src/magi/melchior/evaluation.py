@@ -1,10 +1,14 @@
-"""Retrieval evaluation: cases, the runner and its metrics, and the YAML exchange format.
+"""Evaluation: cases, the runner and its metrics, and the YAML exchange format.
 
-A run evaluates retrieval only (no provider call, no tokens). It acts as a synthetic
-reader of **live shared documents only**: ``SearchRequest.shared_only`` replaces the
-user filter with ``access.shared_live()``, so nobody's personal document can match, and
-the AT Field of the chosen provider is applied through ``provider_id``. Searches are
-grouped by document: a result holds the best chunk of each of the first ten documents.
+A ``retrieval`` run makes no provider call and spends no tokens; an ``answer`` run also has
+each case answered by a model and scored by a judge (``orchestrator.answer_eval``), and
+stops (``stopped_budget``, keeping what is done) when a monthly budget runs out.
+
+A run acts as a synthetic reader of **live shared documents only**:
+``SearchRequest.shared_only`` replaces the user filter with ``access.shared_live()``, so
+nobody's personal document can match, and the AT Field of the chosen provider is applied
+through ``provider_id``. Searches are grouped by document: a result holds the best chunk
+of each of the first ten documents.
 
 A case passes when:
 
@@ -17,14 +21,15 @@ A case passes when:
 
 Metrics are fractions in 0..1, overall and by kind: ``recall_at_5``, ``recall_at_10`` and
 ``mrr`` over the cases that expect something, ``off_topic_rejection`` over the off-topic
-cases (``null`` where there is no such case).
+cases (``null`` where there is no such case). An ``answer`` run adds ``answer``: the mean
+``faithfulness`` and ``coverage`` over the cases scored, and how many ended in each way.
 """
 
 import asyncio
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, Self
 
@@ -44,9 +49,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from magi.casper import instance_settings
-from magi.melchior import access, search
+from magi.melchior import access, rerank, search
 from magi.melchior.embedding import get_runner, verify_model
-from magi.melchior.eval_models import EvalCase, EvalCaseKind, EvalResult, EvalRun, EvalRunStatus
+from magi.melchior.eval_models import (
+    EvalCase,
+    EvalCaseKind,
+    EvalResult,
+    EvalRun,
+    EvalRunMode,
+    EvalRunStatus,
+    JudgeStatus,
+)
 from magi.melchior.models import Chunk, Collection, Document
 
 log = logging.getLogger(__name__)
@@ -61,7 +74,7 @@ CODE_CASE_NOT_FOUND = "eval_case_not_found"
 CODE_INVALID_CASE = "invalid_case"
 CODE_INVALID_YAML = "invalid_yaml"
 # A reader that is nobody: ``shared_only`` never consults it.
-_NOBODY = uuid.UUID(int=0)
+NOBODY = uuid.UUID(int=0)
 
 
 class EvaluationError(Exception):
@@ -80,6 +93,8 @@ Kind = Literal["exact", "semantic", "entity", "off_topic"]
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 Phrase = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 Notes = Annotated[str, StringConstraints(max_length=2000)]
+Fact = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+Mode = Literal["retrieval", "answer"]
 
 
 def _unique[T](values: list[T]) -> list[T]:
@@ -98,13 +113,18 @@ class CaseBody(BaseModel):
     expected_phrases: list[Phrase] = Field(default_factory=list, max_length=50)
     notes: Notes = ""
     enabled: bool = True
+    # Answer runs only: statements a good answer contains, and notes for the judge.
+    expected_facts: list[Fact] = Field(default_factory=list, max_length=30)
+    expected_answer_notes: Notes = ""
 
-    @field_validator("collection_ids", "expected_document_ids", "expected_phrases")
+    @field_validator(
+        "collection_ids", "expected_document_ids", "expected_phrases", "expected_facts"
+    )
     @classmethod
     def _no_repeats(cls, value: list[Any]) -> list[Any]:
         return _unique(value)
 
-    @field_validator("notes", mode="before")
+    @field_validator("notes", "expected_answer_notes", mode="before")
     @classmethod
     def _null_notes(cls, value: object) -> object:
         return "" if value is None else value
@@ -158,6 +178,8 @@ def case_values(body: CaseBody) -> dict[str, Any]:
         "expected_phrases": list(body.expected_phrases),
         "notes": body.notes or None,
         "enabled": body.enabled,
+        "expected_facts": list(body.expected_facts),
+        "expected_answer_notes": body.expected_answer_notes or None,
     }
 
 
@@ -171,7 +193,24 @@ def stored_fields(row: EvalCase) -> dict[str, Any]:
         "expected_phrases": list(row.expected_phrases),
         "notes": row.notes or "",
         "enabled": row.enabled,
+        "expected_facts": list(row.expected_facts),
+        "expected_answer_notes": row.expected_answer_notes or "",
     }
+
+
+def shown_fields(row: EvalCase, live: Set[uuid.UUID]) -> tuple[dict[str, Any], bool]:
+    """The case for a reader or an export, and whether its facts and notes were held back:
+    expected documents that are not ``live`` and shared any more are left out, and so is the
+    text that restates them."""
+    fields = stored_fields(row)
+    shown = [d for d in row.expected_document_ids if d in live]
+    withheld = len(shown) < len(row.expected_document_ids) and bool(
+        row.expected_facts or row.expected_answer_notes
+    )
+    fields["expected_document_ids"] = shown
+    if withheld:
+        fields |= {"expected_facts": [], "expected_answer_notes": ""}
+    return fields, withheld
 
 
 # --- YAML ----------------------------------------------------------------------------
@@ -189,6 +228,13 @@ def dump_cases(bodies: Sequence[CaseBody]) -> str:
                 "expected_phrases": list(b.expected_phrases),
                 "notes": b.notes,
                 "enabled": b.enabled,
+                # Only when set: a file without them is also read by older versions.
+                **({"expected_facts": list(b.expected_facts)} if b.expected_facts else {}),
+                **(
+                    {"expected_answer_notes": b.expected_answer_notes}
+                    if b.expected_answer_notes
+                    else {}
+                ),
             }
             for b in bodies
         ],
@@ -250,6 +296,29 @@ async def parse_cases(raw: bytes) -> list[CaseBody]:
 
 
 @dataclass(frozen=True, slots=True)
+class AnswerPlan:
+    """The models of an ``answer`` run."""
+
+    provider_id: str
+    model: str
+    judge_provider: str
+    judge_model: str
+
+
+@dataclass(slots=True)
+class AnswerOutcome:
+    answer: str | None = None
+    answer_error: str | None = None
+    judge_status: JudgeStatus | None = None
+    faithfulness: float | None = None
+    faithfulness_reason: str | None = None
+    coverage: float | None = None
+    coverage_reason: str | None = None
+    # Documents behind the answer and the judge's reasons.
+    document_ids: list[uuid.UUID] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
 class Outcome:
     case_id: uuid.UUID | None
     question: str
@@ -257,6 +326,7 @@ class Outcome:
     hit_rank: int | None
     retrieved: list[dict[str, Any]]
     passed: bool
+    answer: AnswerOutcome | None = None
 
 
 def _fraction(hits: int, of: int) -> float | None:
@@ -280,10 +350,31 @@ def _metrics_of(outcomes: Sequence[Outcome]) -> dict[str, Any]:
     }
 
 
-def compute_metrics(outcomes: Sequence[Outcome]) -> dict[str, Any]:
-    """``{overall, by_kind}`` of the outcomes of a run."""
-    kinds = [k.value for k in EvalCaseKind]
+def _mean(values: Sequence[float]) -> float | None:
+    return round(sum(values) / len(values), 4) if values else None
+
+
+def _answer_metrics(answers: Sequence[AnswerOutcome]) -> dict[str, Any]:
+    def ended(status: JudgeStatus) -> int:
+        return sum(1 for a in answers if a.judge_status is status)
+
     return {
+        "faithfulness": _mean([a.faithfulness for a in answers if a.faithfulness is not None]),
+        "coverage": _mean([a.coverage for a in answers if a.coverage is not None]),
+        "judged": ended(JudgeStatus.JUDGED),
+        "judge_partial": ended(JudgeStatus.PARTIAL),
+        "judge_skipped": ended(JudgeStatus.SKIPPED),
+        "judge_failed": ended(JudgeStatus.FAILED),
+        "answer_errors": sum(1 for a in answers if a.answer_error is not None),
+    }
+
+
+def compute_metrics(outcomes: Sequence[Outcome]) -> dict[str, Any]:
+    """``{overall, by_kind}`` of the outcomes of a run, and ``answer`` for an answer run."""
+    kinds = [k.value for k in EvalCaseKind]
+    answers = [o.answer for o in outcomes if o.answer is not None]
+    return {
+        **({"answer": _answer_metrics(answers)} if answers else {}),
         "overall": _metrics_of(outcomes),
         "by_kind": {
             kind: _metrics_of([o for o in outcomes if o.kind == kind])
@@ -310,7 +401,20 @@ def settings_snapshot(provider_id: str | None) -> dict[str, Any]:
         "branch_limit": s.search_branch_limit,
         "semantic_min_similarity": s.search_semantic_min_similarity,
         "embedding_model": s.embedding_model,
+        "rerank": rerank.snapshot(),
     }
+
+
+def audit_details(run: EvalRun, cases: int) -> dict[str, Any]:
+    """What the audit log keeps of a started run."""
+    details: dict[str, Any] = {"cases": cases, "provider": run.provider_id, "mode": run.mode}
+    if run.mode == EvalRunMode.ANSWER.value:
+        details |= {
+            "model": run.model,
+            "judge_provider": run.judge_provider,
+            "judge_model": run.judge_model,
+        }
+    return details
 
 
 async def create_run(
@@ -321,16 +425,24 @@ async def create_run(
     case_ids: Sequence[uuid.UUID] | None,
     started_by: uuid.UUID | None,
     now: datetime,
+    mode: Mode = "retrieval",
+    model: str | None = None,
 ) -> tuple[EvalRun, list[uuid.UUID]]:
     """Save a pending run and return it with the cases it will evaluate (the enabled ones,
     or the chosen ones). The caller commits, then starts it."""
     from magi.melchior import service
+    from magi.orchestrator import answer_eval
 
+    if mode == EvalRunMode.RETRIEVAL.value and model is not None:
+        raise EvaluationError(422, "model_not_used", "A retrieval run uses no model")
     if provider_id is not None:
         try:
             await service.validate_provider_ids(db, [provider_id])
         except service.MelchiorError as exc:
             raise EvaluationError(exc.status_code, exc.code, exc.message) from None
+    plan: AnswerPlan | None = None
+    if mode == EvalRunMode.ANSWER.value:
+        plan = await answer_eval.plan(db, provider_id, model)
     stmt = select(EvalCase.id).order_by(EvalCase.created_at, EvalCase.id)
     if case_ids is not None:
         wanted = list(dict.fromkeys(case_ids))
@@ -356,6 +468,10 @@ async def create_run(
         started_by=started_by,
         started_at=now,
         settings=settings_snapshot(provider_id),
+        mode=mode,
+        model=model,
+        judge_provider=plan.judge_provider if plan else None,
+        judge_model=plan.judge_model if plan else None,
     )
     db.add(run)
     try:
@@ -379,8 +495,13 @@ async def _chunk_texts(db: AsyncSession, chunk_ids: Sequence[uuid.UUID]) -> dict
 
 
 async def _evaluate_case(
-    maker: async_sessionmaker[AsyncSession], case: EvalCase, provider_id: str | None
-) -> Outcome:
+    maker: async_sessionmaker[AsyncSession],
+    case: EvalCase,
+    provider_id: str | None,
+    rerank_used: list[bool],
+) -> tuple[Outcome, list[float] | None]:
+    """The retrieval outcome of a case, and the embedding of its question. Appends to
+    ``rerank_used`` whether the second stage ordered the results."""
     runner = get_runner()
     vector: list[float] | None = None
     async with maker() as db:
@@ -395,15 +516,20 @@ async def _evaluate_case(
                 query=case.question,
                 collection_ids=list(case.collection_ids) or None,
                 provider_id=provider_id,
-                limit=RESULT_LIMIT,
+                limit=rerank.candidates(RESULT_LIMIT),
                 group_by_document=True,
                 shared_only=True,
             ),
-            user_id=_NOBODY,
+            user_id=NOBODY,
             include_shared=True,
             semantic=vector is not None,
             query_vector=vector,
         )
+    if hits:
+        ranked = await rerank.rerank(case.question, hits, RESULT_LIMIT, patient=True)
+        hits = ranked.hits
+        rerank_used.append(ranked.applied)
+    async with maker() as db:
         texts: dict[uuid.UUID, str] = {}
         if case.expected_phrases and not case.expected_document_ids:
             texts = await _chunk_texts(db, [h.chunk_id for h in hits])
@@ -434,7 +560,22 @@ async def _evaluate_case(
                 None,
             )
         passed = hit_rank is not None
-    return Outcome(case.id, case.question, case.kind, hit_rank, retrieved, passed)
+    return Outcome(case.id, case.question, case.kind, hit_rank, retrieved, passed), vector
+
+
+def _answer_columns(answer: AnswerOutcome | None) -> dict[str, Any]:
+    if answer is None:
+        return {}
+    return {
+        "answer": answer.answer,
+        "answer_error": answer.answer_error,
+        "judge_status": answer.judge_status.value if answer.judge_status else None,
+        "faithfulness": answer.faithfulness,
+        "faithfulness_reason": answer.faithfulness_reason,
+        "coverage": answer.coverage,
+        "coverage_reason": answer.coverage_reason,
+        "answer_document_ids": list(answer.document_ids),
+    }
 
 
 async def _finish(
@@ -445,6 +586,7 @@ async def _finish(
     error: str | None = None,
     metrics: dict[str, Any] | None = None,
     outcomes: Sequence[Outcome] = (),
+    settings: dict[str, Any] | None = None,
 ) -> None:
     from magi.casper import notify
 
@@ -463,6 +605,7 @@ async def _finish(
                     error=error,
                     metrics=metrics,
                     finished_at=datetime.now(UTC),
+                    **({"settings": settings} if settings is not None else {}),
                 )
                 .returning(EvalRun.started_by)
             )
@@ -487,6 +630,7 @@ async def _finish(
                         hit_rank=o.hit_rank,
                         passed=o.passed,
                         retrieved=o.retrieved,
+                        **_answer_columns(o.answer),
                     )
                 )
         await db.commit()
@@ -498,9 +642,11 @@ async def execute_run(
     *,
     maker: async_sessionmaker[AsyncSession] | None = None,
 ) -> EvalRun:
-    """Run the evaluation and save its results. Ends ``done`` or ``failed``, whatever
-    happens (a cancelled run is ``failed`` too)."""
+    """Run the evaluation and save its results. Ends ``done``, ``stopped_budget`` (with the
+    results so far) or ``failed``, whatever happens (a cancelled run is ``failed`` too)."""
+    from magi.casper.budget import CODE_BUDGET_EXCEEDED, BudgetExceeded
     from magi.db import get_sessionmaker
+    from magi.orchestrator import answer_eval
 
     maker = maker or get_sessionmaker()
     outcomes: list[Outcome] = []
@@ -512,7 +658,15 @@ async def execute_run(
                 .values(status=EvalRunStatus.RUNNING.value)
             )
             run = (await db.execute(select(EvalRun).where(EvalRun.id == run_id))).scalar_one()
-            provider_id = run.provider_id
+            provider_id, started_by, settings = run.provider_id, run.started_by, run.settings
+            plan: AnswerPlan | None = None
+            if run.mode == EvalRunMode.ANSWER.value:
+                plan = AnswerPlan(
+                    run.provider_id or "",
+                    run.model or "",
+                    run.judge_provider or "",
+                    run.judge_model or "",
+                )
             order = {cid: i for i, cid in enumerate(case_ids)}
             cases = sorted(
                 (
@@ -521,14 +675,39 @@ async def execute_run(
                 key=lambda c: order[c.id],
             )
             await db.commit()
+        status, error = EvalRunStatus.DONE, None
+        rerank_used: list[bool] = []
         for case in cases:
-            outcomes.append(await _evaluate_case(maker, case, provider_id))
+            outcome, vector = await _evaluate_case(maker, case, provider_id, rerank_used)
+            if plan is None:
+                outcomes.append(outcome)
+                continue
+            answer = AnswerOutcome()
+            try:
+                await answer_eval.evaluate(case, vector, plan, answer, started_by)
+            except BudgetExceeded:
+                # An answer already paid for is kept, without its scores.
+                if answer.answer is not None:
+                    outcomes.append(replace(outcome, answer=answer))
+                status, error = EvalRunStatus.STOPPED_BUDGET, CODE_BUDGET_EXCEEDED
+                break
+            outcomes.append(replace(outcome, answer=answer))
+        # What really happened, next to what was configured: searches the second stage
+        # could not order (its model missing or too slow).
+        settings = {
+            **settings,
+            "rerank": {**settings.get("rerank", {}), "fallbacks": rerank_used.count(False)}
+            if settings.get("rerank", {}).get("enabled")
+            else settings.get("rerank"),
+        }
         await _finish(
             maker,
             run_id,
-            status=EvalRunStatus.DONE,
+            status=status,
+            error=error,
             metrics=compute_metrics(outcomes),
             outcomes=outcomes,
+            settings=settings,
         )
     except asyncio.CancelledError:
         await asyncio.shield(_finish(maker, run_id, status=EvalRunStatus.FAILED, error="cancelled"))

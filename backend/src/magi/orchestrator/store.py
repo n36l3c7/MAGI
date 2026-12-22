@@ -248,6 +248,16 @@ async def finalize(
     return closed
 
 
+async def save_suggestions(
+    db: AsyncSession, message_id: uuid.UUID, suggestions: Sequence[str]
+) -> None:
+    await db.execute(
+        update(Message)
+        .where(Message.id == message_id, Message.status == MessageStatus.COMPLETE.value)
+        .values(suggestions=list(suggestions))
+    )
+
+
 async def record_usage(db: AsyncSession, message_id: uuid.UUID) -> None:
     """Append the answer to the usage ledger (``usage_events``), in the caller's
     transaction: provider, model, tokens, its creation time and who asked."""

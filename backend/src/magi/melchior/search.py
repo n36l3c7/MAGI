@@ -115,6 +115,12 @@ class SearchHit:
     doc_type: str
     tags: list[str]
     visibility: str
+    # The whole chunk, for the second stage (``melchior.rerank``); never returned as such.
+    text: str = field(default="", repr=False)
+    # Found by an identifier (a literal or an entity): always above the others.
+    identifier: bool = False
+    # Set by the second stage only; ``score`` keeps the hybrid value.
+    rerank_score: float | None = None
     # With grouping: chunks of this document among all candidates of every branch
     # (semantic neighbours included). Always 1 without grouping.
     matched_chunks: int = 1
@@ -632,6 +638,8 @@ async def _hydrate(
                 doc_type=row[9],
                 tags=list(row[10]),
                 visibility=row[11],
+                text=row[1],
+                identifier=c.identifier,
                 matched_chunks=matched,
             )
         )
