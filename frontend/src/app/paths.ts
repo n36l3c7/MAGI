@@ -18,6 +18,7 @@ export const paths = {
   statusUsage: '/stato/consumi',
   statusSettings: '/stato/impostazioni',
   profileUsage: '/profilo/consumi',
+  profileKeys: '/profilo/chiavi',
   account: '/account',
   notifications: '/notifiche',
 } as const;

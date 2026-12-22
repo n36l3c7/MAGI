@@ -25,6 +25,7 @@ import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { ChangeRoleDialog, CreateMemberDialog, type PasswordReveal } from './MemberDialogs';
 import { permissionsOf, useRoleList } from './hooks';
+import { UserKeysCard } from '../apikeys';
 import { teamErrorMessage } from './messages';
 import styles from './Team.module.css';
 import { TemporaryPasswordDialog } from './TemporaryPasswordDialog';
@@ -255,6 +256,7 @@ export function MembersTab() {
                     ]}
                   />
                 </Card>
+                <UserKeysCard user={selected} />
                 {selectedPermissions ? (
                   <Card title={t('team.members.permissionsOf', { role: roleName(selected) })}>
                     {selectedPermissions.length === 0 ? (

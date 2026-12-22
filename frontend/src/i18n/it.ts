@@ -1,3 +1,4 @@
+import { apiKeysStrings } from './apikeys';
 import { exportStrings } from './exports';
 import { governanceStrings } from './governance';
 import { modelsStrings } from './models';
@@ -92,6 +93,7 @@ export const it = {
     label: 'Menu utente',
     account: 'Account e sicurezza',
     myUsage: 'I miei consumi',
+    myKeys: 'Chiavi API',
     logout: 'Esci',
     role: 'Ruolo: {role}',
   },
@@ -114,6 +116,7 @@ export const it = {
   entities: entitiesStrings,
   quality: qualityStrings,
   governance: governanceStrings,
+  apiKeys: apiKeysStrings,
   exports: exportStrings,
   notifications: notificationsStrings,
   sessionSearch: sessionSearchStrings,

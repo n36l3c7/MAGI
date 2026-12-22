@@ -37,6 +37,7 @@ export const PERMISSIONS = {
   feedbackRead: 'feedback.read',
   evaluationRead: 'evaluation.read',
   evaluationManage: 'evaluation.manage',
+  apiKeysUse: 'api_keys.use',
 } as const;
 
 export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];

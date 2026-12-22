@@ -203,6 +203,15 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
             label: t('userMenu.myUsage'),
             onSelect: () => void navigate(paths.profileUsage),
           },
+          ...(canAccessRoute(paths.profileKeys, me.permissions)
+            ? [
+                {
+                  id: 'my-keys',
+                  label: t('userMenu.myKeys'),
+                  onSelect: () => void navigate(paths.profileKeys),
+                },
+              ]
+            : []),
           {
             id: 'shortcuts',
             label: t('shell.shortcuts.title'),

@@ -93,6 +93,11 @@ export function ShellCommands() {
       keywords: ['consumi', 'miei', 'token', 'costi'],
     },
     {
+      path: paths.profileKeys,
+      label: t('apiKeys.palette'),
+      keywords: ['chiavi', 'api', 'token', 'bearer', 'curl'],
+    },
+    {
       path: paths.resourcesTlp,
       label: t('governance.palette.tlp'),
       keywords: ['tlp', 'classificazione', 'at field', 'provider'],
