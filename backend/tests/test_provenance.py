@@ -141,7 +141,7 @@ async def test_an_answer_built_on_a_withheld_answer_is_withheld_too(
     assert await provenance(db_session, a2) == {did}
 
     # Live: the blind reader gets the withholding and not a byte of the text.
-    assert of(b, "answer.withheld") == [{"message_id": a2}]
+    assert [d["message_id"] for d in of(b, "answer.withheld")] == [a2]
     assert not {"answer.delta", "answer.reset", "answer.snapshot"} & set(names(b))
     assert b"RESTATEDCANARY" not in bytes(b.body) and b"SOURCECANARY" not in bytes(b.body)
     assert "answer.withheld" not in names(s)

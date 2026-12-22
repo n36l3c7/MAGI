@@ -64,6 +64,7 @@ def fake_db(monkeypatch: pytest.MonkeyPatch) -> FakeDatabase:
 
     monkeypatch.setattr(database, "find_program", lambda name, given: name)
     monkeypatch.setattr(database, "current_head", lambda: fake.head)
+    monkeypatch.setattr(database, "original_paths", lambda: {f"originals/{n}" for n in FILES})
     monkeypatch.setattr(database, "is_empty", lambda: fake.empty)
     monkeypatch.setattr(database, "dump", lambda program, target: target.write_bytes(DUMP))
     monkeypatch.setattr(database, "restore", _restore)

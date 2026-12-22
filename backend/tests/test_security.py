@@ -205,6 +205,7 @@ def test_permission_catalogue() -> None:
         "collections.manage",
         "providers.manage",
         "users.manage",
+        "users.delete",
         "roles.manage",
         "audit.read",
         "settings.manage",

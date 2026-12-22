@@ -423,7 +423,8 @@ async def test_chat_through_the_local_adapter(
             ("assistant", "complete", "Ciao mondo"),
         ]
     chat = [r for r in seen if r.url.path == "/v1/chat/completions"]
-    assert body_of(chat[0])["messages"][-1] == {"role": "user", "content": "Hello"}
+    asked = "<asker>Test User</asker>\nHello"
+    assert body_of(chat[0])["messages"][-1] == {"role": "user", "content": asked}
     assert body_of(chat[0])["model"] == "llama3"
 
 

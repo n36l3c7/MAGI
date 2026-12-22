@@ -481,7 +481,7 @@ async def test_members_list(make_user: MakeUser, client_for: ClientFor) -> None:
     assert (await owner.get(f"{API}/sessions/{sid}/members")).json() == []
     await put_member(owner, sid, a, "write")
     (member,) = (await owner.get(f"{API}/sessions/{sid}/members")).json()
-    assert set(member) == {"user_id", "display_name", "level", "added_at"}
+    assert set(member) == {"user_id", "display_name", "deleted", "level", "added_at"}
     assert (member["user_id"], member["level"]) == (str(a.id), "write")
 
 

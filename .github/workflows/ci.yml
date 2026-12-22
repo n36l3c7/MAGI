@@ -38,6 +38,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             tesseract-ocr tesseract-ocr-ita tesseract-ocr-eng poppler-utils
+      # The dump and restore tests are skipped without the client programs: the runner
+      # image ships them, and this fails the job should that change.
+      - name: Check the PostgreSQL client programs
+        run: |
+          pg_dump --version
+          pg_restore --version
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .

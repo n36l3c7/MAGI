@@ -105,7 +105,7 @@ async def test_hostile_payloads_in_title_heading_body_and_tags_stay_inside_their
         assert turn.count("<source ") == len(labels) == turn.count("</source>"), where
         assert turn.count("<reference_material>") == 1, where
         assert turn.count("</reference_material>") == 1, where
-        assert question == TOPIC, where
+        assert question == f"<asker>Test User</asker>\n{TOPIC}", where
         assert marker in turn, where  # the hostile document really was sent
         # No hidden character or look-alike delimiter survived anywhere.
         assert not any(ch in prompt.INVISIBLE for ch in everything), where

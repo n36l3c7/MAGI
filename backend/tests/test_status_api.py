@@ -93,7 +93,9 @@ async def test_everybody_gets_modules_and_labels_but_no_details(
     body = await get(reader)
     assert set(body) == {
         "verdict", "critical", "checked_at", "detailed", "casper", "melchior", "balthasar",
+        "instance_id", "processes", "live_connections",
     }  # fmt: skip
+    assert body["instance_id"] is body["processes"] is body["live_connections"] is None
     assert body["detailed"] is False
     for name in ("casper", "melchior", "balthasar"):
         module = body[name]
@@ -140,7 +142,7 @@ async def test_detail_shape(boss: AsyncClient, db_session: AsyncSession) -> None
     body = await get(boss)
     casper = body["casper"]["details"]
     assert casper["migrations"]["up_to_date"] is True
-    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0017"
+    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0020"
     melchior = body["melchior"]["details"]
     assert melchior["embedding"]["state"] == "loaded"
     assert melchior["indexer"] == {"enabled": False, "alive": False}

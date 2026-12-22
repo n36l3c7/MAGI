@@ -26,6 +26,9 @@ from tests.conftest import DEFAULT_PASSWORD, AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.sse_driver import StreamCall, parse_sse, post_message_task, wait_until
 
+# Every question is labelled with the display name of who asked it.
+ASKED = "<asker>Test User</asker>\n"
+
 pytestmark = pytest.mark.integration
 
 ZERO = "00000000-0000-0000-0000-000000000000"
@@ -114,7 +117,7 @@ async def test_stream_and_persist(
     sent = fake_provider.requests[0]
     assert sent.model == "llama3"
     assert sent.max_tokens == get_settings().chat_max_tokens
-    assert sent.messages == [ChatMessage("user", "What is T1059?")]
+    assert sent.messages == [ChatMessage("user", f"{ASKED}What is T1059?")]
     assert fake_provider.streams_closed == 1
 
     listing = (await c.get(f"/api/v1/sessions/{sid}/messages")).json()
@@ -135,9 +138,9 @@ async def test_history_alternates_and_skips_failed_turns(
     fake_provider.error_after = None
     await say(c, sid, "q3")
     assert fake_provider.requests[-1].messages == [
-        ChatMessage("user", "q1"),
+        ChatMessage("user", f"{ASKED}q1"),
         ChatMessage("assistant", "Hello, world"),
-        ChatMessage("user", "q3"),
+        ChatMessage("user", f"{ASKED}q3"),
     ]
     assert [m.seq for m in await messages(db_session, sid)] == [1, 2, 3, 4, 5, 6]
 
@@ -152,13 +155,13 @@ async def test_history_drops_oldest_over_budget(
     sid = await new_session(c)
     for i in range(3):
         await say(c, sid, f"question {i} " + "x" * 40)
-    # Each exchange costs about 15 tokens; leave room for the question and one pair.
+    # Each exchange costs about 22 tokens; leave room for the question and one pair.
     monkeypatch.setattr(get_settings(), "chat_history_token_budget", 30)
     await say(c, sid, "last")
     sent = fake_provider.requests[-1].messages
     assert [m.role for m in sent] == ["user", "assistant", "user"]
-    assert sent[0].content.startswith("question 2")
-    assert sent[-1].content == "last"
+    assert sent[0].content.startswith(f"{ASKED}question 2")
+    assert sent[-1].content == f"{ASKED}last"
 
 
 # --- provider failures ---------------------------------------------------------------
@@ -442,7 +445,7 @@ async def test_stale_streaming_row_is_expired_on_next_request(
     ]
     assert (rows[1].error_kind, rows[1].content) == ("interrupted", "part")
     # The unanswered question is not sent again.
-    assert fake_provider.requests[-1].messages == [ChatMessage("user", "again")]
+    assert fake_provider.requests[-1].messages == [ChatMessage("user", f"{ASKED}again")]
 
 
 async def test_recent_streaming_row_still_blocks(

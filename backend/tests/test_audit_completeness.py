@@ -8,17 +8,20 @@ one new audit event was written, with the caller as actor and a timestamp. A new
 mutating route without a recipe fails ``test_every_mutating_route_is_covered``.
 """
 
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 import pytest
-from sqlalchemy import select
+from fastapi import Depends, FastAPI
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.casper import deps
 from magi.casper.clock import FakeClock
 from magi.casper.models import AuditEvent, Message, MessageStatus, User
 from magi.main import create_app
@@ -168,6 +171,12 @@ async def _reset_password(e: Env) -> httpx.Response:
     user = await e.make_user()
     body = {"password": "temporary long passphrase"}
     return await e.c.post(f"{API}/users/{user.id}/reset-password", json=body)
+
+
+async def _delete_user(e: Env) -> httpx.Response:
+    user = await e.make_user()
+    body = {"current_password": DEFAULT_PASSWORD}
+    return await e.c.request("DELETE", f"{API}/users/{user.id}", json=body)
 
 
 async def _reset_mfa(e: Env) -> httpx.Response:
@@ -533,6 +542,7 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/users": _create_user,
     "PATCH /api/v1/users/{user_id}": _update_user,
     "POST /api/v1/users/{user_id}/reset-password": _reset_password,
+    "DELETE /api/v1/users/{user_id}": _delete_user,
     "POST /api/v1/users/{user_id}/reset-mfa": _reset_mfa,
     "POST /api/v1/roles": _create_role,
     "PATCH /api/v1/roles/{role_id}": _update_role,
@@ -588,6 +598,64 @@ def test_every_mutating_route_is_covered() -> None:
     assert set(RECIPES) & set(NOT_AUDITED) == set()
     # No stale entries for routes that no longer exist.
     assert (set(RECIPES) | set(NOT_AUDITED)) - routes == set()
+
+
+class _Answered(Exception):
+    pass
+
+
+@pytest.mark.parametrize("route", sorted(RECIPES))
+async def test_an_account_closed_meanwhile_changes_nothing(
+    route: str,
+    app: FastAPI,
+    make_user: MakeUser,
+    client_for: ClientFor,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    general_id: str,
+    fake_provider: FakeProvider,
+    fake_embedder: Any,
+) -> None:
+    """The caller is let in, then their account is closed, then the route runs: no route
+    completes the change (``deps.hold_account``)."""
+    admin = await make_user("boss", role="admin")
+    env = Env(await client_for(admin), admin, db_session, clock, general_id, make_user, client_for)
+    method, template = route.split(" ", 1)
+    target = re.compile(re.sub(r"\{\w+\}", "[^/]+", template))
+    closing = False
+
+    async def let_in(ctx: Annotated[deps.AuthContext, Depends(deps.current_login)]) -> Any:
+        if closing and ctx.user.id == admin.id:
+            await db_session.execute(
+                update(User).where(User.id == admin.id).values(is_active=False)
+            )
+            await db_session.commit()
+        return await deps.current_self_service(ctx)
+
+    app.dependency_overrides[deps.current_self_service] = let_in
+    original = env.c.send
+    before: set[uuid.UUID] = set()
+
+    async def send(request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        nonlocal closing, before
+        if request.method != method or not target.fullmatch(request.url.path):
+            return await original(request, **kwargs)
+        before = await _event_ids(db_session)
+        closing = True
+        response = await original(request, **kwargs)
+        assert response.status_code == 401, (route, response.status_code, response.text)
+        raise _Answered
+
+    env.c.send = send  # type: ignore[method-assign]
+    with pytest.raises(_Answered):
+        await RECIPES[route](env)
+    new = await db_session.execute(
+        select(AuditEvent.action).where(
+            AuditEvent.id.not_in(before), AuditEvent.actor_id == admin.id
+        )
+    )
+    # Checking a provider is not undone, only not recorded as the caller's doing.
+    assert list(new.scalars()) == []
 
 
 async def _event_ids(db: AsyncSession) -> set[uuid.UUID]:

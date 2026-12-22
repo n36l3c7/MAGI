@@ -290,6 +290,8 @@ async def test_a_deactivated_users_token_is_dead_on_every_route(
 NOT_WITH_A_KEY = {
     "POST /api/v1/users/{user_id}/reset-password",
     "POST /api/v1/users/{user_id}/reset-mfa",
+    "GET /api/v1/users/{user_id}/deletion-preview",
+    "DELETE /api/v1/users/{user_id}",
     "PUT /api/v1/sessions/{session_id}/draft",
     "DELETE /api/v1/sessions/{session_id}/draft",
     "POST /api/v1/sessions/{session_id}/floor/take",
@@ -385,17 +387,20 @@ async def test_nobody_can_grant_what_they_lack(
 
     if holder == "roles.manage":
         for permission in lacking:
+            # ``users.delete`` alone is not a valid role (422): asked for with what it needs,
+            # it is refused like the others.
+            asked = [permission]
+            if permission == "users.delete":
+                asked.append("users.manage")
             expect(
                 f"create role with {permission}",
                 await c.post(
-                    f"{API}/roles", json={"name": f"new-{permission}", "permissions": [permission]}
+                    f"{API}/roles", json={"name": f"new-{permission}", "permissions": asked}
                 ),
             )
             expect(
                 f"grant {permission} to own role",
-                await c.patch(
-                    f"{API}/roles/{own_role.id}", json={"permissions": [*mine, permission]}
-                ),
+                await c.patch(f"{API}/roles/{own_role.id}", json={"permissions": [*mine, *asked]}),
             )
             expect(
                 f"edit a role holding {permission}",

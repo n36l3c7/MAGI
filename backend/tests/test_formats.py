@@ -393,6 +393,6 @@ def test_marked_tlp(text: str, level: str | None) -> None:
     assert base.marked_tlp(text) == level
 
 
-def test_marked_tlp_in_json_does_not_join_strings() -> None:
-    assert base.marked_tlp_in_json(["TLP:", "RED"]) is None
-    assert base.marked_tlp_in_json({"a": [{"TLP:RED": 1}]}) == "red"
+def test_markings_in_json_do_not_join_strings() -> None:
+    assert base.read_markings_in_json(["TLP:", "RED"]).level is None
+    assert base.read_markings_in_json({"a": [{"TLP:RED": 1}]}).level == "red"
