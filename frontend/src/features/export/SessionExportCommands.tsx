@@ -9,6 +9,9 @@ import { t } from '../../i18n';
 import { ExportSessionDialog } from './ExportSessionDialog';
 import { openPrintTab, sessionPrintPath } from './links';
 
+/** Pages that live beside the sessions and are not sessions themselves. */
+const SIBLING_PAGES = new Set(['nuova', 'modelli']);
+
 /**
  * Palette items "Esporta la sessione" and "Stampa la sessione", present only while a session
  * is open. They use the same dialog and print page as the menus.
@@ -16,7 +19,7 @@ import { openPrintTab, sessionPrintPath } from './links';
 export function SessionExportCommands() {
   const match = useMatch(`${paths.sessions}/:id`);
   const id = match?.params['id'];
-  const sessionId = id && id !== 'nuova' ? id : '';
+  const sessionId = id && !SIBLING_PAGES.has(id) ? id : '';
   const session = useQuery({
     queryKey: queryKeys.chatSession(sessionId),
     queryFn: ({ signal }) => sessionsApi.get(sessionId, { signal }),
