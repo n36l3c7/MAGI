@@ -77,7 +77,7 @@ async def export_session(
     _check_format(format)
     found = await session_access.load(db, ctx, session_id)
     chat = found.chat
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     try:
         collected = await session_export.collect(
             db,
@@ -123,7 +123,7 @@ async def export_session_meta(session_id: uuid.UUID, ctx: Member, db: DbSession)
     """What the print page needs to show the export's banner: the same TLP, computed by
     the same function and for the same reader as the Markdown file."""
     found = await session_access.load(db, ctx, session_id)
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     try:
         tlp = await session_export.header_tlp(db, found.chat, viewer)
     except session_export.TooLarge:

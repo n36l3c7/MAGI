@@ -12,6 +12,7 @@ import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import anyio
@@ -21,7 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.balthasar import tlp_policy
 from magi.balthasar.registry import ProviderLease, registry
 from magi.balthasar.types import ContextItem
-from magi.casper import instance_settings, permissions
+from magi.casper import api_keys, instance_settings, permissions
+from magi.casper.api_keys import KeyRef
 from magi.casper.models import ChatSession, Role, SessionVisibility, User
 from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
 from magi.db import get_sessionmaker
@@ -107,6 +109,8 @@ class TurnInput:
     session_shared: bool = False
     # The session's model knowledge switch when the question was accepted.
     model_knowledge: bool = True
+    # The API key the question was asked with: it narrows the asker's permissions.
+    api_key: KeyRef | None = None
 
     @property
     def own_personal(self) -> bool:
@@ -269,8 +273,14 @@ async def fresh_access(
     return result
 
 
-async def _current_permissions(db: AsyncSession, user_id: uuid.UUID) -> frozenset[str] | None:
-    """The user's current permissions; ``None`` if the account is gone or disabled."""
+async def _current_permissions(
+    db: AsyncSession, user_id: uuid.UUID, api_key: KeyRef | None
+) -> frozenset[str] | None:
+    """The user's current permissions, narrowed to the API key they asked with; ``None``
+    if the account is gone or disabled, or the key may not be used any more."""
+    if api_key is not None:
+        caller = await api_keys.current(db, api_key.id, datetime.now(UTC))
+        return None if caller is None else caller.permissions
     row = (
         await db.execute(
             select(Role.permissions)
@@ -747,10 +757,13 @@ async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem
     retrieval is trusted. The result feeds the AT Field check inside ``dispatch``.
 
     The asker must still be allowed to ask in the session (the owner, or the ``write``
-    level with ``sessions.collaborate``), read fresh: ``AskerRevoked`` otherwise."""
+    level with ``sessions.collaborate``), read fresh, and the API key they asked with must
+    still be valid: ``AskerRevoked`` otherwise."""
     doc_ids = {item.passage.document_id for item in assembly.items}
     async with get_sessionmaker()() as db:
-        granted = await _current_permissions(db, inp.asker_id)
+        granted = await _current_permissions(db, inp.asker_id, inp.api_key)
+        if inp.api_key is not None and granted is None:
+            raise AskerRevoked
         if not inp.asked_by_owner:
             raw = (
                 await db.execute(

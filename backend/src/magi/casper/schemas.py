@@ -449,4 +449,62 @@ class AuditEventOut(BaseModel):
     action: str
     target_type: str
     target_id: str | None
+    # Public id of the API key the action was made with, if any.
+    api_key_public_id: str | None
     details: dict[str, Any]
+
+
+# --- API keys --------------------------------------------------------------------------
+
+ApiKeyName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$"
+    ),
+]
+
+
+class ApiKeyCreate(StrictModel):
+    name: ApiKeyName
+    # The upper bound is an instance setting: checked by the service.
+    expires_in_days: int
+    # None: every permission the owner holds now that a key may carry.
+    scopes: Annotated[list[str], Field(max_length=100)] | None = None
+    # A TOTP code when MFA applies to the owner, their current password otherwise.
+    mfa_code: Annotated[str, StringConstraints(max_length=32)] | None = None
+    current_password: Annotated[str, StringConstraints(max_length=PASSWORD_MAX_LENGTH)] | None = (
+        None
+    )
+
+
+class ApiKeyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    public_id: str
+    scopes: list[str] | None
+    created_at: datetime
+    expires_at: datetime
+    last_used_at: datetime | None
+    last_used_ip: str | None
+    revoked_at: datetime | None
+
+
+class ApiKeyCreatedOut(ApiKeyOut):
+    # The key itself: shown once, never stored.
+    key: str
+
+
+class ApiKeyListOut(BaseModel):
+    items: list[ApiKeyOut]
+    max_days: int
+    max_keys: int
+    # What creating a key needs, exactly one of the two: a fresh TOTP code
+    # (``mfa_code``) or the current password (``current_password``).
+    mfa_required: bool
+    password_required: bool
+
+
+class UserApiKeysOut(BaseModel):
+    items: list[ApiKeyOut]

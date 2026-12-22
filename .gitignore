@@ -18,3 +18,8 @@ dist/
 # Data
 data/
 *.sqlite
+
+# Backup archives and passphrases
+backups/
+*.pass
+*.magibak*

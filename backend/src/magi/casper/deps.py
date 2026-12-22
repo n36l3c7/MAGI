@@ -7,8 +7,12 @@ Hierarchy (each builds on the previous one):
 - ``current_user``: ``full`` sessions only.
 - ``require(permission)``: ``full`` session holding ``permission``.
 
+A personal API key (``Authorization: Bearer magi_...``) is accepted where a ``full``
+session is, with the permissions of ``permissions.through_key``; the routes a key may
+never call are refused for the whole API by ``guard_api_key_routes``.
+
 All return an ``AuthContext``. Failures: 401 ``not_authenticated`` for a missing,
-invalid, expired or revoked token; 403 with a machine-readable ``code`` otherwise.
+invalid, expired or revoked token or key; 403 with a machine-readable ``code`` otherwise.
 """
 
 from collections.abc import Awaitable, Callable
@@ -20,9 +24,11 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import auth_service, permissions, security
+from magi.casper import api_keys, auth_service, permissions, security
+from magi.casper.audit import API_KEY_INFO
+from magi.casper.client_address import request_address
 from magi.casper.clock import Clock, get_clock
-from magi.casper.models import LoginSession, LoginState, Role, User
+from magi.casper.models import ApiKey, LoginSession, LoginState, Role, User
 from magi.db import get_session
 
 SESSION_COOKIE = "magi_session"
@@ -40,7 +46,9 @@ ClockDep = Annotated[Clock, Depends(get_clock)]
 
 @dataclass
 class AuthContext:
-    login_session: LoginSession
+    # Exactly one of the two: how the caller authenticated.
+    login: LoginSession | None
+    api_key: ApiKey | None
     user: User
     role: Role
     permissions: frozenset[str]
@@ -49,8 +57,28 @@ class AuthContext:
     now: datetime
 
     @property
+    def login_session(self) -> LoginSession:
+        """For the routes a key cannot reach (``guard_api_key_routes``)."""
+        if self.login is None:
+            raise RuntimeError("This request was made with an API key")
+        return self.login
+
+    @property
+    def key_ref(self) -> api_keys.KeyRef | None:
+        if self.api_key is None:
+            return None
+        return api_keys.KeyRef(self.api_key.id, self.api_key.public_id)
+
+    @property
+    def narrowed(self) -> bool:
+        """The caller is a key that may not read shared documents: they do not get the
+        owner's own answers, which may hold what the owner read there."""
+        return self.api_key is not None and not self.has(permissions.DOCUMENTS_READ_SHARED)
+
+    @property
     def state(self) -> LoginState:
-        return LoginState(self.login_session.state)
+        # A key is accepted only while its owner's sessions would be ``full``.
+        return LoginState.FULL if self.login is None else LoginState(self.login.state)
 
     @property
     def restriction(self) -> str | None:
@@ -73,14 +101,38 @@ def _unauthenticated() -> HTTPException:
     return api_error(status.HTTP_401_UNAUTHORIZED, "not_authenticated", "Not authenticated")
 
 
+def _bearer(request: Request) -> str | None:
+    """The bearer token; None without an ``Authorization`` header."""
+    header = request.headers.get("Authorization")
+    if header is None:
+        return None
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer" or not value.strip():
+        raise _unauthenticated()
+    return value.strip()
+
+
+async def guard_api_key_routes(request: Request) -> None:
+    """On every API route: 403 when a key, valid or not, is sent to a route a key may
+    never call. Nothing is looked up, so the answer says nothing about the key."""
+    scheme, _, value = request.headers.get("Authorization", "").partition(" ")
+    if (
+        scheme.lower() == "bearer"
+        and api_keys.looks_like_key(value.strip())
+        and api_keys.is_excluded(request.method, request.scope["path"])
+    ):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN,
+            api_keys.CODE_NOT_ALLOWED,
+            "This action is not available with an API key",
+        )
+
+
 def _extract_token(request: Request) -> tuple[str, bool]:
     """Return (token, via_cookie). Bearer takes precedence over the cookie."""
-    header = request.headers.get("Authorization")
-    if header is not None:
-        scheme, _, value = header.partition(" ")
-        if scheme.lower() != "bearer" or not value.strip():
-            raise _unauthenticated()
-        return value.strip(), False
+    token = _bearer(request)
+    if token is not None:
+        return token, False
     cookie = request.cookies.get(SESSION_COOKIE)
     if not cookie:
         raise _unauthenticated()
@@ -91,9 +143,44 @@ def _extract_token(request: Request) -> tuple[str, bool]:
     return cookie, True
 
 
+async def _key_context(
+    request: Request, db: AsyncSession, token: str, now: datetime
+) -> AuthContext:
+    """The caller behind an API key. Every refusal is the 401 of a bad token, or 429 once
+    the address has too many failed attempts; an accepted key is never held back by the
+    failures of others."""
+    address = request_address(request)
+    caller = await api_keys.authenticate(db, token, now)
+    if caller is None:
+        wait = api_keys.failures.retry_after(address, now)
+        if wait is not None:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail={"code": "too_many_requests", "message": "Too many failed attempts"},
+                headers={"Retry-After": str(wait)},
+            )
+        api_keys.failures.record(address, now)
+        raise _unauthenticated()
+    if await api_keys.touch(db, caller.key, address, now):
+        await db.commit()
+    db.info[API_KEY_INFO] = caller.key.public_id
+    return AuthContext(
+        login=None,
+        api_key=caller.key,
+        user=caller.user,
+        role=caller.role,
+        permissions=caller.permissions,
+        mfa_required=caller.mfa_required,
+        via_cookie=False,
+        now=now,
+    )
+
+
 async def current_login(request: Request, db: DbSession, clock: ClockDep) -> AuthContext:
     token, via_cookie = _extract_token(request)
     now = clock.now()
+    if not via_cookie and api_keys.looks_like_key(token):
+        return await _key_context(request, db, token, now)
     stmt = (
         select(LoginSession, User, Role)
         .join(User, User.id == LoginSession.user_id)
@@ -121,7 +208,8 @@ async def current_login(request: Request, db: DbSession, clock: ClockDep) -> Aut
         await db.commit()
 
     return AuthContext(
-        login_session=login_session,
+        login=login_session,
+        api_key=None,
         user=user,
         role=role,
         permissions=permissions.effective(role.permissions),
@@ -164,7 +252,7 @@ _PERMISSION_DEPENDENCIES: dict[Callable[..., object], str] = {}
 
 
 def require(permission: str) -> Callable[..., Awaitable[AuthContext]]:
-    """Dependency factory: a ``full`` session whose role grants ``permission``."""
+    """Dependency factory: a ``full`` session (or a key) granting ``permission``."""
     if not permissions.is_known(permission):
         raise ValueError(f"Unknown permission: {permission}")
 

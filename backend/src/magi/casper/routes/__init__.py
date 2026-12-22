@@ -1,8 +1,10 @@
 """Versioned API routers."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from magi.casper.deps import guard_api_key_routes
 from magi.casper.routes import (
+    api_keys,
     audit,
     auth,
     chat_sessions,
@@ -26,8 +28,9 @@ from magi.casper.routes import (
     users,
 )
 
-api_router = APIRouter(prefix="/api/v1")
+api_router = APIRouter(prefix="/api/v1", dependencies=[Depends(guard_api_key_routes)])
 api_router.include_router(auth.router)
+api_router.include_router(api_keys.router)
 api_router.include_router(users.router)
 api_router.include_router(roles.router)
 api_router.include_router(settings.router)

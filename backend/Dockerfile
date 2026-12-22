@@ -4,10 +4,12 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /bin/
 
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy PYTHONUNBUFFERED=1
 
-# OCR for scanned PDFs (read by the isolated extraction worker).
+# OCR for scanned PDFs (read by the isolated extraction worker), and pg_dump and
+# pg_restore for backups (same major version as the database server).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         tesseract-ocr tesseract-ocr-ita tesseract-ocr-eng poppler-utils \
+        postgresql-client-17 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

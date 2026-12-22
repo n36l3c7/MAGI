@@ -274,7 +274,7 @@ async def search_sessions(
         )
     since = date_bound(from_, upper=False)
     until = date_bound(to, upper=True)
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     hits, total = await session_search.search_sessions(
         db,
         viewer,

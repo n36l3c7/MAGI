@@ -254,7 +254,7 @@ async def case_from_feedback(
 ) -> CaseDraft:
     """An unsaved case draft from feedback on an answer the caller may read: the question
     of that turn and the shared, live documents the answer cited."""
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     basis = await feedback_queries.answer_basis(db, viewer, body.feedback_id)
     if basis is None:
         raise api_error(status.HTTP_404_NOT_FOUND, CODE_FEEDBACK_NOT_FOUND, "Feedback not found")

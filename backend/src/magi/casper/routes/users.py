@@ -3,19 +3,21 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from magi.casper import accounts, audit, auth_service, live, permissions
+from magi.casper import accounts, api_keys, audit, auth_service, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination, raise_service_error
 from magi.casper.schemas import (
+    ApiKeyOut,
     Page,
     PasswordResetRequest,
+    UserApiKeysOut,
     UserCreate,
     UserOut,
     UserUpdate,
@@ -186,6 +188,10 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
         except AuthServiceError as exc:
             raise_service_error(exc)
         await auth_service.revoke_user_sessions(db, user.id, ctx.now)
+    if deactivated:
+        await auth_service.revoke_user_keys(
+            db, user.id, ctx.user, ctx.now, reason="account_deactivated"
+        )
 
     if changed:
         audit.record(
@@ -221,6 +227,7 @@ async def reset_password(
     user.failed_logins = 0
     user.locked_until = None
     await auth_service.revoke_user_sessions(db, user.id, ctx.now)
+    await auth_service.revoke_user_keys(db, user.id, ctx.user, ctx.now, reason="password_reset")
     audit.record(db, ctx.user, AuditAction.PASSWORD_RESET, AuditTarget.USER, user.id, at=ctx.now)
     await db.commit()
     live.hub.recheck_user(user.id)
@@ -236,3 +243,26 @@ async def reset_mfa(user_id: uuid.UUID, ctx: Manager, db: DbSession) -> UserOut:
     live.hub.recheck_user(user.id)
     await db.refresh(user)
     return UserOut.model_validate(user)
+
+
+@router.get("/{user_id}/api-keys")
+async def list_user_keys(user_id: uuid.UUID, _: Manager, db: DbSession) -> UserApiKeysOut:
+    if await db.get(User, user_id) is None:
+        raise _not_found()
+    keys = await api_keys.list_keys(db, user_id)
+    return UserApiKeysOut(items=[ApiKeyOut.model_validate(k) for k in keys])
+
+
+@router.delete("/{user_id}/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_user_key(
+    user_id: uuid.UUID, key_id: uuid.UUID, ctx: Manager, db: DbSession
+) -> Response:
+    """Only removes access: allowed over a user holding more than the caller."""
+    await _load_user(db, user_id)
+    try:
+        await api_keys.revoke(db, owner_id=user_id, key_id=key_id, actor=ctx.user, now=ctx.now)
+    except AuthServiceError as exc:
+        raise_service_error(exc)
+    await db.commit()
+    live.hub.recheck_user(user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

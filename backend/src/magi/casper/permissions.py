@@ -24,6 +24,7 @@ FEEDBACK_READ: Final = "feedback.read"
 EVALUATION_READ: Final = "evaluation.read"
 EVALUATION_MANAGE: Final = "evaluation.manage"
 USAGE_READ: Final = "usage.read"
+API_KEYS_USE: Final = "api_keys.use"
 
 PERMISSIONS: Final[dict[str, str]] = {
     SESSIONS_USE: "Create and use chat sessions",
@@ -43,12 +44,19 @@ PERMISSIONS: Final[dict[str, str]] = {
     EVALUATION_READ: "Read evaluation cases and runs",
     EVALUATION_MANAGE: "Manage evaluation cases and start evaluation runs",
     USAGE_READ: "Read usage and costs of every user and provider",
+    API_KEYS_USE: "Create and use personal API keys",
 }
 
 ALL_PERMISSIONS: Final[frozenset[str]] = frozenset(PERMISSIONS)
 
 READER_PERMISSIONS: Final[frozenset[str]] = frozenset(
-    {SESSIONS_USE, SESSIONS_COLLABORATE, DOCUMENTS_READ_SHARED, DOCUMENTS_WRITE_OWN}
+    {
+        SESSIONS_USE,
+        SESSIONS_COLLABORATE,
+        DOCUMENTS_READ_SHARED,
+        DOCUMENTS_WRITE_OWN,
+        API_KEYS_USE,
+    }
 )
 EDITOR_PERMISSIONS: Final[frozenset[str]] = READER_PERMISSIONS | {
     DOCUMENTS_EDIT_SHARED,
@@ -60,6 +68,16 @@ ADMIN_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS
 
 # Permissions the system `admin` role can never lose, so the instance stays manageable.
 ADMIN_LOCKED_PERMISSIONS: Final[frozenset[str]] = frozenset({USERS_MANAGE, ROLES_MANAGE})
+
+# What a personal API key may ever carry, whatever its owner holds.
+KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
+    USERS_MANAGE,
+    ROLES_MANAGE,
+    PROVIDERS_MANAGE,
+    SETTINGS_MANAGE,
+    COLLECTIONS_MANAGE,
+    AUDIT_READ,
+}
 
 
 def is_known(permission: str) -> bool:
@@ -74,3 +92,14 @@ def unknown_permissions(permissions: Iterable[str]) -> set[str]:
 def effective(permissions: Iterable[str]) -> frozenset[str]:
     """Permissions that are in the catalogue; stale entries grant nothing."""
     return frozenset(p for p in permissions if p in ALL_PERMISSIONS)
+
+
+def for_keys(owner: Iterable[str]) -> frozenset[str]:
+    """The permissions of ``owner`` that a key of theirs may carry."""
+    return effective(owner) & KEY_ALLOWED_PERMISSIONS
+
+
+def through_key(owner: Iterable[str], scopes: Iterable[str] | None) -> frozenset[str]:
+    """Permissions of a request made with an API key: the owner's current ones that a key
+    may carry and that are in ``scopes``. No scopes, no permissions."""
+    return for_keys(owner) & frozenset(scopes or ())

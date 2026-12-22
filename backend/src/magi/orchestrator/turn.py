@@ -135,6 +135,7 @@ def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, asker: Use
             # Private sessions: shown to the owner (the only one who can ask there) only
             # (sharing waits for the stream).
             personal=not turn.input.session_shared,
+            api_key_public_id=turn.input.api_key.public_id if turn.input.api_key else None,
         )
 
 

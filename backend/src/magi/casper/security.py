@@ -214,7 +214,7 @@ def match_totp(secret: str, code: str, at: datetime, last_step: int | None) -> i
     ``last_step`` is rejected, so an accepted code cannot be replayed.
     """
     code = code.strip().replace(" ", "")
-    if len(code) != TOTP_DIGITS or not code.isdigit():
+    if len(code) != TOTP_DIGITS or not (code.isascii() and code.isdigit()):
         return None
     current = totp_step(at)
     matched: int | None = None

@@ -38,7 +38,7 @@ import anyio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import auth_service, floor, permissions
+from magi.casper import api_keys, auth_service, floor, permissions
 from magi.casper.clock import Clock
 from magi.casper.floor import FREE, FloorState
 from magi.casper.models import ChatSession, LoginSession, LoginState, Role, User
@@ -98,7 +98,8 @@ class Subscriber:
     session_id: uuid.UUID
     user_id: uuid.UUID
     display_name: str
-    login_session_id: uuid.UUID
+    # How the stream was opened: a login session or an API key.
+    login_session_id: uuid.UUID | None
     clock: Clock
     kind: Kind
     level: Level
@@ -106,6 +107,7 @@ class Subscriber:
     include_shared: bool
     # Access generation seen by the last access check (see ``Hub.mark``).
     mark: Mark = (0, 0)
+    api_key_id: uuid.UUID | None = None
     queue: asyncio.Queue[object] = field(default_factory=asyncio.Queue)
     # Bytes of the frames waiting in ``queue`` (pending drafts included).
     queued_bytes: int = 0
@@ -114,6 +116,12 @@ class Subscriber:
     # Per answer: may this subscriber read it.
     decisions: dict[uuid.UUID, bool] = field(default_factory=dict)
     closed: bool = False
+
+    @property
+    def narrowed(self) -> bool:
+        """Opened with a key that may not read shared documents: it does not get what the
+        same user's own question retrieved with more rights."""
+        return self.api_key_id is not None and not self.include_shared
 
     def _too_slow(self, extra_frames: int, extra_bytes: int) -> bool:
         if (
@@ -232,14 +240,18 @@ def _rank(level: Level) -> int:
 
 
 async def _may_read(
-    db: AsyncSession, turn: "LiveTurn", user_id: uuid.UUID, include_shared: bool
+    db: AsyncSession,
+    turn: "LiveTurn",
+    user_id: uuid.UUID,
+    include_shared: bool,
+    narrowed: bool = False,
 ) -> bool:
     """Whether ``user_id`` may read the running answer, by the rule ``list_messages``
     applies to saved answers: every document in its context must be readable by them,
     except, for a reader other than the owner, the owner's personal documents
     (acknowledged when the session was shared). The asker always may: retrieval used
-    their own permissions."""
-    if user_id == turn.asker_id:
+    their own permissions (unless they listen through a narrower key, ``narrowed``)."""
+    if user_id == turn.asker_id and not narrowed:
         return True
     if turn.document_ids is None:  # pragma: no cover - callers decide only once ready
         return False
@@ -257,10 +269,10 @@ async def _decide_many(turn: "LiveTurn", subs: Iterable[Subscriber]) -> dict[Sub
     if not subs:
         return result
     try:
-        cache: dict[tuple[uuid.UUID, bool], bool] = {}
+        cache: dict[tuple[uuid.UUID, bool, bool], bool] = {}
         async with get_sessionmaker()() as db:
             for sub in subs:
-                key = (sub.user_id, sub.include_shared)
+                key = (sub.user_id, sub.include_shared, sub.narrowed)
                 if key not in cache:
                     cache[key] = await _may_read(db, turn, *key)
                 result[sub] = cache[key]
@@ -322,6 +334,8 @@ class LiveTurn:
     terminal: tuple[str, dict[str, Any]] | None = None
     # Grounding of the closed answer, sent with ``answer.done`` to its readers only.
     grounding: str | None = None
+    # The API key the question was asked with, if any.
+    api_key_id: uuid.UUID | None = None
 
     @property
     def text(self) -> str:
@@ -365,10 +379,11 @@ class LiveTurn:
             self._direct(event, data)
             excluded = data.get("excluded")
             if excluded:
-                others = [s for s in self._listeners() if s.user_id != self.asker_id]
+                others = [s for s in self._listeners() if s.user_id != self.asker_id or s.narrowed]
                 visible = await _visible_excluded(list(excluded), others)
                 for sub in self._listeners():
-                    shown = excluded if sub.user_id == self.asker_id else visible.get(sub, [])
+                    own = sub.user_id == self.asker_id and not sub.narrowed
+                    shown = excluded if own else visible.get(sub, [])
                     self._answer("answer.phase", {**data, "excluded": shown}, [sub])
             else:
                 self._answer("answer.phase", data, self._listeners())
@@ -745,6 +760,11 @@ class _Standing:
 async def _standing(db: AsyncSession, sub: Subscriber) -> _Standing | None:
     """The subscriber's login and access, read again: the rules of the auth dependency
     (valid, not restricted, active user, ``sessions.use``) and of the session."""
+    if sub.api_key_id is not None:
+        caller = await api_keys.current(db, sub.api_key_id, sub.clock.now())
+        if caller is None or caller.user.id != sub.user_id:
+            return None
+        return await _session_standing(db, sub, caller.permissions)
     row = (
         await db.execute(
             select(LoginSession, User, Role)
@@ -765,12 +785,19 @@ async def _standing(db: AsyncSession, sub: Subscriber) -> _Standing | None:
     mfa_required = await auth_service.mfa_required_for(db, role)
     if auth_service.compute_state(user, mfa_required) is not LoginState.FULL:
         return None
-    granted = permissions.effective(role.permissions)
+    return await _session_standing(db, sub, permissions.effective(role.permissions))
+
+
+async def _session_standing(
+    db: AsyncSession, sub: Subscriber, granted: frozenset[str]
+) -> _Standing | None:
     if permissions.SESSIONS_USE not in granted:
         return None
     raw = (
         await db.execute(
-            select(raw_level(user.id)).where(ChatSession.id == sub.session_id, readable_by(user.id))
+            select(raw_level(sub.user_id)).where(
+                ChatSession.id == sub.session_id, readable_by(sub.user_id)
+            )
         )
     ).scalar_one_or_none()
     if raw is None:
@@ -799,7 +826,13 @@ async def check(sub: Subscriber) -> bool:
                 and turn is not None
                 and turn.document_ids is not None
             ):
-                verdict = await _may_read(db, turn, sub.user_id, standing.include_shared)
+                verdict = await _may_read(
+                    db,
+                    turn,
+                    sub.user_id,
+                    standing.include_shared,
+                    sub.api_key_id is not None and not standing.include_shared,
+                )
     except Exception as exc:
         log.warning("Live subscriber check failed: %s", type(exc).__name__)
         standing = None
@@ -876,7 +909,7 @@ async def connect(db: AsyncSession, chat: ChatSession, sub: Subscriber) -> None:
         allowed = None
         if turn is not None and ready:
             try:
-                allowed = await _may_read(db, turn, sub.user_id, sub.include_shared)
+                allowed = await _may_read(db, turn, sub.user_id, sub.include_shared, sub.narrowed)
             except Exception as exc:
                 log.error("Could not decide who may read an answer: %s", type(exc).__name__)
                 allowed = False
@@ -927,19 +960,26 @@ async def pump(sub: Subscriber, emit: Emit) -> None:
         hub.detach(sub)
 
 
-async def _may_ask(db: AsyncSession, session_id: uuid.UUID, user_id: uuid.UUID) -> bool:
-    """Whether ``user_id`` may still ask in the session, read fresh: active account,
-    ``sessions.use``, and the ``write`` level (or the owner)."""
-    row = (
-        await db.execute(
-            select(Role.permissions)
-            .join(User, User.role_id == Role.id)
-            .where(User.id == user_id, User.is_active.is_(True))
-        )
-    ).first()
-    if row is None:
-        return False
-    granted = permissions.effective(row[0])
+async def _may_ask(db: AsyncSession, turn: "LiveTurn") -> bool:
+    """Whether the asker of ``turn`` may still ask in the session, read fresh: active
+    account (and usable key), ``sessions.use``, and the ``write`` level (or the owner)."""
+    session_id, user_id = turn.session_id, turn.asker_id
+    if turn.api_key_id is not None:
+        caller = await api_keys.current(db, turn.api_key_id, turn.clock.now())
+        if caller is None:
+            return False
+        granted = caller.permissions
+    else:
+        row = (
+            await db.execute(
+                select(Role.permissions)
+                .join(User, User.role_id == Role.id)
+                .where(User.id == user_id, User.is_active.is_(True))
+            )
+        ).first()
+        if row is None:
+            return False
+        granted = permissions.effective(row[0])
     if permissions.SESSIONS_USE not in granted:
         return False
     raw = (
@@ -952,15 +992,16 @@ async def _may_ask(db: AsyncSession, session_id: uuid.UUID, user_id: uuid.UUID) 
 
 async def enforce_asker(session_id: uuid.UUID) -> None:
     """Stop the running answer of a session if its asker may no longer ask there (removed,
-    unshared, level lowered to read, permission or account gone): it ends as cancelled.
+    unshared, level lowered to read, permission or account gone, API key revoked): it ends
+    as cancelled.
     Best effort: the second barrier checks the asker again before anything is sent."""
     room = hub.rooms.get(session_id)
     live = room.turn if room is not None else None
-    if live is None or live.asker_id == live.owner_id:
+    if live is None or (live.asker_id == live.owner_id and live.api_key_id is None):
         return
     try:
         async with get_sessionmaker()() as db:
-            allowed = await _may_ask(db, session_id, live.asker_id)
+            allowed = await _may_ask(db, live)
     except Exception as exc:
         log.warning("Could not check the asker of a running answer: %s", type(exc).__name__)
         allowed = False

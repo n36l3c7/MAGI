@@ -168,7 +168,9 @@ def _entity_not_found() -> Exception:
 
 
 def _reader(ctx: AuthContext) -> entity_queries.Reader:
-    return entity_queries.Reader(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    return entity_queries.Reader(
+        ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed
+    )
 
 
 def _counts(found: list[entity_queries.EntityCount]) -> list[EntityCountOut]:
