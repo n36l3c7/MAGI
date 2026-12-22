@@ -25,13 +25,14 @@ export const STATUS_REFRESH_MS = 30_000;
 
 /**
  * The one status query (`GET /status`). The sidebar and the Stato page both read it;
- * polling pauses while the tab is hidden.
+ * polling pauses while the tab is hidden. The console view turns `poll` off and counts
+ * down on its own.
  */
-export function useStatusQuery() {
+export function useStatusQuery({ poll = true }: { poll?: boolean } = {}) {
   return useQuery({
     queryKey: queryKeys.status,
     queryFn: ({ signal }) => statusApi.get({ signal }),
-    refetchInterval: STATUS_REFRESH_MS,
+    refetchInterval: poll ? STATUS_REFRESH_MS : false,
     refetchIntervalInBackground: false,
     retry: false,
     staleTime: STATUS_REFRESH_MS / 2,

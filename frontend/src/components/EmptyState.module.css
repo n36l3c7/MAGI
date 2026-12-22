@@ -1,4 +1,5 @@
 .empty {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -6,9 +7,29 @@
   gap: var(--space-3);
   min-height: 16rem;
   padding: var(--space-6);
-  background: var(--color-black);
+  background: var(--color-black) var(--texture-hex);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  border-left: 2px solid var(--color-orange);
+  border-radius: var(--radius);
+}
+
+.empty::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: var(--cut);
+  height: var(--cut);
+  background: var(--corner-tr);
+  pointer-events: none;
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-orange);
 }
 
 .title {

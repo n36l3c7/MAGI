@@ -10,8 +10,11 @@ import { STATUS_REFRESH_MS, useStatusQuery } from '../shell/useSystemStatus';
 import { buildBoard, levelWord, type ProviderCell } from './board';
 
 /** The status query turned into the model the drawings and the cards read. */
-export function useBoard({ providerFallback = false }: { providerFallback?: boolean } = {}) {
-  const query = useStatusQuery();
+export function useBoard({
+  providerFallback = false,
+  poll = true,
+}: { providerFallback?: boolean; poll?: boolean } = {}) {
+  const query = useStatusQuery({ poll });
   const { has } = usePermissions();
   const data = query.data;
   // Members without details still see their providers when the page may list them.
@@ -20,7 +23,7 @@ export function useBoard({ providerFallback = false }: { providerFallback?: bool
     queryKey: queryKeys.providers,
     queryFn: ({ signal }) => providersApi.list({ signal }),
     enabled: needList,
-    refetchInterval: STATUS_REFRESH_MS,
+    refetchInterval: poll ? STATUS_REFRESH_MS : false,
     retry: false,
   });
   const model = useMemo(

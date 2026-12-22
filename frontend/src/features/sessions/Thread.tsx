@@ -22,7 +22,7 @@ import { GroundingTag } from './GroundingTag';
 import { useSources } from './queries';
 import { useSourceItems } from './sourceActions';
 import { canGiveFeedback, useAnswerFeedback } from './useAnswerFeedback';
-import { isTlpExclusion, tlpExclusionText } from './atField';
+import { atFieldCountText, isTlpExclusion, tlpExclusionText } from './atField';
 import styles from './Thread.module.css';
 import type { LiveAnswer } from './liveState';
 
@@ -403,6 +403,7 @@ function AssistantBubble({
           {message.content}
         </AnswerMarkdown>
       ) : null}
+      {message.status === 'error' && message.error_kind === 'at_field' ? <Barrier /> : null}
       {status ? (
         <p className={styles.status}>
           <Badge tone="muted">{status}</Badge>
@@ -462,6 +463,56 @@ function AssistantBubble({
   );
 }
 
+/** The second barrier stopped the turn. */
+function Barrier() {
+  return (
+    <p className={styles.atField}>
+      <AtFieldMark size={48} rings={4} state="blocked" />
+    </p>
+  );
+}
+
+/** The three nodes with what the live events really carry, and the time spent watching. */
+function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
+  // Known only for an answer seen from its start, not one joined halfway.
+  const [start] = useState(() => (live.phase === null ? Date.now() : null));
+  const [now, setNow] = useState(start);
+  useEffect(() => {
+    if (start === null || live.finished) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [start, live.finished]);
+
+  const collections = live.excluded.filter((c) => !isTlpExclusion(c)).length;
+  const tlpDocuments = live.excluded
+    .filter(isTlpExclusion)
+    .reduce((sum, c) => sum + (c.count ?? 0), 0);
+  const figures: { at_field?: string; balthasar?: string } = {};
+  if (collections > 0) {
+    figures.at_field =
+      collections === 1
+        ? t('phases.excludedOne')
+        : t('phases.excludedMany', { count: collections });
+  } else if (tlpDocuments > 0) {
+    figures.at_field = t('phases.tlpDocuments', { count: tlpDocuments });
+  }
+  if (live.phase === 'balthasar') figures.balthasar = model;
+
+  return (
+    <PhaseIndicator
+      states={phaseStates(live.phase, live.finished && !live.errorKind && !live.cancelled)}
+      figures={figures}
+      excluded={collections}
+      {...(live.errorKind ? { outcome: 'error' as const } : {})}
+      {...(live.cancelled ? { outcome: 'stopped' as const } : {})}
+      {...(start !== null && now !== null
+        ? { elapsed: t('phases.elapsed', { seconds: Math.round((now - start) / 1000) }) }
+        : {})}
+      className={styles.phases}
+    />
+  );
+}
+
 function LiveAnswerView({
   live,
   waiting,
@@ -489,6 +540,7 @@ function LiveAnswerView({
   const target: MessageTarget | null = live
     ? { id: live.messageId, text: live.text, hasContext: false, live: true }
     : null;
+  const collections = live ? live.excluded.filter((c) => !isTlpExclusion(c)) : [];
   return (
     <div className={styles.liveWrap}>
       {live ? (
@@ -504,27 +556,27 @@ function LiveAnswerView({
             grounding={live.finished ? live.grounding : null}
             modelKnowledge={modelKnowledge}
           />
-          <PhaseIndicator
-            states={phaseStates(live.phase, live.finished && !live.errorKind)}
-            className={styles.phases}
-          />
-          {live.excluded.some((c) => !isTlpExclusion(c)) ? (
+          <LivePhases key={live.messageId} live={live} model={model} />
+          {collections.length > 0 ? (
             <p className={styles.atField}>
-              <AtFieldMark>
-                {t('sessions.chat.atFieldExcluded', {
-                  names: live.excluded
-                    .filter((c) => !isTlpExclusion(c))
-                    .map((c) => c.name)
-                    .join(', '),
-                })}
+              <AtFieldMark size={24} rings={collections.length} state="raised">
+                <span>{atFieldCountText(collections.length)}</span>
+                <span>
+                  {t('sessions.chat.atFieldExcluded', {
+                    names: collections.map((c) => c.name).join(', '),
+                  })}
+                </span>
               </AtFieldMark>
             </p>
           ) : null}
           {live.excluded.filter(isTlpExclusion).map((c) => (
             <p key={c.id} className={styles.atField}>
-              <AtFieldMark>{tlpExclusionText(c)}</AtFieldMark>
+              <AtFieldMark rings={1} state="raised">
+                {tlpExclusionText(c)}
+              </AtFieldMark>
             </p>
           ))}
+          {live.errorKind === 'at_field' ? <Barrier /> : null}
           {live.personalSourcesDisabled ? (
             <p className={styles.notice} role="status">
               {t('sessions.chat.personalDisabled')}
@@ -544,6 +596,7 @@ function LiveAnswerView({
       ) : waiting ? (
         <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
           <AnswerHead model={model} />
+          <PhaseIndicator states={phaseStates(null)} className={styles.phases} />
           <Spinner label={t('sessions.chat.waiting')} />
         </article>
       ) : null}

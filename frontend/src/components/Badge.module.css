@@ -1,25 +1,50 @@
 .badge {
+  --bracket: var(--color-control);
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   height: 22px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-sm);
-  font-size: 0.72rem;
+  border: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   color: var(--color-text-muted);
 }
 
+/* Square brackets drawn with borders: [ TLP:AMBER ] */
+.badge::before,
+.badge::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 4px;
+  border: 1px solid var(--bracket);
+  pointer-events: none;
+}
+
+.badge::before {
+  left: 0;
+  border-right: 0;
+}
+
+.badge::after {
+  right: 0;
+  border-left: 0;
+}
+
 .solid {
+  --bracket: transparent;
   background: var(--color-text);
-  border-color: var(--color-text);
   color: var(--color-text-inverse);
 }
 
 .muted {
+  --bracket: var(--color-line-strong);
   color: var(--color-text-faint);
 }
 
@@ -27,12 +52,11 @@
   font-family: var(--font-mono);
 }
 
-/* TLP marking, as in the mockup: mono, squarer, in the text colour. */
+/* TLP marking: in the text colour. */
 .tlp {
   height: auto;
-  padding: 1px 6px;
-  border-radius: 3px;
-  font-size: 0.7rem;
+  min-height: 20px;
+  padding: 2px var(--space-2);
 }
 
 .tlp:not(.solid) {

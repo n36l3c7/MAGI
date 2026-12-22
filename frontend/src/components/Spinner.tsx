@@ -2,6 +2,9 @@ import { t } from '../i18n';
 import { cx } from './cx';
 import styles from './Spinner.module.css';
 
+// A pointy-top hexagon with sides of 9 units (perimeter 54).
+const HEX = 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z';
+
 interface SpinnerProps {
   size?: number;
   /** Text for assistive technology. */
@@ -23,21 +26,9 @@ export function Spinner({
       role={decorative ? undefined : 'status'}
       aria-hidden={decorative || undefined}
     >
-      <svg
-        className={styles.spinner}
-        width={size}
-        height={size}
-        viewBox="0 0 24 24"
-        focusable="false"
-      >
-        <circle className={styles.track} cx="12" cy="12" r="9" fill="none" strokeWidth="3" />
-        <path
-          className={styles.arc}
-          d="M12 3a9 9 0 0 1 9 9"
-          fill="none"
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
+      <svg width={size} height={size} viewBox="0 0 24 24" focusable="false">
+        <path className={styles.track} d={HEX} fill="none" strokeWidth="2" />
+        <path className={styles.arc} d={HEX} fill="none" strokeWidth="3" />
       </svg>
       {decorative ? null : <span className="sr-only">{label}</span>}
     </span>

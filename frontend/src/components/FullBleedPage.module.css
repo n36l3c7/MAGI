@@ -5,7 +5,7 @@
   justify-content: center;
   gap: var(--space-6);
   padding: var(--space-6) clamp(var(--space-4), 8vw, 8rem);
-  background: var(--color-black);
+  background: var(--color-black) var(--texture-hex);
   color: var(--color-text);
 }
 
@@ -21,6 +21,15 @@
   font-size: var(--text-hero);
   line-height: 1.05;
   letter-spacing: 0.02em;
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+  color: var(--color-orange);
 }
 
 .subtitle {

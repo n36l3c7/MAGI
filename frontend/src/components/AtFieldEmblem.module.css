@@ -1,0 +1,35 @@
+.emblem {
+  flex: none;
+  vertical-align: middle;
+}
+
+.core {
+  fill: var(--color-black);
+}
+
+.ring {
+  fill: var(--color-orange);
+}
+
+.barrier {
+  fill: var(--color-status-down);
+}
+
+/* Raised: the rings open out from the centre, once, 420 ms in all. */
+.raised .ring {
+  animation: raise 240ms ease-out both;
+  animation-delay: var(--delay);
+}
+
+@keyframes raise {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raised .ring {
+    animation: none;
+  }
+}

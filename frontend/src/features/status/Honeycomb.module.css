@@ -1,0 +1,100 @@
+.comb {
+  --w: 4.875rem;
+  --h: calc(var(--w) * 1.1547);
+  --gutter: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.row {
+  display: flex;
+  justify-content: center;
+  gap: var(--gutter);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Pointy-top hexagons: each row sinks into the one above, keeping the gutter. */
+.row + .row {
+  margin-top: calc(var(--h) * -0.25 + var(--gutter) * 0.866);
+}
+
+.cell {
+  width: var(--w);
+  height: var(--h);
+}
+
+.shape {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0 4px;
+  overflow: hidden;
+  clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.25;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--color-on-accent);
+}
+
+/* The focus ring would be clipped by the shape: brighten and underline instead. */
+.cell:focus-visible {
+  outline: none;
+}
+
+.cell:focus-visible .shape {
+  filter: brightness(1.25);
+  text-decoration: underline 2px;
+}
+
+.cell[tabindex] {
+  cursor: context-menu;
+}
+
+.name {
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.detail {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-transform: none;
+}
+
+.ok {
+  background: var(--color-status-ok);
+}
+
+.degraded {
+  background: var(--color-status-degraded);
+}
+
+.down {
+  background: var(--color-status-down);
+}
+
+/* No answer is never a colour: a plain cell with a written word. */
+.unknown {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.data {
+  background: var(--color-surface-2);
+  color: var(--color-orange);
+}

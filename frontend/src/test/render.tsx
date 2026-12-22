@@ -15,12 +15,12 @@ export function testQueryClient(): QueryClient {
 }
 
 /** The whole application at `route`, with real guards and a fresh cache. */
-export function renderApp(route = '/') {
+export function renderApp(route = '/', { boot = false }: { boot?: boolean } = {}) {
   const client = testQueryClient();
   const router = createMemoryRouter(routes, { initialEntries: [route] });
   const user = userEvent.setup();
   const utils = render(
-    <AppProviders client={client}>
+    <AppProviders client={client} boot={boot}>
       <RouterProvider router={router} />
     </AppProviders>,
   );

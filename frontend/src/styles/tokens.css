@@ -31,6 +31,15 @@
   --color-orange-dim: #c9611a; /* borders only: it does not reach 4.5:1 as text */
   --color-teal: #58c9b9;
   --color-on-accent: #0b0b0b;
+  --color-orange-label: #e2904e; /* dim orange that still reads: table heads, strips */
+  --color-surface-deep: #181818; /* lower end of a framed panel */
+
+  /* Colour roles: orange is structure and action, teal the secondary structure. */
+  --tint-orange: rgb(255 138 31 / 0.06); /* hover */
+  --tint-orange-strong: rgb(255 138 31 / 0.12); /* selected */
+  --line-orange: rgb(255 138 31 / 0.35);
+  --line-teal: rgb(88 201 185 / 0.4);
+  --tint-teal: rgb(88 201 185 / 0.05);
   --color-danger-text: #f1a0a0; /* destructive actions in menus and buttons, always with a written label */
 
   /* Status only */
@@ -43,6 +52,10 @@
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
   --font-display: 'Shippori Mincho B1', 'Hiragino Mincho ProN', 'Yu Mincho', serif;
 
+  /* One scale: 11, 12, 13, 14, 16, 20, 28, 40. */
+  --text-2xs: 0.6875rem;
+  --text-base: 0.8125rem;
+  --tracking-label: 0.08em;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-md: 1rem;
@@ -59,10 +72,11 @@
   --space-5: 1.5rem;
   --space-6: 2rem;
   --space-7: 3rem;
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-md: 8px;
-  --radius-lg: 14px;
+  --radius-sm: 2px;
+  --radius: 2px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --cut: 10px; /* cut corner of framed panels */
   --control-sm: 30px;
   --control: 36px;
   --control-lg: 44px;
@@ -75,7 +89,31 @@
 
   --focus-ring: 2px solid var(--color-orange);
   --focus-offset: 2px;
-  --shadow-overlay: 0 12px 40px rgb(0 0 0 / 0.6);
+  /* No drop shadows: an overlay is separated by a dark ring around its hairline. */
+  --shadow-overlay: 0 0 0 4px rgb(0 0 0 / 0.55);
+
+  /* Cut corner painted over a bordered panel: no clipping, so menus are never cut off. */
+  --corner-tr: linear-gradient(
+    225deg,
+    var(--cut-behind, var(--color-bg)) 0 calc(50% - 1px),
+    var(--cut-line, var(--color-line)) calc(50% - 1px) 50%,
+    transparent 50%
+  );
+  --corner-bl: linear-gradient(
+    45deg,
+    var(--cut-behind, var(--color-bg)) 0 calc(50% - 1px),
+    var(--cut-line, var(--color-line)) calc(50% - 1px) 50%,
+    transparent 50%
+  );
+
+  /* Faint textures, far below the contrast of any text. */
+  --texture-line: rgb(255 255 255 / 0.025);
+  --texture-grid:
+    linear-gradient(180deg, transparent 0, var(--color-bg) 85%),
+    repeating-linear-gradient(90deg, var(--texture-line) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(180deg, var(--texture-line) 0 1px, transparent 1px 48px);
+  --texture-hex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath fill='none' stroke='%23ffffff' stroke-opacity='.035' d='M28 0v16L0 32.3v32.4L28 81v16M28 16l28 16.3v32.4L28 81'/%3E%3C/svg%3E");
+  --texture-hatch: repeating-linear-gradient(135deg, var(--color-line) 0 1px, transparent 1px 7px);
   --z-sticky: 10;
   --z-drawer: 90;
   --z-overlay: 100;

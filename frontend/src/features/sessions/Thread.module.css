@@ -44,7 +44,8 @@
   max-width: 78%;
   padding: 10px 14px;
   background: var(--color-surface);
-  border-radius: 12px 12px 2px 12px;
+  border-right: 2px solid var(--color-orange);
+  border-radius: var(--radius);
 }
 
 .who {
@@ -196,6 +197,30 @@
 
 .liveText {
   margin-top: var(--space-2);
+}
+
+/* Block caret after the last line while the text is still streaming. */
+.liveText[aria-busy='true'] > * > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 0.55em;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--color-orange);
+  animation: blink 1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liveText[aria-busy='true'] > * > :last-child::after {
+    animation: none;
+  }
 }
 
 .liveEmpty {

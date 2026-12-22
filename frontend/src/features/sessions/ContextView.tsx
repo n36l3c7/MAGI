@@ -224,7 +224,11 @@ function ContextDetails({ context }: { context: MessageContext }) {
 
       {context.at_field_excluded.length > 0 ? (
         <Card
-          title={<AtFieldMark>{t('sessions.context.atField')}</AtFieldMark>}
+          title={
+            <AtFieldMark size={24} rings={context.at_field_excluded.length} state="raised">
+              {t('sessions.context.atField')}
+            </AtFieldMark>
+          }
           className={styles.card}
         >
           <ul className={styles.plainList}>

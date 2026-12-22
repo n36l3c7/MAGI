@@ -23,6 +23,8 @@ export interface LiveAnswer {
   errorKind: string | null;
   /** The answer ended (done or error); the saved message replaces it once reloaded. */
   finished: boolean;
+  /** The answer was stopped before the end. */
+  cancelled?: boolean;
   /** From `answer.done`: how well sources back the answer. */
   grounding: Grounding | null;
 }
@@ -175,7 +177,12 @@ function applyAnswerEvent(
       const cancelled = str(data['status']) === 'cancelled';
       return {
         ...state,
-        live: { ...current, finished: true, grounding: groundingOf(data['grounding']) },
+        live: {
+          ...current,
+          finished: true,
+          grounding: groundingOf(data['grounding']),
+          ...(cancelled ? { cancelled: true } : {}),
+        },
         outcome: cancelled
           ? { messageId, askerId: current.askerId, errorKind: null, cancelled: true }
           : state.outcome,

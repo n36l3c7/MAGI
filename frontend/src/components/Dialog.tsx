@@ -19,6 +19,8 @@ export interface DialogProps {
   variant?: 'center' | 'wide' | 'side' | 'palette';
   /** Keep the title for assistive technology only and drop the header (palette). */
   hideTitle?: boolean;
+  /** Hazard stripe band on top: destructive confirmations only. */
+  hazard?: boolean;
   /** Element focused when opening; defaults to the first focusable element. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
 }
@@ -38,6 +40,7 @@ export function Dialog({
   dismissible = true,
   variant = 'center',
   hideTitle,
+  hazard,
   initialFocusRef,
 }: DialogProps) {
   const titleId = useId();
@@ -107,6 +110,7 @@ export function Dialog({
         )}
         onKeyDown={onKeyDown}
       >
+        {hazard ? <div className={styles.hazard} aria-hidden="true" data-hazard="" /> : null}
         {hideTitle ? (
           <h2 id={titleId} className="sr-only">
             {title}

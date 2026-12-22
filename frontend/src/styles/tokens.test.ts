@@ -112,6 +112,49 @@ describe('design tokens', () => {
     }
   });
 
+  /** `rgb(r g b / a)` token composited over an opaque surface. */
+  function over(tint: string, surface: string): string {
+    const match = new RegExp(`--${tint}:\\s*rgb\\((\\d+) (\\d+) (\\d+) / ([\\d.]+)\\)`).exec(css);
+    if (!match) throw new Error(`Tint --${tint} not found`);
+    const alpha = Number(match[4]);
+    const base = token(surface);
+    return `#${[0, 1, 2]
+      .map((i) => {
+        const under = parseInt(base.slice(1 + i * 2, 3 + i * 2), 16);
+        const mixed = Math.round(Number(match[i + 1]) * alpha + under * (1 - alpha));
+        return mixed.toString(16).padStart(2, '0');
+      })
+      .join('')}`;
+  }
+
+  // Hover (6 %) keeps every text colour; selected (12 %) rows lift faint text to muted.
+  it.each(['color-bg', 'color-surface', 'color-surface-deep', 'color-black'])(
+    'text stays readable on the tinted %s',
+    (surface) => {
+      for (const text of texts) {
+        expect(contrast(token(text), over('tint-orange', surface))).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(token(text), over('tint-teal', surface))).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const text of ['color-text', 'color-text-muted', 'color-orange']) {
+        expect(contrast(token(text), over('tint-orange-strong', surface))).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+    },
+  );
+
+  it('the dim orange label colour reads on panels', () => {
+    for (const surface of [...surfaces, 'color-surface-deep']) {
+      expect(contrast(token('color-orange-label'), token(surface))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('uses the angular radius everywhere', () => {
+    for (const name of ['radius-sm', 'radius', 'radius-md', 'radius-lg']) {
+      expect(css).toMatch(new RegExp(`--${name}:\\s*2px`));
+    }
+  });
+
   it('controls grow to 44 px on touch screens', () => {
     expect(css).toMatch(/@media \(pointer: coarse\)[\s\S]*--target:\s*var\(--control-lg\)/);
   });
