@@ -149,6 +149,7 @@ def test_recovery_codes() -> None:
 class _FakeSession:
     def __init__(self) -> None:
         self.added: list[Any] = []
+        self.info: dict[str, Any] = {}
 
     def add(self, obj: Any) -> None:
         self.added.append(obj)
@@ -211,6 +212,7 @@ def test_permission_catalogue() -> None:
         "evaluation.read",
         "evaluation.manage",
         "usage.read",
+        "api_keys.use",
     }
     assert permissions.effective(["sessions.use", "bogus"]) == {"sessions.use"}
     assert permissions.unknown_permissions(["bogus", "audit.read"]) == {"bogus"}

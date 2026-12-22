@@ -400,7 +400,27 @@ async def _start_run(e: Env) -> httpx.Response:
     return response
 
 
+async def _create_key(e: Env) -> httpx.Response:
+    return await e.c.post(
+        f"{API}/api-keys",
+        json={"name": "k", "expires_in_days": 5, "current_password": DEFAULT_PASSWORD},
+    )
+
+
+async def _revoke_key(e: Env) -> httpx.Response:
+    key = await e.ok(await _create_key(e))
+    return await e.c.delete(f"{API}/api-keys/{key['id']}")
+
+
+async def _revoke_user_key(e: Env) -> httpx.Response:
+    key = await e.ok(await _create_key(e))
+    return await e.c.delete(f"{API}/users/{e.admin.id}/api-keys/{key['id']}")
+
+
 RECIPES: dict[str, Recipe] = {
+    "POST /api/v1/api-keys": _create_key,
+    "DELETE /api/v1/api-keys/{key_id}": _revoke_key,
+    "DELETE /api/v1/users/{user_id}/api-keys/{key_id}": _revoke_user_key,
     "PUT /api/v1/sessions/{session_id}/messages/{message_id}/feedback": _put_feedback,
     "DELETE /api/v1/sessions/{session_id}/messages/{message_id}/feedback": _delete_feedback,
     "POST /api/v1/evaluation/cases": _create_case,

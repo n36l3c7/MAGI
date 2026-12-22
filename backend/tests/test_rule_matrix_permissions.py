@@ -4,6 +4,8 @@
 - A role holding exactly one permission passes the permission gate of the routes that
   accept it and is denied on all the others (so no permission implies another).
 - Anonymous callers get 401, and so does a deactivated user's existing token.
+- With an API key of an admin, unscoped: the excluded routes refuse the key, the routes
+  behind a permission a key may never carry deny it, all the others let it through.
 - Nobody can grant a permission they lack, through roles or through users.
 """
 
@@ -25,9 +27,9 @@ from magi.casper.deps import (
     required_permission,
 )
 from magi.casper.models import Role
-from magi.casper.permissions import ALL_PERMISSIONS
+from magi.casper.permissions import ALL_PERMISSIONS, KEY_ALLOWED_PERMISSIONS
 from magi.main import create_app
-from tests.conftest import ClientFor, MakeUser
+from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 
 pytestmark = pytest.mark.integration
 
@@ -221,6 +223,12 @@ async def test_a_role_with_exactly_one_permission_can_do_that_action(
         "settings.manage": ("GET", "/settings/security", None, 200),
         "feedback.read": ("GET", "/feedback", None, 200),
         "usage.read": ("GET", "/usage", None, 200),
+        "api_keys.use": (
+            "POST",
+            "/api-keys",
+            {"name": "k", "expires_in_days": 5, "current_password": DEFAULT_PASSWORD},
+            201,
+        ),
     }
     for permission, (method, path, body, expected) in actions.items():
         c = await client_for(await make_user(permissions=[permission]))
@@ -260,6 +268,67 @@ async def test_a_deactivated_users_token_is_dead_on_every_route(
         if response.status_code != 401:
             failures.append(f"{r.label}: {response.status_code}")
     assert not failures, failures
+
+
+# --- through an API key ---------------------------------------------------------------
+
+NOT_WITH_A_KEY = {
+    "POST /api/v1/users/{user_id}/reset-password",
+    "POST /api/v1/users/{user_id}/reset-mfa",
+    "PUT /api/v1/sessions/{session_id}/draft",
+    "DELETE /api/v1/sessions/{session_id}/draft",
+    "POST /api/v1/sessions/{session_id}/floor/take",
+    "PUT /api/v1/notifications/preferences",
+    "POST /api/v1/notifications/read-all",
+    "POST /api/v1/notifications/{notification_id}/read",
+    "DELETE /api/v1/notifications/{notification_id}",
+}
+
+
+def refuses_keys(r: RouteInfo) -> bool:
+    return (
+        r.label in NOT_WITH_A_KEY
+        or r.path.startswith((f"{API}/auth/", f"{API}/api-keys"))
+        or "/api-keys" in r.path
+    )
+
+
+async def test_every_route_through_a_full_scope_admin_key(
+    make_user: MakeUser, client_for: ClientFor, api_client: AsyncClient
+) -> None:
+    session = await client_for(await make_user(role="admin"))
+    r = await session.post(
+        f"{API}/api-keys",
+        json={"name": "all", "expires_in_days": 5, "current_password": DEFAULT_PASSWORD},
+    )
+    assert r.status_code == 201, r.text
+    api_client.headers["Authorization"] = f"Bearer {r.json()['key']}"
+    failures: list[str] = []
+    seen = {"refused": 0, "denied": 0, "passed": 0}
+    for route in TABLE:
+        response = await call(api_client, route)
+        got = f"{route.label}: {response.status_code} {code_of(response)}"
+        if refuses_keys(route):
+            seen["refused"] += 1
+            ok = response.status_code == 403 and code_of(response) == "not_allowed_with_api_key"
+        elif any(not clause & KEY_ALLOWED_PERMISSIONS for clause in route.clauses):
+            seen["denied"] += 1
+            ok = denied(response)
+        else:
+            seen["passed"] += 1
+            ok = response.status_code != 401 and not denied(response)
+            ok = ok and code_of(response) != "not_allowed_with_api_key"
+        if not ok:
+            failures.append(got)
+    assert not failures, failures
+    assert seen["refused"] >= 21 and seen["denied"] >= 20 and seen["passed"] >= 40, seen
+
+
+async def test_excluded_routes_say_nothing_about_the_key(api_client: AsyncClient) -> None:
+    for key in ("magi_", "magi_zzzzzzzz_" + "A" * 43):
+        for scheme in ("Bearer", "bearer"):
+            r = await api_client.get(f"{API}/auth/me", headers={"Authorization": f"{scheme} {key}"})
+            assert r.status_code == 403 and code_of(r) == "not_allowed_with_api_key"
 
 
 # --- privilege escalation -------------------------------------------------------------

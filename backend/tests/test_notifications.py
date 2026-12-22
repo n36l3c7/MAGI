@@ -37,6 +37,7 @@ ALL_KINDS = {
     "provider.down",
     "evaluation.run_finished",
     "budget.warning",
+    "api_key.expiring",
 }
 
 

@@ -84,7 +84,13 @@ async def test_login_success_returns_full_session(
     assert data["user"]["username"] == "alice"
     assert data["role"]["name"] == "reader"
     assert data["permissions"] == sorted(
-        ["sessions.use", "sessions.collaborate", "documents.read_shared", "documents.write_own"]
+        [
+            "sessions.use",
+            "sessions.collaborate",
+            "documents.read_shared",
+            "documents.write_own",
+            "api_keys.use",
+        ]
     )
     assert data["session"]["state"] == "full"
     assert "password_hash" not in me.text and "totp" not in me.text
