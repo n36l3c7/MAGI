@@ -237,6 +237,13 @@ async def test_a_role_with_exactly_one_permission_can_do_that_action(
             {"name": "k", "expires_in_days": 5, "current_password": DEFAULT_PASSWORD},
             201,
         ),
+        "documents.review": ("GET", "/share-requests", None, 200),
+        "templates.manage": (
+            "POST",
+            "/session-templates",
+            {"name": "Shared", "visibility": "shared"},
+            201,
+        ),
     }
     for permission, (method, path, body, expected) in actions.items():
         c = await client_for(await make_user(permissions=[permission]))
@@ -330,6 +337,11 @@ async def test_every_route_through_a_full_scope_admin_key(
             failures.append(got)
     assert not failures, failures
     assert seen["refused"] >= 21 and seen["denied"] >= 20 and seen["passed"] >= 40, seen
+
+
+def test_what_a_key_may_carry_of_the_team_permissions() -> None:
+    assert {"comments.write", "templates.manage"} <= KEY_ALLOWED_PERMISSIONS
+    assert not {"comments.moderate", "documents.review"} & KEY_ALLOWED_PERMISSIONS
 
 
 async def test_excluded_routes_say_nothing_about_the_key(api_client: AsyncClient) -> None:

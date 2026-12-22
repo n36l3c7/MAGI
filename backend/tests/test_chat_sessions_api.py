@@ -63,6 +63,7 @@ async def test_create_get_list_update_delete(make_user: MakeUser, client_for: Cl
     assert s["owned"] is True
     assert s["visibility"] == "private"
     assert s["archived_at"] is None
+    assert s.pop("template") is None  # only told at creation
     sid = s["id"]
     assert (await c.get(f"/api/v1/sessions/{sid}")).json() == s
     listing = (await c.get("/api/v1/sessions")).json()

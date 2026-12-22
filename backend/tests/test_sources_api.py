@@ -223,6 +223,8 @@ async def test_owner_sees_everything_in_their_own_session(scene: Scene) -> None:
         "reasons",
         "scores",
         "cited",
+        "review_overdue",
+        "last_reviewed_at",
     }
     assert item["version"] == 1 and item["reasons"] and item["scores"] and item["cited"]
     assert ctx["composition"]["dropped"]["pinned_unavailable"] == 0

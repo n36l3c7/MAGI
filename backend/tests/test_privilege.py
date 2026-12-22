@@ -25,6 +25,7 @@ READER = [
     "documents.read_shared",
     "documents.write_own",
     "api_keys.use",
+    "comments.write",
 ]
 TEMP_PASSWORD = "temporary passphrase 1"  # noqa: S105
 

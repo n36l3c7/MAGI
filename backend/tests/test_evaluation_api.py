@@ -170,9 +170,21 @@ async def test_references_a_case_may_hold(
     ).status_code == 200
     seen = (await viewer.get(f"{CASES}/{case['id']}")).json()
     assert seen["expected_document_ids"] == [] and live not in str(await viewer.get(CASES))
-    # The stale id is dropped before anything is merged: the case now expects nothing...
-    r = await mgr.patch(f"{CASES}/{case['id']}", json={"notes": "x"})
-    assert r.status_code == 422 and code(r) == "invalid_case"
+    # A change about something else leaves the expectations alone, and still hidden...
+    for change in ({"notes": "x"}, {"enabled": False}, {"kind": "exact"}, {"question": "q2"}):
+        r = await mgr.patch(f"{CASES}/{case['id']}", json=change)
+        assert r.status_code == 200, r.text
+        assert r.json()["expected_document_ids"] == [] and live not in r.text
+    # ...one about them is judged on what the caller can see...
+    for field in ("expected_phrases", "expected_document_ids"):
+        r = await mgr.patch(f"{CASES}/{case['id']}", json={field: []})
+        assert r.status_code == 422 and code(r) == "invalid_case"
+    # ...the document counts again once it is shared again...
+    for visibility, expected in (("shared", [live]), ("personal", [])):
+        r = await mgr.patch(f"{API}/documents/{live}", json={"visibility": visibility})
+        assert r.status_code == 200
+        seen = (await viewer.get(f"{CASES}/{case['id']}")).json()
+        assert seen["expected_document_ids"] == expected and seen["enabled"] is False
     # ...and turning it off-topic neither fails because of, nor reveals, the hidden id.
     r = await mgr.patch(f"{CASES}/{case['id']}", json={"kind": "off_topic"})
     assert r.status_code == 200 and r.json()["expected_document_ids"] == []
