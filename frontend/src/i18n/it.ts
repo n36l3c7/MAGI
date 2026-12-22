@@ -184,6 +184,7 @@ export const it = {
       tooShort: 'La nuova password deve avere almeno 12 caratteri.',
       sameAsCurrent: 'La nuova password deve essere diversa da quella attuale.',
       wrongCurrent: 'La password attuale non è corretta.',
+      keysRevoked: 'Cambiando password tutte le tue chiavi API personali vengono revocate.',
       policy: 'La nuova password non rispetta i requisiti.',
       changed: 'Password cambiata.',
       show: 'Mostra la password',

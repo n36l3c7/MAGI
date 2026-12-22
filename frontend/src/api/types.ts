@@ -186,6 +186,8 @@ export interface AuditEvent {
   action: string;
   target_type: string;
   target_id: string | null;
+  /** Public id of the API key the action was made with, if any. */
+  api_key_public_id: string | null;
   details: Record<string, unknown>;
 }
 

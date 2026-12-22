@@ -20,8 +20,8 @@ export interface ApiKey {
   name: string;
   /** The 8 character public id; the visible prefix is `magi_<public_id>`. */
   public_id: string;
-  /** Permission names; null or empty means "all the permissions the key may carry". */
-  scopes: string[] | null;
+  /** Permission names, fixed at creation; empty means the key has no permissions. */
+  scopes: string[];
   created_at: string;
   expires_at: string;
   last_used_at: string | null;
@@ -37,6 +37,13 @@ export interface ApiKeyList {
   max_keys: number;
   /** A fresh TOTP code is needed to create a key. */
   mfa_required: boolean;
+  /** The current password is needed to create a key; exactly one of the two is true. */
+  password_required: boolean;
+}
+
+/** `GET /users/{id}/api-keys`. */
+export interface UserApiKeys {
+  items: ApiKey[];
 }
 
 export interface ApiKeyCreate {
@@ -44,17 +51,18 @@ export interface ApiKeyCreate {
   expires_in_days: number;
   scopes?: string[];
   mfa_code?: string;
+  current_password?: string;
 }
 
 /** The creation answer: the key itself, shown once, plus the stored record. */
 export type ApiKeyCreated = ApiKey & { key: string };
 
 export const apiKeysApi = {
-  list: (o?: Signal) => api.get<ApiKeyList | ApiKey[]>('/api-keys', undefined, withSignal(o)),
+  list: (o?: Signal) => api.get<ApiKeyList>('/api-keys', undefined, withSignal(o)),
   create: (body: ApiKeyCreate) => api.post<ApiKeyCreated>('/api-keys', body),
   revoke: (id: Uuid) => api.delete(`/api-keys/${id}`),
   ofUser: (userId: Uuid, o?: Signal) =>
-    api.get<{ items: ApiKey[] } | ApiKey[]>(`/users/${userId}/api-keys`, undefined, withSignal(o)),
+    api.get<UserApiKeys>(`/users/${userId}/api-keys`, undefined, withSignal(o)),
   revokeOfUser: (userId: Uuid, keyId: Uuid) => api.delete(`/users/${userId}/api-keys/${keyId}`),
 };
 
@@ -62,12 +70,3 @@ export const apiKeyQueryKeys = {
   own: ['api-keys', 'own'] as const,
   ofUser: (userId: Uuid) => ['api-keys', 'user', userId] as const,
 };
-
-/** Normalizes the list answer; the server may send the bare array. */
-export function readKeyList(
-  raw: ApiKeyList | ApiKey[] | { items: ApiKey[] },
-): Partial<ApiKeyList> & {
-  items: ApiKey[];
-} {
-  return Array.isArray(raw) ? { items: raw } : raw;
-}

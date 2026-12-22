@@ -4,6 +4,7 @@ import { queryKeys } from '../../api/keys';
 import { auditApi } from '../../api/resources';
 import type { AuditEvent, AuditListParams } from '../../api/types';
 import {
+  Badge,
   Button,
   ContextMenu,
   DataTable,
@@ -20,7 +21,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
-import { actionLabel } from './actionLabels';
+import { actionLabel, targetTypeLabel } from './actionLabels';
 import { detailLines } from './auditDetails';
 import { teamErrorMessage } from './messages';
 import styles from './Team.module.css';
@@ -69,7 +70,18 @@ const columns: Column<AuditEvent>[] = [
     key: 'actor',
     header: t('team.audit.columns.actor'),
     mono: true,
-    render: (e) => e.actor_username ?? t('team.audit.system'),
+    render: (e) => {
+      const actor = e.actor_username ?? t('team.audit.system');
+      if (!e.api_key_public_id) return actor;
+      return (
+        <span className={styles.stacked}>
+          <span>{actor}</span>
+          <span>
+            <Badge mono>{t('team.audit.keyTag', { id: e.api_key_public_id })}</Badge>
+          </span>
+        </span>
+      );
+    },
   },
   {
     key: 'action',
@@ -88,16 +100,21 @@ const columns: Column<AuditEvent>[] = [
     key: 'target',
     header: t('team.audit.columns.target'),
     mono: true,
-    render: (e) => (e.target_id ? `${e.target_type} ${e.target_id}` : e.target_type),
+    render: (e) => {
+      const type = targetTypeLabel(e.target_type);
+      return e.target_id ? `${type} ${e.target_id}` : type;
+    },
   },
   {
     key: 'details',
     header: t('team.audit.columns.details'),
     render: (e) => {
-      const lines = detailLines(e.details);
-      if (lines.length === 0) return t('team.audit.noDetails');
+      const lines = detailLines(e.details, e.action);
+      const key = e.api_key_public_id;
+      if (lines.length === 0 && !key) return t('team.audit.noDetails');
       return (
         <ul className={styles.details}>
+          {key ? <li>{t('team.audit.keyDetail', { id: key })}</li> : null}
           {lines.map((line) => (
             <li key={line.key}>
               {line.key}: {line.value}
@@ -174,7 +191,7 @@ export function AuditTab() {
   if (applied.targetType) {
     active.push({
       id: 'targetType',
-      label: `${t('team.audit.targetType')}: ${applied.targetType}`,
+      label: `${t('team.audit.targetType')}: ${targetTypeLabel(applied.targetType)}`,
       onRemove: () => update({ targetType: '' }),
     });
   }
@@ -225,7 +242,10 @@ export function AuditTab() {
             <Select
               label={t('team.audit.targetType')}
               placeholder={t('team.audit.any')}
-              options={options(catalogue.data?.target_types)}
+              options={options(catalogue.data?.target_types).map((o) => ({
+                ...o,
+                label: targetTypeLabel(o.value),
+              }))}
               value={applied.targetType}
               disabled={!catalogue.data}
               onChange={(e) => update({ targetType: e.target.value })}

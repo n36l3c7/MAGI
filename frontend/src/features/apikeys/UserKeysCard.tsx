@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { apiKeyQueryKeys, apiKeysApi, readKeyList, type ApiKey } from '../../api/apiKeys';
+import { apiKeyQueryKeys, apiKeysApi, type ApiKey } from '../../api/apiKeys';
 import type { User } from '../../api/types';
 import { Button, Card, Skeleton, useToast } from '../../components';
 import { t } from '../../i18n';
@@ -16,7 +16,7 @@ export function UserKeysCard({ user }: { user: User }) {
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const query = useQuery({
     queryKey: apiKeyQueryKeys.ofUser(user.id),
-    queryFn: ({ signal }) => apiKeysApi.ofUser(user.id, { signal }).then(readKeyList),
+    queryFn: ({ signal }) => apiKeysApi.ofUser(user.id, { signal }),
     retry: false,
   });
 

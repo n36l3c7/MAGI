@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { apiKeyQueryKeys, apiKeysApi, readKeyList, type ApiKey } from '../../api/apiKeys';
+import { apiKeyQueryKeys, apiKeysApi, type ApiKey } from '../../api/apiKeys';
 import { useMe } from '../../api/auth';
+import { PERMISSIONS } from '../../api/types';
 import {
   Button,
   Card,
@@ -20,9 +21,6 @@ import { allowedScopes, keysErrorText, keyStatus } from './keyModel';
 import { KeysTable } from './KeysTable';
 import { RevokeKeyDialog } from './RevokeKeyDialog';
 
-const DEFAULT_MAX_DAYS = 90;
-const DEFAULT_MAX_KEYS = 10;
-
 /** `/profilo/chiavi`: the signed-in user's own API keys. */
 export function ApiKeysPage() {
   const me = useMe();
@@ -33,16 +31,16 @@ export function ApiKeysPage() {
 
   const query = useQuery({
     queryKey: apiKeyQueryKeys.own,
-    queryFn: ({ signal }) => apiKeysApi.list({ signal }).then(readKeyList),
+    queryFn: ({ signal }) => apiKeysApi.list({ signal }),
     retry: false,
   });
 
   const refresh = () => client.invalidateQueries({ queryKey: apiKeyQueryKeys.own });
   const data = query.data;
-  const maxDays = data?.max_days ?? DEFAULT_MAX_DAYS;
-  const maxKeys = data?.max_keys ?? DEFAULT_MAX_KEYS;
+  // Without it the keys can still be listed and revoked, not created.
+  const canCreate = me?.permissions.includes(PERMISSIONS.apiKeysUse) ?? false;
   const active = (data?.items ?? []).filter((k) => keyStatus(k) === 'active').length;
-  const full = active >= maxKeys;
+  const full = data !== undefined && active >= data.max_keys;
   const example = `curl -H "Authorization: Bearer <chiave>" ${window.location.origin}/api/v1/sessions`;
 
   const copyExample = async () => {
@@ -56,7 +54,7 @@ export function ApiKeysPage() {
         title={t('apiKeys.title')}
         description={t('apiKeys.description')}
         actions={
-          data ? (
+          data && canCreate ? (
             <Button variant="primary" disabled={full} onClick={() => setCreating(true)}>
               <Icon name="plus" size={16} />
               {t('apiKeys.new')}
@@ -66,6 +64,8 @@ export function ApiKeysPage() {
       />
       <div className={styles.stack}>
         <p>{t('apiKeys.intro')}</p>
+        <p className={styles.warning}>{t('apiKeys.passwordNote')}</p>
+        {canCreate ? null : <p className={styles.muted}>{t('apiKeys.noPermission')}</p>}
 
         {query.isLoading ? <RouteProgress section={t('apiKeys.title')} /> : null}
         {query.isError ? (
@@ -81,12 +81,14 @@ export function ApiKeysPage() {
           <>
             <p className={styles.count}>
               {active === 1
-                ? t('apiKeys.countOne', { max: maxKeys })
-                : t('apiKeys.count', { active, max: maxKeys })}
+                ? t('apiKeys.countOne', { max: data.max_keys })
+                : t('apiKeys.count', { active, max: data.max_keys })}
               {full ? ` ${t('apiKeys.limitReached')}` : ''}
             </p>
             {data.items.length === 0 ? (
-              <EmptyState title={t('apiKeys.empty.title')}>{t('apiKeys.empty.body')}</EmptyState>
+              <EmptyState title={t('apiKeys.empty.title')}>
+                {t(canCreate ? 'apiKeys.empty.body' : 'apiKeys.empty.bodyReadOnly')}
+              </EmptyState>
             ) : (
               <KeysTable
                 keys={data.items}
@@ -117,10 +119,11 @@ export function ApiKeysPage() {
         </Card>
       </div>
 
-      {creating && data ? (
+      {creating && data && canCreate ? (
         <CreateKeyDialog
-          maxDays={maxDays}
-          mfaRequired={data.mfa_required ?? me?.mfa_required ?? false}
+          maxDays={data.max_days}
+          mfaRequired={data.mfa_required}
+          passwordRequired={data.password_required}
           scopeChoices={allowedScopes(me?.permissions ?? [])}
           onCreated={() => void refresh()}
           onClose={() => setCreating(false)}
