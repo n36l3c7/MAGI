@@ -7,7 +7,6 @@ role. Writes are the owner's alone; a private session does not exist for others.
 
 import uuid
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.models import User
+from magi.config import get_settings
 from magi.melchior.models import Document
 from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
@@ -516,7 +516,8 @@ async def test_pinned_documents_are_limited_per_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "magi.casper.routes.sources.get_settings", lambda: SimpleNamespace(session_max_pinned=2)
+        "magi.casper.instance_settings.effective",
+        lambda: get_settings().model_copy(update={"session_max_pinned": 2}),
     )
     ids = [await shared_doc(alice, general_id, f"doc {i}", title=f"D{i}") for i in range(3)]
     sid = await new_session(alice)

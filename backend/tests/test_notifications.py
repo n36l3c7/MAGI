@@ -36,6 +36,7 @@ ALL_KINDS = {
     "feedback.received",
     "provider.down",
     "evaluation.run_finished",
+    "budget.warning",
 }
 
 

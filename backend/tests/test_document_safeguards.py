@@ -16,7 +16,7 @@ from magi.config import get_settings
 from magi.melchior import extraction, indexer
 from magi.melchior.embedding import FakeEmbedder
 from tests.conftest import ClientFor, MakeUser
-from tests.helpers import audit_events
+from tests.helpers import audit_events, set_locality
 from tests.pdf_factory import make_pdf
 
 pytestmark = pytest.mark.integration
@@ -111,7 +111,9 @@ async def test_narrowing_is_open_to_editors_and_applies_to_search_at_once(
     client_for: ClientFor,
     general_id: str,
     fake_embedder: FakeEmbedder,
+    db_session: AsyncSession,
 ) -> None:
+    await set_locality(db_session, "claude", "trusted")  # the lists alone decide here
     author = await client_for(await make_user(role="editor"))
     other = await client_for(await make_user(role="editor"))
     did = await create(author, general_id, visibility="shared", content="Pelican 10.9.8.7")

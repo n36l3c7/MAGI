@@ -212,7 +212,9 @@ async def test_narrowing_collection_providers_applies_to_the_next_request(
     # Retrieval, the pinned document and the history pair built from them: all gone.
     assert "RETRIEVEDMARKER" not in sent and "PINNEDMARKER" not in sent
     assert [m.role for m in request.messages] == ["user"]
-    assert phases(events)[1]["excluded"] == [{"id": coll, "name": "Narrowed"}]
+    assert phases(events)[1]["excluded"] == [
+        {"id": coll, "name": "Narrowed", "reason": "collection"}
+    ]
     last = (await contexts(db_session, sid))[-1]
     assert last.composition["dropped"]["history_at_field"] == 1
     assert last.composition["dropped"]["pinned_unavailable"] == 1

@@ -97,6 +97,35 @@ class Env:
 Recipe = Callable[[Env], Awaitable[httpx.Response]]
 
 
+async def _tlp_policy(e: Env) -> httpx.Response:
+    body = {"red": "local", "amber_strict": "local", "amber": "trusted", "green": "any"}
+    return await e.c.put(f"{API}/tlp-policy", json=body | {"clear": "any"})
+
+
+async def _put_settings(e: Env) -> httpx.Response:
+    return await e.c.put(f"{API}/settings", json={"context_retrieved_limit": 12})
+
+
+async def _reset_setting(e: Env) -> httpx.Response:
+    await e.ok(await e.c.put(f"{API}/settings", json={"context_retrieved_limit": 12}))
+    return await e.c.delete(f"{API}/settings/context_retrieved_limit")
+
+
+async def _put_prices(e: Env) -> httpx.Response:
+    item = {
+        "provider_id": "claude",
+        "model": "m1",
+        "input_per_million": 3,
+        "output_per_million": 15,
+    }
+    return await e.c.put(f"{API}/usage/prices", json=[item])
+
+
+async def _put_budgets(e: Env) -> httpx.Response:
+    item = {"provider_id": "claude", "monthly_limit": 100}
+    return await e.c.put(f"{API}/usage/budgets", json=[item])
+
+
 async def _password(e: Env) -> httpx.Response:
     body = {"current_password": DEFAULT_PASSWORD, "new_password": "a different long passphrase"}
     return await e.c.post(f"{API}/auth/password", json=body)
@@ -400,6 +429,11 @@ RECIPES: dict[str, Recipe] = {
     "PUT /api/v1/sessions/{session_id}/collections": _session_collections,
     "POST /api/v1/sessions/{session_id}/save-as-document": _save_as_document,
     "PATCH /api/v1/providers/{provider_id}": _update_provider,
+    "PUT /api/v1/tlp-policy": _tlp_policy,
+    "PUT /api/v1/settings": _put_settings,
+    "DELETE /api/v1/settings/{key}": _reset_setting,
+    "PUT /api/v1/usage/prices": _put_prices,
+    "PUT /api/v1/usage/budgets": _put_budgets,
     "POST /api/v1/providers/{provider_id}/test": _test_provider,
     "POST /api/v1/collections": _create_collection,
     "PATCH /api/v1/collections/{collection_id}": _update_collection,

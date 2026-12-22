@@ -150,7 +150,21 @@ def build_test_schema() -> None:
     from alembic import command
 
     command.upgrade(alembic_config(), "head")
+    asyncio.run(_seed_test_localities())
     asyncio.run(_snapshot_seed())
+
+
+async def _seed_test_localities() -> None:
+    """Tests run without ``OLLAMA_BASE_URL``, so migration 0013 (failing closed) leaves
+    the ``local`` provider ``external``. The test baseline is a deployment whose Ollama
+    runs locally: ``local`` is classified ``local``. The backfill itself has its own
+    test (``test_governance``)."""
+    engine = create_async_engine(TEST_DATABASE_URL, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("UPDATE providers SET locality = 'local' WHERE id = 'local'"))
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture(scope="session")
@@ -168,7 +182,12 @@ def test_database() -> Iterator[URL]:
 
 @pytest.fixture
 async def clean_db(test_database: URL) -> AsyncIterator[None]:
+    from magi.balthasar import tlp_policy
+    from magi.casper import instance_settings
+
     await reset_database()
+    tlp_policy.invalidate()  # the seeded policy is back: no cached copy of a test's own
+    instance_settings.reset()  # no overrides of a previous test
     yield
     await db.dispose_engine()
 
@@ -344,8 +363,16 @@ async def fake_provider(db_session: AsyncSession) -> AsyncIterator[FakeProvider]
     from magi.balthasar.registry import registry
 
     fake = FakeProvider()
+    # ``claude`` is classified ``trusted`` here: under the default TLP policy that lets
+    # it read every level but RED, so the tests written before the TLP policy keep
+    # exercising the collection and document lists alone. The TLP tests set the
+    # localities they need.
     await db_session.execute(
-        text("UPDATE providers SET enabled = true WHERE id IN ('claude', 'local')")
+        text(
+            "UPDATE providers SET enabled = true, "
+            "locality = CASE WHEN id = 'claude' THEN 'trusted' ELSE locality END "
+            "WHERE id IN ('claude', 'local')"
+        )
     )
     await db_session.commit()
     async with (
