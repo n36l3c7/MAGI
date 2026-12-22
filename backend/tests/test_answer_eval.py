@@ -3,6 +3,7 @@ who may read the answers afterwards. The negative cases come with each rule."""
 
 import json
 import uuid
+from contextlib import nullcontext
 from typing import Any
 
 import pytest
@@ -104,7 +105,7 @@ async def boss(make_user: MakeUser, client_for: ClientFor, fake_embedder: Any) -
 
 
 @pytest.fixture
-async def judge(boss: AsyncClient) -> None:
+async def judge(boss: AsyncClient, models: "Models") -> None:
     r = await boss.put(
         f"{API}/settings",
         json={"eval_judge_provider": "claude", "eval_judge_model": "judge-1"},
@@ -205,8 +206,8 @@ async def test_what_an_answer_run_needs(
     # A provider that is switched off, answering or judging.
     r = await boss.post(RUNS, json={**ANSWER_RUN, "provider_id": "openai"})
     assert r.status_code == 422
-    await boss.put(f"{API}/settings", json={"eval_judge_provider": "openai"})
-    assert (await boss.post(RUNS, json=ANSWER_RUN)).status_code == 422
+    r = await boss.put(f"{API}/settings", json={"eval_judge_provider": "openai"})
+    assert r.status_code == 422
     reader = await client_for(await make_user("reader", permissions=sorted(EDITOR_PERMISSIONS)))
     assert (await reader.post(RUNS, json=ANSWER_RUN)).status_code == 403
     assert models.fake.requests == []
@@ -449,6 +450,7 @@ async def test_a_call_past_its_time_is_a_timeout(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr("magi.orchestrator.calls.budget.enforce", nothing)
     monkeypatch.setattr(calls, "_record", nothing)
+    monkeypatch.setattr(calls, "_in_flight", lambda *_: nullcontext())
 
     async def no_documents() -> list[ContextItem]:
         return []
@@ -651,6 +653,7 @@ async def test_access_is_read_after_the_budget_right_before_sending(
 
     monkeypatch.setattr("magi.orchestrator.calls.budget.enforce", enforce)
     monkeypatch.setattr(calls, "_record", nothing)
+    monkeypatch.setattr(calls, "_in_flight", lambda *_: nullcontext())
     fake = FakeProvider(script=sending)
 
     class Config:

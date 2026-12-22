@@ -639,6 +639,7 @@ async def test_creation_shape_and_that_the_secret_is_stored_only_as_a_hash(
     listed = await session.get(KEYS)
     assert set(listed.json()) == {
         "items",
+        "forbidden_scopes",
         "max_days",
         "max_keys",
         "mfa_required",
@@ -703,7 +704,7 @@ async def test_an_admin_cannot_scope_a_key_to_an_excluded_permission(
     session = await client_for(await make_user(role="admin"))
     excluded = ALL_PERMISSIONS - KEY_ALLOWED_PERMISSIONS
     assert excluded == {
-        "users.manage", "roles.manage", "providers.manage", "settings.manage",
+        "users.manage", "users.delete", "roles.manage", "providers.manage", "settings.manage",
         "collections.manage", "audit.read", "documents.review", "comments.moderate",
     }  # fmt: skip
     for permission in excluded:

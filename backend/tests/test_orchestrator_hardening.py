@@ -394,7 +394,7 @@ async def test_history_drops_answers_without_a_saved_context(
     await db_session.commit()
     await ask(oc, sid, "a question with no material at all")
     assert [m.content for m in fake_provider.requests[-1].messages] == [
-        "a question with no material at all"
+        "<asker>Test User</asker>\na question with no material at all"
     ]
     ctx = (await contexts(db_session, sid))[-1]
     assert ctx.composition["dropped"]["history_no_context"] == 1

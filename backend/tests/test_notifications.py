@@ -44,9 +44,10 @@ ALL_KINDS = {
     "share_request.created",
     "share_request.decided",
     "document.review_due",
+    "session.owner_changed",
 }
-# Every kind is on, the opt-in switch is off.
-DEFAULTS = {**dict.fromkeys(ALL_KINDS, True), "session.team_shared": False}
+# Everything is on.
+DEFAULTS = {**dict.fromkeys(ALL_KINDS, True), "session.team_shared": True}
 
 
 async def rows(db: AsyncSession, user: User | None = None) -> list[dict[str, Any]]:
@@ -147,7 +148,7 @@ async def test_invite_and_level_change(
         assert item["params"] == {} and item["link"] is None
 
 
-async def test_sharing_with_the_team_reaches_only_who_opted_in(
+async def test_sharing_with_the_team_invites_everybody_who_can_open_it(
     p: People,
     fake_provider: FakeProvider,
     db_session: AsyncSession,
@@ -155,26 +156,26 @@ async def test_sharing_with_the_team_reaches_only_who_opted_in(
     client_for: ClientFor,
 ) -> None:
     alice, bob, carol = (p.users[n] for n in ("alice", "bob", "carol"))
-    # Opted in: the owner, a named member, bob, and someone who may not use sessions.
+    # Not invited: the owner, a named member, someone who may not use sessions, a
+    # deactivated account, and whoever switched one of the two switches off.
     blocked = await make_user("blocked", permissions=["documents.read_shared"])
     p.clients["blocked"] = await client_for(blocked)
-    on = {"session.team_shared": True}
-    for name in ("alice", "bob", "boss", "blocked", "narrow"):
-        r = await p[name].put(f"{NOTES}/preferences", json=on)
-        assert r.status_code == 200 and r.json()["session.team_shared"] is True
-    # The switch of the kind itself wins over the opt-in.
-    r = await p["narrow"].put(f"{NOTES}/preferences", json={"session.invited": False})
-    assert r.status_code == 200
+    await make_user("gone", is_active=False)
+    for name, kind in (("carol", "session.team_shared"), ("narrow", "session.invited")):
+        r = await p[name].put(f"{NOTES}/preferences", json={kind: False})
+        assert r.status_code == 200 and r.json()[kind] is False
     sid = await titled_session(p["alice"])
     boss = p.users["boss"]
     r = await p["alice"].put(f"{API}/sessions/{sid}/members/{boss.id}", json={"level": "read"})
     assert r.status_code == 200, r.text
-    before = len(await rows(db_session))
+    before = {r["id"] for r in await rows(db_session)}
 
     r = await p["alice"].patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert r.status_code == 200, r.text
-    added = (await rows(db_session))[before:]
-    assert [(x["user_id"], x["kind"]) for x in added] == [(bob.id, "session.invited")]
+    added = [r for r in await rows(db_session) if r["id"] not in before]
+    everybody = {bob.id, p.users["boss2"].id}
+    assert len(added) == 2 and {x["user_id"] for x in added} == everybody
+    assert {x["kind"] for x in added} == {"session.invited"}
     assert added[0]["data"] == {"level": "read", "scope": "team"}
     assert added[0]["actor_id"] == alice.id
     assert await rows(db_session, carol) == [] and await rows(db_session, blocked) == []
@@ -190,20 +191,11 @@ async def test_sharing_with_the_team_reaches_only_who_opted_in(
     for access in ("write", "none", "read"):
         r = await p["alice"].patch(f"{API}/sessions/{sid}", json={"team_access": access})
         assert r.status_code == 200, r.text
-    assert len(await rows(db_session)) == before + 1
+    assert len(await rows(db_session)) == len(before) + 2
     # Closed again: the notification shows nothing.
     await p["alice"].patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
     (shown,) = (await items(p["bob"]))["items"]
     assert shown["params"] == {} and shown["link"] is None
-
-
-async def test_sharing_with_the_team_notifies_nobody(
-    p: People, fake_provider: FakeProvider, db_session: AsyncSession
-) -> None:
-    sid = await titled_session(p["alice"])
-    r = await p["alice"].patch(f"{API}/sessions/{sid}", json={"team_access": "write"})
-    assert r.status_code == 200, r.text
-    assert await rows(db_session) == []
 
 
 async def test_preferences_suppress_and_validate(
@@ -514,6 +506,7 @@ async def test_evaluation_run_finished_to_the_starter(
     assert item["params"] == {
         "run_label": "nightly",
         "status": "done",
+        "outcome": "done",
         "cases": "1",
         "failed_cases": "0",
         "off_topic_rejection": "1.0",
@@ -523,7 +516,11 @@ async def test_evaluation_run_finished_to_the_starter(
     await db_session.execute(text("UPDATE eval_runs SET status = 'failed', metrics = NULL"))
     await db_session.commit()
     item = (await items(c))["items"][0]
-    assert item["params"] == {"run_label": "nightly", "status": "failed"}
+    assert item["params"] == {
+        "run_label": "nightly",
+        "status": "failed",
+        "outcome": "failed",
+    }
     # Without evaluation.read any more, nothing to show.
     await db_session.execute(
         text("UPDATE roles SET permissions = ARRAY['sessions.use'] WHERE id = :r"),

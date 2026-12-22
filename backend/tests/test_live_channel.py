@@ -2,11 +2,12 @@
 session, decided per subscriber. Negative cases: an outsider cannot listen, a reader
 who may not read every source of an answer never receives a byte of it (live, late or
 after a source changed), a revoked member, a logged-out or deactivated user is dropped,
-drafts are never stored or logged."""
+drafts are never logged or audited, and leave no message."""
 
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from datetime import UTC
 from typing import Any
 
 import anyio
@@ -83,6 +84,15 @@ async def answer_id(db: AsyncSession, sid: str) -> uuid.UUID:
     return uuid.UUID(str(row))
 
 
+async def started_at(db: AsyncSession, mid: str) -> str:
+    """``created_at`` of the answer, as the API writes it."""
+    row = (
+        await db.execute(text("SELECT created_at FROM messages WHERE id = :m"), {"m": mid})
+    ).scalar_one()
+    await db.commit()
+    return str(row.astimezone(UTC).isoformat()).replace("+00:00", "Z")
+
+
 def answer_events(call: Any) -> list[str]:
     return [n for n in names(call) if n.startswith("answer.")]
 
@@ -153,8 +163,22 @@ async def test_three_participants_see_presence_draft_message_and_answer(
             assert message["message"]["content"] == "what about T1059?"
             assert message["message"]["author_id"] == str(writer_user.id)
             assert message["message"]["author_display_name"] == "Walter"
+            assert message["message"]["asked_by"] == {
+                "id": str(writer_user.id),
+                "display_name": "Walter",
+                "deleted": False,
+            }
             assert of(call, "answer.started") == [
-                {"message_id": str(mid), "asker_id": str(writer_user.id)}
+                {
+                    "message_id": str(mid),
+                    "asker_id": str(writer_user.id),
+                    "asked_by": {
+                        "id": str(writer_user.id),
+                        "display_name": "Walter",
+                        "deleted": False,
+                    },
+                    "started_at": await started_at(db_session, str(mid)),
+                }
             ]
             phases = [d["phase"] for d in of(call, "answer.phase")]
             assert phases == ["melchior", "at_field", "balthasar"]
@@ -246,7 +270,9 @@ async def test_withheld_answer_sends_no_text_to_a_reader_without_shared_access(
 
     raw = bytes(b.body)
     assert b"ANSWERCANARY" not in raw and b"TITLECANARY" not in raw
-    assert of(b, "answer.withheld") == [{"message_id": mid}]
+    assert of(b, "answer.withheld") == [
+        {"message_id": mid, "started_at": await started_at(db_session, mid)}
+    ]
     assert not {"answer.delta", "answer.reset", "answer.snapshot"} & set(names(b))
     # The withholding comes before anything about the answer's text.
     sequence = answer_events(b)
@@ -330,17 +356,29 @@ async def test_late_joiners_get_a_snapshot_or_the_withholding(
         mid = str(await answer_id(db_session, sid))
         s = await room.open(sid, await auth_headers(seeing))
         b = await room.open(sid, await auth_headers(blind))
+        asked = {
+            "message_id": mid,
+            "asker_id": str(owner_user.id),
+            "asked_by": {"id": str(owner_user.id), "display_name": "Owner", "deleted": False},
+            "started_at": await started_at(db_session, mid),
+            "phase": "balthasar",
+        }
+        before = [
+            {"phase": "melchior", "warnings": [], "personal_sources_disabled": True},
+            {"phase": "at_field", "excluded": []},
+        ]
         assert of(s, "answer.snapshot") == [
             {
-                "message_id": mid,
-                "asker_id": str(owner_user.id),
-                "phase": "balthasar",
+                **asked,
+                "phases": [*before, {"phase": "balthasar", "retrieved_count": 1}],
+                "retrieved_count": 1,
                 "text": "ANSWERCANARY one ",
             }
         ]
         # Connection frames in order: presence, floor, (no draft), the answer.
         assert names(s)[:3] == ["presence", "floor", "answer.snapshot"]
-        assert of(b, "answer.withheld") == [{"message_id": mid}]
+        # The phases as a listener who may not read the answer gets them live: no count.
+        assert of(b, "answer.withheld") == [{**asked, "phases": [*before, {"phase": "balthasar"}]}]
         assert "answer.snapshot" not in names(b)
         fake_provider.release.set()
         for call in (s, b):
@@ -672,7 +710,7 @@ def test_a_slow_subscriber_is_dropped_without_blocking(monkeypatch: pytest.Monke
     assert slow.queue.empty() and fast.queue.get_nowait() == b"frame 4"
 
 
-async def test_drafts_are_never_stored_logged_or_audited(
+async def test_drafts_are_never_logged_audited_or_saved_as_messages(
     app: Any,
     make_user: MakeUser,
     client_for: ClientFor,

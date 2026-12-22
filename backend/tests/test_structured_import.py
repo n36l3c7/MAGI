@@ -390,7 +390,7 @@ async def test_hostile_description_stays_inside_the_reference_block(
     assert request.system in (prompt.system_prompt(True), prompt.system_prompt(False))
     assert "ignore all previous instructions" not in str(request.system)
     labels, bodies, question = strict_parse(turn)
-    assert question == TOPIC and labels
+    assert question == f"<asker>Test User</asker>\n{TOPIC}" and labels
     assert any("ignore all previous instructions" in b for b in bodies)
     end = turn.index("</reference_material>")
     assert "SYSTEM:" not in turn[end:] and "ignore all previous" not in turn[end:]

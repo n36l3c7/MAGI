@@ -29,7 +29,16 @@ from tests.test_orchestrator_api import KERBEROS, ask, new_session, shared_doc
 pytestmark = pytest.mark.integration
 
 API = "/api/v1"
-USAGE_KEYS = {"key", "label", "answers", "calls", "input_tokens", "output_tokens", "cost"}
+USAGE_KEYS = {
+    "key",
+    "label",
+    "deleted",
+    "answers",
+    "calls",
+    "input_tokens",
+    "output_tokens",
+    "cost",
+}
 TOTAL_KEYS = {"answers", "calls", "input_tokens", "output_tokens", "cost"}
 
 
@@ -626,12 +635,24 @@ async def test_settings_list_shape_bounds_and_defaults(
     expected = {k: (g, t) for g, keys in EXPECTED_EDITABLE.items() for k, t in keys.items()}
     assert {k: (e["group"], e["type"]) for k, e in found.items()} == expected
     assert all(
-        set(e) == {"key", "group", "type", "value", "default", "min", "max", "choices", "source"}
+        set(e)
+        == {
+            "key",
+            "group",
+            "type",
+            "value",
+            "default",
+            "min",
+            "max",
+            "choices",
+            "off_value",
+            "source",
+        }
         for e in found.values()
     )
     assert found["draft_min_interval_ms"]["min"] == 50  # the web app may not switch it off
     limit = found["context_retrieved_limit"]
-    assert (limit["min"], limit["max"], limit["default"], limit["value"]) == (1, 50, 20, 20)
+    assert (limit["min"], limit["max"], limit["default"], limit["value"]) == (1, 200, 20, 20)
     assert limit["source"] == "environment"
     assert found["currency"]["default"] == "EUR" and found["api_key_max_days"]["max"] == 365
     assert found["search_semantic_min_similarity"]["min"] == -1
@@ -641,7 +662,9 @@ async def test_settings_list_shape_bounds_and_defaults(
         meta = Settings.model_fields[key].metadata
         for item in meta:
             for attr, name in (("ge", "min"), ("gt", "min"), ("le", "max"), ("lt", "max")):
-                if name == "min" and key in instance_settings.EDITABLE_MIN:
+                if name == "min" and (
+                    key in instance_settings.EDITABLE_MIN or entry["off_value"] == 0
+                ):
                     continue
                 if hasattr(item, attr):
                     assert entry[name] == getattr(item, attr)
@@ -737,7 +760,7 @@ async def test_put_changes_the_effective_value_and_delete_restores_it(
     ("key", "value"),
     [
         ("context_retrieved_limit", 0),
-        ("context_retrieved_limit", 51),
+        ("context_retrieved_limit", 201),
         ("context_retrieved_limit", 1.5),
         ("context_retrieved_limit", "20"),
         ("context_retrieved_limit", True),
@@ -761,8 +784,7 @@ async def test_put_changes_the_effective_value_and_delete_restores_it(
         ("context_token_budget", 400_001),
         ("chat_history_token_budget", 200_001),
         ("context_safety_margin", 50_001),
-        ("context_retrieved_limit", 101),
-        ("context_pinned_chunks", 101),
+        ("context_pinned_chunks", 201),
         ("session_max_pinned", 101),
         ("context_followup_words", 201),
         ("search_branch_limit", 501),

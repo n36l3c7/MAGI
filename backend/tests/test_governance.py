@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import anyio
 import pytest
 from alembic import command
 from httpx import AsyncClient
@@ -15,10 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import costs, tlp_policy
 from magi.balthasar.locality import host_is_local
-from magi.balthasar.models import UsageEvent
+from magi.balthasar.models import UsageEvent, UsagePurpose
+from magi.balthasar.registry import registry
+from magi.balthasar.types import ChatMessage, ChatRequest
 from magi.casper import budget
 from magi.casper.models import AuditEvent, Message, User
 from magi.db import get_sessionmaker
+from magi.orchestrator import calls
 from tests.conftest import ClientFor, MakeUser, alembic_config
 from tests.fake_provider import FakeProvider
 from tests.helpers import record_usage, set_locality
@@ -676,6 +680,88 @@ async def test_hard_stop_counts_the_worst_case_of_answers_in_flight(
     await budget.enforce("claude", now)
     # The warning counts what was spent, not what is in flight.
     assert await _warnings(db_session) == []
+
+
+async def test_hard_stop_counts_every_kind_of_call_in_flight(
+    db_session: AsyncSession, fake_provider: FakeProvider
+) -> None:
+    """Judge, summary, suggestions and evaluation answers waiting for the provider count
+    like the answers, until they end (well or badly) or expire."""
+    await _price(db_session, T0 - timedelta(days=30), "0", "1000000")
+    await _budget(db_session, "3000", hard_stop=True)
+    now = T0 + timedelta(minutes=1)
+    config = await registry.load(db_session, "claude")
+    await db_session.commit()
+    purposes = [p for p in UsagePurpose if p is not UsagePurpose.ANSWER]
+    assert len(purposes) == 4
+
+    async def nothing() -> list[Any]:
+        return []
+
+    async def call(purpose: UsagePurpose) -> None:
+        lease = await registry.acquire(config)
+        try:
+            await calls.complete(
+                lease,
+                ChatRequest(
+                    model="m1",
+                    system="s",
+                    messages=[ChatMessage(role="user", content="q")],
+                    max_tokens=1000,
+                ),
+                nothing,
+                purpose=purpose,
+                user_id=None,
+                now=now,
+                timeout_seconds=30,
+            )
+        finally:
+            await lease.release()
+
+    async def waiting() -> int:
+        found = await costs.in_flight_worst_case(db_session, "claude", now, 2048)
+        await db_session.commit()
+        return int(found)
+
+    fake_provider.usage = None
+    fake_provider.hang_after = 0
+    for purpose in purposes:
+        fake_provider.release, fake_provider.started = anyio.Event(), anyio.Event()
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(call, purpose)
+            with anyio.fail_after(5):
+                await fake_provider.started.wait()
+            assert await waiting() == 1000, purpose
+            fake_provider.release.set()
+        assert await waiting() == 0
+    # Three at a time reach the limit: the next one, whatever it is for, is refused.
+    fake_provider.release, fake_provider.started = anyio.Event(), anyio.Event()
+    async with anyio.create_task_group() as tg:
+        for number, purpose in enumerate(purposes[:3], start=1):
+            tg.start_soon(call, purpose)
+            await until_waiting(waiting, 1000 * number)
+        with pytest.raises(budget.BudgetExceeded):
+            await call(purposes[3])
+        with pytest.raises(budget.BudgetExceeded):
+            await budget.enforce("claude", now)
+        tg.cancel_scope.cancel()
+    # Cancelled calls leave nothing; a row left by a crash stops counting when it expires.
+    assert await waiting() == 0
+    for expires, counted in (("now() + interval '1 minute'", 500), ("now()", 500)):
+        await db_session.execute(
+            text(
+                "INSERT INTO model_calls_in_flight (id, provider_id, model, purpose, max_tokens, "  # noqa: S608
+                f"expires_at) VALUES (gen_random_uuid(), 'claude', 'm1', 'judge', 500, {expires})"
+            )
+        )
+        await db_session.commit()
+        assert await waiting() == counted
+
+
+async def until_waiting(waiting: Any, expected: int) -> None:
+    with anyio.fail_after(5):
+        while await waiting() < expected:  # noqa: ASYNC110
+            await anyio.sleep(0.01)
 
 
 @pytest.mark.parametrize(

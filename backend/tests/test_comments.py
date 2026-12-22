@@ -396,7 +396,7 @@ async def test_who_can_be_mentioned(
         assert r.status_code == 200, r.text
         return list(r.json()["items"])
 
-    want = [{"user_id": str(carla.id), "display_name": "Carla 100% Rossi"}]
+    want = [{"user_id": str(carla.id), "display_name": "Carla 100% Rossi", "deleted": False}]
     assert await find(bob, q="carla") == want and await find(bob, q="100%") == want
     # A login name finds nobody, and a wildcard is only a character.
     assert await find(bob, q="login") == [] and await find(bob, q="_a") == []
@@ -430,7 +430,7 @@ async def test_mentions_reach_readers_only(
     ids = [b, b, await uid(blind), str(gone.id), str(uuid.uuid4()), a]
     out = await say(ann, did, "look", mention_user_ids=ids)
     assert {m["user_id"] for m in out["mentions"]} == {a, b} and len(out["mentions"]) == 2
-    assert set(out["mentions"][0]) == {"user_id", "display_name"}
+    assert set(out["mentions"][0]) == {"user_id", "display_name", "deleted"}
     note = (await told(bob))[0]
     assert note["kind"] == "comment.mention" and CANARY not in str(note)
     assert note["params"]["document_title"] == "Runbook" and note["params"]["actor_name"]
