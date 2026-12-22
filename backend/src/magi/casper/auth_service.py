@@ -15,7 +15,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, security
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.models import InstanceSetting, LoginSession, LoginState, RecoveryCode, Role, User
+from magi.casper.models import (
+    ApiKey,
+    InstanceSetting,
+    LoginSession,
+    LoginState,
+    RecoveryCode,
+    Role,
+    User,
+)
 
 SESSION_ABSOLUTE_LIFETIME = timedelta(hours=12)
 SESSION_IDLE_TIMEOUT = timedelta(hours=2)
@@ -176,6 +184,62 @@ async def revoke_user_sessions(
     return len((await db.execute(stmt)).scalars().all())
 
 
+def mark_key_revoked(
+    db: AsyncSession,
+    key: ApiKey,
+    actor: User | None,
+    now: datetime,
+    *,
+    reason: str,
+    actor_username: str | None = None,
+) -> None:
+    key.revoked_at = now
+    key.revoked_by = actor.id if actor is not None else None
+    audit.record(
+        db,
+        actor,
+        AuditAction.API_KEY_REVOKED,
+        AuditTarget.API_KEY,
+        key.id,
+        {
+            "name": key.name,
+            "public_id": key.public_id,
+            "owner_id": str(key.user_id),
+            "by": "owner" if actor is not None and actor.id == key.user_id else "administrator",
+            "reason": reason,
+        },
+        actor_username=actor_username,
+        at=now,
+    )
+
+
+async def revoke_user_keys(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    actor: User | None,
+    now: datetime,
+    *,
+    reason: str,
+    actor_username: str | None = None,
+) -> int:
+    """Revoke every API key of the user: their credentials changed or the account was
+    closed, and a key made by whoever had them must not survive. The user row must be
+    locked by the caller, so a key being created is either seen here or refused."""
+    keys = (
+        await db.execute(
+            select(ApiKey)
+            .where(ApiKey.user_id == user_id, ApiKey.revoked_at.is_(None))
+            .order_by(ApiKey.id)
+            .with_for_update()
+        )
+    ).scalars()
+    count = 0
+    for key in keys:
+        mark_key_revoked(db, key, actor, now, reason=reason, actor_username=actor_username)
+        count += 1
+    return count
+
+
 async def refresh_login_state(
     db: AsyncSession, login_session: LoginSession, user: User, role: Role
 ) -> LoginState:
@@ -241,8 +305,15 @@ async def register_wrong_current_password(db: AsyncSession, user: User, now: dat
         await revoke_user_sessions(db, user.id, now)
 
 
-async def _verify_current_password(
-    db: AsyncSession, user: User, password: str, now: datetime, *, code: str, message: str
+async def verify_current_password(
+    db: AsyncSession,
+    user: User,
+    password: str,
+    now: datetime,
+    *,
+    code: str,
+    message: str,
+    status_code: int = 400,
 ) -> None:
     """Verify ``password`` off the event loop, then lock the user row.
 
@@ -253,7 +324,7 @@ async def _verify_current_password(
     await lock_user_row(db, user)
     if not ok:
         await register_wrong_current_password(db, user, now)
-        raise AuthServiceError(400, code, message, persist=True)
+        raise AuthServiceError(status_code, code, message, persist=True)
 
 
 def is_locked(user: User, now: datetime) -> bool:
@@ -408,6 +479,20 @@ async def verify_second_factor(
     return None
 
 
+async def require_fresh_totp(db: AsyncSession, user: User, code: str | None, now: datetime) -> None:
+    """A valid, never used TOTP code for a sensitive action of a signed-in user (recovery
+    codes are not accepted). A wrong code counts toward the lockout, like at login; if the
+    account locks, its login sessions are revoked. The user row must be locked by the
+    caller, who commits when the error says ``persist``."""
+    if code is None or not code.strip():
+        raise AuthServiceError(403, "mfa_code_required", "Enter a code of your authenticator app")
+    if await verify_second_factor(db, user, now, code=code) is None:
+        _register_failure(db, user, now, "invalid_mfa_code", ip=None)
+        if is_locked(user, now):
+            await revoke_user_sessions(db, user.id, now)
+        raise AuthServiceError(403, "invalid_mfa_code", "The code is not valid", persist=True)
+
+
 async def complete_mfa_login(
     db: AsyncSession,
     pending: LoginSession,
@@ -459,12 +544,13 @@ async def change_own_password(
     new_password: str,
     now: datetime,
 ) -> None:
-    """Self-service password change. Revokes the user's other login sessions."""
+    """Self-service password change. Revokes the user's other login sessions and every
+    API key."""
     if current_password == new_password:
         raise AuthServiceError(
             400, "password_policy", "New password must differ from the current one"
         )
-    await _verify_current_password(
+    await verify_current_password(
         db,
         user,
         current_password,
@@ -474,6 +560,7 @@ async def change_own_password(
     )
     await set_password(user, new_password, must_change=False)
     await revoke_user_sessions(db, user.id, now, except_session_id=login_session.id)
+    await revoke_user_keys(db, user.id, user, now, reason="password_changed")
     audit.record(db, user, AuditAction.PASSWORD_CHANGED, AuditTarget.USER, user.id, at=now)
 
 
@@ -495,7 +582,7 @@ async def start_mfa_enrollment(
     """
     if user.mfa_enabled:
         raise AuthServiceError(409, "mfa_already_enabled", "MFA is already enabled")
-    await _verify_current_password(
+    await verify_current_password(
         db, user, password, now, code="invalid_password", message="Password is not correct"
     )
     if user.mfa_enabled:
@@ -554,7 +641,7 @@ async def _check_password_and_factor(
     recovery_code: str | None,
 ) -> None:
     """Wrong password counts toward the lockout; a wrong code alone does not."""
-    await _verify_current_password(
+    await verify_current_password(
         db, user, password, now, code="invalid_credentials", message=_BAD_PASSWORD_OR_CODE
     )
     if not user.mfa_enabled:
@@ -602,11 +689,13 @@ async def regenerate_recovery_codes(
 
 
 async def reset_mfa(db: AsyncSession, user: User, actor: User, now: datetime) -> None:
-    """Administrative MFA reset: clears TOTP and recovery codes, revokes all sessions."""
+    """Administrative MFA reset: clears TOTP and recovery codes, revokes all sessions and
+    API keys."""
     await lock_user_row(db, user)
     _clear_mfa(user)
     await db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
     await revoke_user_sessions(db, user.id, now)
+    await revoke_user_keys(db, user.id, actor, now, reason="mfa_reset")
     audit.record(db, actor, AuditAction.MFA_RESET, AuditTarget.USER, user.id, at=now)
 
 

@@ -3,6 +3,9 @@
 Any reader of a session may listen; drafting needs the ``write`` level. The floor is
 checked and changed under the session row lock (``magi.casper.floor``); drafts stay in
 memory (``magi.casper.live``) and are never stored, logged or audited.
+
+An API key may read the event stream of a session its owner may read; the draft and floor
+routes refuse it (``magi.casper.api_keys``).
 """
 
 import uuid
@@ -64,7 +67,8 @@ async def events(
             session_id=session_id,
             user_id=ctx.user.id,
             display_name=ctx.user.display_name,
-            login_session_id=ctx.login_session.id,
+            login_session_id=None if ctx.login is None else ctx.login.id,
+            api_key_id=None if ctx.api_key is None else ctx.api_key.id,
             clock=clock,
             kind=live.Kind.EVENTS,
             level=found.level,

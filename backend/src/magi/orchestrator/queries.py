@@ -37,6 +37,9 @@ class Viewer:
     user_id: uuid.UUID
     # Whether the viewer may read shared documents (``documents.read_shared``).
     include_shared: bool
+    # The caller is an API key without ``documents.read_shared``: the owner's exemption (they
+    # always read the answers to their own questions) does not apply.
+    narrowed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,9 +199,12 @@ async def withheld_answers(
     # The owner reads their own answers as before. An answer a participant asked may
     # hold material the owner may not read (shared documents without
     # ``documents.read_shared``): the same rule as for any other reader. An answer
-    # whose asker is unknown is not taken for the owner's.
-    askers = await store.answer_askers(db, answers)
-    others = [a for a in answers if askers.get(a) != chat.owner_id]
+    # whose asker is unknown is not taken for the owner's. A narrower key of the owner is
+    # checked on every answer.
+    others = answers
+    if not viewer.narrowed:
+        askers = await store.answer_askers(db, answers)
+        others = [a for a in answers if askers.get(a) != chat.owner_id]
     withheld = await answers_with_unreadable_sources(db, others, viewer)
     withheld |= {
         m.id for m in messages if m.id in others and m.status == MessageStatus.STREAMING.value
@@ -242,10 +248,9 @@ def answer_not_withheld(viewer: Viewer) -> ColumnElement[bool]:
         )
         .correlate(Message, ChatSession)
     )
-    withheld = and_(
-        not_(and_(is_owner, asked_by_owner)),
-        or_(Message.status == MessageStatus.STREAMING.value, unreadable_provenance),
-    )
+    withheld = or_(Message.status == MessageStatus.STREAMING.value, unreadable_provenance)
+    if not viewer.narrowed:
+        withheld = and_(not_(and_(is_owner, asked_by_owner)), withheld)
     return not_(withheld)
 
 

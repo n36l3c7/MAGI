@@ -111,7 +111,7 @@ async def _readable_answer(
         or message.status != MessageStatus.COMPLETE.value
     ):
         raise _not_found()
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     if message.id in await withheld_answers(db, chat, viewer, [message]):
         raise _not_found()
     return message, chat
@@ -209,7 +209,7 @@ async def list_feedback(
     from_: Annotated[str | None, Query(alias="from", max_length=40)] = None,
     to: Annotated[str | None, Query(max_length=40)] = None,
 ) -> FeedbackListOut:
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     filters = feedback_queries.FeedbackFilters(
         rating=rating,
         reason=reason,
@@ -251,7 +251,7 @@ async def feedback_summary(
     to: Annotated[str | None, Query(max_length=40)] = None,
 ) -> list[FeedbackSummaryRowOut]:
     """Counts per provider and model over the answers the caller may read."""
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     rows = await feedback_queries.summary(
         db, viewer, since=_bound(from_, upper=False), until=_bound(to, upper=True)
     )

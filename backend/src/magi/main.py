@@ -12,6 +12,7 @@ from magi.balthasar.adapters import register_all
 from magi.balthasar.health import HealthMonitor
 from magi.balthasar.registry import registry
 from magi.casper import instance_settings, live
+from magi.casper.api_key_expiry import ExpirySweep
 from magi.casper.clock import SystemClock
 from magi.casper.errors import install_error_handlers
 from magi.casper.health import router as health_router
@@ -67,12 +68,15 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         worker.start()
     monitor = HealthMonitor(lambda: instance_settings.effective().provider_health_interval_seconds)
     monitor.start()
+    expiry = ExpirySweep()
+    expiry.start()
     live.reset()
     yield
     # Running answers are stopped (closed as cancelled) while the database is still up.
     await live.shutdown()
     await evaluation.manager.shutdown()
     await monitor.stop()
+    await expiry.stop()
     if worker is not None:
         await worker.stop()
     embedding.close_runner()

@@ -34,10 +34,10 @@ class NotificationOut(BaseModel):
     kind: str
     created_at: datetime
     read_at: datetime | None
-    # session_title, document_title, actor_name, level, provider_name, run_label: each
+    # session_title, document_title, actor_name, level, provider_name, run_label, key_name: each
     # only when the caller may read the target now.
     params: dict[str, str]
-    # {type: session|document|run|provider, id, message_id?}; null when not readable.
+    # {type: session|document|run|provider|api_keys, id, message_id?}; null when not readable.
     link: dict[str, str] | None
 
 
@@ -126,7 +126,7 @@ async def list_notifications(
             )
         ).scalars()
     )
-    shown = await notify.render(db, ctx.user.id, ctx.permissions, rows)
+    shown = await notify.render(db, ctx.user.id, ctx.permissions, rows, narrowed=ctx.narrowed)
     return NotificationListOut(
         items=[
             NotificationOut(

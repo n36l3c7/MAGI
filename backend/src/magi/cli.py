@@ -10,6 +10,9 @@ Usage::
     python -m magi.cli eval run [--label <text>] [--provider <id>]
     python -m magi.cli eval export <file>
     python -m magi.cli eval import <file>
+    python -m magi.cli backup <out> [--passphrase-file <file>] [--force]
+    python -m magi.cli backup-verify <in> [--passphrase-file <file>]
+    python -m magi.cli restore <in> [--passphrase-file <file>] [--force]
 """
 
 import argparse
@@ -28,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from magi.backup import cli as backup_cli
 from magi.casper import audit, auth_service, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import Role, User
@@ -100,7 +104,8 @@ async def _get_user(db: AsyncSession, username: str) -> User:
 
 
 async def reset_password(db: AsyncSession, username: str, password: str) -> User:
-    """Set a new password that must be changed at next login; revoke all sessions. Commits."""
+    """Set a new password that must be changed at next login; revoke all sessions
+    and API keys. Commits."""
     user = await _get_user(db, username)
     try:
         await auth_service.set_password(user, password, must_change=True)
@@ -110,6 +115,9 @@ async def reset_password(db: AsyncSession, username: str, password: str) -> User
     user.failed_logins = 0
     user.locked_until = None
     await auth_service.revoke_user_sessions(db, user.id, now)
+    await auth_service.revoke_user_keys(
+        db, user.id, None, now, reason="password_reset", actor_username=CLI_ACTOR
+    )
     audit.record(
         db,
         None,
@@ -440,6 +448,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     eval_run_cmd.add_argument("--provider", default=None, help="Apply this provider's AT Field")
     eval_sub.add_parser("export", help="Write the cases to a YAML file").add_argument("file")
     eval_sub.add_parser("import", help="Add the cases of a YAML file").add_argument("file")
+    backup_cli.register(sub)
     args = parser.parse_args(argv)
 
     try:
@@ -473,6 +482,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             asyncio.run(_reindex_entities(None if args.all else args.document))
         elif args.command == "eval":
             return asyncio.run(_eval_command(args))
+        elif args.command in backup_cli.COMMANDS:
+            return backup_cli.run(args)
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

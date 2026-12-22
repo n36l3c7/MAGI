@@ -71,7 +71,7 @@ async def list_messages(
     ).all()
     messages = [m for m, _ in rows]
     authors = {m.id: name for m, name in rows}
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     answers = [m.id for m in messages if m.role == "assistant"]
     # Citations come back filtered for the caller in SQL: a personal source of the
     # owner never shows up for someone else reading a shared session.
@@ -232,6 +232,7 @@ async def post_message(
             # become shared while this answer streams (sharing waits, then refuses).
             session_shared=chat.visibility == SessionVisibility.SHARED.value,
             model_knowledge=chat.model_knowledge,
+            api_key=ctx.key_ref,
         )
     except BaseException:
         if lease is not None:
@@ -256,12 +257,14 @@ async def post_message(
         asker_id=ctx.user.id,
         owner_id=turn_input.owner_id,
         clock=clock,
+        api_key_id=None if ctx.api_key is None else ctx.api_key.id,
     )
     mine = live.Subscriber(
         session_id=session_id,
         user_id=ctx.user.id,
         display_name=ctx.user.display_name,
-        login_session_id=ctx.login_session.id,
+        login_session_id=None if ctx.login is None else ctx.login.id,
+        api_key_id=None if ctx.api_key is None else ctx.api_key.id,
         clock=clock,
         kind=live.Kind.DIRECT,
         level=found.level,

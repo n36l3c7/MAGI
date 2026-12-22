@@ -40,7 +40,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from magi.balthasar.models import ProviderRow
 from magi.casper import permissions, session_access
-from magi.casper.models import ChatSession, Message, Role, User
+from magi.casper.models import ApiKey, ChatSession, Message, Role, User
 from magi.casper.notification_models import (
     Notification,
     NotificationKind,
@@ -387,6 +387,17 @@ async def evaluation_run_finished(
     )
 
 
+async def api_key_expiring(db: AsyncSession, *, key_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    """The user's API key expires soon. Sent once per key (the caller claims the key
+    first)."""
+    await _emit(
+        db,
+        NotificationKind.API_KEY_EXPIRING,
+        _user(user_id),
+        data={"api_key_id": str(key_id)},
+    )
+
+
 # --- reading -------------------------------------------------------------------------
 
 
@@ -401,9 +412,12 @@ async def render(
     user_id: uuid.UUID,
     granted: frozenset[str],
     rows: Sequence[Notification],
+    *,
+    narrowed: bool = False,
 ) -> dict[uuid.UUID, Rendered]:
-    """What each notification shows to ``user_id`` (holding ``granted``) now."""
-    viewer = Viewer(user_id, permissions.DOCUMENTS_READ_SHARED in granted)
+    """What each notification shows to ``user_id`` (holding ``granted``) now.
+    ``narrowed``: see ``queries.Viewer``."""
+    viewer = Viewer(user_id, permissions.DOCUMENTS_READ_SHARED in granted, narrowed)
     # Sessions are shown only to who may use them, documents only to who may read some.
     may_sessions = permissions.SESSIONS_USE in granted
     may_documents = bool(
@@ -496,6 +510,23 @@ async def render(
             ).all()
         }
 
+    keys: dict[str, str] = {}
+    key_ids = {
+        r.data.get("api_key_id") for r in rows if r.kind == NotificationKind.API_KEY_EXPIRING.value
+    }
+    if key_ids and permissions.API_KEYS_USE in granted:
+        keys = {
+            str(kid): name
+            for kid, name in (
+                await db.execute(
+                    select(ApiKey.id, ApiKey.name).where(
+                        ApiKey.id.in_([uuid.UUID(k) for k in key_ids if isinstance(k, str)]),
+                        ApiKey.user_id == user_id,
+                    )
+                )
+            ).all()
+        }
+
     def one(r: Notification) -> Rendered:
         kind = r.kind
         actor = actors.get(r.actor_id) if r.actor_id is not None else None
@@ -555,6 +586,11 @@ async def render(
             return Rendered(
                 {"run_label": label} if label else {}, {"type": "run", "id": str(r.run_id)}
             )
+        if kind == NotificationKind.API_KEY_EXPIRING.value:
+            key_id = str(r.data.get("api_key_id"))
+            if key_id not in keys:
+                return Rendered()
+            return Rendered({"key_name": keys[key_id]}, {"type": "api_keys", "id": key_id})
         return Rendered()  # pragma: no cover - every kind is handled above
 
     return {r.id: one(r) for r in rows}

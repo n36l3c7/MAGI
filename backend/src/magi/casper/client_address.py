@@ -3,6 +3,10 @@
 import ipaddress
 from collections.abc import Sequence
 
+from starlette.requests import HTTPConnection
+
+from magi.config import get_settings
+
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
@@ -66,3 +70,12 @@ def resolve_client_address(
             continue
         return str(address)[:45]
     return str(peer_address)[:45]
+
+
+def request_address(request: HTTPConnection) -> str | None:
+    """``resolve_client_address`` of a request, with the configured trusted proxies."""
+    return resolve_client_address(
+        request.client.host if request.client else None,
+        request.headers.getlist("X-Forwarded-For"),
+        get_settings().trusted_proxies,
+    )

@@ -154,7 +154,7 @@ class SaveAsDocumentBody(StrictModel):
 
 
 def _viewer(ctx: AuthContext) -> Viewer:
-    return Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    return Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
 
 
 def _document_not_found() -> Exception:
@@ -418,7 +418,8 @@ async def get_message_context(
     # question: the session owner, or the participant who asked it.
     # An answer whose asker is unknown has no full record for anybody.
     asker = (await store.answer_askers(db, [message_id])).get(message_id)
-    owner = asker is not None and asker == ctx.user.id
+    # Nor for a key narrower than its owner: the composition counts what they could read.
+    owner = asker is not None and asker == ctx.user.id and not viewer.narrowed
     # The verbatim prompt holds the full text of every source: withhold it as soon as
     # one of them is no longer readable (made personal by its author, for instance).
     withheld = owner and bool(

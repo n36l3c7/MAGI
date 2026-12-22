@@ -93,6 +93,9 @@ class Reader:
     user_id: uuid.UUID
     # Whether the caller may read shared documents (``documents.read_shared``).
     include_shared: bool
+    # The caller is an API key without ``documents.read_shared``: the owner's exemption (they
+    # always read the answers to their own questions) does not apply.
+    narrowed: bool = False
 
 
 # --- ranking, in Python (the SQL below computes the same) -----------------------------
@@ -449,7 +452,11 @@ async def _citing_sessions(
             question.author_id == ChatSession.owner_id,
         )
     )
-    withheld = and_(not_(and_(is_owner, asked_by_owner)), unreadable_provenance)
+    withheld = (
+        unreadable_provenance
+        if reader.narrowed
+        else and_(not_(and_(is_owner, asked_by_owner)), unreadable_provenance)
+    )
     last = func.max(Message.created_at)
     rows = (
         await db.execute(

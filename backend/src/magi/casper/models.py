@@ -162,6 +162,36 @@ class LoginSession(Base):
     ip: Mapped[str | None] = mapped_column(String(45))
 
 
+class ApiKey(Base):
+    """A personal API key. Only the SHA-256 of its secret is stored."""
+
+    __tablename__ = "api_keys"
+    __table_args__ = (
+        UniqueConstraint("public_id", name="uq_api_keys_public_id"),
+        CheckConstraint("public_id ~ '^[a-z0-9]{8}$'", name="ck_api_keys_public_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    public_id: Mapped[str] = mapped_column(String(8), nullable=False)
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    # Fixed at creation, always written. NULL would grant nothing.
+    scopes: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_ip: Mapped[str | None] = mapped_column(String(45))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # When the owner was told that the key is about to expire (once per key).
+    expiry_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class InstanceSetting(Base):
     __tablename__ = "instance_settings"
 
@@ -390,6 +420,8 @@ class AuditEvent(Base):
     action: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     target_type: Mapped[str] = mapped_column(String(64), nullable=False)
     target_id: Mapped[str | None] = mapped_column(String(200))
+    # Public id of the API key the action was made with; NULL for a login session.
+    api_key_public_id: Mapped[str | None] = mapped_column(String(8))
     details: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )

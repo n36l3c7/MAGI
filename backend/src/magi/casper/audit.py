@@ -81,6 +81,11 @@ class AuditAction(enum.StrEnum):
     EVALUATION_CASE_DELETED = "evaluation.case_deleted"
     EVALUATION_CASES_IMPORTED = "evaluation.cases_imported"
     EVALUATION_RUN_STARTED = "evaluation.run_started"
+    API_KEY_CREATED = "api_key.created"
+    API_KEY_REVOKED = "api_key.revoked"
+    # Written by the command line with plain SQL (``magi.backup``).
+    BACKUP_CREATED = "backup.created"
+    BACKUP_RESTORED = "backup.restored"
 
 
 class AuditTarget(enum.StrEnum):
@@ -94,6 +99,8 @@ class AuditTarget(enum.StrEnum):
     MESSAGE = "message"
     EVALUATION_CASE = "evaluation_case"
     EVALUATION_RUN = "evaluation_run"
+    API_KEY = "api_key"
+    BACKUP = "backup"
 
 
 # Keys that may never appear in audit details, at any depth.
@@ -113,6 +120,10 @@ _FORBIDDEN_KEYS = frozenset(
 # Set on every document event: events of personal documents are shown only to their
 # actor (``GET /audit``).
 PERSONAL_KEY = "personal"
+# ``info`` entry of a request's database session: the public id of the API key the request
+# was made with. Set where the caller is authenticated, so every event recorded through
+# that session names the key.
+API_KEY_INFO = "api_key_public_id"
 
 
 class AuditDetailsError(ValueError):
@@ -142,12 +153,15 @@ def record(
     actor_username: str | None = None,
     at: datetime | None = None,
     personal: bool | None = None,
+    api_key_public_id: str | None = None,
 ) -> AuditEvent:
     """Add an audit event to ``session``. The caller commits.
 
     ``actor_username`` overrides the name kept on the event (for example the
     name typed in a failed login, or ``cli``). ``personal`` is mandatory for document
     events: whether the document was personal when the event was written.
+    ``api_key_public_id`` is needed only outside the request's own session (see
+    ``API_KEY_INFO``).
     """
     payload = dict(details or {})
     _check_details(payload)
@@ -164,6 +178,7 @@ def record(
         action=str(action),
         target_type=str(target_type),
         target_id=str(target_id) if target_id is not None else None,
+        api_key_public_id=api_key_public_id or session.info.get(API_KEY_INFO),
         details=payload,
     )
     if event.actor_username is not None:
