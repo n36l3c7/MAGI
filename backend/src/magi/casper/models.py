@@ -11,6 +11,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     String,
@@ -201,6 +202,40 @@ class InstanceSetting(Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
+
+
+class StatusEvent(Base):
+    """A change of state seen by the health monitor (``magi.status_history``).
+
+    ``check_name`` is ``module`` for the module itself or ``provider:<id>``.
+    ``from_state`` is NULL for the first observation after a start. ``detail`` is one of
+    the fixed status labels or provider messages: never a document name or user data.
+    """
+
+    __tablename__ = "status_events"
+    __table_args__ = (
+        CheckConstraint(
+            "module IN ('casper', 'melchior', 'balthasar')", name="ck_status_events_module"
+        ),
+        CheckConstraint(
+            "from_state IN ('operational', 'degraded', 'down', 'unknown')",
+            name="ck_status_events_from_state",
+        ),
+        CheckConstraint(
+            "to_state IN ('operational', 'degraded', 'down', 'unknown')",
+            name="ck_status_events_to_state",
+        ),
+        Index("ix_status_events_check_at", "module", "check_name", "at"),
+        Index("ix_status_events_at", "at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    module: Mapped[str] = mapped_column(String(16), nullable=False)
+    check_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    from_state: Mapped[str | None] = mapped_column(String(16))
+    to_state: Mapped[str] = mapped_column(String(16), nullable=False)
+    detail: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
 
 
 class ChatSession(Base):

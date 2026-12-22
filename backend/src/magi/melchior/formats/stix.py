@@ -191,7 +191,7 @@ def parse(data: Any) -> StructuredImport:
 
     rows: list[Row] = []
     tlp: str | None = None
-    warnings: list[str] = []
+    warnings: list[base.Notice] = []
     unsupported = 0
     named: dict[str, list[str]] = {}
     indicator_notes: list[str] = []
@@ -201,10 +201,17 @@ def parse(data: Any) -> StructuredImport:
     for obj in objects:
         kind = str(obj["type"])
         refs = obj.get("object_marking_refs")
-        if isinstance(refs, list):
-            for ref in refs[:20]:
-                if isinstance(ref, str) and ref in markings:
-                    tlp = base.stricter(tlp, markings[ref])
+        granular = obj.get("granular_markings")
+        for ref in [
+            *(refs if isinstance(refs, list) else []),
+            *(
+                g.get("marking_ref")
+                for g in (granular if isinstance(granular, list) else [])
+                if isinstance(g, dict)
+            ),
+        ]:
+            if isinstance(ref, str) and ref in markings:
+                tlp = base.stricter(tlp, markings[ref])
         if kind == "indicator":
             context = base.clean(obj.get("name"), 120)
             found = parse_pattern(obj.get("pattern"))
@@ -275,9 +282,7 @@ def parse(data: Any) -> StructuredImport:
         + (f"; {unsupported} pattern(s) not converted." if unsupported else ".")
     )
     if unsupported:
-        warnings.append(
-            f"{unsupported} indicator pattern(s) are too complex to convert and are shown as text"
-        )
+        warnings.append(base.notice("patterns_not_converted", count=unsupported))
     return StructuredImport(
         format=base.FORMAT_STIX,
         title=title,

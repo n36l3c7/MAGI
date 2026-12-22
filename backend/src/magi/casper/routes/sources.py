@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
+import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, delete, func, select
@@ -25,7 +26,7 @@ from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.documents import DocumentOut, Title, document_out
 from magi.casper.schemas import StrictModel
 from magi.casper.session_access import require_owner
-from magi.melchior import access, extraction, service
+from magi.melchior import access, entities, entity_queries, extraction, service
 from magi.melchior.models import (
     Collection,
     Document,
@@ -43,6 +44,9 @@ from magi.orchestrator.models import (
 from magi.orchestrator.queries import Viewer
 
 router = APIRouter(tags=["sources"])
+
+# Distinct entities of one answer that are looked up.
+MAX_ANSWER_ENTITIES = 1000
 
 Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 Creator = Annotated[AuthContext, Depends(require(permissions.DOCUMENTS_WRITE_OWN))]
@@ -486,6 +490,60 @@ async def get_message_context(
                 cited=i.cited,
             )
             for i in view.items
+        ],
+    )
+
+
+# --- entities of an answer -----------------------------------------------------------
+
+
+class AnswerEntityOut(BaseModel):
+    id: uuid.UUID
+    type: str
+    # As stored (normalised): the text may write it defanged or in another case.
+    value: str
+
+
+class AnswerEntitiesOut(BaseModel):
+    message_id: uuid.UUID
+    items: list[AnswerEntityOut]
+
+
+@router.get("/messages/{message_id}/entities")
+async def get_message_entities(
+    message_id: uuid.UUID, ctx: Member, db: DbSession
+) -> AnswerEntitiesOut:
+    """Entities written in an answer that are also entities of a document it cites and
+    the caller may read now. Nothing for a question or an answer withheld from them, and
+    nothing about an entity only unreadable documents hold."""
+    not_found = api_error(status.HTTP_404_NOT_FOUND, "message_not_found", "Message not found")
+    message = await db.get(Message, message_id)
+    if message is None:
+        raise not_found
+    try:
+        found = await session_access.load(db, ctx, message.session_id)
+    except HTTPException:
+        raise not_found from None
+    viewer = _viewer(ctx)
+    empty = AnswerEntitiesOut(message_id=message_id, items=[])
+    if message.role != "assistant" or await queries.withheld_answers(
+        db, found.chat, viewer, [message]
+    ):
+        return empty
+    cited = await queries.message_citations(db, [message_id], viewer)
+    documents = sorted({c.document_id for c in cited.get(message_id, [])}, key=str)
+    if not documents:
+        return empty
+    written = entities.unique(await anyio.to_thread.run_sync(entities.extract_all, message.content))
+    written = written[:MAX_ANSWER_ENTITIES]
+    reader = entity_queries.Reader(viewer.user_id, viewer.include_shared, viewer.narrowed)
+    known = await entity_queries.among_documents(db, reader, documents, written)
+    return AnswerEntitiesOut(
+        message_id=message_id,
+        items=[
+            AnswerEntityOut(id=known[pair], type=pair[0], value=pair[1])
+            for pair in written
+            if pair in known
         ],
     )
 

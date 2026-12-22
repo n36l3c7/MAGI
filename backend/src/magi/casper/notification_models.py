@@ -41,8 +41,14 @@ class NotificationKind(enum.StrEnum):
     API_KEY_EXPIRING = "api_key.expiring"
 
 
-def _kind_check(table: str) -> CheckConstraint:
-    values = ", ".join(repr(k.value) for k in NotificationKind)
+# Switches that are not kinds and are off until the user turns them on. This one adds the
+# sessions opened to the whole team to ``session.invited``.
+PREF_TEAM_SHARED = "session.team_shared"
+OPT_IN_PREFERENCES: tuple[str, ...] = (PREF_TEAM_SHARED,)
+
+
+def _kind_check(table: str, *extra: str) -> CheckConstraint:
+    values = ", ".join(repr(v) for v in (*(k.value for k in NotificationKind), *extra))
     return CheckConstraint(f"kind IN ({values})", name=f"ck_{table}_kind")
 
 
@@ -94,10 +100,11 @@ class Notification(Base):
 
 
 class NotificationPreference(Base):
-    """A user's switch for one kind. No row: the kind is enabled."""
+    """A user's switch for one kind. No row: the kind is enabled (an opt-in switch,
+    ``OPT_IN_PREFERENCES``, is off)."""
 
     __tablename__ = "notification_preferences"
-    __table_args__ = (_kind_check("notification_preferences"),)
+    __table_args__ = (_kind_check("notification_preferences", *OPT_IN_PREFERENCES),)
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True

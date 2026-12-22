@@ -1,14 +1,19 @@
-"""``GET /status``: the three modules and one verdict, for any full session."""
+"""``GET /status``: the three modules and one verdict, for any full session.
+``GET /status/history``: their changes of state, for whoever gets the details."""
 
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
+from sqlalchemy import func, select
 
 from magi import status as system_status
-from magi.casper import permissions
+from magi import status_history
+from magi.casper import live, permissions
 from magi.casper.deps import AuthContext, DbSession, require_any
+from magi.casper.models import StatusEvent
+from magi.casper.routes.common import date_bound
 
 router = APIRouter(prefix="/status", tags=["status"])
 
@@ -19,6 +24,31 @@ Member = Annotated[AuthContext, Depends(require_any(*sorted(permissions.ALL_PERM
 
 # Holders of either permission get the details.
 DETAIL_PERMISSIONS = (permissions.PROVIDERS_MANAGE, permissions.SETTINGS_MANAGE)
+
+
+Detailed = Annotated[AuthContext, Depends(require_any(*DETAIL_PERMISSIONS))]
+
+ModuleName = Literal["casper", "melchior", "balthasar"]
+State = Literal["operational", "degraded", "down", "unknown"]
+
+
+class StatusEventOut(BaseModel):
+    id: int
+    at: datetime
+    module: ModuleName
+    # ``module`` for the module itself, or ``provider:<id>``.
+    check_name: str
+    # Null for the first observation after a start.
+    from_state: State | None
+    to_state: State
+    detail: str
+
+
+class StatusHistoryOut(BaseModel):
+    # Newest first.
+    items: list[StatusEventOut]
+    # Every row the filters match, whatever ``limit``.
+    total: int
 
 
 class ModuleOut(BaseModel):
@@ -64,4 +94,48 @@ async def get_status(ctx: Member, db: DbSession) -> StatusOut:
         out.melchior.details = out.melchior.details | await system_status.caller_numbers(
             db, ctx.user.id
         )
+    if detailed and out.casper.details is not None:
+        out.casper.details = out.casper.details | {
+            "answers_in_progress": live.manager.active,
+            "disk": await system_status.data_disk(),
+        }
+        if snapshot.casper.status != "down":
+            uptime = await status_history.uptime(db, ctx.now)
+            for name, module in (
+                ("casper", out.casper),
+                ("melchior", out.melchior),
+                ("balthasar", out.balthasar),
+            ):
+                module.details = (module.details or {}) | {"uptime": uptime[name]}
     return out
+
+
+@router.get("/history")
+async def get_history(
+    ctx: Detailed,
+    db: DbSession,
+    since: str | None = None,
+    module: ModuleName | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> StatusHistoryOut:
+    conditions = []
+    start = date_bound(since, upper=False)
+    if start is not None:
+        conditions.append(StatusEvent.at >= start)
+    if module is not None:
+        conditions.append(StatusEvent.module == module)
+    total = (
+        await db.execute(select(func.count()).select_from(StatusEvent).where(*conditions))
+    ).scalar_one()
+    rows = (
+        await db.execute(
+            select(StatusEvent)
+            .where(*conditions)
+            .order_by(StatusEvent.at.desc(), StatusEvent.id.desc())
+            .limit(limit)
+        )
+    ).scalars()
+    return StatusHistoryOut(
+        items=[StatusEventOut.model_validate(r, from_attributes=True) for r in rows],
+        total=int(total),
+    )

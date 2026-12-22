@@ -195,6 +195,26 @@ def effective(
     return union_all(detected, added).subquery(name)
 
 
+async def among_documents(
+    db: AsyncSession,
+    reader: Reader,
+    document_ids: Sequence[uuid.UUID],
+    pairs: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], uuid.UUID]:
+    """Of ``(type, value)`` ``pairs``, the ones that are effective entities of at least
+    one of ``document_ids`` the reader may read, with their entity id."""
+    if not document_ids or not pairs:
+        return {}
+    wanted = select(Entity.id).where(tuple_(Entity.type, Entity.value).in_(list(pairs)))
+    eff = effective(reader, entity_ids=wanted, document_ids=document_ids)
+    rows = await db.execute(
+        select(Entity.type, Entity.value, Entity.id)
+        .join(eff, eff.c.entity_id == Entity.id)
+        .distinct()
+    )
+    return {(kind, value): entity_id for kind, value, entity_id in rows}
+
+
 # --- types and search ----------------------------------------------------------------
 
 

@@ -102,6 +102,16 @@ def _tag_names(event: dict[str, Any]) -> list[str]:
     return [n for t in tags[:200] if isinstance(t, dict) and (n := base.clean(t.get("name"), 120))]
 
 
+def _tag_tlp(node: Any) -> str | None:
+    """The strictest TLP tag of an event, object or attribute."""
+    tags = node.get("Tag") if isinstance(node, dict) else None
+    found: str | None = None
+    for tag in tags if isinstance(tags, list) else []:
+        name = base.clean(tag.get("name"), 120).lower() if isinstance(tag, dict) else ""
+        found = base.stricter(found, _TLP.get(name))
+    return found
+
+
 def parse(data: Any) -> StructuredImport:
     """Render decoded MISP JSON (``looks_like`` must hold)."""
     base.check_depth_and_size(data)
@@ -123,10 +133,10 @@ def parse(data: Any) -> StructuredImport:
             f"- {base.escape(info or 'Event')}" + (f" ({', '.join(bits)})" if bits else "")
         )
         details.append(" · ".join(bits))
+        tlp = base.stricter(tlp, _tag_tlp(event))
         for tag in _tag_names(event):
             lowered = tag.lower()
             if lowered in _TLP:
-                tlp = base.stricter(tlp, _TLP[lowered])
                 continue
             if "mitre" in lowered:
                 for m in _MITRE_ID.finditer(tag):
@@ -138,15 +148,18 @@ def parse(data: Any) -> StructuredImport:
         attrs = event.get("Attribute")
         for attr in attrs[: base.MAX_OBJECTS] if isinstance(attrs, list) else []:
             attributes += 1
+            tlp = base.stricter(tlp, _tag_tlp(attr))
             rows += _attribute(attr, "")
         objs = event.get("Object")
         for obj in objs[: base.MAX_OBJECTS] if isinstance(objs, list) else []:
             if not isinstance(obj, dict):
                 continue
+            tlp = base.stricter(tlp, _tag_tlp(obj))
             name = base.clean(obj.get("name"), 60)
             inner = obj.get("Attribute")
             for attr in inner[: base.MAX_OBJECTS] if isinstance(inner, list) else []:
                 attributes += 1
+                tlp = base.stricter(tlp, _tag_tlp(attr))
                 rows += _attribute(attr, f"object {name}" if name else "")
         if attributes > base.MAX_OBJECTS:
             raise FormatError("structured_too_large", "The event holds too many attributes")

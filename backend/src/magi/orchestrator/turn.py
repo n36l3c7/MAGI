@@ -253,7 +253,15 @@ async def _prepare(turn: Turn, send: Send) -> PreparedContext:
     )
     budget = await pipeline.context_budget(turn.lease, inp.model, inp.max_tokens)
     retrieval = await pipeline.retrieve(inp, query, vector, warnings)
-    await send("phase", {"phase": "at_field", "excluded": retrieval.at_field_excluded})
+    await send(
+        "phase",
+        {
+            "phase": "at_field",
+            "excluded": retrieval.at_field_excluded,
+            # A number only; who else may see it is decided by the live channel.
+            "retrieved_count": len(retrieval.retrieved),
+        },
+    )
     assembly = pipeline.assemble(inp, retrieval, budget)
     return PreparedContext(inp, retrieval, assembly)
 

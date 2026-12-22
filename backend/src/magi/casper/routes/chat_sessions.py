@@ -405,7 +405,12 @@ async def update_session(
             AuditAction.SESSION_TEAM_ACCESS_CHANGED,
             {"before": chat.team_access, "after": team_access},
         )
+        opened = chat.team_access == TeamAccess.NONE.value
         chat.team_access = team_access
+        if opened:
+            await notify.session_team_shared(
+                db, session_id=chat.id, actor_id=ctx.user.id, level=team_access
+            )
     if clear_members:
         removed = (
             await db.execute(
