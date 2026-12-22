@@ -7,8 +7,10 @@ separate process with a timeout. The synchronous helpers are CPU-bound.
 
 import asyncio
 import contextlib
+import functools
 import io
 import json
+import logging
 import re
 import shutil
 import sys
@@ -21,6 +23,16 @@ import anyio.to_thread
 from pypdf import PdfReader
 
 from magi.melchior.formats import FormatError, StructuredImport, detect_and_parse
+from magi.melchior.formats.base import (
+    FORMAT_IOC_LIST,
+    Notice,
+    marked_tlp,
+    marked_tlp_in_json,
+    notice,
+    stricter,
+)
+
+log = logging.getLogger(__name__)
 
 MAX_TEXT_CHARS = 2_000_000
 MAX_PDF_PAGES = 2000
@@ -62,6 +74,8 @@ class OcrOptions:
     enabled: bool = False
     max_pages: int = 50
     timeout: float = 120.0
+    # Address space of each OCR program, in MB (POSIX only); 0: no limit.
+    memory_mb: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +89,8 @@ class PdfText:
     ocr_note: str | None = None
     # A limit stopped OCR before every page without text was read.
     ocr_partial: bool = False
+    # Pages lost because an OCR program ran into its memory limit.
+    ocr_memory_pages: int = 0
 
 
 class ExtractionError(Exception):
@@ -94,6 +110,10 @@ class Extracted:
     text_source: str = "extracted"
     ocr: dict[str, Any] | None = None
     structured: StructuredImport | None = None
+    warnings: tuple[Notice, ...] = ()
+    # The strictest ``TLP:...`` written anywhere in the file's text (untrusted: see the
+    # import route for what it may do).
+    text_tlp: str | None = None
 
 
 def clean_filename(raw: str | None) -> str:
@@ -178,6 +198,7 @@ def worker_command(
     ocr_enabled: bool = False,
     ocr_max_pages: int = 0,
     ocr_timeout: float = 0.0,
+    ocr_memory_mb: int = 0,
 ) -> list[str]:
     """Command line of the isolated PDF extraction process (replaceable in tests)."""
     return [
@@ -190,7 +211,19 @@ def worker_command(
         "1" if ocr_enabled else "0",
         str(ocr_max_pages),
         str(ocr_timeout),
+        str(ocr_memory_mb),
     ]
+
+
+_memory_limit_noted = False
+
+
+def _note_missing_memory_limit(options: OcrOptions) -> None:
+    """Say once that ``MAGI_OCR_MEMORY_MB`` does nothing on this system."""
+    global _memory_limit_noted
+    if sys.platform == "win32" and options.memory_mb and not _memory_limit_noted:
+        _memory_limit_noted = True
+        log.info("The OCR memory limit is not supported on this system and is not applied")
 
 
 _limiter: anyio.CapacityLimiter | None = None
@@ -213,8 +246,11 @@ async def _extract_pdf_isolated(
     exhaust the API process."""
     if ocr.enabled and shutil.which("tesseract") and shutil.which("pdftoppm"):
         time_limit += ocr.timeout + 10
+        _note_missing_memory_limit(ocr)
     proc = await asyncio.create_subprocess_exec(
-        *worker_command(max_pages, max_chars, ocr.enabled, ocr.max_pages, ocr.timeout),
+        *worker_command(
+            max_pages, max_chars, ocr.enabled, ocr.max_pages, ocr.timeout, ocr.memory_mb
+        ),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -250,16 +286,20 @@ async def _extract_pdf_isolated(
         source = "extracted"
     ocr_info = result.get("ocr")
     note = result.get("ocr_note")
+    starved = result.get("ocr_memory_pages")
     return PdfText(
         text=str(result.get("text", "")),
         text_source=source,
         ocr=ocr_info if isinstance(ocr_info, dict) else None,
         ocr_note=str(note) if isinstance(note, str) else None,
         ocr_partial=result.get("ocr_partial") is True,
+        ocr_memory_pages=starved if isinstance(starved, int) else 0,
     )
 
 
-def _finish(mime: str, text: str, max_chars: int, pdf: PdfText | None = None) -> Extracted:
+def _finish(
+    mime: str, text: str, max_chars: int, pdf: PdfText | None = None, *, memory_mb: int = 0
+) -> Extracted:
     text = normalize_text(text)
     if len(text) > max_chars:
         raise ExtractionError("text_too_large", "The extracted text is too large")
@@ -276,6 +316,10 @@ def _finish(mime: str, text: str, max_chars: int, pdf: PdfText | None = None) ->
         note=note,
         text_source=pdf.text_source if pdf is not None else "extracted",
         ocr=pdf.ocr if pdf is not None else None,
+        warnings=(notice("ocr_memory_limit", pages=pdf.ocr_memory_pages, limit_mb=memory_mb),)
+        if pdf is not None and pdf.ocr_memory_pages
+        else (),
+        text_tlp=marked_tlp(text),
     )
 
 
@@ -288,11 +332,17 @@ def _structured(filename: str, mime: str, data: bytes) -> Extracted:
         except FormatError as exc:
             raise ExtractionError(exc.code, exc.message) from None
         if parsed is not None:
+            # The original text, not the rendering: that leaves things out.
+            text_tlp = marked_tlp(text)
+            if parsed.format != FORMAT_IOC_LIST:
+                text_tlp = stricter(text_tlp, marked_tlp_in_json(json.loads(text)))
             return Extracted(
                 mime=mime,
                 text=normalize_text(parsed.markdown),
                 text_source="structured",
                 structured=parsed,
+                warnings=tuple(parsed.warnings),
+                text_tlp=text_tlp,
             )
     if mime in _STRUCTURED_ONLY:
         raise ExtractionError(
@@ -324,7 +374,11 @@ async def extract_isolated(
                 time_limit=time_limit,
                 ocr=options,
             )
-            return _finish(mime, pdf.text, MAX_TEXT_CHARS, pdf)
+            return await anyio.to_thread.run_sync(
+                functools.partial(
+                    _finish, mime, pdf.text, MAX_TEXT_CHARS, pdf, memory_mb=options.memory_mb
+                )
+            )
         return await anyio.to_thread.run_sync(_structured, filename, mime, data)
 
 

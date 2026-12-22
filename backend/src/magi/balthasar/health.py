@@ -13,6 +13,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Protocol
 
 import anyio
 from sqlalchemy import ColumnElement, and_, select, update
@@ -123,10 +124,22 @@ async def refresh_all(maker: async_sessionmaker[AsyncSession] | None = None) -> 
     return len(targets)
 
 
-class HealthMonitor:
-    """Background task: ``refresh_all`` every ``interval`` seconds (first run at start)."""
+class StatusRecorder(Protocol):
+    """Keeps the status history (``magi.status_history.Recorder``)."""
 
-    def __init__(self, interval: float | Callable[[], float]) -> None:
+    async def observe(self) -> None: ...
+
+    async def suspend(self, detail: str) -> None: ...
+
+
+class HealthMonitor:
+    """Background task: ``refresh_all`` every ``interval`` seconds (first run at start),
+    then ``recorder`` notes what changed in the system status."""
+
+    def __init__(
+        self, interval: float | Callable[[], float], recorder: StatusRecorder | None = None
+    ) -> None:
+        self._recorder = recorder
         # A callable is read before every wait, so a changed setting applies at once
         # (starting the loop, however, needs a non-zero interval at start-up).
         self._interval = interval
@@ -141,7 +154,21 @@ class HealthMonitor:
                     raise
                 except Exception as exc:  # database down, ...
                     log.warning("Provider health refresh failed: %s", type(exc).__name__)
+                await self._record(None)
+            else:
+                await self._record("The checks are switched off")
             await asyncio.sleep(self.interval if self.interval > 0 else 1.0)
+
+    async def _record(self, suspended: str | None) -> None:
+        if self._recorder is None:
+            return
+        try:
+            if suspended is None:
+                await self._recorder.observe()
+            else:
+                await self._recorder.suspend(suspended)
+        except Exception as exc:
+            log.warning("Status history not updated: %s", type(exc).__name__)
 
     @property
     def interval(self) -> float:
@@ -157,3 +184,4 @@ class HealthMonitor:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._task
             self._task = None
+            await self._record("MAGI was stopped")

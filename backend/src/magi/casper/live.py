@@ -38,10 +38,10 @@ import anyio
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import api_keys, auth_service, floor, permissions
+from magi.casper import api_keys, floor, notification_stream, permissions, standing
 from magi.casper.clock import Clock
 from magi.casper.floor import FREE, FloorState
-from magi.casper.models import ChatSession, LoginSession, LoginState, Role, User
+from magi.casper.models import ChatSession, Role, User
 from magi.casper.session_access import (
     Level,
     at_least,
@@ -308,6 +308,28 @@ async def _visible_excluded(
     return result
 
 
+async def _visible_retrieved(turn: "LiveTurn", subs: Iterable[Subscriber]) -> dict[Subscriber, int]:
+    """How many retrieved passages come from documents each subscriber may read (all of
+    them for the asker). Nobody gets a number on failure."""
+    subs = list(subs)
+    result = {s: len(turn.retrieved) for s in subs if turn._own(s)}
+    others = [s for s in subs if s not in result]
+    if not others:
+        return result
+    try:
+        cache: dict[tuple[uuid.UUID, bool], set[uuid.UUID]] = {}
+        async with get_sessionmaker()() as db:
+            for sub in others:
+                key = (sub.user_id, sub.include_shared)
+                if key not in cache:
+                    cache[key] = await queries.readable_documents(db, turn.retrieved, Viewer(*key))
+                result[sub] = sum(1 for d in turn.retrieved if d in cache[key])
+    except Exception as exc:
+        log.error("Could not count the retrieved passages: %s", type(exc).__name__)
+        return {}
+    return result
+
+
 # --- running answer ------------------------------------------------------------------
 
 
@@ -336,6 +358,8 @@ class LiveTurn:
     grounding: str | None = None
     # The API key the question was asked with, if any.
     api_key_id: uuid.UUID | None = None
+    # Document of every retrieved passage, once the context is assembled.
+    retrieved: tuple[uuid.UUID, ...] = ()
 
     @property
     def text(self) -> str:
@@ -347,6 +371,10 @@ class LiveTurn:
 
     def _readers(self) -> list[Subscriber]:
         return [s for s in self._listeners() if s.decisions.get(self.message_id) is True]
+
+    def _own(self, sub: Subscriber) -> bool:
+        """The asker, listening with all their rights."""
+        return sub.user_id == self.asker_id and not sub.narrowed
 
     def _direct(self, event: str, data: dict[str, Any]) -> None:
         frame = sse_event(event, data)
@@ -362,6 +390,7 @@ class LiveTurn:
         # The provenance closure, not the items alone: history answers sent with the
         # request carry the text of their own sources.
         self.document_ids = tuple(sorted(prepared.provenance, key=str))
+        self.retrieved = tuple(p.document_id for p in prepared.retrieval.retrieved)
         # Subscribers connecting from now on decide for themselves before attaching.
         pending = [s for s in self._listeners() if self.message_id not in s.decisions]
         decided = await _decide_many(self, pending)
@@ -378,15 +407,28 @@ class LiveTurn:
             self.phase = str(data.get("phase"))
             self._direct(event, data)
             excluded = data.get("excluded")
+            # How many passages the search found is the asker's to know at once; the
+            # other readers get, once it is decided that they may read the answer, the
+            # number of those from documents they may read themselves.
+            plain = {k: v for k, v in data.items() if k != "retrieved_count"}
             if excluded:
-                others = [s for s in self._listeners() if s.user_id != self.asker_id or s.narrowed]
-                visible = await _visible_excluded(list(excluded), others)
+                visible = await _visible_excluded(
+                    list(excluded), [s for s in self._listeners() if not self._own(s)]
+                )
                 for sub in self._listeners():
-                    own = sub.user_id == self.asker_id and not sub.narrowed
-                    shown = excluded if own else visible.get(sub, [])
-                    self._answer("answer.phase", {**data, "excluded": shown}, [sub])
+                    if self._own(sub):
+                        self._answer("answer.phase", data, [sub])
+                    else:
+                        shown = {**plain, "excluded": visible.get(sub, [])}
+                        self._answer("answer.phase", shown, [sub])
+            elif self.phase == "balthasar":
+                counts = await _visible_retrieved(self, self._readers())
+                for sub in self._listeners():
+                    found = {"retrieved_count": counts[sub]} if sub in counts else {}
+                    self._answer("answer.phase", {**plain, **found}, [sub])
             else:
-                self._answer("answer.phase", data, self._listeners())
+                for sub in self._listeners():
+                    self._answer("answer.phase", data if self._own(sub) else plain, [sub])
         elif event == "delta":
             self.parts.append(str(data["text"]))
             self._direct(event, data)
@@ -696,6 +738,7 @@ class Hub:
         """The account, role or login sessions of a user changed (after commit): check
         their streams now and whether they may still ask in a running answer."""
         self._bump()
+        notification_stream.hub.recheck(user_id)
         for room in list(self.rooms.values()):
             for sub in room.everyone():
                 if sub.user_id == user_id:
@@ -707,6 +750,7 @@ class Hub:
         """Permissions of a role changed (after commit): check every stream now, and
         every running answer's asker."""
         self._bump()
+        notification_stream.hub.recheck()
         for room in list(self.rooms.values()):
             for sub in room.everyone():
                 self.spawn(check(sub))
@@ -760,32 +804,14 @@ class _Standing:
 async def _standing(db: AsyncSession, sub: Subscriber) -> _Standing | None:
     """The subscriber's login and access, read again: the rules of the auth dependency
     (valid, not restricted, active user, ``sessions.use``) and of the session."""
-    if sub.api_key_id is not None:
-        caller = await api_keys.current(db, sub.api_key_id, sub.clock.now())
-        if caller is None or caller.user.id != sub.user_id:
-            return None
-        return await _session_standing(db, sub, caller.permissions)
-    row = (
-        await db.execute(
-            select(LoginSession, User, Role)
-            .join(User, User.id == LoginSession.user_id)
-            .join(Role, Role.id == User.role_id)
-            .where(LoginSession.id == sub.login_session_id)
-        )
-    ).one_or_none()
-    if row is None:
-        return None
-    login, user, role = row
-    if user.id != sub.user_id or not user.is_active:
-        return None
-    if not auth_service.session_is_valid(login, sub.clock.now()):
-        return None
-    if login.state == LoginState.MFA_PENDING.value:
-        return None
-    mfa_required = await auth_service.mfa_required_for(db, role)
-    if auth_service.compute_state(user, mfa_required) is not LoginState.FULL:
-        return None
-    return await _session_standing(db, sub, permissions.effective(role.permissions))
+    granted = await standing.current_permissions(
+        db,
+        user_id=sub.user_id,
+        login_session_id=sub.login_session_id,
+        api_key_id=sub.api_key_id,
+        now=sub.clock.now(),
+    )
+    return None if granted is None else await _session_standing(db, sub, granted)
 
 
 async def _session_standing(
@@ -1031,6 +1057,11 @@ class TurnManager:
     def reset(self) -> None:
         self._running.clear()
 
+    @property
+    def active(self) -> int:
+        """Answers being written by this process now."""
+        return len(self._running)
+
     def running(self, message_id: uuid.UUID) -> bool:
         return message_id in self._running
 
@@ -1101,12 +1132,14 @@ async def shutdown() -> None:
     released), every live stream ends."""
     await manager.shutdown()
     hub.close_all()
+    notification_stream.hub.close_all()
     await hub.cancel_tasks()
 
 
 def reset() -> None:
     """Forget all state (tests, between event loops)."""
     hub.reset()
+    notification_stream.hub.reset()
     manager.reset()
 
 

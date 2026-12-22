@@ -11,10 +11,10 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import anyio.to_thread
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, status
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
-from sqlalchemy import Select, any_, case, func, literal, select
+from sqlalchemy import Select, any_, case, func, literal, or_, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -123,9 +123,19 @@ class DocumentOut(BaseModel):
     updated_at: datetime
 
 
+class ImportWarningOut(BaseModel):
+    # One of ``formats.base.WARNINGS``.
+    code: str
+    params: dict[str, str | int]
+    message: str
+
+
 class ImportOut(DocumentOut):
     # Things worth knowing about the import (a TLP raised by the file, patterns left as text).
-    warnings: list[str] = Field(default_factory=list)
+    warnings: list[ImportWarningOut] = Field(default_factory=list)
+    # Why ``tlp`` is what it is: the level asked for, the marking in the file (alone, or
+    # because it is stricter than the one asked for), or the default.
+    tlp_source: Literal["requested", "file", "file_stricter", "default"]
 
 
 class DocumentDetail(DocumentOut):
@@ -518,7 +528,7 @@ async def import_document(
     collection_id: Annotated[uuid.UUID, Form()],
     title: Annotated[Title | None, Form()] = None,
     doc_type: Annotated[DocTypeName, Form()] = "other",
-    tlp: Annotated[TlpName | None, Form()] = None,
+    tlp: Annotated[TlpName | Literal["as_stated"] | None, Form()] = None,
     visibility: Annotated[VisibilityName, Form()] = "personal",
     tags: Annotated[list[str] | None, Form()] = None,
 ) -> ImportOut:
@@ -554,25 +564,38 @@ async def import_document(
                 enabled=settings.ocr_enabled,
                 max_pages=settings.ocr_max_pages,
                 timeout=settings.ocr_timeout_seconds,
+                memory_mb=settings.ocr_memory_mb,
             ),
         )
     except extraction.ExtractionError as exc:
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
     structured = extracted.structured
-    warnings: list[str] = list(structured.warnings) if structured is not None else []
-    # The file's own TLP is proposed when the uploader chose none; a stricter marking in
-    # the file always wins over a looser choice, never the other way round.
-    final_tlp: str = tlp or "amber"
-    if structured is not None and structured.tlp is not None:
-        if tlp is None:
-            final_tlp = structured.tlp
-        elif base_formats.is_stricter(structured.tlp, tlp):
-            final_tlp = structured.tlp
-            file_tlp = structured.tlp.replace("_", "+").upper()
-            asked_tlp = tlp.replace("_", "+").upper()
+    warnings = list(extracted.warnings)
+    # The strictest marking in the file wins, and always over a looser request. Marking
+    # fields of a structured format may set any level when the uploader names none;
+    # ``TLP:...`` in free text is untrusted content: it can raise the level, never lower
+    # it below the default.
+    field_tlp = structured.tlp if structured is not None else None
+    marked = base_formats.stricter(field_tlp, extracted.text_tlp)
+    final_tlp: str = Tlp.AMBER.value
+    tlp_source: Literal["requested", "file", "file_stricter", "default"] = "default"
+    if tlp is not None and tlp != "as_stated":
+        final_tlp, tlp_source = tlp, "requested"
+        if marked is not None and base_formats.is_stricter(marked, tlp):
+            final_tlp, tlp_source = marked, "file_stricter"
             warnings.append(
-                f"The file is marked TLP:{file_tlp}, stricter than the TLP:{asked_tlp} "
-                "requested: the file's level was applied"
+                base_formats.notice(
+                    "tlp_raised",
+                    file=base_formats.tlp_label(marked),
+                    requested=base_formats.tlp_label(tlp),
+                )
+            )
+    elif marked is not None:
+        if field_tlp is not None or base_formats.is_stricter(marked, final_tlp):
+            final_tlp, tlp_source = marked, "file"
+        elif marked != final_tlp:
+            warnings.append(
+                base_formats.notice("tlp_marking_ignored", file=base_formats.tlp_label(marked))
             )
     try:
         collection = await service.get_open_collection(db, collection_id)
@@ -622,6 +645,8 @@ async def import_document(
             "visibility": doc.visibility,
             "collection_id": str(doc.collection_id),
             "text_source": doc.text_source,
+            "tlp": doc.tlp,
+            "tlp_source": tlp_source,
             **({"format": doc.import_format} if doc.import_format else {}),
         },
         at=ctx.now,
@@ -629,7 +654,13 @@ async def import_document(
     )
     await db.commit()
     out = await document_out(db, ctx, doc.id)
-    return ImportOut(**out.model_dump(), warnings=warnings)
+    return ImportOut(
+        **out.model_dump(),
+        warnings=[
+            ImportWarningOut(code=w.code, params=w.params, message=w.message) for w in warnings
+        ],
+        tlp_source=tlp_source,
+    )
 
 
 # --- one document --------------------------------------------------------------------
@@ -831,6 +862,64 @@ async def put_content(
     await db.commit()
     return ContentSavedOut(
         created=saved.created,
+        version_number=saved.version.number,
+        document=await document_out(db, ctx, doc.id),
+    )
+
+
+@router.post("/{doc_id}/versions/{number}/restore")
+async def restore_version(
+    doc_id: uuid.UUID,
+    number: Annotated[int, Path(ge=1, le=2_147_483_647)],
+    ctx: Editor,
+    db: DbSession,
+) -> ContentSavedOut:
+    """Save the content of an earlier version as a new one, by the rules of a content
+    save. 409 ``already_current`` when the document reads like that already."""
+    doc = await _load_for_edit(db, ctx, doc_id)
+    versions = {
+        v.number: v
+        for v in (
+            await db.execute(
+                select(DocumentVersion).where(
+                    DocumentVersion.document_id == doc.id,
+                    or_(
+                        DocumentVersion.number.in_((1, number)),
+                        DocumentVersion.id == doc.current_version_id,
+                    ),
+                )
+            )
+        ).scalars()
+    }
+    wanted = versions.get(number)
+    if wanted is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, "version_not_found", "Version not found")
+    current = next((v for v in versions.values() if v.id == doc.current_version_id), None)
+    if current is not None and current.content_hash == wanted.content_hash:
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "already_current",
+            "The document already has the content of this version",
+        )
+    saved = await service.save_content(
+        db, doc, content=wanted.content, user_id=ctx.user.id, ocr=wanted.ocr
+    )
+    if doc.kind == DocumentKind.IMPORTED.value:
+        # Version 1 is the text as extracted from the file: back to it, nothing is edited.
+        doc.text_modified = versions[1].content_hash != wanted.content_hash
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.DOCUMENT_VERSION_RESTORED,
+        AuditTarget.DOCUMENT,
+        doc.id,
+        {"from": wanted.number, "to": saved.version.number},
+        at=ctx.now,
+        personal=_personal(doc),
+    )
+    await db.commit()
+    return ContentSavedOut(
+        created=True,
         version_number=saved.version.number,
         document=await document_out(db, ctx, doc.id),
     )

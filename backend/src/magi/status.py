@@ -14,6 +14,7 @@ see (shared ones and their own), so another user's personal documents are not co
 
 import asyncio
 import logging
+import shutil
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import anyio.to_thread
 from alembic.script import ScriptDirectory
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -290,6 +292,23 @@ async def current(db: AsyncSession) -> SystemStatus:
         result = await compute(db)
         _cache = (now + ttl, result)
         return result
+
+
+def _disk_usage(path: Path) -> dict[str, int] | None:
+    path = path.resolve()
+    while not path.exists() and path != path.parent:  # not created before the first import
+        path = path.parent
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError as exc:
+        log.warning("Status: disk usage unavailable: %s", type(exc).__name__)
+        return None
+    return {"total_bytes": usage.total, "free_bytes": usage.free}
+
+
+async def data_disk() -> dict[str, int] | None:
+    """Size and free space of the disk holding the data directory."""
+    return await anyio.to_thread.run_sync(_disk_usage, get_settings().data_dir)
 
 
 async def caller_numbers(db: AsyncSession, user_id: uuid.UUID) -> dict[str, Any]:

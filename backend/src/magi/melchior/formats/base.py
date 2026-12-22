@@ -63,13 +63,48 @@ class Row:
 
 
 @dataclass(frozen=True, slots=True)
+class Notice:
+    """Something worth knowing about an import: a stable code, its figures and the
+    sentence for clients that show text."""
+
+    code: str
+    params: dict[str, str | int]
+    message: str
+
+
+# Every import warning: code -> English message (its placeholders are the params).
+WARNINGS: dict[str, str] = {
+    "lines_skipped": ("{count} line(s) were not recognised as indicators and were left out"),
+    "patterns_not_converted": (
+        "{count} indicator pattern(s) are too complex to convert and are shown as text"
+    ),
+    "tlp_raised": (
+        "The file is marked TLP:{file}, stricter than the TLP:{requested} requested: "
+        "the file's level was applied"
+    ),
+    "tlp_marking_ignored": (
+        "The text is marked TLP:{file}: a marking in the text can raise the level but not "
+        "lower it below the default"
+    ),
+    "ocr_memory_limit": (
+        "OCR ran out of its {limit_mb} MB of memory on {pages} page(s), which were not read"
+    ),
+}
+
+
+def notice(code: str, **params: str | int) -> Notice:
+    return Notice(code, params, WARNINGS[code].format(**params))
+
+
+@dataclass(frozen=True, slots=True)
 class StructuredImport:
     format: str
     title: str | None
     markdown: str
     entities: list[tuple[str, str]]
+    # From marking fields (STIX marking definitions, MISP tags), not from free text.
     tlp: str | None = None
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Notice] = field(default_factory=list)
 
 
 def stricter(a: str | None, b: str | None) -> str | None:
@@ -79,6 +114,45 @@ def stricter(a: str | None, b: str | None) -> str | None:
     if b is None or b not in TLP_ORDER:
         return a
     return a if TLP_ORDER.index(a) >= TLP_ORDER.index(b) else b
+
+
+# Between the parts of a marking: white space (any kind), Markdown emphasis, invisible
+# characters. Bounded, so matching stays linear.
+_GAP = "[\\s*_`~\\\\\\u00ad\\u200b-\\u200f\\u2060\\ufeff]"
+_TLP_MARKING = re.compile(
+    rf"(?<![^\W_])TLP{_GAP}{{0,20}}[:\uff1a]{_GAP}{{0,20}}"
+    rf"(?:(AMBER(?:{_GAP}|[+-]){{0,20}}STRICT)|(AMBER|RED|GREEN|CLEAR|WHITE))(?![^\W_])",
+    re.IGNORECASE,
+)
+
+
+def marked_tlp(text: str) -> str | None:
+    """The strictest ``TLP:...`` marking written in a text, as a TLP name; None without."""
+    found: str | None = None
+    for match in _TLP_MARKING.finditer(text):
+        name = "amber_strict" if match.group(1) else match.group(2).lower()
+        found = stricter(found, "clear" if name == "white" else name)
+    return found
+
+
+def marked_tlp_in_json(data: Any) -> str | None:
+    """``marked_tlp`` over every string of a decoded JSON document (escapes undone)."""
+    strings: list[str] = []
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str):
+            strings.append(node)
+        elif isinstance(node, dict):
+            stack.extend(node.keys())
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return marked_tlp("\0".join(strings))  # no marking spans two strings
+
+
+def tlp_label(name: str) -> str:
+    return name.replace("_", "+").upper()
 
 
 def is_stricter(candidate: str, than: str) -> bool:

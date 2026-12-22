@@ -3,16 +3,18 @@
 Runs inside the isolated extraction worker. After the normal text extraction, pages with
 fewer than ``OCR_MIN_PAGE_CHARS`` non-space characters are rasterised one at a time with
 ``pdftoppm`` into a private temporary directory (removed afterwards) and read with
-``tesseract``. Both programs are started without a shell, with timeouts and bounded
-output. When they are missing, OCR is disabled or a limit is reached, the result is the
-text layer alone plus a note saying why.
+``tesseract``. Both programs are started without a shell, with timeouts, bounded output
+and, on POSIX, a memory limit (address space). When they are missing, OCR is disabled or a
+limit is reached, the result is the text layer alone plus a note saying why.
 """
 
+import functools
 import io
 import os
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -34,6 +36,9 @@ OCR_DPI = 200
 OCR_LANGUAGES = "ita+eng"
 MAX_PAGE_PIXELS = 80_000_000  # a page larger than this at OCR_DPI is not rasterised
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
+# Any file a program may write (POSIX): above the image of the largest page accepted.
+MAX_FILE_BYTES = 256 * 1024 * 1024
+ERROR_TAIL_BYTES = 4096  # what is read of a failed program's messages
 STEP_TIMEOUT = 60.0
 
 Runner = Callable[[list[str], float], bytes]
@@ -44,27 +49,74 @@ class OcrStepError(Exception):
     """One external program failed, timed out or produced too much output."""
 
 
-def _run(args: list[str], timeout: float) -> bytes:
-    """Run a program without a shell; its standard output (bounded) is returned."""
+class OcrMemoryError(OcrStepError):
+    """The program ran into its memory limit."""
+
+
+# How a program that cannot get memory ends: aborted (uncaught ``bad_alloc``), killed, or
+# a bad access after a failed allocation.
+_STARVED_SIGNALS = (-6, -9, -11)
+_STARVED_WORDS = (
+    b"bad_alloc",
+    b"memoryerror",
+    b"out of memory",
+    b"cannot allocate",
+    b"couldn't allocate",
+)
+
+
+def child_limiter(memory_mb: int) -> Callable[[], None] | None:
+    """What the child runs before the program starts: a cap on the size of any file it
+    writes (its output included) and, unless ``memory_mb`` is 0, on its memory. None where
+    the system has no such limits (Windows)."""
+    if sys.platform == "win32":
+        return None
+    import resource
+
+    def cap(which: int, size: int) -> None:
+        _, hard = resource.getrlimit(which)
+        wanted = size if hard == resource.RLIM_INFINITY else min(size, hard)
+        resource.setrlimit(which, (wanted, wanted))
+
+    def limit() -> None:
+        cap(resource.RLIMIT_FSIZE, MAX_FILE_BYTES)
+        if memory_mb > 0:
+            cap(resource.RLIMIT_AS, memory_mb * 1024 * 1024)
+
+    return limit
+
+
+def _run(args: list[str], timeout: float, memory_mb: int = 0) -> bytes:
+    """Run a program without a shell; its standard output (bounded) is returned. What it
+    writes goes to temporary files, so a chatty program never fills this process."""
     env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
-    try:
-        done = subprocess.run(  # noqa: S603
-            args,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout,
-            check=False,
-            shell=False,
-            env=env,
-        )
-    except (subprocess.TimeoutExpired, OSError) as exc:
-        raise OcrStepError(type(exc).__name__) from None
-    if done.returncode != 0:
-        raise OcrStepError(f"exit {done.returncode}")
-    if len(done.stdout) > MAX_OUTPUT_BYTES:
-        raise OcrStepError("output too large")
-    return done.stdout
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            done = subprocess.run(  # noqa: S603
+                args,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                timeout=timeout,
+                check=False,
+                shell=False,
+                env=env,
+                # The worker has a single thread: safe between fork and exec.
+                preexec_fn=child_limiter(memory_mb),  # noqa: PLW1509
+            )
+        except (subprocess.SubprocessError, OSError) as exc:  # a refused limit included
+            raise OcrStepError(type(exc).__name__) from None
+        if done.returncode != 0:
+            err.seek(max(0, err.seek(0, os.SEEK_END) - ERROR_TAIL_BYTES))
+            said = err.read(ERROR_TAIL_BYTES).lower()
+            starved = done.returncode in _STARVED_SIGNALS or any(w in said for w in _STARVED_WORDS)
+            if memory_mb > 0 and starved:
+                raise OcrMemoryError("memory limit")
+            raise OcrStepError(f"exit {done.returncode}")
+        if out.seek(0, os.SEEK_END) > MAX_OUTPUT_BYTES:
+            raise OcrStepError("output too large")
+        out.seek(0)
+        return out.read(MAX_OUTPUT_BYTES)
 
 
 def non_space_chars(text: str) -> int:
@@ -157,11 +209,13 @@ def read_pdf(
     max_pages: int,
     max_chars: int,
     options: OcrOptions,
-    run: Runner = _run,
+    run: Runner | None = None,
     which: Which = shutil.which,
     clock: Callable[[], float] = time.monotonic,
 ) -> PdfText:
     """The text of a PDF: its text layer, completed by OCR for pages without text."""
+    if run is None:
+        run = functools.partial(_run, memory_mb=options.memory_mb)
     pages = extract_pdf_pages(data, max_pages=max_pages, max_chars=max_chars)
     layer = "\n\n".join(p for p in pages if p)
     candidates = [i for i, t in enumerate(pages) if non_space_chars(t) < OCR_MIN_PAGE_CHARS]
@@ -179,6 +233,7 @@ def read_pdf(
     results: dict[int, tuple[str, float | None]] = {}
     limit_hit: str | None = None
     failed = 0
+    starved = 0
     attempted = 0
     deadline = clock() + options.timeout
     try:
@@ -211,8 +266,9 @@ def read_pdf(
                     index + 1,
                     min(remaining, STEP_TIMEOUT),
                 )
-            except OcrStepError:
+            except OcrStepError as exc:
                 failed += 1
+                starved += isinstance(exc, OcrMemoryError)
                 if clock() >= deadline:
                     limit_hit = "time limit reached"
                     break
@@ -247,4 +303,11 @@ def read_pdf(
         partial = True
         reason = limit_hit or "some pages could not be read"
         note = f"OCR read {len(results)} of {len(candidates)} pages without text ({reason})."
-    return PdfText(text=text_all, text_source=source, ocr=ocr, ocr_note=note, ocr_partial=partial)
+    return PdfText(
+        text=text_all,
+        text_source=source,
+        ocr=ocr,
+        ocr_note=note,
+        ocr_partial=partial,
+        ocr_memory_pages=starved,
+    )

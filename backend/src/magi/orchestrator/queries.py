@@ -291,6 +291,18 @@ async def documents_hidden_from(
     return found.first() is not None
 
 
+async def readable_documents(
+    db: AsyncSession, document_ids: Sequence[uuid.UUID], viewer: Viewer
+) -> set[uuid.UUID]:
+    """Of ``document_ids``, the ones ``viewer`` may read now."""
+    if not document_ids:
+        return set()
+    found = await db.execute(
+        select(Document.id).where(Document.id.in_(list(set(document_ids))), _readable(viewer))
+    )
+    return set(found.scalars())
+
+
 async def visible_collection_ids(
     db: AsyncSession,
     collection_ids: Sequence[uuid.UUID],

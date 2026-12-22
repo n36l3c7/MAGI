@@ -175,9 +175,9 @@ def _render(rows: list[Row], comments: list[str], skipped: int) -> StructuredImp
     found = base.unique_entities(rows)
     if len(found) > base.MAX_ENTITIES:
         raise FormatError("structured_too_large", "The list holds too many indicators")
-    warnings: list[str] = []
+    warnings: list[base.Notice] = []
     if skipped:
-        warnings.append(f"{skipped} line(s) were not recognised as indicators and were left out")
+        warnings.append(base.notice("lines_skipped", count=skipped))
     lines = ["# Indicator list", ""]
     for c in comments[:5]:
         lines += [base.escape(c), ""]

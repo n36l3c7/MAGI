@@ -36,18 +36,20 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from magi.balthasar.models import ProviderRow
-from magi.casper import permissions, session_access
-from magi.casper.models import ApiKey, ChatSession, Message, Role, User
+from magi.casper import notification_stream, permissions, session_access
+from magi.casper.models import ApiKey, ChatSession, Message, Role, SessionMember, User
 from magi.casper.notification_models import (
+    PREF_TEAM_SHARED,
     Notification,
     NotificationKind,
     NotificationPreference,
 )
 from magi.melchior import access
-from magi.melchior.eval_models import EvalRun
+from magi.melchior.eval_models import EvalResult, EvalRun, EvalRunStatus
 from magi.melchior.models import Document
 from magi.orchestrator.feedback import readable_answers
 from magi.orchestrator.models import MessageContextItem, SessionSource, SourceState
@@ -78,13 +80,15 @@ async def _emit(
     permission: str | None = None,
     dedup: Literal["unread", "ever"] | None = None,
     data: dict[str, str | int | bool] | None = None,
+    opt_in: str | None = None,
     **targets: uuid.UUID | str | None,
 ) -> list[uuid.UUID]:
     """Insert one notification per recipient (``recipients`` selects user ids) and
     return who got one. ``permission``: only holders of it. ``dedup="unread"``: nothing
     for a user who still has an unread one of the same kind about the same targets;
     ``dedup="ever"``: nothing for a user who ever had one of the same kind about the
-    same targets from the same actor."""
+    same targets from the same actor. ``opt_in``: only users who turned that switch on.
+    The recipients' open streams hear of it after commit."""
     unknown = set(targets) - set(_TARGETS)
     if unknown:  # pragma: no cover - programming error
         raise ValueError(f"Unknown notification targets: {sorted(unknown)}")
@@ -100,6 +104,11 @@ async def _emit(
             )
         ),
     ]
+    if opt_in is not None:
+        wanted = aliased(NotificationPreference)
+        conditions.append(
+            exists().where(wanted.user_id == uid, wanted.kind == opt_in, wanted.enabled.is_(True))
+        )
     if actor_id is not None:
         conditions.append(uid != actor_id)
     if permission is not None:
@@ -138,15 +147,16 @@ async def _emit(
         .where(*conditions)
         .distinct()
     )
-    added = list(
-        (
-            await db.execute(
-                insert(Notification)
-                .from_select(list(columns), chosen)
-                .returning(Notification.user_id)
-            )
-        ).scalars()
-    )
+    rows = [
+        (user_id, notification_id)
+        for user_id, notification_id in await db.execute(
+            insert(Notification)
+            .from_select(list(columns), chosen)
+            .returning(Notification.user_id, Notification.id)
+        )
+    ]
+    notification_stream.note(db, "created", rows)
+    added = [user_id for user_id, _ in rows]
     if added:
         await _trim(db, added)
     return added
@@ -191,11 +201,12 @@ async def _trim(db: AsyncSession, user_ids: Sequence[uuid.UUID]) -> None:
         .where(Notification.user_id.in_(over))
         .subquery()
     )
-    await db.execute(
-        delete(Notification).where(
-            Notification.id.in_(select(ranked.c.id).where(ranked.c.position > MAX_PER_USER))
-        )
+    gone = await db.execute(
+        delete(Notification)
+        .where(Notification.id.in_(select(ranked.c.id).where(ranked.c.position > MAX_PER_USER)))
+        .returning(Notification.user_id, Notification.id)
     )
+    notification_stream.note(db, "deleted", [(user_id, item) for user_id, item in gone])
 
 
 async def guarded(db: AsyncSession, what: str, emit: Callable[[], Awaitable[object]]) -> None:
@@ -228,6 +239,26 @@ async def session_invited(
         _user(user_id),
         actor_id=actor_id,
         data={"level": level},
+        session_id=session_id,
+    )
+
+
+async def session_team_shared(
+    db: AsyncSession, *, session_id: uuid.UUID, actor_id: uuid.UUID, level: str
+) -> None:
+    """The session was opened to the whole team: only to users who asked to hear of it
+    (``PREF_TEAM_SHARED``, off by default) and may use sessions. Its named members were
+    invited already."""
+    named = exists().where(SessionMember.session_id == session_id, SessionMember.user_id == User.id)
+    await _emit(
+        db,
+        NotificationKind.SESSION_INVITED,
+        select(User.id).where(not_(named)),
+        actor_id=actor_id,
+        permission=permissions.SESSIONS_USE,
+        dedup="unread",
+        opt_in=PREF_TEAM_SHARED,
+        data={"level": level, "scope": "team"},
         session_id=session_id,
     )
 
@@ -407,6 +438,27 @@ class Rendered:
     link: dict[str, str] | None = None
 
 
+RUN_METRICS = ("recall_at_5", "recall_at_10", "mrr", "off_topic_rejection")
+
+
+def _run_params(run: EvalRun, failed: int) -> dict[str, str]:
+    """The outcome of an evaluation run: numbers only, a metric nothing measured is left
+    out. A run that did not finish has a status and no figures."""
+    params = {"status": run.status}
+    if run.label:
+        params["run_label"] = run.label
+    if run.status != EvalRunStatus.DONE.value:
+        return params
+    overall = (run.metrics or {}).get("overall")
+    overall = overall if isinstance(overall, dict) else {}
+    for key in ("cases", *RUN_METRICS):
+        value = overall.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            params[key] = str(value)
+    params["failed_cases"] = str(failed)
+    return params
+
+
 async def render(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -499,14 +551,18 @@ async def render(
                 )
             ).all()
         }
-    runs: dict[uuid.UUID, str | None] = {}
+    runs: dict[uuid.UUID, dict[str, str]] = {}
     if run_ids and permissions.EVALUATION_READ in granted:
+        failed = (
+            select(func.count())
+            .select_from(EvalResult)
+            .where(EvalResult.run_id == EvalRun.id, EvalResult.passed.is_(False))
+            .scalar_subquery()
+        )
         runs = {
-            rid: label
-            for rid, label in (
-                await db.execute(
-                    select(EvalRun.id, EvalRun.label).where(EvalRun.id.in_(list(run_ids)))
-                )
+            run.id: _run_params(run, int(n))
+            for run, n in (
+                await db.execute(select(EvalRun, failed).where(EvalRun.id.in_(list(run_ids))))
             ).all()
         }
 
@@ -539,8 +595,9 @@ async def render(
             params = {"session_title": sessions[r.session_id]}
             if actor is not None:
                 params["actor_name"] = actor
-            if isinstance(r.data.get("level"), str):
-                params["level"] = r.data["level"]
+            for key in ("level", "scope"):
+                if isinstance(r.data.get(key), str):
+                    params[key] = r.data[key]
             return Rendered(params, {"type": "session", "id": str(r.session_id)})
         if kind == NotificationKind.FEEDBACK_RECEIVED.value:
             if r.session_id not in sessions:
@@ -582,10 +639,7 @@ async def render(
         if kind == NotificationKind.EVALUATION_RUN_FINISHED.value:
             if r.run_id not in runs:
                 return Rendered()
-            label = runs[r.run_id]
-            return Rendered(
-                {"run_label": label} if label else {}, {"type": "run", "id": str(r.run_id)}
-            )
+            return Rendered(runs[r.run_id], {"type": "run", "id": str(r.run_id)})
         if kind == NotificationKind.API_KEY_EXPIRING.value:
             key_id = str(r.data.get("api_key_id"))
             if key_id not in keys:

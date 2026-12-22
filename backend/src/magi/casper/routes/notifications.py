@@ -15,9 +15,14 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from magi.casper import notify, permissions
-from magi.casper.deps import AuthContext, DbSession, api_error, require_any
-from magi.casper.notification_models import Notification, NotificationPreference
+from magi.casper import notification_stream, notify, permissions
+from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require_any
+from magi.casper.notification_models import (
+    OPT_IN_PREFERENCES,
+    Notification,
+    NotificationPreference,
+)
+from magi.casper.sse import Emit, EventStreamResponse
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
@@ -34,8 +39,10 @@ class NotificationOut(BaseModel):
     kind: str
     created_at: datetime
     read_at: datetime | None
-    # session_title, document_title, actor_name, level, provider_name, run_label, key_name: each
-    # only when the caller may read the target now.
+    # session_title, document_title, actor_name, level, scope ("team"), provider_name, percent,
+    # month, run_label and a run's outcome (status, cases, failed_cases, recall_at_5,
+    # recall_at_10, mrr, off_topic_rejection), key_name: each only when the caller may read
+    # the target now.
     params: dict[str, str]
     # {type: session|document|run|provider|api_keys, id, message_id?}; null when not readable.
     link: dict[str, str] | None
@@ -62,7 +69,8 @@ async def _preferences(db: DbSession, user_id: uuid.UUID) -> dict[str, bool]:
             )
         ).all()
     )
-    return {kind: bool(stored.get(kind, True)) for kind in notify.KINDS}
+    shown = {kind: bool(stored.get(kind, True)) for kind in notify.KINDS}
+    return shown | {key: bool(stored.get(key, False)) for key in OPT_IN_PREFERENCES}
 
 
 @router.get("/preferences")
@@ -72,8 +80,9 @@ async def get_preferences(ctx: Member, db: DbSession) -> dict[str, bool]:
 
 @router.put("/preferences")
 async def put_preferences(body: dict[str, bool], ctx: Member, db: DbSession) -> dict[str, bool]:
-    """A partial or full map of kinds to switches. An unknown kind changes nothing."""
-    unknown = sorted(set(body) - set(notify.KINDS))
+    """A partial or full map of kinds (and ``session.team_shared``) to switches. An
+    unknown one changes nothing."""
+    unknown = sorted(set(body) - set(notify.KINDS) - set(OPT_IN_PREFERENCES))
     if unknown:
         raise api_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -91,6 +100,40 @@ async def put_preferences(body: dict[str, bool], ctx: Member, db: DbSession) -> 
         )
     await db.commit()
     return await _preferences(db, ctx.user.id)
+
+
+@router.get(
+    "/stream",
+    response_class=Response,
+    responses={200: {"content": {"text/event-stream": {}}, "description": "Changes, live"}},
+)
+async def stream_notifications(ctx: Member, db: DbSession, clock: ClockDep) -> Response:
+    """The caller's own notifications as they change: ids and the unread count. Starts
+    with ``notifications.sync``; ends with ``revoked`` when the login or key does."""
+    sub = notification_stream.Subscriber(
+        user_id=ctx.user.id,
+        login_session_id=None if ctx.login is None else ctx.login.id,
+        api_key_id=None if ctx.api_key is None else ctx.api_key.id,
+        clock=clock,
+    )
+    # No pooled connection is held while the stream is open.
+    await db.close()
+    try:
+        notification_stream.hub.attach(sub)
+    except notification_stream.TooManyStreams:
+        raise api_error(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too_many_live_streams",
+            "Too many live views are open; close one first",
+        ) from None
+
+    async def stream(emit: Emit) -> None:
+        await notification_stream.pump(sub, emit)
+
+    async def gone() -> None:
+        notification_stream.hub.detach(sub)
+
+    return EventStreamResponse(stream, on_abort=gone)
 
 
 @router.get("")
@@ -146,11 +189,13 @@ async def list_notifications(
 
 @router.post("/read-all", status_code=status.HTTP_204_NO_CONTENT)
 async def read_all(ctx: Member, db: DbSession) -> Response:
-    await db.execute(
+    found = await db.execute(
         update(Notification)
         .where(Notification.user_id == ctx.user.id, Notification.read_at.is_(None))
         .values(read_at=ctx.now)
+        .returning(Notification.id)
     )
+    notification_stream.note(db, "read", [(ctx.user.id, item) for item in found.scalars()])
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -167,6 +212,7 @@ async def read_one(notification_id: uuid.UUID, ctx: Member, db: DbSession) -> Re
     ).scalar_one_or_none()
     if found is None:
         raise _not_found()
+    notification_stream.note(db, "read", [(ctx.user.id, found)])
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -182,5 +228,6 @@ async def delete_one(notification_id: uuid.UUID, ctx: Member, db: DbSession) -> 
     ).scalar_one_or_none()
     if found is None:
         raise _not_found()
+    notification_stream.note(db, "deleted", [(ctx.user.id, found)])
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

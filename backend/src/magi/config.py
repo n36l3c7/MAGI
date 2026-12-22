@@ -34,6 +34,13 @@ def _off_or_at_least_5(value: float) -> float:
     return value
 
 
+def _off_or_at_least_256(value: int) -> int:
+    """0 (no limit) or enough memory for the OCR programs to start."""
+    if 0 < value < 256:
+        raise ValueError("must be 0 (no limit) or at least 256 MB")
+    return value
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=_ROOT_ENV, extra="ignore")
 
@@ -71,6 +78,10 @@ class Settings(BaseSettings):
     # 0 pauses them; otherwise every 5 seconds at the most often, every hour at the least.
     provider_health_interval_seconds: Annotated[float, AfterValidator(_off_or_at_least_5)] = Field(
         default=60.0, ge=0, le=3600, validation_alias="MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS"
+    )
+    # How long the state changes behind the status history are kept.
+    status_history_days: int = Field(
+        default=90, ge=1, le=3650, validation_alias="MAGI_STATUS_HISTORY_DAYS"
     )
     # How long the status endpoint reuses its answer.
     status_cache_seconds: float = Field(
@@ -162,6 +173,10 @@ class Settings(BaseSettings):
     ocr_max_pages: int = Field(default=50, ge=1, le=2000, validation_alias="MAGI_OCR_MAX_PAGES")
     ocr_timeout_seconds: float = Field(
         default=120.0, gt=0, le=1800, validation_alias="MAGI_OCR_TIMEOUT_SECONDS"
+    )
+    # Memory (address space) each OCR program may use, in MB; 0: no limit. POSIX only.
+    ocr_memory_mb: Annotated[int, AfterValidator(_off_or_at_least_256)] = Field(
+        default=1024, ge=0, le=65536, validation_alias="MAGI_OCR_MEMORY_MB"
     )
     # Entities computed from text before a document is indexed: only this prefix is read.
     entities_preview_chars: int = Field(

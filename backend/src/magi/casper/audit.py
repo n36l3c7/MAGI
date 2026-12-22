@@ -59,6 +59,7 @@ class AuditAction(enum.StrEnum):
     DOCUMENT_CREATED = "document.created"
     DOCUMENT_IMPORTED = "document.imported"
     DOCUMENT_CONTENT_UPDATED = "document.content_updated"
+    DOCUMENT_VERSION_RESTORED = "document.version_restored"
     DOCUMENT_METADATA_UPDATED = "document.metadata_updated"
     DOCUMENT_VISIBILITY_CHANGED = "document.visibility_changed"
     DOCUMENT_DELETED = "document.deleted"

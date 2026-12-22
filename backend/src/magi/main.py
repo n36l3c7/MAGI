@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from fastapi import FastAPI
 
-from magi import __version__
+from magi import __version__, status_history
 from magi.balthasar.adapters import register_all
 from magi.balthasar.health import HealthMonitor
 from magi.balthasar.registry import registry
@@ -66,7 +66,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     if get_settings().indexer_enabled:
         worker = indexer.IndexerWorker()
         worker.start()
-    monitor = HealthMonitor(lambda: instance_settings.effective().provider_health_interval_seconds)
+    monitor = HealthMonitor(
+        lambda: instance_settings.effective().provider_health_interval_seconds,
+        status_history.Recorder(),
+    )
     monitor.start()
     expiry = ExpirySweep()
     expiry.start()
