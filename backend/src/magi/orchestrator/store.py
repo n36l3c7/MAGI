@@ -12,11 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from magi.balthasar.models import UsageEvent
 from magi.casper.models import ChatSession, Message, MessageStatus
 from magi.orchestrator.history import estimate_tokens
 
@@ -241,4 +242,31 @@ async def finalize(
             updated_at=now,
         )
     )
-    return bool(result.rowcount)  # type: ignore[attr-defined]
+    closed = bool(result.rowcount)  # type: ignore[attr-defined]
+    if closed and (input_tokens is not None or output_tokens is not None):
+        await record_usage(db, message_id)
+    return closed
+
+
+async def record_usage(db: AsyncSession, message_id: uuid.UUID) -> None:
+    """Append the answer to the usage ledger (``usage_events``), in the caller's
+    transaction: provider, model, tokens, its creation time and who asked."""
+    question = _question()
+    await db.execute(
+        insert(UsageEvent).from_select(
+            ["provider_id", "model", "user_id", "input_tokens", "output_tokens", "created_at"],
+            select(
+                Message.provider,
+                func.coalesce(Message.model, ""),
+                question.author_id,
+                Message.input_tokens,
+                Message.output_tokens,
+                Message.created_at,
+            )
+            .outerjoin(
+                question,
+                and_(question.session_id == Message.session_id, question.seq == Message.seq - 1),
+            )
+            .where(Message.id == message_id, Message.provider.is_not(None)),
+        )
+    )

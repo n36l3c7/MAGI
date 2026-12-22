@@ -16,7 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.balthasar import health as health_service
 from magi.balthasar import provider_settings
 from magi.balthasar.health import HEALTH_TIMEOUT_SECONDS
-from magi.balthasar.models import ProviderRow
+from magi.balthasar.locality import effective_base_url, host_is_local
+from magi.balthasar.models import Locality, ProviderRow
 from magi.balthasar.provider_config import ResolvedProvider, encrypt_api_key, resolve
 from magi.balthasar.registry import ProviderUnavailable, registry
 from magi.balthasar.types import ModelInfo, ProviderError
@@ -36,6 +37,7 @@ _last_test: dict[str, float] = {}
 Manager = Annotated[AuthContext, Depends(require(permissions.PROVIDERS_MANAGE))]
 
 HealthLabel = Literal["ok", "degraded", "down", "unknown"]
+LocalityLabel = Literal["local", "trusted", "external"]
 
 DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 # A key, or for Gemini a service-account JSON; each kind has its own tighter limit.
@@ -64,6 +66,8 @@ class ProviderOut(BaseModel):
     allows_custom_base_url: bool
     key_source: Literal["database", "environment"] | None
     health: HealthOut
+    # Where the provider runs, for the TLP policy of the AT Field.
+    locality: LocalityLabel
     # Present only for holders of ``providers.manage``.
     base_url: str | None = None
     settings: dict[str, Any] | None = None
@@ -81,6 +85,9 @@ class ModelOut(BaseModel):
 
 # Cloud metadata endpoints. Loopback and private ranges stay allowed: a local model
 # server is the intended use of a custom base URL.
+# From the most to the least trusted.
+LOCALITY_ORDER: tuple[str, ...] = ("local", "trusted", "external")
+
 FORBIDDEN_HOSTS = frozenset({"metadata.google.internal", "metadata", "instance-data"})
 
 
@@ -130,6 +137,7 @@ class ProviderPatch(StrictModel):
     # Write-only. ``""`` clears the stored key.
     api_key: ApiKey | None = None
     settings: dict[str, Any] | None = None
+    locality: LocalityLabel | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -151,7 +159,7 @@ class ProviderPatch(StrictModel):
 
     @model_validator(mode="after")
     def _no_null_required_fields(self) -> "ProviderPatch":
-        for name in ("enabled", "display_name", "settings"):
+        for name in ("enabled", "display_name", "settings", "locality"):
             if name in self.model_fields_set and getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
         return self
@@ -215,6 +223,7 @@ def _out(config: ResolvedProvider, *, manager: bool) -> ProviderOut:
         allows_custom_base_url=bool(spec and spec.allows_custom_base_url),
         key_source=config.key_source,
         health=recorded_health(config),
+        locality=config.locality,  # type: ignore[arg-type]  # checked by the database
     )
     if manager:
         out.base_url = (
@@ -314,6 +323,7 @@ async def update_provider(
     ):
         row.display_name = body.display_name
         changed.append("display_name")
+    destination_moved = False
     if "base_url" in fields and body.base_url != row.base_url:
         spec = registry.kind_spec(row.kind)
         if body.base_url and not (spec and spec.allows_custom_base_url):
@@ -349,6 +359,7 @@ async def update_provider(
         old_settings = dict(row.settings or {})
         moved = provider_settings.destination_changes(old_settings, new_settings)
         if moved:
+            destination_moved = True
             # Project and location decide where documents are sent, like the base URL.
             await _require_destination_right(db, ctx, row.id, "project or location")
         if old_settings.get("use_adc") != new_settings.get("use_adc"):
@@ -363,6 +374,8 @@ async def update_provider(
         )
         row.settings = new_settings
         changed.append("settings")
+    destination_moved = destination_moved or "base_url" in changed
+    _apply_locality(ctx, row, body, fields, destination_moved, changed, details)
 
     if changed:
         row.updated_by = ctx.user.id
@@ -383,6 +396,57 @@ async def update_provider(
         await _check_and_record(db, resolve(row), actor_id=ctx.user.id)
         await db.refresh(row)
     return _out(resolve(row), manager=True)
+
+
+CODE_LOCALITY_NOT_LOCAL = "locality_not_local"
+
+
+def _apply_locality(
+    ctx: AuthContext,
+    row: ProviderRow,
+    body: ProviderPatch,
+    fields: set[str],
+    destination_moved: bool,
+    changed: list[str],
+    details: dict[str, object],
+) -> None:
+    """Locality, decided on the destination as it stands after this request.
+
+    ``local`` needs a base URL whose host is local (``locality.host_is_local``), for
+    everybody. Moving towards local lets more TLP levels out: it always needs
+    ``collections.manage`` too. A new destination (base URL, project or location) that
+    is not local resets the locality to ``external`` unless this request sets it; a
+    ``trusted`` decision is never carried over to a new destination silently."""
+    url_local = host_is_local(effective_base_url(row.id, row.base_url))
+    explicit = body.locality if "locality" in fields else None
+    if explicit == Locality.LOCAL.value and not url_local:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            CODE_LOCALITY_NOT_LOCAL,
+            "Only a provider whose base URL points at a local host can be local",
+        )
+    if explicit is not None:
+        if explicit == row.locality:
+            return
+        if LOCALITY_ORDER.index(explicit) < LOCALITY_ORDER.index(row.locality) and not ctx.has(
+            permissions.COLLECTIONS_MANAGE
+        ):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN,
+                "permission_denied",
+                "Moving a provider towards local needs the collections.manage permission",
+            )
+        details["locality"] = {"before": row.locality, "after": explicit}
+        row.locality = explicit
+        changed.append("locality")
+    elif destination_moved and not url_local and row.locality != Locality.EXTERNAL.value:
+        details["locality"] = {
+            "before": row.locality,
+            "after": Locality.EXTERNAL.value,
+            "reset": "destination_changed",
+        }
+        row.locality = Locality.EXTERNAL.value
+        changed.append("locality")
 
 
 async def _require_destination_right(

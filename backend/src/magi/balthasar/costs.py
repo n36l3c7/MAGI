@@ -1,0 +1,109 @@
+"""Cost of answers: tokens times the price valid when the answer was made.
+
+Every number here comes from the usage ledger (``usage_events``), one row per answer
+that reported tokens, appended when the answer closes. It has no foreign key to
+messages or sessions: deleting a session or a user never lowers a cost, a report or a
+month-to-date total.
+
+Prices are versioned (``model_prices.valid_from``): the price of an answer is the row of
+its provider and model with the latest ``valid_from`` not after the answer's
+``created_at``. Adding a price never changes the cost of earlier answers. An answer with
+no such row (or whose row is an end marker, NULL prices) has an unknown cost:
+``answer_cost`` is NULL; month-to-date totals (budgets) count it as 0.
+
+Months are calendar months in UTC.
+"""
+
+from datetime import UTC, datetime
+from decimal import Decimal
+
+from sqlalchemy import func, literal, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from sqlalchemy.sql.elements import ColumnElement
+
+from magi.balthasar.models import ModelPrice, UsageEvent
+from magi.casper.models import Message, MessageStatus
+
+TOKENS_PER_UNIT = 1_000_000
+
+
+def answer_cost() -> ColumnElement[Decimal | None]:
+    """SQL expression: the cost of a ``UsageEvent`` row (correlated to ``UsageEvent``) at
+    the price valid when the answer was created; NULL when no price is known. Missing
+    token counts count as 0."""
+    price = aliased(ModelPrice)
+    cost = (
+        func.coalesce(UsageEvent.input_tokens, 0) * price.input_per_million
+        + func.coalesce(UsageEvent.output_tokens, 0) * price.output_per_million
+    ) / literal(TOKENS_PER_UNIT)
+    return (
+        select(cost)
+        .where(
+            price.provider_id == UsageEvent.provider_id,
+            price.model == UsageEvent.model,
+            price.valid_from <= UsageEvent.created_at,
+        )
+        .order_by(price.valid_from.desc())
+        .limit(1)
+        .correlate(UsageEvent)
+        .scalar_subquery()
+    )
+
+
+def month_start(now: datetime) -> datetime:
+    """Midnight UTC of the first day of ``now``'s month (UTC)."""
+    utc = now.astimezone(UTC)
+    return utc.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+async def month_to_date_costs(
+    db: AsyncSession, now: datetime, provider_ids: list[str] | None = None
+) -> dict[str, Decimal]:
+    """Provider id -> cost of its answers from the start of ``now``'s month up to
+    ``now`` (unknown prices count 0). Providers without answers are absent."""
+    stmt = (
+        select(UsageEvent.provider_id, func.sum(func.coalesce(answer_cost(), 0)))
+        .where(UsageEvent.created_at >= month_start(now), UsageEvent.created_at <= now)
+        .group_by(UsageEvent.provider_id)
+    )
+    if provider_ids is not None:
+        stmt = stmt.where(UsageEvent.provider_id.in_(provider_ids))
+    rows = (await db.execute(stmt)).all()
+    return {str(provider): Decimal(total or 0) for provider, total in rows}
+
+
+async def month_to_date_cost(db: AsyncSession, provider_id: str, now: datetime) -> Decimal:
+    """Cost of the provider's answers this month so far (unknown prices count 0)."""
+    return (await month_to_date_costs(db, now, [provider_id])).get(provider_id, Decimal(0))
+
+
+async def in_flight_worst_case(
+    db: AsyncSession, provider_id: str, now: datetime, max_tokens: int
+) -> Decimal:
+    """The most the provider's answers still streaming can add to the ledger in output:
+    for each, ``max_tokens`` at the output price in force ``now`` for its model
+    (unknown price: 0). Their input tokens are not known before they close."""
+    price = aliased(ModelPrice)
+    output_price = (
+        select(price.output_per_million)
+        .where(
+            price.provider_id == Message.provider,
+            price.model == Message.model,
+            price.valid_from <= now,
+        )
+        .order_by(price.valid_from.desc())
+        .limit(1)
+        .correlate(Message)
+        .scalar_subquery()
+    )
+    total = (
+        await db.execute(
+            select(func.sum(func.coalesce(output_price, 0))).where(
+                Message.role == "assistant",
+                Message.status == MessageStatus.STREAMING.value,
+                Message.provider == provider_id,
+            )
+        )
+    ).scalar_one()
+    return Decimal(total or 0) * max_tokens / TOKENS_PER_UNIT

@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import magi
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.registry import registry
+from magi.casper import instance_settings
 from magi.config import get_settings
 from magi.melchior import access, embedding, indexer
 from magi.melchior.models import Document, IndexStatus
@@ -277,7 +278,7 @@ def reset_cache() -> None:
 async def current(db: AsyncSession) -> SystemStatus:
     """The status, reused for ``MAGI_STATUS_CACHE_SECONDS``."""
     global _cache, _lock
-    ttl = get_settings().status_cache_seconds
+    ttl = instance_settings.effective().status_cache_seconds
     if ttl <= 0:
         return await compute(db)
     if _lock is None:

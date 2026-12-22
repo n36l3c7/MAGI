@@ -71,6 +71,8 @@ class ResolvedProvider:
     # Gemini: the Google Cloud project and location (settings, else environment).
     project: str | None = None
     location: str | None = None
+    # Where the provider runs, for the TLP policy (``local``, ``trusted``, ``external``).
+    locality: str = "external"
     # Last recorded health check (never a provider call at read time).
     health_status: str | None = None
     health_detail: str = ""
@@ -164,6 +166,7 @@ def resolve(row: ProviderRow, settings: Settings | None = None) -> ResolvedProvi
         base_url=base_url,
         project=project,
         location=location,
+        locality=row.locality,
         health_status=row.health_status,
         health_detail=row.health_detail or "",
         health_checked_at=row.health_checked_at,

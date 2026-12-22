@@ -14,6 +14,7 @@ from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from magi.casper import audit, permissions, session_access
@@ -110,6 +111,26 @@ async def export_session(
         media_type=MEDIA_TYPE,
         headers=attachment(chat.title, "session"),
     )
+
+
+class ExportMetaOut(BaseModel):
+    # The TLP of the Markdown header ("amber", "amber_strict", ...), null without sources.
+    tlp: str | None
+
+
+@router.get("/sessions/{session_id}/export/meta")
+async def export_session_meta(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ExportMetaOut:
+    """What the print page needs to show the export's banner: the same TLP, computed by
+    the same function and for the same reader as the Markdown file."""
+    found = await session_access.load(db, ctx, session_id)
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED))
+    try:
+        tlp = await session_export.header_tlp(db, found.chat, viewer)
+    except session_export.TooLarge:
+        raise api_error(
+            status.HTTP_413_CONTENT_TOO_LARGE, "export_too_large", "The session is too long"
+        ) from None
+    return ExportMetaOut(tlp=tlp)
 
 
 @router.get(

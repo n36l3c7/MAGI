@@ -52,7 +52,7 @@ from magi.casper.session_access import (
 from magi.casper.sse import Emit, sse_comment, sse_event
 from magi.config import get_settings
 from magi.db import get_sessionmaker
-from magi.orchestrator import queries, store
+from magi.orchestrator import pipeline, queries, store
 from magi.orchestrator.pipeline import PreparedContext
 from magi.orchestrator.queries import Viewer
 from magi.orchestrator.turn import Turn, abort_turn, run_turn
@@ -271,12 +271,14 @@ async def _decide_many(turn: "LiveTurn", subs: Iterable[Subscriber]) -> dict[Sub
 
 
 async def _visible_excluded(
-    excluded: list[dict[str, str]], subs: Iterable[Subscriber]
-) -> dict[Subscriber, list[dict[str, str]]]:
-    """The AT Field exclusions each subscriber may see: collections holding a document
-    they can see (as on the context endpoint). Nothing on failure."""
+    excluded: list[dict[str, Any]], subs: Iterable[Subscriber]
+) -> dict[Subscriber, list[dict[str, Any]]]:
+    """The AT Field exclusions each subscriber other than the asker may see: collections
+    holding a document they can see (as on the context endpoint). TLP entries count
+    documents the asker can read: never shown to anybody else. Nothing on failure."""
     subs = list(subs)
-    result: dict[Subscriber, list[dict[str, str]]] = {s: [] for s in subs}
+    result: dict[Subscriber, list[dict[str, Any]]] = {s: [] for s in subs}
+    excluded = pipeline.collection_entries(excluded)
     if not excluded or not subs:
         return result
     try:

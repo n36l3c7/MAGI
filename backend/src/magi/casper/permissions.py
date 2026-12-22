@@ -23,6 +23,7 @@ SETTINGS_MANAGE: Final = "settings.manage"
 FEEDBACK_READ: Final = "feedback.read"
 EVALUATION_READ: Final = "evaluation.read"
 EVALUATION_MANAGE: Final = "evaluation.manage"
+USAGE_READ: Final = "usage.read"
 
 PERMISSIONS: Final[dict[str, str]] = {
     SESSIONS_USE: "Create and use chat sessions",
@@ -41,6 +42,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     FEEDBACK_READ: "Review feedback left on answers",
     EVALUATION_READ: "Read evaluation cases and runs",
     EVALUATION_MANAGE: "Manage evaluation cases and start evaluation runs",
+    USAGE_READ: "Read usage and costs of every user and provider",
 }
 
 ALL_PERMISSIONS: Final[frozenset[str]] = frozenset(PERMISSIONS)

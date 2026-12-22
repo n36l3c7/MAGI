@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import audit, permissions, session_access
+from magi.casper import audit, instance_settings, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, Message, MessageStatus, SessionVisibility
@@ -25,7 +25,6 @@ from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.documents import DocumentOut, Title, document_out
 from magi.casper.schemas import StrictModel
 from magi.casper.session_access import require_owner
-from magi.config import get_settings
 from magi.melchior import access, extraction, service
 from magi.melchior.models import (
     Collection,
@@ -35,7 +34,7 @@ from magi.melchior.models import (
     DocumentVisibility,
     Tlp,
 )
-from magi.orchestrator import queries, store
+from magi.orchestrator import pipeline, queries, store
 from magi.orchestrator.models import (
     SessionCollection,
     SessionSource,
@@ -102,8 +101,16 @@ class ContextItemOut(BaseModel):
 
 
 class AtFieldExcludedOut(BaseModel):
+    """A collection left out (``reason: "collection"``; answers saved before reasons
+    existed read as such), or the documents of one TLP level left out by the TLP policy
+    (``reason: "tlp"``: ``id`` ``tlp:<level>``, ``name`` such as ``TLP:RED``, ``tlp``
+    and ``count``, documents the asker could read; shown to the asker only)."""
+
     id: str
     name: str
+    reason: Literal["collection", "tlp"] = "collection"
+    tlp: str | None = None
+    count: int | None = None
 
 
 class MessageContextOut(BaseModel):
@@ -266,7 +273,7 @@ async def set_source(
                     )
                 )
             ).scalar_one()
-            if pinned >= get_settings().session_max_pinned:
+            if pinned >= instance_settings.effective().session_max_pinned:
                 raise api_error(
                     status.HTTP_409_CONFLICT,
                     "pinned_limit_reached",
@@ -434,6 +441,8 @@ async def get_message_context(
     if not owner:
         # Reduced to what the viewer could have computed from the items they may read.
         composition = queries.viewer_composition(composition, view.items)
+        # TLP entries count documents the asker could read: theirs alone.
+        excluded = pipeline.collection_entries(excluded)
         ids = [uuid.UUID(e["id"]) for e in excluded]
         listed = await queries.visible_collection_ids(db, ids, viewer)
         excluded = [e for e in excluded if uuid.UUID(e["id"]) in listed]
@@ -445,7 +454,16 @@ async def get_message_context(
         prompt_version=saved.prompt_version,
         budget_tokens=saved.budget_tokens,
         composition=composition,
-        at_field_excluded=[AtFieldExcludedOut(id=e["id"], name=e["name"]) for e in excluded],
+        at_field_excluded=[
+            AtFieldExcludedOut(
+                id=e["id"],
+                name=e["name"],
+                reason=e.get("reason", "collection"),
+                tlp=e.get("tlp"),
+                count=e.get("count"),
+            )
+            for e in excluded
+        ],
         search_query=saved.search_query,
         created_at=saved.created_at,
         system_prompt=saved.system_prompt if show_prompt else None,

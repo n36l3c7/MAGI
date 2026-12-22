@@ -6,7 +6,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -18,6 +25,13 @@ DEFAULT_EMBEDDING_MODEL = "intfloat/multilingual-e5-base"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _SECRET_KEY_PLACEHOLDERS = frozenset({"change_me", "changeme"})
 _SECRET_KEY_HINT = 'generate one with: python -c "import secrets; print(secrets.token_urlsafe(48))"'  # noqa: S105
+
+
+def _off_or_at_least_5(value: float) -> float:
+    """0 (paused) or at least 5 seconds."""
+    if 0 < value < 5:
+        raise ValueError("must be 0 (paused) or at least 5 seconds")
+    return value
 
 
 class Settings(BaseSettings):
@@ -54,12 +68,13 @@ class Settings(BaseSettings):
         default=(), validation_alias="MAGI_TRUSTED_PROXIES"
     )
     # Background health checks of the enabled providers; 0 switches them off.
-    provider_health_interval_seconds: float = Field(
-        default=60.0, ge=0, validation_alias="MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS"
+    # 0 pauses them; otherwise every 5 seconds at the most often, every hour at the least.
+    provider_health_interval_seconds: Annotated[float, AfterValidator(_off_or_at_least_5)] = Field(
+        default=60.0, ge=0, le=3600, validation_alias="MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS"
     )
     # How long the status endpoint reuses its answer.
     status_cache_seconds: float = Field(
-        default=5.0, ge=0, validation_alias="MAGI_STATUS_CACHE_SECONDS"
+        default=5.0, ge=0, le=300, validation_alias="MAGI_STATUS_CACHE_SECONDS"
     )
 
     # Chat turns.
@@ -68,9 +83,11 @@ class Settings(BaseSettings):
     model_knowledge_default: bool = Field(
         default=True, validation_alias="MAGI_MODEL_KNOWLEDGE_DEFAULT"
     )
-    chat_max_tokens: int = Field(default=2048, ge=1, validation_alias="MAGI_CHAT_MAX_TOKENS")
+    chat_max_tokens: int = Field(
+        default=2048, ge=1, le=32000, validation_alias="MAGI_CHAT_MAX_TOKENS"
+    )
     chat_history_token_budget: int = Field(
-        default=8000, ge=1, validation_alias="MAGI_CHAT_HISTORY_TOKEN_BUDGET"
+        default=8000, ge=1, le=200_000, validation_alias="MAGI_CHAT_HISTORY_TOKEN_BUDGET"
     )
     # A `streaming` answer not touched for this long is considered crashed.
     chat_stream_stale_seconds: int = Field(
@@ -87,13 +104,15 @@ class Settings(BaseSettings):
     # Collaborative sessions: the floor lapses after this long without a draft update,
     # and one user may publish a draft at most this often.
     floor_idle_seconds: float = Field(
-        default=30.0, gt=0, validation_alias="MAGI_FLOOR_IDLE_SECONDS"
+        default=30.0, gt=0, le=3600, validation_alias="MAGI_FLOOR_IDLE_SECONDS"
     )
     draft_min_interval_ms: int = Field(
-        default=200, ge=0, validation_alias="MAGI_DRAFT_MIN_INTERVAL_MS"
+        default=200, ge=0, le=10_000, validation_alias="MAGI_DRAFT_MIN_INTERVAL_MS"
     )
     # Longest draft (characters); a message may be longer, its draft is then not shared.
-    draft_max_chars: int = Field(default=8000, ge=1, validation_alias="MAGI_DRAFT_MAX_CHARS")
+    draft_max_chars: int = Field(
+        default=8000, ge=1, le=100_000, validation_alias="MAGI_DRAFT_MAX_CHARS"
+    )
     # Live event streams (``/events``) one user may have open at once, across sessions.
     live_max_streams_per_user: int = Field(
         default=12, ge=1, validation_alias="MAGI_LIVE_MAX_STREAMS_PER_USER"
@@ -103,10 +122,10 @@ class Settings(BaseSettings):
     # provider reports it) minus the answer's max tokens minus the safety margin, never
     # more than the cap below.
     context_token_budget: int = Field(
-        default=16000, ge=256, validation_alias="MAGI_CONTEXT_TOKEN_BUDGET"
+        default=16000, ge=256, le=400_000, validation_alias="MAGI_CONTEXT_TOKEN_BUDGET"
     )
     context_safety_margin: int = Field(
-        default=1000, ge=0, validation_alias="MAGI_CONTEXT_SAFETY_MARGIN"
+        default=1000, ge=0, le=50_000, validation_alias="MAGI_CONTEXT_SAFETY_MARGIN"
     )
     # Chunks retrieved for a question, and best chunks of a pinned document too large
     # to be sent whole.
@@ -123,7 +142,7 @@ class Settings(BaseSettings):
     # A question with fewer words than this is a follow-up: the previous question is
     # added to the search query.
     context_followup_words: int = Field(
-        default=6, ge=0, validation_alias="MAGI_CONTEXT_FOLLOWUP_WORDS"
+        default=6, ge=0, le=200, validation_alias="MAGI_CONTEXT_FOLLOWUP_WORDS"
     )
 
     # Knowledge base: where original files are kept, and the upload size limit.
@@ -142,7 +161,7 @@ class Settings(BaseSettings):
     ocr_enabled: bool = Field(default=True, validation_alias="MAGI_OCR_ENABLED")
     ocr_max_pages: int = Field(default=50, ge=1, le=2000, validation_alias="MAGI_OCR_MAX_PAGES")
     ocr_timeout_seconds: float = Field(
-        default=120.0, gt=0, validation_alias="MAGI_OCR_TIMEOUT_SECONDS"
+        default=120.0, gt=0, le=1800, validation_alias="MAGI_OCR_TIMEOUT_SECONDS"
     )
     # Entities computed from text before a document is indexed: only this prefix is read.
     entities_preview_chars: int = Field(
@@ -187,15 +206,15 @@ class Settings(BaseSettings):
     )
 
     # Hybrid search: Reciprocal Rank Fusion constant, branch weights, candidates per branch.
-    search_rrf_k: int = Field(default=60, ge=1, validation_alias="MAGI_SEARCH_RRF_K")
+    search_rrf_k: int = Field(default=60, ge=1, le=1000, validation_alias="MAGI_SEARCH_RRF_K")
     search_weight_exact: float = Field(
-        default=1.0, ge=0, validation_alias="MAGI_SEARCH_WEIGHT_EXACT"
+        default=1.0, ge=0, le=10, validation_alias="MAGI_SEARCH_WEIGHT_EXACT"
     )
     search_weight_semantic: float = Field(
-        default=1.0, ge=0, validation_alias="MAGI_SEARCH_WEIGHT_SEMANTIC"
+        default=1.0, ge=0, le=10, validation_alias="MAGI_SEARCH_WEIGHT_SEMANTIC"
     )
     search_weight_entity: float = Field(
-        default=1.0, ge=0, validation_alias="MAGI_SEARCH_WEIGHT_ENTITY"
+        default=1.0, ge=0, le=10, validation_alias="MAGI_SEARCH_WEIGHT_ENTITY"
     )
     search_branch_limit: int = Field(
         default=50, ge=1, le=500, validation_alias="MAGI_SEARCH_BRANCH_LIMIT"
@@ -205,6 +224,13 @@ class Settings(BaseSettings):
     # unrelated ~0.66-0.76).
     search_semantic_min_similarity: float = Field(
         default=0.78, ge=-1, le=1, validation_alias="MAGI_SEARCH_SEMANTIC_MIN_SIMILARITY"
+    )
+
+    # Governance. ISO 4217 code shown next to costs (the prices entered by the admin are
+    # in this currency; nothing is converted). Days a new API key stays valid.
+    currency: str = Field(default="EUR", pattern=r"^[A-Z]{3}$", validation_alias="MAGI_CURRENCY")
+    api_key_max_days: int = Field(
+        default=90, ge=1, le=365, validation_alias="MAGI_API_KEY_MAX_DAYS"
     )
 
     @property

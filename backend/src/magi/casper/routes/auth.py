@@ -5,7 +5,7 @@ from typing import NoReturn
 
 from fastapi import APIRouter, Request, Response, status
 
-from magi.casper import auth_service, live
+from magi.casper import auth_service, instance_settings, live
 from magi.casper.auth_service import AuthServiceError, LoginOutcome
 from magi.casper.client_address import resolve_client_address
 from magi.casper.deps import (
@@ -166,7 +166,7 @@ async def me(ctx: SelfService) -> MeResponse:
         role=RoleRef.model_validate(ctx.role),
         permissions=sorted(ctx.permissions),
         mfa_required=ctx.mfa_required,
-        model_knowledge_default=get_settings().model_knowledge_default,
+        model_knowledge_default=instance_settings.effective().model_knowledge_default,
         session=SessionInfo(
             state=ctx.state,
             restriction=ctx.restriction,

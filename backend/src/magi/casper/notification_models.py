@@ -37,6 +37,7 @@ class NotificationKind(enum.StrEnum):
     FEEDBACK_RECEIVED = "feedback.received"
     PROVIDER_DOWN = "provider.down"
     EVALUATION_RUN_FINISHED = "evaluation.run_finished"
+    BUDGET_WARNING = "budget.warning"
 
 
 def _kind_check(table: str) -> CheckConstraint:

@@ -18,13 +18,14 @@ from sqlalchemy import Select, any_, case, func, literal, select
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from magi.casper import audit, live, permissions
+from magi.balthasar import tlp_policy
+from magi.balthasar.models import ProviderRow
+from magi.casper import audit, instance_settings, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
 from magi.casper.models import User
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import Page, StrictModel
-from magi.config import get_settings
 from magi.melchior import access, extraction, service, storage
 from magi.melchior.formats import base as base_formats
 from magi.melchior.models import (
@@ -78,6 +79,14 @@ def _ocr_out(raw: Any) -> OcrOut | None:
     return OcrOut(pages=pages, ocr_pages=ocr_pages, mean_confidence=confidence)
 
 
+class ProviderReach(BaseModel):
+    """A provider that may read the document (collection list narrowed by the document's
+    own list) and whether the TLP policy keeps it from the document all the same."""
+
+    provider_id: str
+    tlp_excluded: bool
+
+
 class DocumentOut(BaseModel):
     id: uuid.UUID
     collection_id: uuid.UUID
@@ -91,6 +100,8 @@ class DocumentOut(BaseModel):
     tlp: str
     visibility: str
     allowed_providers: list[str] | None
+    # Providers allowed by the collection and the document, each with the TLP verdict.
+    providers: list[ProviderReach] = Field(default_factory=list)
     current_version_id: uuid.UUID | None
     current_version: int | None
     index_status: str
@@ -315,12 +326,45 @@ def _build(
     )
 
 
+async def attach_reach(db: DbSession, items: list[DocumentOut]) -> list[DocumentOut]:
+    """Fill ``providers`` of each item: the collection's providers narrowed by the
+    document's own list, each with whether the TLP policy excludes it (one query for the
+    collections, one for the localities, the policy from its cache)."""
+    if not items:
+        return items
+    collections = {
+        cid: list(allowed)
+        for cid, allowed in (
+            await db.execute(
+                select(Collection.id, Collection.allowed_providers).where(
+                    Collection.id.in_({i.collection_id for i in items})
+                )
+            )
+        ).all()
+    }
+    localities = dict((await db.execute(select(ProviderRow.id, ProviderRow.locality))).all())
+    policy = await tlp_policy.get_policy(db)
+    for item in items:
+        providers = set(collections.get(item.collection_id, []))
+        if item.allowed_providers is not None:
+            providers &= set(item.allowed_providers)
+        item.providers = [
+            ProviderReach(
+                provider_id=p,
+                tlp_excluded=not policy.permits(item.tlp, localities.get(p, "external")),
+            )
+            for p in sorted(providers)
+        ]
+    return items
+
+
 async def document_out(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> DocumentOut:
     """Serialize a document the caller has already been authorized for."""
     # access: authorized — every caller loaded or created this id through a predicate
     stmt = _select_out().where(Document.id == doc_id)
     row = (await db.execute(stmt)).one()
-    return _build(row[0], row[1], row[2], row[3], ctx.user.id, row[4])
+    out = _build(row[0], row[1], row[2], row[3], ctx.user.id, row[4])
+    return (await attach_reach(db, [out]))[0]
 
 
 def _filename(title: str, mime: str | None) -> str:
@@ -413,7 +457,9 @@ async def list_documents(
         )
     ).all()
     return Page(
-        items=[_build(r[0], r[1], r[2], r[3], ctx.user.id, r[4]) for r in rows],
+        items=await attach_reach(
+            db, [_build(r[0], r[1], r[2], r[3], ctx.user.id, r[4]) for r in rows]
+        ),
         total=total,
         limit=page.limit,
         offset=page.offset,
@@ -485,19 +531,19 @@ async def import_document(
 
     # Reading and extracting take time: no database lock is held meanwhile. The
     # collection is checked (and share-locked) right before the insert.
-    limit = get_settings().max_upload_mb * 1024 * 1024
+    limit = instance_settings.effective().max_upload_mb * 1024 * 1024
     data = await file.read(limit + 1)
     if len(data) > limit:
         raise api_error(
             status.HTTP_413_CONTENT_TOO_LARGE,
             "file_too_large",
-            f"The file exceeds the {get_settings().max_upload_mb} MB limit",
+            f"The file exceeds the {instance_settings.effective().max_upload_mb} MB limit",
         )
     if not data:
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, "empty_file", "The file is empty")
     name = extraction.clean_filename(file.filename)
     try:
-        settings = get_settings()
+        settings = instance_settings.effective()
         extracted = await extraction.extract_isolated(
             name,
             data,

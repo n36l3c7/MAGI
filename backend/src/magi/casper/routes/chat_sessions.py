@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import service as provider_service
 from magi.balthasar.registry import ProviderUnavailable, registry
-from magi.casper import audit, live, notify, permissions, session_access
+from magi.casper import audit, instance_settings, live, notify, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, SessionMember, SessionVisibility, TeamAccess, User
@@ -231,7 +231,7 @@ async def create_session(body: ChatSessionCreate, ctx: Member, db: DbSession) ->
         model_knowledge=(
             body.model_knowledge
             if body.model_knowledge is not None
-            else get_settings().model_knowledge_default
+            else instance_settings.effective().model_knowledge_default
         ),
     )
     db.add(chat)

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import func, select
 
 from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
-from magi.casper import floor, live, permissions, session_access
+from magi.casper import budget, floor, instance_settings, live, permissions, session_access
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
 from magi.casper.models import Message, MessageStatus, SessionVisibility, User
 from magi.casper.routes.common import Pagination
@@ -30,7 +30,6 @@ from magi.casper.schemas import (
     Page,
 )
 from magi.casper.sse import Emit, EventStreamResponse
-from magi.config import get_settings
 from magi.orchestrator import feedback, store
 from magi.orchestrator.pipeline import PastMessage, TurnInput
 from magi.orchestrator.queries import (
@@ -153,7 +152,7 @@ async def post_message(
     db: DbSession,
     clock: ClockDep,
 ) -> Response:
-    settings = get_settings()
+    settings = instance_settings.effective()
     lease: ProviderLease | None = None
     try:
         found = await session_access.load(db, ctx, session_id, lock=True)
@@ -168,6 +167,16 @@ async def post_message(
             raise api_error(status.HTTP_409_CONFLICT, exc.code, exc.message) from None
 
         now = clock.now()
+        # Before anything is stored, searched or sent: a provider over its monthly
+        # budget with the hard stop on takes no new question.
+        try:
+            await budget.enforce(chat.provider, now)
+        except budget.BudgetExceeded:
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                budget.CODE_BUDGET_EXCEEDED,
+                "The monthly budget of this provider is exhausted",
+            ) from None
         await store.expire_stale(
             db,
             now=now,

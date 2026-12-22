@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 import anyio
@@ -125,19 +126,26 @@ async def refresh_all(maker: async_sessionmaker[AsyncSession] | None = None) -> 
 class HealthMonitor:
     """Background task: ``refresh_all`` every ``interval`` seconds (first run at start)."""
 
-    def __init__(self, interval: float) -> None:
-        self.interval = interval
+    def __init__(self, interval: float | Callable[[], float]) -> None:
+        # A callable is read before every wait, so a changed setting applies at once
+        # (starting the loop, however, needs a non-zero interval at start-up).
+        self._interval = interval
         self._task: asyncio.Task[None] | None = None
 
     async def _loop(self) -> None:
         while True:
-            try:
-                await refresh_all()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # database down, ...
-                log.warning("Provider health refresh failed: %s", type(exc).__name__)
-            await asyncio.sleep(self.interval)
+            if self.interval > 0:  # a setting changed to 0 pauses the checks
+                try:
+                    await refresh_all()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # database down, ...
+                    log.warning("Provider health refresh failed: %s", type(exc).__name__)
+            await asyncio.sleep(self.interval if self.interval > 0 else 1.0)
+
+    @property
+    def interval(self) -> float:
+        return float(self._interval() if callable(self._interval) else self._interval)
 
     def start(self) -> None:
         if self._task is None and self.interval > 0:

@@ -11,7 +11,7 @@ from magi import __version__
 from magi.balthasar.adapters import register_all
 from magi.balthasar.health import HealthMonitor
 from magi.balthasar.registry import registry
-from magi.casper import live
+from magi.casper import instance_settings, live
 from magi.casper.clock import SystemClock
 from magi.casper.errors import install_error_handlers
 from magi.casper.health import router as health_router
@@ -60,11 +60,12 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await check_embedding_model()
     except Exception as exc:  # the database may not be up yet; the indexer checks too
         log.warning("Embedding model check skipped: %s", type(exc).__name__)
+    await instance_settings.refresh_if_stale()
     worker: indexer.IndexerWorker | None = None
     if get_settings().indexer_enabled:
         worker = indexer.IndexerWorker()
         worker.start()
-    monitor = HealthMonitor(get_settings().provider_health_interval_seconds)
+    monitor = HealthMonitor(lambda: instance_settings.effective().provider_health_interval_seconds)
     monitor.start()
     live.reset()
     yield
@@ -87,13 +88,15 @@ def create_app() -> FastAPI:
     app.add_middleware(
         UploadLimitMiddleware,
         path="/api/v1/documents/import",
-        max_bytes=lambda: get_settings().max_upload_mb * 1024 * 1024,
+        max_bytes=lambda: instance_settings.effective().max_upload_mb * 1024 * 1024,
     )
     app.add_middleware(
         UploadLimitMiddleware,
         path="/api/v1/evaluation/cases/import",
         max_bytes=lambda: evaluation.MAX_YAML_BYTES,
     )
+    # Outermost: the overrides are fresh before anything else reads a setting.
+    app.add_middleware(instance_settings.InstanceSettingsMiddleware)
     app.include_router(health_router)
     app.include_router(api_router)
     return app
