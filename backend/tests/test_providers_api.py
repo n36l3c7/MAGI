@@ -99,7 +99,7 @@ async def test_reader_sees_state_but_no_configuration(
         assert set(p) == {
             "id", "display_name", "kind", "enabled", "configured", "requires_key", "credential",
             "allows_custom_base_url", "key_source", "health", "base_url", "settings",
-            "setting_keys", "key_unreadable",
+            "setting_keys", "key_unreadable", "locality",
         }  # fmt: skip
         assert p["base_url"] is None and p["settings"] is None and p["setting_keys"] is None
         assert p["key_unreadable"] is None
@@ -293,10 +293,12 @@ async def test_patch_other_fields_and_noop(
     assert body["settings"] == {"strip_reasoning": False}
     events = await audit_events(db_session, "provider.updated")
     assert events[-1].details == {
-        "changed": ["enabled", "display_name", "base_url", "settings"],
+        "changed": ["enabled", "display_name", "base_url", "settings", "locality"],
         "enabled": {"before": True, "after": False},
         "base_url": {"before": None, "after": "http://ollama.internal:11434"},
         "settings_keys": ["strip_reasoning"],
+        # A dotted name that is not a private address is not local: the locality resets.
+        "locality": {"before": "local", "after": "external", "reset": "destination_changed"},
     }
     # Setting values are not logged, only which keys changed.
     assert "False" not in str(events[-1].details["settings_keys"])
@@ -566,7 +568,15 @@ async def test_changing_base_url_clears_the_stored_key(
     assert (await row(db_session, "local")).api_key_encrypted is None
     details = [e.details for e in await audit_events(db_session, "provider.updated")]
     changes = [d["changed"] for d in details]
-    assert changes.count(["base_url", "api_key"]) == 3 and changes.count(["api_key"]) == 1
+    assert changes.count(["base_url", "api_key"]) == 2 and changes.count(["api_key"]) == 1
+    # Cleared, the address falls back to the environment (none in the tests): not local,
+    # so the locality resets to external in the same change.
+    (cleared,) = [d for d in details if d["changed"] == ["base_url", "api_key", "locality"]]
+    assert cleared["locality"] == {
+        "before": "local",
+        "after": "external",
+        "reset": "destination_changed",
+    }
     assert {"before": "http://b:2", "after": None} in [d.get("base_url") for d in details]
 
     await c.patch(f"{URL}/local", json={"api_key": "k-3"})

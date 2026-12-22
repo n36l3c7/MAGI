@@ -14,6 +14,7 @@ from magi.melchior import indexer
 from magi.melchior.embedding import FakeEmbedder
 from magi.melchior.search import analyze, make_snippet
 from tests.conftest import ClientFor, MakeUser
+from tests.helpers import set_locality
 
 pytestmark = pytest.mark.integration
 
@@ -328,7 +329,9 @@ async def test_collection_provider_and_exclusion_filters(
     editor: AsyncClient,
     general_id: str,
     fake_embedder: FakeEmbedder,
+    db_session: AsyncSession,
 ) -> None:
+    await set_locality(db_session, "claude", "trusted")  # the lists alone decide here
     local_only = await make_collection(make_user, client_for, "Local only", ["local"])
     in_general = await make_doc(editor, general_id, "Narwhal playbook 10.20.30.40")
     in_local = await make_doc(editor, local_only, "Narwhal playbook 10.20.30.40")
@@ -366,6 +369,7 @@ async def test_provider_removed_from_collection_hides_its_documents(
     db_session: AsyncSession,
     fake_embedder: FakeEmbedder,
 ) -> None:
+    await set_locality(db_session, "claude", "trusted")  # the lists alone decide here
     did = await make_doc(editor, general_id, "Axolotl report 172.16.5.4")
     assert did in doc_ids(await search(editor, "172.16.5.4", provider_id="claude"))
     await db_session.execute(

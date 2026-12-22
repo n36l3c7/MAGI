@@ -139,7 +139,9 @@ async def test_selecting_the_disallowed_collection_changes_nothing(scene: Scene)
     assert CLOUD not in sent(scene.fake) and RESTRICTED not in sent(scene.fake)
     assert OPEN in sent(scene.fake)
     assert CLOUD not in await surfaces(scene.author, sid, events)
-    assert phases(events)[1]["excluded"] == [{"id": scene.cloud, "name": "Cloud only"}]
+    assert phases(events)[1]["excluded"] == [
+        {"id": scene.cloud, "name": "Cloud only", "reason": "collection"}
+    ]
 
 
 @pytest.mark.parametrize("key", ["cloud", "restricted"])

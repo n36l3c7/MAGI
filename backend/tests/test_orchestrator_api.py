@@ -288,7 +288,9 @@ async def test_collection_selection_and_at_field_phase(
     sid = await new_session(ac)
     events = await ask(ac, sid, "kerberoasting detection")
     # None chosen: collections holding something the owner can see, refusing ``local``.
-    assert phases(events)[1]["excluded"] == [{"id": cloud_only, "name": "Cloud only"}]
+    assert phases(events)[1]["excluded"] == [
+        {"id": cloud_only, "name": "Cloud only", "reason": "collection"}
+    ]
     turn = sent_turn(fake_provider)
     assert "GENERALMARKER" in turn and "INTELMARKER" in turn and "CLOUDMARKER" not in turn
 
@@ -298,11 +300,15 @@ async def test_collection_selection_and_at_field_phase(
         )
     await db_session.commit()
     events = await ask(ac, sid, "kerberoasting detection again")
-    assert phases(events)[1]["excluded"] == [{"id": cloud_only, "name": "Cloud only"}]
+    assert phases(events)[1]["excluded"] == [
+        {"id": cloud_only, "name": "Cloud only", "reason": "collection"}
+    ]
     turn = sent_turn(fake_provider)
     assert "INTELMARKER" in turn and "GENERALMARKER" not in turn and "CLOUDMARKER" not in turn
     (_, ctx) = await contexts(db_session, sid)
-    assert ctx.at_field_excluded == [{"id": cloud_only, "name": "Cloud only"}]
+    assert ctx.at_field_excluded == [
+        {"id": cloud_only, "name": "Cloud only", "reason": "collection"}
+    ]
 
 
 async def test_pinned_and_excluded(

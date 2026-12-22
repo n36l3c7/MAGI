@@ -220,6 +220,7 @@ async def test_a_role_with_exactly_one_permission_can_do_that_action(
         "audit.read": ("GET", "/audit", None, 200),
         "settings.manage": ("GET", "/settings/security", None, 200),
         "feedback.read": ("GET", "/feedback", None, 200),
+        "usage.read": ("GET", "/usage", None, 200),
     }
     for permission, (method, path, body, expected) in actions.items():
         c = await client_for(await make_user(permissions=[permission]))

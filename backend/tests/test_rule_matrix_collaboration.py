@@ -127,6 +127,7 @@ SPECS: dict[tuple[str, str], Spec] = {
     ("POST", "/api/v1/sessions/{session_id}/save-as-document"): Spec("owner", 201),
     ("GET", "/api/v1/sessions/{session_id}/sources"): Spec("read", 200),
     ("GET", "/api/v1/sessions/{session_id}/export"): Spec("read", 200),
+    ("GET", "/api/v1/sessions/{session_id}/export/meta"): Spec("read", 200),
     ("PUT", "/api/v1/sessions/{session_id}/sources/{document_id}"): Spec(
         "owner", 200, {"state": "none"}
     ),
