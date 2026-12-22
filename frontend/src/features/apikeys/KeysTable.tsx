@@ -149,7 +149,7 @@ export function KeysTable({ keys, caption, onRevoke }: KeysTableProps) {
   ];
 
   return (
-    <>
+    <div className={styles.keys}>
       <DataTable
         caption={caption}
         columns={columns}
@@ -163,6 +163,6 @@ export function KeysTable({ keys, caption, onRevoke }: KeysTableProps) {
         })}
       />
       <ContextMenu menu={menu} label={t('apiKeys.menu.label')} items={items} />
-    </>
+    </div>
   );
 }

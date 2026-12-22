@@ -121,3 +121,28 @@
   text-transform: uppercase;
   color: var(--color-text-muted);
 }
+
+/* Eight columns must fit beside the sidebar on a 1024 px screen: headings and cells wrap,
+   and what still does not fit scrolls inside the frame, with a shaded edge that says so. */
+.keys {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.keys > div:first-child {
+  background:
+    linear-gradient(to left, var(--color-bg) 30%, transparent) right / 3rem 100% no-repeat local,
+    linear-gradient(to left, var(--line-orange), transparent) right / 1rem 100% no-repeat scroll;
+}
+
+.keys th,
+.keys td {
+  padding-inline: var(--space-2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.keys table thead th {
+  white-space: normal;
+  overflow-wrap: normal;
+}

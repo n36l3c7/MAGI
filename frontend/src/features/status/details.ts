@@ -94,3 +94,45 @@ export function readBalthasar(details: Obj | null): ProviderStatusRow[] {
     };
   });
 }
+
+export const UPTIME_PERIODS = ['24h', '7d', '30d'] as const;
+export type UptimePeriod = (typeof UPTIME_PERIODS)[number];
+
+export interface Uptime {
+  period: UptimePeriod;
+  /** Share of the known time the module was not down; null when nothing is known. */
+  percent: number | null;
+  unknownSeconds: number;
+}
+
+/** `details.uptime` of a module; empty when the server does not send it. */
+export function readUptime(details: Obj | null): Uptime[] {
+  const all = obj(obj(details)['uptime']);
+  return UPTIME_PERIODS.flatMap((period) => {
+    if (!(period in all)) return [];
+    const window = obj(all[period]);
+    return [
+      {
+        period,
+        percent: num(window['percent']),
+        unknownSeconds: num(window['unknown_seconds']) ?? 0,
+      },
+    ];
+  });
+}
+
+export interface Runtime {
+  answersInProgress: number | null;
+  disk: { total: number; free: number } | null;
+}
+
+export function readRuntime(details: Obj | null): Runtime {
+  const d = obj(details);
+  const disk = obj(d['disk']);
+  const total = num(disk['total_bytes']);
+  const free = num(disk['free_bytes']);
+  return {
+    answersInProgress: num(d['answers_in_progress']),
+    disk: total !== null && free !== null ? { total, free } : null,
+  };
+}

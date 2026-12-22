@@ -130,7 +130,8 @@ describe('Console view: layout and data', () => {
     expect(board().querySelectorAll('[data-module]')).toHaveLength(3);
     expect(providerCells()).toHaveLength(2);
     expect(inBoard().getByText('versione 0.10.0')).toBeInTheDocument();
-    expect(screen.getByText('118 su 120')).toBeInTheDocument();
+    // On one line, in its compact form where the full one does not fit.
+    expect(screen.getByText(/^118( su |\/)120$/)).toBeInTheDocument();
     expect(await screen.findByText('Politica TLP')).toBeInTheDocument();
     // Neither permission: no usage block and no events block.
     expect(screen.queryByText('Consumi del mese')).toBeNull();

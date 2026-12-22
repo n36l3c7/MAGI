@@ -10,7 +10,7 @@ import { currentMonth, formatCost } from '../governance/usageFormat';
 import { useTlpPolicy } from '../resources/tlp';
 import { actionLabel } from '../team/actionLabels';
 import type { ReadBlock } from './consoleLayout';
-import { readMelchior } from './details';
+import { readMelchior, readRuntime } from './details';
 
 const EVENT_COUNT = 5;
 
@@ -61,11 +61,22 @@ export function readBlocks(
 ): { left: ReadBlock[]; right: ReadBlock[] } {
   const left: ReadBlock[] = [];
   const right: ReadBlock[] = [];
-  const row = (label: string, value: string) => ({ id: label, label, value });
+  const row = (label: string, value: string, extra: Partial<ReadBlock['rows'][number]> = {}) => ({
+    id: label,
+    label,
+    value,
+    ...extra,
+  });
   if (status) {
     const melchior = readMelchior(status.melchior.details);
     const rows = [];
-    if (melchior.model) rows.push(row(t('status.console.embedding'), melchior.model));
+    if (melchior.model) {
+      rows.push(
+        row(t('status.console.embedding'), melchior.model, {
+          short: { value: melchior.model.replace(/^multilingual-/, '') },
+        }),
+      );
+    }
     if (melchior.ready !== null && melchior.total !== null) {
       rows.push(
         row(
@@ -74,11 +85,30 @@ export function readBlocks(
             ready: formatNumber(melchior.ready),
             total: formatNumber(melchior.total),
           }),
+          {
+            short: {
+              label: t('status.console.documentsShort'),
+              value: `${formatNumber(melchior.ready)}/${formatNumber(melchior.total)}`,
+            },
+          },
         ),
       );
     }
     if (melchior.error !== null) {
-      rows.push(row(t('status.console.errors'), formatNumber(melchior.error)));
+      rows.push(
+        row(t('status.console.errors'), formatNumber(melchior.error), {
+          short: { label: t('status.console.errorsShort') },
+        }),
+      );
+    }
+    const answering = readRuntime(status.casper.details).answersInProgress;
+    if (answering !== null) {
+      rows.push(
+        row(t('status.console.answering'), formatNumber(answering), {
+          short: { label: t('status.console.answeringShort') },
+          optional: true,
+        }),
+      );
     }
     if (rows.length > 0) {
       left.push({ id: 'instance', title: t('status.console.instanceTitle'), rows });
@@ -88,9 +118,16 @@ export function readBlocks(
     left.push({
       id: 'tlp',
       title: t('status.console.tlp'),
-      rows: TLP_LEVELS.filter((level) => tlp[level]).map((level) =>
-        row(`TLP:${level.toUpperCase().replace('_', '+')}`, t(`governance.tlp.${tlp[level]}`)),
-      ),
+      rows: TLP_LEVELS.filter((level) => tlp[level]).map((level) => {
+        const name = level.toUpperCase().replace('_', '+');
+        return row(`TLP:${name}`, t(`governance.tlp.${tlp[level]}`), {
+          // The title of the block says TLP already.
+          short: {
+            label: name.replace('+STRICT', '+S'),
+            value: t(`status.console.tlpShort.${tlp[level]!}`),
+          },
+        });
+      }),
     });
   }
   if (usage) {
@@ -99,8 +136,12 @@ export function readBlocks(
       title: t('status.console.usage'),
       rows: [
         row(t('status.console.answers'), formatNumber(usage.totals.answers)),
-        row(t('status.console.tokensIn'), formatNumber(usage.totals.input_tokens)),
-        row(t('status.console.tokensOut'), formatNumber(usage.totals.output_tokens)),
+        row(t('status.console.tokensIn'), formatNumber(usage.totals.input_tokens), {
+          short: { label: t('status.console.tokensInShort') },
+        }),
+        row(t('status.console.tokensOut'), formatNumber(usage.totals.output_tokens), {
+          short: { label: t('status.console.tokensOutShort') },
+        }),
         row(t('status.console.cost'), formatCost(usage.totals.cost, usage.currency)),
       ],
     });

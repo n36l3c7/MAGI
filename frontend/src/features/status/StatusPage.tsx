@@ -19,7 +19,8 @@ import type { ModuleId } from '../shell/useSystemStatus';
 import { formatClock, isFailing, orderModules, type ModuleView, type ProviderCell } from './board';
 import { StatusFrame } from './StatusFrame';
 import { DeliberationBoard } from './DeliberationBoard';
-import { BalthasarDetails, CasperDetails, MelchiorDetails } from './ModuleDetails';
+import { HistoryPanel } from './HistoryPanel';
+import { BalthasarDetails, CasperDetails, MelchiorDetails, UptimeDetails } from './ModuleDetails';
 import styles from './StatusPage.module.css';
 import { useBoard, useProviderMenu, useRefresh } from './useBoard';
 
@@ -118,6 +119,7 @@ export function StatusBoard() {
           />
         ))}
       </div>
+      {query.data?.detailed ? <HistoryPanel providers={model.providers} /> : null}
       {query.data && !query.data.detailed ? (
         <p className={styles.note}>{t('status.noDetails')}</p>
       ) : null}
@@ -175,6 +177,7 @@ function ModuleCard({
           {module.id === 'balthasar' ? (
             <BalthasarDetails details={details} bindProvider={bindProvider} />
           ) : null}
+          <UptimeDetails details={details} />
         </div>
       ) : null}
     </Card>

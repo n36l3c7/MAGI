@@ -41,7 +41,8 @@ export function NewDocumentPage() {
         collection_id: values.collectionId,
         content,
         doc_type: values.docType,
-        tlp: values.tlp,
+        // Only an import can ask for the marking of a file.
+        tlp: values.tlp === 'as_stated' ? 'amber' : values.tlp,
         visibility: values.visibility,
         tags: values.tags,
       }),

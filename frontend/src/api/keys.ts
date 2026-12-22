@@ -11,6 +11,8 @@ import type {
 export const queryKeys = {
   session: ['auth', 'session'] as const,
   status: ['status'] as const,
+  /** Under `status`, so that a refresh of the status reads the history again. */
+  statusHistory: (module: string) => ['status', 'history', module] as const,
   providers: ['providers'] as const,
   providerModels: (id: string) => ['providers', id, 'models'] as const,
   collections: ['collections'] as const,
@@ -40,6 +42,7 @@ export const queryKeys = {
   sources: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'sources'] as const,
   sessionCollections: (sessionId: Uuid) =>
     ['sessions', 'detail', sessionId, 'collections'] as const,
+  messageEntities: (messageId: Uuid) => ['messages', messageId, 'entities'] as const,
   messageContext: (messageId: Uuid) => ['messages', messageId, 'context'] as const,
   usedVersion: (sessionId: Uuid, documentId: Uuid, number: number) =>
     ['sessions', 'detail', sessionId, 'sources', documentId, 'versions', number] as const,
@@ -56,6 +59,7 @@ export const queryKeys = {
   sessionSearch: (params: unknown) => ['sessions', 'search', params] as const,
   notifications: ['notifications'] as const,
   notificationsUnread: ['notifications', 'unread'] as const,
+  notificationLists: ['notifications', 'list'] as const,
   notificationList: (params: unknown) => ['notifications', 'list', params] as const,
   notificationPreferences: ['notifications', 'preferences'] as const,
   usage: (params: unknown) => ['usage', 'all', params] as const,

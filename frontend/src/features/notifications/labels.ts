@@ -2,7 +2,7 @@ import type { NotificationItem, NotificationLink } from '../../api/notifications
 import { paths } from '../../app/paths';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
-import { evalPaths } from '../quality/labels';
+import { evalPaths, formatMetric, METRIC_KEYS } from '../quality/labels';
 import { resourcePaths } from '../resources/paths';
 
 export const NOTIFICATIONS_PATH = '/notifiche';
@@ -33,6 +33,13 @@ export function notificationText(item: NotificationItem): string {
 
   switch (item.kind) {
     case 'session.invited':
+      if (p.scope === 'team') {
+        return p.actor_name
+          ? t('notifications.sentences.teamShared', { actor, session: title ? `«${title}»` : '' })
+          : t('notifications.sentences.teamSharedNoActor', {
+              session: title ? `«${title}»` : '',
+            });
+      }
       return p.actor_name
         ? t('notifications.sentences.invited', { actor, session: toSession })
         : t('notifications.sentences.invitedNoActor', { session: toSession });
@@ -66,12 +73,34 @@ export function notificationText(item: NotificationItem): string {
         ? t('notifications.sentences.apiKeyExpiring', { key_name: p.key_name })
         : t('notifications.sentences.apiKeyExpiringPlain');
     case 'evaluation.run_finished':
-      return p.run_label
-        ? t('notifications.sentences.runFinished', { label: p.run_label })
-        : t('notifications.sentences.runFinishedPlain');
+      return runText(p);
     default:
       return t('notifications.generic');
   }
+}
+
+/** The outcome of an evaluation run: how it ended and the figures that were measured. */
+function runText(p: NotificationItem['params']): string {
+  const label = p.run_label;
+  if (p.status === 'failed') {
+    return label
+      ? t('notifications.sentences.runFailed', { label })
+      : t('notifications.sentences.runFailedPlain');
+  }
+  const head = label
+    ? t('notifications.sentences.runFinished', { label })
+    : t('notifications.sentences.runFinishedPlain');
+  const facts: string[] = [];
+  if (p.cases !== undefined) facts.push(t('notifications.sentences.cases', { count: p.cases }));
+  if (p.failed_cases !== undefined) {
+    facts.push(t('notifications.sentences.failedCases', { count: p.failed_cases }));
+  }
+  for (const key of METRIC_KEYS) {
+    const value = Number(p[key]);
+    if (p[key] === undefined || Number.isNaN(value)) continue;
+    facts.push(`${t(`notifications.metrics.${key}`)} ${formatMetric(key, value)}`);
+  }
+  return facts.length > 0 ? `${head} ${facts.join(' · ')}.` : head;
 }
 
 /** Where a notification leads; null when there is nothing to open. */

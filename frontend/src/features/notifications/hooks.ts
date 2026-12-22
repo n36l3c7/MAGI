@@ -1,12 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { notificationsApi, type NotificationItem } from '../../api/notifications';
+import { useMe } from '../../api/auth';
+import {
+  notificationsApi,
+  type NotificationItem,
+  type NotificationPage,
+} from '../../api/notifications';
 import { queryKeys } from '../../api/keys';
 import { useToast, type MenuItem } from '../../components';
 import { t } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 import { NOTIFICATIONS_PATH, notificationPath } from './labels';
+import { startNotificationFeed } from './stream';
 
 export const POLL_MS = 60_000;
 export const PANEL_SIZE = 20;
@@ -19,15 +25,55 @@ const errorText = (error: unknown) =>
   });
 
 /**
- * The bell's count: `GET /notifications?unread=true&limit=1` every 60 s and whenever the window
- * comes back to the front. No live push in this wave.
+ * Keeps the unread count and the cached lists up to date from the live feed. True while a
+ * stream (of this tab or of another) is delivering; false means the caller must poll.
+ */
+function useNotificationFeed(): boolean {
+  const queryClient = useQueryClient();
+  const userId = useMe()?.user.id;
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    if (!userId) return;
+    const abort = new AbortController();
+    startNotificationFeed({
+      userId,
+      signal: abort.signal,
+      onLive: setLive,
+      onEvent: (name, data) => {
+        if (!name.startsWith('notifications.')) return;
+        const unread = data['unread'];
+        if (typeof unread === 'number') {
+          // A request already on its way would answer with the older count.
+          void queryClient.cancelQueries({ queryKey: queryKeys.notificationsUnread });
+          queryClient.setQueryData<NotificationPage>(queryKeys.notificationsUnread, (old) => ({
+            items: old?.items ?? [],
+            total: unread,
+            unread,
+          }));
+        }
+        void queryClient.invalidateQueries({ queryKey: queryKeys.notificationLists });
+      },
+    });
+    return () => {
+      abort.abort();
+      setLive(false);
+    };
+  }, [queryClient, userId]);
+  return live;
+}
+
+/**
+ * The bell's count. It comes from the live stream; without one, from
+ * `GET /notifications?unread=true&limit=1` every 60 s. Either way it is read again whenever
+ * the window comes back to the front.
  */
 export function useUnreadCount(): number {
   const queryClient = useQueryClient();
+  const live = useNotificationFeed();
   const query = useQuery({
     queryKey: queryKeys.notificationsUnread,
     queryFn: ({ signal }) => notificationsApi.list({ unread: true, limit: 1 }, { signal }),
-    refetchInterval: POLL_MS,
+    refetchInterval: live ? false : POLL_MS,
     refetchOnWindowFocus: false,
     staleTime: 0,
     retry: false,

@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { t } from '../i18n';
 import styles from './Markdown.module.css';
 import { cx } from './cx';
+import { ENTITY_ATTRIBUTE, entityPlugin, type MarkedEntity } from './entityMarks';
 
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 
@@ -118,6 +119,12 @@ const components: Components = {
   ),
 };
 
+/** Known indicators to draw inside the text, by the caller. */
+export interface MarkdownEntities {
+  items: readonly MarkedEntity[];
+  render: (entity: MarkedEntity, children: ReactNode) => ReactNode;
+}
+
 interface MarkdownProps {
   /** Untrusted text: a document, a transcript, a model answer. */
   children: string;
@@ -127,37 +134,46 @@ interface MarkdownProps {
    * it also stops in-page anchors from working.
    */
   citations?: MarkdownCitations;
+  entities?: MarkdownEntities;
 }
 
 /**
  * Renders untrusted Markdown. Raw HTML is not interpreted (it appears as literal text),
  * links are filtered and open with `noopener noreferrer`, images are never loaded.
  */
-export function Markdown({ children, className, citations }: MarkdownProps) {
+export function Markdown({ children, className, citations, entities }: MarkdownProps) {
   const hasCitations = citations !== undefined;
   const labelKey = citations?.labels.join('|') ?? '';
+  const items = entities?.items;
   const plugins = useMemo(
-    () =>
-      hasCitations
-        ? [remarkGfm, citationPlugin(new Set(labelKey.split('|').filter(Boolean)))]
-        : [remarkGfm],
-    [hasCitations, labelKey],
+    () => [
+      remarkGfm,
+      ...(hasCitations ? [citationPlugin(new Set(labelKey.split('|').filter(Boolean)))] : []),
+      ...(items && items.length > 0 ? [entityPlugin(items)] : []),
+    ],
+    [hasCitations, labelKey, items],
   );
   const render = citations?.render;
+  const renderEntity = entities?.render;
   const merged = useMemo<Components>(() => {
-    if (!render) return components;
+    if (!render && !renderEntity) return components;
     return {
       ...components,
-      a: ({ href, children: content }: ComponentProps<'a'>) =>
-        href?.startsWith(CITE_PREFIX) ? (
-          <>{render(href.slice(CITE_PREFIX.length))}</>
-        ) : (
-          <ExternalLink href={href} allowAnchors={false}>
+      a: ({ node, href, children: content }) => {
+        const mark = node?.properties?.[ENTITY_ATTRIBUTE];
+        const entity = mark === undefined ? undefined : items?.[Number(mark)];
+        if (entity && renderEntity) return <>{renderEntity(entity, content)}</>;
+        if (render && href?.startsWith(CITE_PREFIX)) {
+          return <>{render(href.slice(CITE_PREFIX.length))}</>;
+        }
+        return (
+          <ExternalLink href={href} allowAnchors={!render}>
             {content}
           </ExternalLink>
-        ),
+        );
+      },
     };
-  }, [render]);
+  }, [render, renderEntity, items]);
   return (
     <div className={cx(styles.root, className)}>
       <ReactMarkdown

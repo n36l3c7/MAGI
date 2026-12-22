@@ -14,3 +14,10 @@ export function formatAge(seconds: number): string {
   if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
   return `${Math.round(seconds / 3600)} h`;
 }
+
+/** "99,9%"; "non noto" when nothing was observed. Unknown time never counts as up. */
+export function uptimeText(percent: number | null): string {
+  return percent === null
+    ? t('status.uptime.unknown')
+    : `${new Intl.NumberFormat('it-IT', { maximumFractionDigits: 3 }).format(percent)}%`;
+}

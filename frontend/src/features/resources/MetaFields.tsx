@@ -16,7 +16,8 @@ export interface MetaValues {
   title: string;
   collectionId: string;
   docType: DocType;
-  tlp: Tlp;
+  /** `as_stated` (import only): take the marking written in the file. */
+  tlp: Tlp | 'as_stated';
   visibility: DocumentVisibility;
   tags: string[];
 }
@@ -37,6 +38,8 @@ interface MetaFieldsProps {
   canShare: boolean;
   titleOptional?: boolean;
   titleHint?: string;
+  /** Offers "as written in the file" among the TLP choices. */
+  allowAsStated?: boolean;
   errors?: { title?: string | undefined; collection?: string | undefined };
   disabled?: boolean;
 }
@@ -49,6 +52,7 @@ export function MetaFields({
   canShare,
   titleOptional,
   titleHint,
+  allowAsStated,
   errors,
   disabled,
 }: MetaFieldsProps) {
@@ -88,8 +92,13 @@ export function MetaFields({
           label={t('resources.fields.tlp')}
           value={values.tlp}
           disabled={disabled}
-          options={TLP_LEVELS.map((v) => ({ value: v, label: tlpLabel(v) }))}
-          onChange={(e) => set('tlp', e.target.value as Tlp)}
+          options={[
+            ...(allowAsStated
+              ? [{ value: 'as_stated', label: t('resources.import.tlpAsStated') }]
+              : []),
+            ...TLP_LEVELS.map((v) => ({ value: v, label: tlpLabel(v) })),
+          ]}
+          onChange={(e) => set('tlp', e.target.value as MetaValues['tlp'])}
         />
         <Select
           label={t('resources.fields.visibility')}

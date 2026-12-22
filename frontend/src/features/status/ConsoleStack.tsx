@@ -28,7 +28,7 @@ export function ConsoleStack({ model, collections, blocks, bindModule, bindProvi
             <li key={m.id} data-module={m.id} data-level={m.level}>
               <button type="button" {...bindModule(m.id)}>
                 <strong>{m.name}</strong> ({m.role}): {m.word}
-                {[m.reason, ...m.facts].filter(Boolean).map((line) => (
+                {[m.reason, ...m.facts, m.uptime].filter(Boolean).map((line) => (
                   <span key={line}>{line}</span>
                 ))}
               </button>

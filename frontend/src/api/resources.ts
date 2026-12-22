@@ -75,6 +75,7 @@ import type {
   UserListParams,
   UserUpdate,
   Uuid,
+  ImportResult,
 } from './types';
 
 type Signal = { signal?: AbortSignal };
@@ -116,7 +117,7 @@ export const documentsApi = {
       if (value !== undefined && value !== null) form.append(key, String(value));
     }
     for (const tag of tags ?? []) form.append('tags', tag);
-    return api.upload<DocumentSummary & { warnings?: string[] }>('/documents/import', form);
+    return api.upload<ImportResult>('/documents/import', form);
   },
   update: (id: Uuid, body: DocumentPatch) => api.patch<DocumentSummary>(`/documents/${id}`, body),
   remove: (id: Uuid) => api.delete(`/documents/${id}`),
@@ -126,6 +127,8 @@ export const documentsApi = {
   reindex: (id: Uuid) => api.post<DocumentSummary>(`/documents/${id}/reindex`),
   /** URL of the original file of an imported document (use as a link, not through fetch). */
   originalUrl: (id: Uuid) => `/api/v1/documents/${id}/original`,
+  restoreVersion: (id: Uuid, number: number) =>
+    api.post<ContentSaved>(`/documents/${id}/versions/${number}/restore`),
   versions: (id: Uuid, params: PageParams = {}, o?: Signal) =>
     api.get<Page<DocumentVersion>>(`/documents/${id}/versions`, { ...params }, withSignal(o)),
   related: (id: Uuid, limit?: number, o?: Signal) =>

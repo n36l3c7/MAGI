@@ -3,6 +3,7 @@ import { useState, type HTMLAttributes } from 'react';
 import {
   NOTIFICATION_KINDS,
   notificationsApi,
+  TEAM_SHARED_PREFERENCE,
   type NotificationItem,
   type NotificationPreferences,
 } from '../../api/notifications';
@@ -52,8 +53,13 @@ const failure = (error: unknown) =>
     forbidden: 'common.forbidden',
   });
 
-const allOn = (): NotificationPreferences =>
-  Object.fromEntries(NOTIFICATION_KINDS.map((kind) => [kind, true])) as NotificationPreferences;
+/** The server's defaults: every kind on, the opt-in switch off. */
+const defaults = (): NotificationPreferences => ({
+  ...(Object.fromEntries(
+    NOTIFICATION_KINDS.map((kind) => [kind, true]),
+  ) as NotificationPreferences),
+  [TEAM_SHARED_PREFERENCE]: false,
+});
 
 /** `/notifiche`: every notification, with filters, pagination and one switch per kind. */
 export function NotificationsPage() {
@@ -197,9 +203,15 @@ function Preferences() {
     queryFn: ({ signal }) => notificationsApi.preferences({ signal }),
     retry: false,
   });
-  const current: NotificationPreferences = { ...allOn(), ...saved.data };
+  const current: NotificationPreferences = { ...defaults(), ...saved.data };
   const value = draft ?? current;
-  const dirty = draft !== null && NOTIFICATION_KINDS.some((kind) => draft[kind] !== current[kind]);
+  const dirty =
+    draft !== null &&
+    [...NOTIFICATION_KINDS, TEAM_SHARED_PREFERENCE].some(
+      (key) =>
+        draft[key as keyof NotificationPreferences] !==
+        current[key as keyof NotificationPreferences],
+    );
 
   const save = useMutation({
     mutationFn: (body: NotificationPreferences) => notificationsApi.savePreferences(body),
@@ -236,6 +248,14 @@ function Preferences() {
                 onChange={(event) => setDraft({ ...value, [kind]: event.target.checked })}
               />
             ))}
+            <Switch
+              label={t('notifications.teamShared.label')}
+              hint={t('notifications.teamShared.hint')}
+              checked={value[TEAM_SHARED_PREFERENCE] === true}
+              onChange={(event) =>
+                setDraft({ ...value, [TEAM_SHARED_PREFERENCE]: event.target.checked })
+              }
+            />
           </fieldset>
           <div className={styles.prefsActions}>
             <Button type="submit" variant="primary" disabled={!dirty} loading={save.isPending}>

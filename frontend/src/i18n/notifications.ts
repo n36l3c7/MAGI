@@ -79,6 +79,22 @@ export const notificationsStrings = {
     apiKeyExpiring: 'La chiave «{key_name}» scade tra pochi giorni.',
     apiKeyExpiringPlain: 'Una tua chiave API scade tra pochi giorni.',
     runFinishedPlain: 'Un’esecuzione di valutazione è terminata.',
+    runFailed: 'L’esecuzione «{label}» non è riuscita.',
+    runFailedPlain: 'Un’esecuzione di valutazione non è riuscita.',
+    cases: 'casi {count}',
+    failedCases: 'non superati {count}',
+    teamShared: '{actor} ha condiviso con il team la sessione {session}.',
+    teamSharedNoActor: 'La sessione {session} è stata condivisa con il team.',
+  },
+  metrics: {
+    recall_at_5: 'recall@5',
+    recall_at_10: 'recall@10',
+    mrr: 'MRR',
+    off_topic_rejection: 'fuori tema respinti',
+  },
+  teamShared: {
+    label: 'Sessioni condivise con tutto il team',
+    hint: 'Spento in partenza. Se disattivi «Inviti alle sessioni» non ricevi nemmeno questi.',
   },
   goShortcut: 'Vai alle notifiche',
 } as const;

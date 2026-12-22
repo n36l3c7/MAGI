@@ -21,8 +21,18 @@ export interface NotificationParams {
   document_title?: string;
   actor_name?: string;
   level?: string;
+  /** `team`: the session was opened to the whole team. */
+  scope?: string;
   provider_name?: string;
   run_label?: string;
+  /** Outcome of an evaluation run (strings; a metric nothing measured is left out). */
+  status?: string;
+  cases?: string;
+  failed_cases?: string;
+  recall_at_5?: string;
+  recall_at_10?: string;
+  mrr?: string;
+  off_topic_rejection?: string;
   percent?: number | string;
   key_name?: string;
 }
@@ -54,7 +64,12 @@ export interface NotificationListParams extends PageParams {
   unread?: boolean;
 }
 
-export type NotificationPreferences = Record<NotificationKind, boolean>;
+/** An opt-in switch that is not a kind: off until the user turns it on. */
+export const TEAM_SHARED_PREFERENCE = 'session.team_shared';
+
+export type NotificationPreferences = Record<NotificationKind, boolean> & {
+  [TEAM_SHARED_PREFERENCE]?: boolean;
+};
 
 type Signal = { signal?: AbortSignal };
 const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
