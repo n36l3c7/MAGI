@@ -102,7 +102,9 @@ def test_stix_entities_tlp_and_relations() -> None:
     assert "LanternRAT" in md
     # The complex pattern is shown as text and its values are not turned into entities.
     assert "203.0.113.99" in md and ("ip", "203.0.113.99") not in entity_set(result)
-    assert any("too complex" in w for w in result.warnings)
+    (warning,) = result.warnings
+    assert warning.code == "patterns_not_converted" and "too complex" in warning.message
+    assert list(warning.params) == ["count"] and str(warning.params["count"]) in warning.message
     assert "`198.51.100.23`" in md
 
 
@@ -356,3 +358,41 @@ def test_misp_and_stix_helpers_reject_non_matching_data() -> None:
     assert not stix.looks_like({"type": "bundle"})
     assert not misp.looks_like({"Event": "x"})
     assert not misp.looks_like([])
+
+
+# --- TLP markings in free text ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "level"),
+    [
+        ("TLP:RED", "red"),
+        ("tlp : green", "green"),
+        ("TLP:\u00a0RED", "red"),
+        ("TLP\n:\n RED", "red"),
+        ("**TLP:** RED", "red"),
+        ("**TLP**: _RED_", "red"),
+        ("__TLP:RED__", "red"),
+        ("[TLP:`RED`]", "red"),
+        ("TLP:\u200bRED", "red"),
+        ("TLP\uff1aRED", "red"),
+        ("TLP:WHITE", "clear"),
+        ("TLP:AMBER", "amber"),
+        ("TLP:AMBER, strict handling", "amber"),
+        ("TLP:AMBER strictly for us", "amber"),
+        *((f"TLP:AMBER{s}STRICT", "amber_strict") for s in ("+", "-", "_", " ", " + ", "\u00a0")),
+        ("**TLP:** **AMBER**+**STRICT**", "amber_strict"),
+        ("TLP:CLEAR then TLP:GREEN", "green"),
+        ("TLP:REDACTED", None),
+        ("XTLP:RED", None),
+        ("TLP RED", None),
+        ("TLP:" + " " * 50_000 + "x", None),
+    ],
+)
+def test_marked_tlp(text: str, level: str | None) -> None:
+    assert base.marked_tlp(text) == level
+
+
+def test_marked_tlp_in_json_does_not_join_strings() -> None:
+    assert base.marked_tlp_in_json(["TLP:", "RED"]) is None
+    assert base.marked_tlp_in_json({"a": [{"TLP:RED": 1}]}) == "red"

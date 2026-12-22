@@ -17,12 +17,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi import db as magi_db
 from magi.casper import live as live_module
+from magi.casper.clock import FakeClock
 from magi.casper.models import AuditEvent, User
+from magi.casper.session_access import Level
 from magi.config import get_settings
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.live_helpers import API, live, names, of, wait_closed, wait_for
-from tests.sse_driver import parse_sse, wait_until
+from tests.sse_driver import StreamCall, parse_sse, wait_until
 from tests.test_orchestrator_api import KERBEROS, collection
 from tests.test_search import make_doc
 
@@ -386,6 +388,79 @@ async def test_source_hidden_mid_stream_revokes_the_reader(
     assert post.events[-1][0] == "done"
 
 
+async def test_retrieved_count_goes_only_to_who_may_read_the_answer(
+    app: Any,
+    make_user: MakeUser,
+    client_for: ClientFor,
+    auth_headers: AuthHeaders,
+    fake_provider: FakeProvider,
+    db_session: AsyncSession,
+    general_id: str,
+) -> None:
+    owner_user, owner, sid, _ = await _room_with_source(
+        make_user, client_for, db_session, general_id
+    )
+    blind = await named(make_user, db_session, "blind", permissions=["sessions.use"])
+    seeing = await named(make_user, db_session, "seeing")
+    await invite(owner, sid, blind, "read")
+    await invite(owner, sid, seeing, "read")
+
+    def counts(call: StreamCall) -> dict[str, int | None]:
+        return {d["phase"]: d.get("retrieved_count") for d in of(call, "answer.phase")}
+
+    async with live(app) as room:
+        b = await room.open(sid, await auth_headers(blind))
+        s = await room.open(sid, await auth_headers(seeing))
+        o = await room.open(sid, await auth_headers(owner_user))
+        events = await ask(owner, sid, "kerberoasting detection")
+        for call in (b, s, o):
+            await wait_for(call, "answer.done")
+    direct = {d["phase"]: d.get("retrieved_count") for e, d in events if e == "phase"}
+    assert direct == {"melchior": None, "at_field": 1, "balthasar": None}
+    assert counts(o) == {"melchior": None, "at_field": 1, "balthasar": 1}
+    assert counts(s) == {"melchior": None, "at_field": None, "balthasar": 1}
+    assert b"retrieved_count" not in bytes(b.body)
+
+
+async def test_retrieved_count_leaves_out_documents_the_reader_may_not_see(
+    make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession, general_id: str
+) -> None:
+    """Another user's personal document is not even counted (rule 1)."""
+    asker = await named(make_user, db_session, "asker", role="editor")
+    reader = await named(make_user, db_session, "reader1", role="admin")
+    c = await client_for(asker)
+    shared = await make_doc(await client_for(reader), general_id, KERBEROS, visibility="shared")
+    personal = await make_doc(c, general_id, KERBEROS, visibility="personal")
+    clock = FakeClock()
+    turn = live_module.LiveTurn(
+        hub=live_module.hub,
+        session_id=uuid.uuid4(),
+        message_id=uuid.uuid4(),
+        asker_id=asker.id,
+        owner_id=asker.id,
+        clock=clock,
+        retrieved=(uuid.UUID(shared), uuid.UUID(personal), uuid.UUID(personal)),
+    )
+
+    def listener(user: User, key: uuid.UUID | None = None, shared: bool = True) -> Any:
+        return live_module.Subscriber(
+            session_id=turn.session_id,
+            user_id=user.id,
+            display_name=user.display_name,
+            login_session_id=None,
+            clock=clock,
+            kind=live_module.Kind.EVENTS,
+            level=Level.READ,
+            include_shared=shared,
+            api_key_id=key,
+        )
+
+    own, other = listener(asker), listener(reader)
+    narrow = listener(asker, uuid.uuid4(), shared=False)
+    counts = await live_module._visible_retrieved(turn, [own, other, narrow])
+    assert (counts[own], counts[other], counts[narrow]) == (3, 1, 2)
+
+
 async def test_at_field_phase_hides_collections_the_reader_cannot_see(
     app: Any,
     make_user: MakeUser,
@@ -414,6 +489,8 @@ async def test_at_field_phase_hides_collections_the_reader_cannot_see(
     assert [c["name"] for c in mine[0]["excluded"]] == ["SECRETCOLL"]
     theirs = [d for d in of(b, "answer.phase") if d["phase"] == "at_field"]
     assert theirs[0]["excluded"] == []
+    assert at_field[0]["retrieved_count"] == mine[0]["retrieved_count"] == 0
+    assert "retrieved_count" not in theirs[0]
     assert b"SECRETCOLL" not in bytes(b.body)
 
 

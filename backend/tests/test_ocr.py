@@ -11,10 +11,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pypdf import PdfReader, PdfWriter
 
+from magi.casper import instance_settings
 from magi.melchior import extraction, ocr
 from magi.melchior.extraction import OcrOptions
 from tests.pdf_factory import make_pdf
@@ -250,6 +252,125 @@ def test_run_bounds_output_and_reports_failures() -> None:
         ocr._run([sys.executable, "-c", "import time; time.sleep(30)"], 0.5)
     with pytest.raises(ocr.OcrStepError):
         ocr._run(["/definitely/not/a/program"], 5)
+
+
+def test_a_page_lost_to_the_memory_limit_is_reported_as_a_warning() -> None:
+    def starving(args: list[str], timeout: float) -> bytes:
+        raise ocr.OcrMemoryError("memory limit")
+
+    result = ocr.read_pdf(
+        build_pdf(LONG, None),
+        max_pages=10,
+        max_chars=100_000,
+        options=OcrOptions(True, 5, 20.0, 64),
+        run=starving,
+        which=lambda name: name,
+    )
+    assert result.text == LONG and result.ocr_partial and result.ocr_memory_pages == 1
+    done = extraction._finish("application/pdf", result.text, 100_000, result, memory_mb=64)
+    (warning,) = done.warnings
+    assert warning.code == "ocr_memory_limit"
+    assert warning.params == {"pages": 1, "limit_mb": 64}
+    assert "64 MB" in warning.message
+
+
+@pytest.mark.parametrize(
+    ("program", "starved"),
+    [
+        ("import sys; sys.stderr.write('std::bad_alloc'); sys.exit(1)", True),
+        ("import sys; sys.stderr.write('bad file'); sys.exit(1)", False),
+    ],
+)
+def test_run_tells_a_memory_failure_from_another(
+    monkeypatch: pytest.MonkeyPatch, program: str, starved: bool
+) -> None:
+    # preexec_fn does not exist on Windows: the limiter is a stand-in, the rest is real.
+    real = subprocess.run
+    monkeypatch.setattr(ocr, "child_limiter", lambda _mb: lambda: None)
+
+    def without_preexec(*args: Any, preexec_fn: Any = None, **kwargs: Any) -> Any:
+        assert preexec_fn is not None
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", without_preexec)
+    with pytest.raises(ocr.OcrStepError) as failure:
+        ocr._run([sys.executable, "-c", program], 20, 64)
+    assert isinstance(failure.value, ocr.OcrMemoryError) is starved
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no resource limits on Windows")
+def test_the_memory_limit_is_applied_to_the_child() -> None:
+    grab = "x = bytearray(1024 * 1024 * 1024); print(len(x))"
+    assert ocr._run([sys.executable, "-c", grab], 30)  # no limit by default
+    with pytest.raises(ocr.OcrMemoryError):
+        ocr._run([sys.executable, "-c", grab + " # MemoryError"], 30, 256)
+
+
+def test_a_memory_failure_without_a_limit_is_an_ordinary_one() -> None:
+    program = "import sys; sys.stderr.write('bad_alloc'); sys.exit(1)"
+    with pytest.raises(ocr.OcrStepError) as failure:
+        ocr._run([sys.executable, "-c", program], 20)
+    assert not isinstance(failure.value, ocr.OcrMemoryError)
+
+
+def test_the_output_of_a_program_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ocr, "MAX_OUTPUT_BYTES", 1000)
+    assert len(ocr._run([sys.executable, "-c", "print('x' * 900)"], 20)) >= 900
+    with pytest.raises(ocr.OcrStepError, match="too large"):
+        ocr._run([sys.executable, "-c", "print('x' * 2000)"], 20)
+    # A flood of messages does not matter, and the reason is found at its end.
+    flood = "import sys; sys.stderr.write('x' * 3_000_000); "
+    assert ocr._run([sys.executable, "-c", flood + "print('ok')"], 20).strip() == b"ok"
+
+
+def test_a_refused_limit_costs_the_page_not_the_import(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refused(*_args: Any, **_kwargs: Any) -> Any:
+        raise subprocess.SubprocessError("Exception occurred in preexec_fn.")
+
+    monkeypatch.setattr(subprocess, "run", refused)
+    result = ocr.read_pdf(
+        build_pdf(LONG, None),
+        max_pages=10,
+        max_chars=100_000,
+        options=OcrOptions(True, 5, 20.0, 512),
+        which=lambda name: name,
+    )
+    assert result.text == LONG and result.ocr_partial and result.ocr_memory_pages == 0
+    assert result.ocr_note is not None and "could not be read" in result.ocr_note
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no resource limits on Windows")
+def test_a_program_cannot_fill_the_disk(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ocr, "MAX_FILE_BYTES", 100_000)
+    with pytest.raises(ocr.OcrStepError):
+        ocr._run([sys.executable, "-c", "print('x' * 1_000_000)"], 20)
+
+
+def test_the_memory_setting_is_off_or_enough_to_start() -> None:
+    check = instance_settings.EDITABLE["ocr_memory_mb"].validate
+    assert [check(v) for v in (0, 256, 1024)] == [0, 256, 1024]
+
+
+def test_no_limiter_on_windows() -> None:
+    assert (ocr.child_limiter(512) is None) is (sys.platform == "win32")
+
+
+def test_the_worker_is_given_the_memory_limit() -> None:
+    assert extraction.worker_command(10, 100, True, 5, 20.0, 512)[-1] == "512"
+
+
+def test_an_unsupported_memory_limit_is_noted_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(extraction, "_memory_limit_noted", False)
+    monkeypatch.setattr(sys, "platform", "win32")
+    said: list[str] = []
+    monkeypatch.setattr(extraction.log, "info", said.append)
+    extraction._note_missing_memory_limit(OcrOptions(True, 5, 20.0, 0))
+    assert said == []
+    for _ in range(2):
+        extraction._note_missing_memory_limit(OcrOptions(True, 5, 20.0, 512))
+    assert len(said) == 1
 
 
 # --- worker -------------------------------------------------------------------------

@@ -79,6 +79,7 @@ DOC_PROBES = [
     Probe("edit_content", "PUT", "/documents/{doc}/content", {"content": "overwritten"}),
     Probe("delete", "DELETE", "/documents/{doc}"),
     Probe("restore", "POST", "/documents/{doc}/restore"),
+    Probe("restore_version", "POST", "/documents/{doc}/versions/1/restore"),
     Probe("reindex", "POST", "/documents/{doc}/reindex"),
     Probe(
         "entity_override_add",
@@ -114,6 +115,7 @@ GROUPS = {
         "edit_content",
         "delete",
         "restore",
+        "restore_version",
         "reindex",
     ),
     "entity_overrides": ("entity_override_add", "entity_override_clear"),
@@ -320,6 +322,16 @@ async def test_shared_session_exposes_nothing_personal(world: World) -> None:
                 failures.append(f"{name}: composition.{origin} counts hidden items")
         if body["composition"]["pinned"] != 0:
             failures.append(f"{name}: only the personal source was pinned")
+
+        found = await c.get(f"{API}/messages/{mid}/entities")
+        assert found.status_code == 200
+        if leaks(found.text, forbidden):
+            failures.append(f"{name}: entities of the answer leak")
+        private = await c.get(f"{API}/messages/{w.mid_private}/entities")
+        if private.status_code != 404 or shape(private) != shape(
+            await c.get(f"{API}/messages/{new_id()}/entities")
+        ):
+            failures.append(f"{name}: entities of a private answer: {private.status_code}")
 
         messages = await c.get(f"{API}/sessions/{sid}/messages")
         assert messages.status_code == 200
