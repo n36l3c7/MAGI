@@ -1,6 +1,8 @@
 import type { EditableSetting, SettingValue } from '../../api/governance';
 import { it, t } from '../../i18n';
 
+/** Settings whose lower bound is exclusive. */
+const EXCLUSIVE_MIN = new Set(['ocr_timeout_seconds', 'floor_idle_seconds']);
 const NUMBER_TYPES = ['int', 'integer', 'float', 'number'];
 const BOOLEAN_TYPES = ['bool', 'boolean'];
 const INTEGER_TYPES = ['int', 'integer'];
@@ -49,6 +51,9 @@ export function parseDraft(setting: EditableSetting, draft: string | boolean): P
   const kind = settingKind(setting);
   if (kind === 'boolean') return { ok: true, value: draft === true };
   const text = String(draft).trim();
+  if (setting.key === 'currency' && !/^[A-Z]{3}$/.test(text)) {
+    return { ok: false, message: t('governance.settings.invalidCurrency') };
+  }
   if (kind !== 'number') return { ok: true, value: text };
   const value = Number(text);
   if (text === '' || Number.isNaN(value)) {
@@ -59,7 +64,8 @@ export function parseDraft(setting: EditableSetting, draft: string | boolean): P
   }
   const { min, max } = setting;
   if (min != null || max != null) {
-    if ((min != null && value < min) || (max != null && value > max)) {
+    const belowMin = min != null && (EXCLUSIVE_MIN.has(setting.key) ? value <= min : value < min);
+    if (belowMin || (max != null && value > max)) {
       return { ok: false, message: boundsMessage(setting) };
     }
   }
@@ -69,6 +75,9 @@ export function parseDraft(setting: EditableSetting, draft: string | boolean): P
 /** The Italian text for a value the server refused, built from the known bounds. */
 export function boundsMessage(setting: EditableSetting): string {
   const { min, max } = setting;
+  if (min != null && EXCLUSIVE_MIN.has(setting.key)) {
+    return t('governance.settings.invalidMinExclusive', { min: String(min) });
+  }
   if (min != null && max != null) {
     return t('governance.settings.invalidRange', { min: String(min), max: String(max) });
   }

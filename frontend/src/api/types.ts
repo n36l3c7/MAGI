@@ -305,7 +305,15 @@ export const DOC_TYPES: readonly DocType[] = [
 ];
 export const TLP_LEVELS: readonly Tlp[] = ['clear', 'green', 'amber', 'amber_strict', 'red'];
 
+/** A provider that may read a document, and whether the TLP policy keeps it out anyway. */
+export interface ProviderReach {
+  provider_id: string;
+  tlp_excluded: boolean;
+}
+
 export interface DocumentSummary {
+  /** Absent on an older server: the client then works it out from the policy. */
+  providers?: ProviderReach[];
   id: Uuid;
   collection_id: Uuid;
   author_id: Uuid;
@@ -860,6 +868,9 @@ export interface AtFieldExcluded {
   name: string;
   /** Why it was left out: absent or `collection` for the collection's provider list. */
   reason?: 'collection' | 'tlp' | (string & {});
+  /** TLP entries: the level and how many documents it leaves out (never a title). */
+  tlp?: string;
+  count?: number;
 }
 
 export interface ContextComposition {

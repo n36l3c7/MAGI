@@ -15,16 +15,18 @@ export function currentMonth(now: Date = new Date()): { from: string; to: string
 }
 
 /** Money with its currency code; "—" when there is no figure (a price is missing). */
-export function formatCost(cost: number | null | undefined, currency: string): string {
+export function formatCost(cost: string | number | null | undefined, currency: string): string {
   if (cost === null || cost === undefined) return '—';
+  const amount = Number(cost);
+  if (Number.isNaN(amount)) return '—';
   try {
     return new Intl.NumberFormat('it-IT', {
       style: 'currency',
       currency,
       maximumFractionDigits: 4,
-    }).format(cost);
+    }).format(amount);
   } catch {
-    return `${new Intl.NumberFormat('it-IT', { maximumFractionDigits: 4 }).format(cost)} ${currency}`;
+    return `${new Intl.NumberFormat('it-IT', { maximumFractionDigits: 4 }).format(amount)} ${currency}`;
   }
 }
 
@@ -41,12 +43,19 @@ export const GROUP_LABEL: Record<UsageGroup, () => string> = {
 };
 
 /** One tab-separated line with the values of a row, for the clipboard. */
-export function rowText(item: UsageItem, currency: string): string {
+export function rowText(item: UsageItem, currency: string, group: UsageGroup = 'day'): string {
   return [
-    item.label || item.key,
+    itemLabel(item, group),
     formatNumber(item.answers),
     formatNumber(item.input_tokens),
     formatNumber(item.output_tokens),
     formatCost(item.cost, currency),
   ].join('\t');
+}
+
+/** The name of a group; a deleted user has no label. */
+export function itemLabel(item: UsageItem, group: UsageGroup): string {
+  const label = item.label?.trim();
+  if (label) return label;
+  return group === 'user' ? t('governance.usage.deletedUser') : item.key;
 }

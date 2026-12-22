@@ -17,6 +17,7 @@ import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { apiErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
+import { isTlpExclusion, tlpExclusionText } from './atField';
 import styles from './ContextView.module.css';
 
 interface Props {
@@ -229,9 +230,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
           <ul className={styles.plainList}>
             {context.at_field_excluded.map((c) => (
               <li key={`${c.reason ?? 'collection'}-${c.id}`}>
-                {c.reason === 'tlp'
-                  ? t('sessions.chat.atFieldTlp', { names: c.name })
-                  : c.name}
+                {isTlpExclusion(c) ? tlpExclusionText(c) : c.name}
               </li>
             ))}
           </ul>

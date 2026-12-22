@@ -198,8 +198,8 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
     }
     setSaving(group);
     try {
-      await instanceSettingsApi.put(body);
-      await client.invalidateQueries({ queryKey: queryKeys.instanceSettings });
+      const saved = await instanceSettingsApi.put(body);
+      client.setQueryData(queryKeys.instanceSettings, saved);
       dropDraft(changed.map((s) => s.key));
       toast.show(t('governance.settings.saved'));
     } catch (error) {

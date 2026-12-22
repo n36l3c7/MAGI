@@ -193,7 +193,6 @@ export const sessionsStrings = {
     cancelledNotice: 'Hai interrotto la risposta. Il testo ricevuto fin qui è stato conservato.',
     waiting: 'In attesa della risposta…',
     atFieldExcluded: 'Collezioni escluse per questo provider: {names}',
-    atFieldTlp: '{names}: escluso per classificazione TLP',
     personalDisabled:
       'Sessione condivisa: i tuoi documenti personali non vengono usati nelle risposte.',
     warnings: 'Avvisi della ricerca',

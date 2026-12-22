@@ -36,7 +36,7 @@ export function StatusFrame({ active, title, description, actions, children }: P
     ...(has(PERMISSIONS.feedbackRead)
       ? [{ id: 'feedback', label: t('quality.tabs.feedback'), content: children }]
       : []),
-    ...(has(PERMISSIONS.evaluationRead)
+    ...(has(PERMISSIONS.evaluationRead) && has(PERMISSIONS.documentsReadShared)
       ? [{ id: 'evaluation', label: t('quality.tabs.evaluation'), content: children }]
       : []),
     ...(has(PERMISSIONS.usageRead)

@@ -44,8 +44,9 @@ const thread = () => [
   }),
 ];
 
-function serveDocuments() {
+function serveDocuments(tlp: string | null = 'amber') {
   server.use(
+    http.get('/api/v1/sessions/:id/export/meta', () => HttpResponse.json({ tlp })),
     http.get('/api/v1/documents/:id', ({ params }) => {
       const tlp = params['id'] === 'd1' ? 'amber' : 'green';
       return HttpResponse.json(
@@ -134,6 +135,39 @@ describe('session print page', () => {
     const note = await screen.findByRole('note');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Stampa' })).toBeEnabled());
     expect(note).toHaveTextContent('Nessuna fonte classificata');
+  });
+});
+
+describe('session print page banner', () => {
+  const open = () =>
+    renderSessions('/sessioni/s1/stampa', {
+      backend: {
+        sessions: [makeSession({ id: 's1', title: 'Analisi del phishing' })],
+        messages: { s1: thread().slice(0, 2) },
+      },
+    });
+
+  it('takes the marking from the export meta, not from the cited documents', async () => {
+    let documentCalls = 0;
+    open();
+    serveDocuments('red');
+    server.use(
+      http.get('/api/v1/documents/:id', () => {
+        documentCalls += 1;
+        return HttpResponse.json(makeDocument({ id: 'd1', title: 'Doc', tlp: 'clear' }));
+      }),
+    );
+    await waitFor(() => expect(screen.getByRole('note')).toHaveTextContent('TLP:RED'));
+    expect(documentCalls).toBe(0);
+  });
+
+  it('says no source is classified when the meta has no marking', async () => {
+    open();
+    serveDocuments(null);
+    await screen.findByRole('heading', { name: 'Analisi del phishing', level: 1 });
+    await waitFor(() =>
+      expect(screen.getByRole('note')).toHaveTextContent('Nessuna fonte classificata'),
+    );
   });
 });
 

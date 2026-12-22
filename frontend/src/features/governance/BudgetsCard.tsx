@@ -6,13 +6,14 @@ import { t } from '../../i18n';
 import { useProviderNames } from '../resources/hooks';
 import { governanceErrorText } from './errors';
 import styles from './Governance.module.css';
-import { currentMonth, formatCost } from './usageFormat';
+import { formatCost } from './usageFormat';
 
 type BudgetState = 'ok' | 'warn' | 'reached';
 
 export function budgetState(spent: number, budget: ProviderBudget): BudgetState {
-  if (spent >= budget.monthly_limit) return 'reached';
-  if (spent >= (budget.monthly_limit * budget.warn_at_percent) / 100) return 'warn';
+  const limit = Number(budget.monthly_limit);
+  if (spent >= limit) return 'reached';
+  if (spent >= (limit * budget.warn_at_percent) / 100) return 'warn';
   return 'ok';
 }
 
@@ -25,19 +26,14 @@ const LEVEL: Record<BudgetState, StatusLevel> = {
 /** Month-to-date cost of each provider with a budget, against its limit. */
 export function BudgetsCard() {
   const { name } = useProviderNames();
-  const month = currentMonth();
   const budgets = useQuery({
     queryKey: queryKeys.usageBudgets,
     queryFn: ({ signal }) => usageApi.budgets({ signal }),
     retry: false,
   });
-  const spent = useQuery({
-    queryKey: queryKeys.usage({ ...month, group: 'provider' }),
-    queryFn: ({ signal }) => usageApi.all({ ...month, group: 'provider' }, { signal }),
-    retry: false,
-  });
-  const currency = spent.data?.currency ?? '';
-  const costOf = (id: string) => spent.data?.items.find((i) => i.key === id)?.cost ?? 0;
+  const currency = budgets.data?.currency ?? '';
+  const costOf = (id: string) =>
+    Number(budgets.data?.items.find((b) => b.provider_id === id)?.month_to_date ?? 0);
 
   const columns: Column<ProviderBudget>[] = [
     { key: 'provider', header: t('governance.budgets.provider'), render: (b) => name(b.provider_id) },
@@ -78,12 +74,12 @@ export function BudgetsCard() {
   return (
     <Card title={t('governance.budgets.title')} headingLevel={2}>
       <p className={styles.muted}>{t('governance.budgets.description')}</p>
-      {budgets.isError || spent.isError ? (
+      {budgets.isError ? (
         <div role="alert">
           <p>{t('governance.budgets.loadFailed')}</p>
-          <p className={styles.muted}>{governanceErrorText(budgets.error ?? spent.error)}</p>
+          <p className={styles.muted}>{governanceErrorText(budgets.error)}</p>
         </div>
-      ) : budgets.isPending || spent.isPending ? (
+      ) : budgets.isPending ? (
         <div role="status" aria-busy="true">
           <span className="sr-only">{t('common.loading')}</span>
           <Skeleton />
@@ -92,7 +88,7 @@ export function BudgetsCard() {
         <DataTable
           caption={t('governance.budgets.caption')}
           columns={columns}
-          rows={budgets.data}
+          rows={budgets.data.items}
           getRowKey={(b) => b.provider_id}
           empty={t('governance.budgets.none')}
         />

@@ -53,9 +53,17 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { path: paths.status, label: 'nav.status', icon: 'status' },
 ];
 
+/** Permissions a route needs in addition to one of `ROUTE_ACCESS` (all of them). */
+const ROUTE_ALSO_REQUIRES: Readonly<Record<string, readonly string[]>> = {
+  // The server refuses the evaluation to those who cannot read the shared documents.
+  [paths.statusEvaluation]: [PERMISSIONS.documentsReadShared],
+};
+
 export function canAccessRoute(path: string, permissions: readonly string[]): boolean {
   const required = ROUTE_ACCESS[path];
   if (!required) return false;
+  const also = ROUTE_ALSO_REQUIRES[path] ?? [];
+  if (!also.every((permission) => permissions.includes(permission))) return false;
   return required.length === 0 || required.some((permission) => permissions.includes(permission));
 }
 

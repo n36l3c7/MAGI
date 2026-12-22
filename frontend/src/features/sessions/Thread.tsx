@@ -22,6 +22,7 @@ import { GroundingTag } from './GroundingTag';
 import { useSources } from './queries';
 import { useSourceItems } from './sourceActions';
 import { canGiveFeedback, useAnswerFeedback } from './useAnswerFeedback';
+import { isTlpExclusion, tlpExclusionText } from './atField';
 import styles from './Thread.module.css';
 import type { LiveAnswer } from './liveState';
 
@@ -507,30 +508,23 @@ function LiveAnswerView({
             states={phaseStates(live.phase, live.finished && !live.errorKind)}
             className={styles.phases}
           />
-          {live.excluded.some((c) => c.reason !== 'tlp') ? (
+          {live.excluded.some((c) => !isTlpExclusion(c)) ? (
             <p className={styles.atField}>
               <AtFieldMark>
                 {t('sessions.chat.atFieldExcluded', {
                   names: live.excluded
-                    .filter((c) => c.reason !== 'tlp')
+                    .filter((c) => !isTlpExclusion(c))
                     .map((c) => c.name)
                     .join(', '),
                 })}
               </AtFieldMark>
             </p>
           ) : null}
-          {live.excluded.some((c) => c.reason === 'tlp') ? (
-            <p className={styles.atField}>
-              <AtFieldMark>
-                {t('sessions.chat.atFieldTlp', {
-                  names: live.excluded
-                    .filter((c) => c.reason === 'tlp')
-                    .map((c) => c.name)
-                    .join(', '),
-                })}
-              </AtFieldMark>
+          {live.excluded.filter(isTlpExclusion).map((c) => (
+            <p key={c.id} className={styles.atField}>
+              <AtFieldMark>{tlpExclusionText(c)}</AtFieldMark>
             </p>
-          ) : null}
+          ))}
           {live.personalSourcesDisabled ? (
             <p className={styles.notice} role="status">
               {t('sessions.chat.personalDisabled')}

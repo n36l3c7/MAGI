@@ -1,5 +1,5 @@
 /** Markdown exports (`GET /sessions/{id}/export`, `GET /documents/{id}/export`). */
-import { baseHeaders, buildUrl, failureFromResponse } from './client';
+import { api, baseHeaders, buildUrl, failureFromResponse } from './client';
 import { networkError } from './errors';
 import type { Uuid } from './types';
 
@@ -44,7 +44,14 @@ async function fetchExport(path: string, query: Record<string, string | boolean>
   } satisfies ExportedFile;
 }
 
+export interface SessionExportMeta {
+  /** The banner of the export: the strictest level among its sources, null when none. */
+  tlp: 'red' | 'amber_strict' | 'amber' | 'green' | 'clear' | null;
+}
+
 export const exportsApi = {
+  sessionMeta: (id: Uuid, o?: { signal?: AbortSignal }) =>
+    api.get<SessionExportMeta>(`/sessions/${id}/export/meta`, undefined, o?.signal ? { signal: o.signal } : {}),
   session: (id: Uuid, sources: boolean): Promise<ExportedFile> =>
     fetchExport(`/sessions/${id}/export`, { format: 'markdown', sources }),
   document: (id: Uuid, version?: number): Promise<ExportedFile> =>

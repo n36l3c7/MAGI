@@ -31,7 +31,10 @@ export function DocumentRail({
   const status = indexStatus(doc.index_status);
 
   // The document's own list wins; without one the collection's list applies.
-  const allowed = doc.allowed_providers ?? collection?.allowed_providers ?? [];
+  const reach = doc.providers;
+  const allowed = reach
+    ? reach.map((r) => r.provider_id)
+    : (doc.allowed_providers ?? collection?.allowed_providers ?? []);
   const known = providers?.map((p) => p.id) ?? allowed;
   const providerIds = [...new Set([...known, ...allowed])];
 
@@ -72,8 +75,10 @@ export function DocumentRail({
             plain
             items={providerIds.map((id) => {
               const locality = providers?.find((p) => p.id === id)?.locality;
-              const byTlp =
-                allowed.includes(id) && !tlpAllows(tlpPolicy.data, doc.tlp, locality);
+              const entry = reach?.find((r) => r.provider_id === id);
+              const byTlp = entry
+                ? entry.tlp_excluded
+                : allowed.includes(id) && !tlpAllows(tlpPolicy.data, doc.tlp, locality);
               return {
                 label: providerName(id),
                 value: byTlp ? (

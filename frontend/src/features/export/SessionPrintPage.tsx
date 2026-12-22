@@ -1,8 +1,8 @@
-import { useQueries } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
-import { documentsApi } from '../../api/resources';
+import { exportsApi } from '../../api/exports';
 import { isApiError } from '../../api/errors';
 import type { Message } from '../../api/types';
 import { Markdown } from '../../components';
@@ -11,7 +11,6 @@ import { formatDateTime } from '../../lib/format';
 import { useChatSession, useMessages } from '../sessions/queries';
 import styles from './Print.module.css';
 import { PrintFrame, PrintStatus } from './PrintFrame';
-import { strictestTlp } from './tlp';
 
 function MessageBlock({ message }: { message: Message }) {
   if (message.role === 'user') {
@@ -58,25 +57,21 @@ function MessageBlock({ message }: { message: Message }) {
 
 /**
  * `/sessioni/:id/stampa`: the session as the reader sees it, from the data the chat page loads.
- * The TLP banner is the strictest marking among the documents the answers cite.
+ * The TLP banner comes from `GET /sessions/{id}/export/meta`, the same value as the export.
  */
 export function SessionPrintPage() {
   const { id = '' } = useParams();
   const session = useChatSession(id);
   const messages = useMessages(id);
 
-  const cited = [
-    ...new Set((messages.data ?? []).flatMap((m) => m.citations.map((c) => c.document_id))),
-  ];
-  const documents = useQueries({
-    queries: cited.map((documentId) => ({
-      queryKey: queryKeys.document(documentId),
-      queryFn: ({ signal }: { signal: AbortSignal }) => documentsApi.get(documentId, { signal }),
-      retry: false,
-    })),
+  // The banner is the export's own: same value as the Markdown file, from the server.
+  const meta = useQuery({
+    queryKey: queryKeys.sessionExportMeta(id),
+    queryFn: ({ signal }) => exportsApi.sessionMeta(id, { signal }),
+    retry: false,
   });
-  const settled = documents.every((query) => !query.isPending);
-  const tlp = strictestTlp(documents.flatMap((query) => (query.data ? [query.data.tlp] : [])));
+  const settled = !meta.isPending;
+  const tlp = meta.data?.tlp ?? null;
 
   const title = session.data?.title;
   useEffect(() => {
