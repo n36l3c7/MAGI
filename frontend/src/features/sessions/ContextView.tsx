@@ -15,6 +15,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
+import { reviewNote } from '../reviews/reviewNote';
 import { apiErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
 import { isTlpExclusion, tlpExclusionText } from './atField';
@@ -66,7 +67,15 @@ function ContextBody({ messageId }: { messageId: string }) {
   return <ContextDetails context={query.data} />;
 }
 
-const PARTS = ['instructions', 'pinned', 'retrieved', 'summary', 'history', 'question'] as const;
+const PARTS = [
+  'instructions',
+  'template_instructions',
+  'pinned',
+  'retrieved',
+  'summary',
+  'history',
+  'question',
+] as const;
 type Part = (typeof PARTS)[number];
 
 interface PartRow {
@@ -82,7 +91,9 @@ function formatScore(value: unknown): string {
 function ContextDetails({ context }: { context: MessageContext }) {
   const { composition } = context;
   // The summary is a part only when one was sent.
-  const parts = PARTS.filter((key) => key !== 'summary' || (composition.summary ?? 0) > 0);
+  const parts = PARTS.filter(
+    (key) => (key !== 'summary' && key !== 'template_instructions') || (composition[key] ?? 0) > 0,
+  );
   const summary = context.summary ?? null;
   const excluded = context.at_field_excluded.length > 0 ? 1 : 0;
   const cardsBefore = 1 + excluded + ((composition.warnings ?? []).length > 0 ? 1 : 0);
@@ -117,6 +128,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
           <span className={styles.section}>
             {t('sessions.reader.version', { number: i.version })}
           </span>
+          {i.review_overdue ? <Badge tone="solid">{reviewNote(i)}</Badge> : null}
           <details className={styles.details}>
             <summary>{t('sessions.context.items.showText')}</summary>
             <pre className={styles.pre}>{i.content}</pre>

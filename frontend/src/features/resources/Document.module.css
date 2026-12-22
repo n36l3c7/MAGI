@@ -301,3 +301,21 @@
 .stripLabel {
   color: var(--color-teal);
 }
+
+[data-passage] {
+  background: var(--tint-orange-strong);
+  outline: 1px solid var(--line-orange);
+}
+
+.overdue {
+  color: var(--color-orange);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.pendingShare {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}

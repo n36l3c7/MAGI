@@ -8,6 +8,8 @@ export const paths = {
   sessions: '/sessioni',
   resources: '/risorse',
   resourcesTlp: '/risorse/politica-tlp',
+  resourcesReviews: '/risorse/revisioni',
+  sessionTemplates: '/sessioni/modelli',
   entities: '/entita',
   models: '/modelli',
   team: '/team',

@@ -120,7 +120,12 @@ function PriceTable({
       const inValue = parsePrice(input);
       const outValue = parsePrice(output);
       if (inValue === null && outValue === null) continue;
-      if (inValue === null || outValue === null || Number.isNaN(inValue) || Number.isNaN(outValue)) {
+      if (
+        inValue === null ||
+        outValue === null ||
+        Number.isNaN(inValue) ||
+        Number.isNaN(outValue)
+      ) {
         setInvalid(true);
         return;
       }
@@ -212,8 +217,7 @@ function PriceTable({
           {
             id: 'edit',
             label: t('governance.prices.menu.edit'),
-            onSelect: () =>
-              document.getElementById(`price-in-${provider.id}-${model}`)?.focus(),
+            onSelect: () => document.getElementById(`price-in-${provider.id}-${model}`)?.focus(),
           },
           {
             id: 'remove',
@@ -269,13 +273,7 @@ export function PricesSection({ provider }: { provider: Provider }) {
 
 // --- budget -----------------------------------------------------------------------------
 
-function BudgetForm({
-  provider,
-  all,
-}: {
-  provider: Provider;
-  all: readonly ProviderBudget[];
-}) {
+function BudgetForm({ provider, all }: { provider: Provider; all: readonly ProviderBudget[] }) {
   const client = useQueryClient();
   const toast = useToast();
   const current = all.find((b) => b.provider_id === provider.id);

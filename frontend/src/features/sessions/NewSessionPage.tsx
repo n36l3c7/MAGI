@@ -4,6 +4,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { useMe } from '../../api/auth';
 import { sessionsApi } from '../../api/resources';
+import type { SessionTemplate } from '../../api/types';
+import { TemplateChooser } from '../templates/TemplateChooser';
 import {
   AtFieldMark,
   Button,
@@ -53,6 +55,20 @@ export function NewSessionPage() {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const models = useProviderModels(providerId || null);
+  const [template, setTemplate] = useState<SessionTemplate | null>(null);
+  // Until the user touches the collections, the server applies the template's own.
+  const [touched, setTouched] = useState(false);
+
+  const chooseTemplate = useCallback((next: SessionTemplate | null) => {
+    setTemplate(next);
+    setTouched(false);
+    setSelected(new Set(next?.collection_ids ?? []));
+    setKnowledge(next?.model_knowledge ?? null);
+    if (next?.provider_id && next.model) {
+      setProviderId(next.provider_id);
+      setModelId(next.model);
+    }
+  }, []);
 
   // The page is one field: start typing right away.
   useEffect(() => {
@@ -81,15 +97,17 @@ export function NewSessionPage() {
   const create = useMutation({
     mutationFn: async (question: string) => {
       const session = await sessionsApi.create({
-        title: titleFrom(question),
+        title: question.trim() || !template ? titleFrom(question) : template.name,
         provider: providerId,
         model: modelId,
         ...(knowledge === null ? {} : { model_knowledge: knowledge }),
+        ...(template ? { template_id: template.id } : {}),
       });
       // A failed selection must not lose the session: report it and carry on.
       let selectionFailed = false;
       const ids = allowedSelection();
-      if (ids.length > 0) {
+      // With a template an empty choice made by hand means "all": it must be sent too.
+      if (template ? touched : ids.length > 0) {
         try {
           await sessionsApi.setCollections(session.id, ids);
         } catch {
@@ -101,14 +119,23 @@ export function NewSessionPage() {
     onSuccess: ({ session, selectionFailed, question }) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
       if (selectionFailed) toast.show(t('sessions.new.collectionsFailed'));
-      // The chat sends the first question as soon as it opens.
-      void navigate(sessionPath(session.id), { state: { firstMessage: question } });
+      // The chat sends the first question as soon as it opens. A template's proposed
+      // question only goes into the field.
+      const applied = session.template ?? null;
+      const asked = question.trim() !== '';
+      void navigate(sessionPath(session.id), {
+        state: {
+          ...(asked ? { firstMessage: question } : { draft: applied?.first_message ?? '' }),
+          ...(applied ? { template: applied } : {}),
+        },
+      });
     },
   });
 
   const blank = text.trim() === '';
   const over = text.length > MESSAGE_MAX_LENGTH;
-  const ready = providerId !== '' && modelId !== '' && !blank && !over;
+  const complete = providerId !== '' && modelId !== '' && !over;
+  const ready = complete && !blank;
   const submit = () => {
     if (ready && !create.isPending) create.mutate(text);
   };
@@ -190,14 +217,15 @@ export function NewSessionPage() {
                             hint={c.description || undefined}
                             checked={allowed && selected.has(c.id)}
                             disabled={!allowed}
-                            onChange={(event) =>
+                            onChange={(event) => {
+                              setTouched(true);
                               setSelected((current) => {
                                 const next = new Set(current);
                                 if (event.target.checked) next.add(c.id);
                                 else next.delete(c.id);
                                 return next;
-                              })
-                            }
+                              });
+                            }}
                           />
                           {allowed ? null : (
                             <p className={styles.blocked}>
@@ -239,6 +267,24 @@ export function NewSessionPage() {
               <Button onClick={() => void models.refetch()}>{t('common.retry')}</Button>
             </div>
           ) : null}
+
+          {template ? (
+            <div>
+              <Button
+                variant="primary"
+                loading={create.isPending}
+                disabled={!complete || !blank}
+                onClick={() => create.mutate('')}
+              >
+                {t('teamwork.templates.createFrom')}
+              </Button>
+            </div>
+          ) : null}
+          <TemplateChooser
+            selected={template?.id ?? null}
+            preselect={params.get('modello')}
+            onSelect={chooseTemplate}
+          />
 
           <ul className={styles.starters} aria-label={t('sessions.new.startersLabel')}>
             {STARTERS.map((key) => (

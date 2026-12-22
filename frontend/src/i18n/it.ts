@@ -11,6 +11,7 @@ import { sessionsStrings } from './sessions';
 import { shellStrings } from './shell';
 import { statusStrings } from './status';
 import { teamStrings } from './team';
+import { teamworkStrings } from './teamwork';
 
 /** All user-visible strings, Italian. Technical names (MAGI, Casper, ...) stay as they are. */
 export const it = {
@@ -142,6 +143,7 @@ export const it = {
   apiKeys: apiKeysStrings,
   exports: exportStrings,
   notifications: notificationsStrings,
+  teamwork: teamworkStrings,
   sessionSearch: sessionSearchStrings,
   auth: {
     login: {

@@ -70,6 +70,18 @@ export const queryKeys = {
   usageBudgets: ['usage', 'budgets'] as const,
   instanceSettings: ['settings', 'instance'] as const,
   tlpPolicy: ['tlp-policy'] as const,
+  comments: (documentId: Uuid) => ['comments', documentId] as const,
+  commentList: (documentId: Uuid, params: unknown) =>
+    ['comments', documentId, 'list', params] as const,
+  mentionable: (documentId: Uuid, q: string) => ['mentionable', documentId, q] as const,
+  shareRequests: ['share-requests'] as const,
+  shareRequestList: (params: unknown) => ['share-requests', 'list', params] as const,
+  /** Outside `shareRequests`: invalidating the lists must never read (and audit) a detail. */
+  shareRequestDetail: (id: Uuid) => ['share-request-detail', id] as const,
+  sessionTemplates: ['session-templates'] as const,
+  sessionTemplateList: (params: unknown) => ['session-templates', 'list', params] as const,
+  /** Under `documents`: a change of a document refreshes the counts. */
+  reviewCounts: ['documents', 'review-counts'] as const,
   evalRuns: ['evaluation', 'runs'] as const,
   evalRun: (id: Uuid) => ['evaluation', 'runs', id] as const,
 };

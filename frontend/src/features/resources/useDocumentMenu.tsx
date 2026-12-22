@@ -5,6 +5,7 @@ import type { DocumentSummary } from '../../api/types';
 import { ContextMenu, useContextMenu, type MenuItem } from '../../components';
 import { t } from '../../i18n';
 import { useDocumentExport } from '../export/useDocumentExport';
+import { useMarkReviewed } from '../reviews/useMarkReviewed';
 import { documentCapabilities } from './capabilities';
 import { resourcePaths } from './paths';
 import { TrashDialog } from './TrashDialog';
@@ -19,6 +20,7 @@ export function useDocumentMenu() {
   const menu = useContextMenu<DocumentSummary>();
   const exporter = useDocumentExport();
   const [trashing, setTrashing] = useState<DocumentSummary | null>(null);
+  const review = useMarkReviewed();
 
   const open = (doc: DocumentSummary, tab?: string) =>
     void navigate(resourcePaths.document(doc.id, tab));
@@ -56,6 +58,7 @@ export function useDocumentMenu() {
         },
         { id: 'meta', label: t('resources.menu.editMeta'), onSelect: () => open(doc, 'meta') },
         { id: 'move', label: t('resources.menu.move'), onSelect: () => open(doc, 'meta') },
+        { id: 'reviewed', label: t('teamwork.review.mark'), onSelect: () => review.mutate(doc) },
       );
     }
     if (caps.delete) {

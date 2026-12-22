@@ -41,6 +41,11 @@
 .swatch[data-part='instructions'] {
   --level: var(--color-teal);
 }
+.segment[data-part='template_instructions'],
+.swatch[data-part='template_instructions'] {
+  --level: #c2efe7;
+}
+
 .segment[data-part='pinned'],
 .swatch[data-part='pinned'] {
   --level: var(--color-orange);

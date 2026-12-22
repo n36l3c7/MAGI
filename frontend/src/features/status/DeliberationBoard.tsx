@@ -432,12 +432,7 @@ export function DeliberationBoard({ model, bindModule }: Props) {
         </text>
 
         {model.modules.map((module) => (
-          <Panel
-            key={module.id}
-            module={module}
-            bind={bindModule}
-            clipId={`${uid}-${module.id}`}
-          />
+          <Panel key={module.id} module={module} bind={bindModule} clipId={`${uid}-${module.id}`} />
         ))}
 
         {/* Foot: stripes only for a critical condition, then the checks one by one. */}

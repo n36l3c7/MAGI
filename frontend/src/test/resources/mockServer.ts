@@ -63,6 +63,7 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
     removedEntities: {} as Record<string, { type: string; value: string }[]>,
     entityStatus: { partial: false, index_status: 'ready' },
     hits: [makeHit()] as SearchHit[],
+    reviewCounts: { due: 0, overdue: 0, none: 0 },
     searchError: null as { status: number; code: string } | null,
     importError: null as { status: number; code: string } | null,
     importNote: null as string | null,
@@ -175,6 +176,8 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
     }),
 
     // --- documents -----------------------------------------------------------------
+    // Before `/documents/:id`, which would take it for an id.
+    http.get(`${BASE}/documents/review-counts`, () => HttpResponse.json(state.reviewCounts)),
     http.get(`${BASE}/documents`, async ({ request }) => {
       await record(request);
       const q = new URL(request.url).searchParams;

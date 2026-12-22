@@ -340,6 +340,7 @@ export const sessionsStrings = {
     tokens: 'Token',
     parts: {
       instructions: 'Istruzioni',
+      template_instructions: 'Istruzioni del modello di sessione',
       pinned: 'Documenti fissati',
       retrieved: 'Documenti trovati',
       summary: 'Riassunto dei turni precedenti',
@@ -424,6 +425,9 @@ export const sessionsStrings = {
     documentNotFound: 'Il documento non esiste o non è visibile al tuo account.',
     versionNotFound: 'Questa versione del documento non è più disponibile.',
     contextNotFound: 'Per questa risposta non è stato salvato il contesto.',
+    templateNotFound: 'Il modello di sessione non è più disponibile.',
+    modelRequired: 'Il modello di sessione non indica un modello: sceglilo.',
+    pinNotShared: 'Un modello condiviso può fissare solo documenti condivisi.',
     sessionEmpty: 'La sessione non ha ancora risposte complete da salvare.',
     sourcesGone:
       'Tutte le risposte della sessione usano documenti che non sono più disponibili: non c’è nulla da salvare.',

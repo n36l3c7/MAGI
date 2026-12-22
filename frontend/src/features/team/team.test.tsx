@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AuditEvent, Role, User } from '../../api/types';
@@ -7,6 +7,7 @@ import { ALL_PERMISSIONS, errorBody, makeMe, makeRole, makeUser, page } from '..
 import { renderApp } from '../../test/render';
 import { server } from '../../test/server';
 import { chooseOption, openSelect } from '../../test/select';
+import { PermissionMatrix } from './PermissionMatrix';
 
 const ME_ID = '11111111-1111-4111-8111-111111111111';
 const EDITOR_ID = '22222222-2222-4222-8222-222222222222';
@@ -843,5 +844,24 @@ describe('Team: context menus and detail', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Filtra per questo autore' }));
     await waitFor(() => expect(callsTo('GET', '/audit').pop()!.query['actor']).toBe('alice'));
     expect(screen.getByRole('button', { name: /Rimuovi il filtro Autore/ })).toBeInTheDocument();
+  });
+});
+
+describe('Team: team work permissions', () => {
+  it('describes the four of them in Italian, grouped by area', () => {
+    const names = ['comments.write', 'comments.moderate', 'documents.review', 'templates.manage'];
+    render(
+      <PermissionMatrix
+        catalogue={names.map((name) => ({ name, description: 'english' }))}
+        selected={[]}
+        held={names}
+        readOnly={false}
+        onChange={() => {}}
+      />,
+    );
+    expect(screen.getByRole('group', { name: 'Commenti' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Modelli di sessione' })).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4);
+    expect(screen.queryByText('english')).not.toBeInTheDocument();
   });
 });

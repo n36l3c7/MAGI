@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { ChatSession, FeedbackReason, Message } from '../../api/types';
+import { reviewNote } from '../reviews/reviewNote';
 import {
   AtFieldMark,
   Badge,
@@ -397,6 +398,7 @@ function AssistantBubble({
         version: c.version,
         title: c.title,
         section: c.heading_path || undefined,
+        review: reviewNote(c) ?? undefined,
       })),
     [message.citations],
   );
@@ -476,6 +478,7 @@ function AssistantBubble({
                   <b>{citation.label}</b>
                   <span className={styles.sourceTitle}>
                     {citation.title} · {t('sessions.reader.version', { number: citation.version })}
+                    {citation.review ? ` · ${citation.review}` : ''}
                   </span>
                 </button>
               </li>

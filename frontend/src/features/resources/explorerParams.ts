@@ -29,6 +29,9 @@ export function useExplorerParams() {
       visibility: (vis === 'personal' || vis === 'shared' ? vis : '') as VisibilityFilter,
       tag: params.get('tag') ?? '',
       title: params.get('title') ?? '',
+      review: ['due', 'overdue', 'none'].includes(params.get('review') ?? '')
+        ? params.get('review')!
+        : '',
     };
   }, [params]);
 
@@ -74,8 +77,9 @@ export function useExplorerParams() {
         visibility: 'vis',
         tag: 'tag',
         title: 'title',
+        review: 'review',
       };
-      update({ [keys[name]]: value });
+      update({ [keys[name]]: value ?? '' });
     },
     [update],
   );
@@ -92,7 +96,16 @@ export function useExplorerParams() {
 
   const clearFilters = useCallback(
     () =>
-      update({ type: null, tlp: null, vis: null, tag: null, title: null, sort: null, dir: null }),
+      update({
+        type: null,
+        tlp: null,
+        vis: null,
+        tag: null,
+        title: null,
+        review: null,
+        sort: null,
+        dir: null,
+      }),
     [update],
   );
 

@@ -98,6 +98,16 @@ export function ShellCommands() {
       keywords: ['chiavi', 'api', 'token', 'bearer', 'curl'],
     },
     {
+      path: paths.resourcesReviews,
+      label: t('teamwork.sharing.title'),
+      keywords: ['revisioni', 'condivisione', 'richieste'],
+    },
+    {
+      path: paths.sessionTemplates,
+      label: t('teamwork.templates.title'),
+      keywords: ['modelli', 'sessione', 'template'],
+    },
+    {
       path: paths.resourcesTlp,
       label: t('governance.palette.tlp'),
       keywords: ['tlp', 'classificazione', 'at field', 'provider'],

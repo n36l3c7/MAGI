@@ -1,3 +1,4 @@
+import { useSharingNeedsReview } from '../reviews/useSharingNeedsReview';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -20,6 +21,7 @@ export function NewDocumentPage() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const collections = useCollections();
+  const needsReview = useSharingNeedsReview();
   const invalidate = useInvalidateDocuments();
   const [values, setValues] = useState<MetaValues>({
     ...DEFAULT_META,
@@ -101,6 +103,7 @@ export function NewDocumentPage() {
             onChange={setValues}
             collections={collections.data ?? []}
             canShare={canShare}
+            reviewNeeded={needsReview}
             errors={errors}
             disabled={create.isPending}
           />

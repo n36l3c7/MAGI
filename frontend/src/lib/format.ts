@@ -22,3 +22,11 @@ export function formatBytes(bytes: number): string {
   }
   return `${new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 1 }).format(value)} ${units[unit]}`;
 }
+
+/** A date without a time (`2026-03-01`), or the day of a timestamp. */
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat(LOCALE, { dateStyle: 'medium' }).format(date);
+}

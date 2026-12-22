@@ -6,6 +6,8 @@ import { ExplorerLayout } from './ExplorerLayout';
 import { ExplorerPage } from './ExplorerPage';
 import { ImportPage } from './ImportPage';
 import { NewDocumentPage } from './NewDocumentPage';
+import { ReviewRequestPage } from '../reviews/ReviewRequestPage';
+import { ReviewsPage } from '../reviews/ReviewsPage';
 import { resourcePaths } from './paths';
 import { TlpPolicyPage } from './TlpPolicyPage';
 import { TrashPage } from './TrashPage';
@@ -21,6 +23,8 @@ export function ResourcesPage() {
           <Route path="cestino" element={<TrashPage />} />
         </Route>
         <Route path="politica-tlp" element={<TlpPolicyPage />} />
+        <Route path="revisioni" element={<ReviewsPage />} />
+        <Route path="revisioni/:id" element={<ReviewRequestPage />} />
         <Route path="documenti/:id" element={<DocumentPage />} />
         <Route
           path="nuovo"

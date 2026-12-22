@@ -159,6 +159,7 @@ export const governanceStrings = {
       history_summary_enabled: 'Riassumi i turni vecchi nelle sessioni lunghe',
       currency: 'Valuta dei costi',
       api_key_max_days: 'Durata massima delle chiavi API (giorni)',
+      sharing_review_required: 'Revisione prima di condividere',
     },
     descriptions: {
       rerank_enabled:
@@ -204,6 +205,8 @@ export const governanceStrings = {
         'Se attivo, le sessioni lunghe fanno una chiamata in più, a pagamento, al modello della sessione; se disattivo, i turni vecchi escono dal contesto.',
       currency: 'Codice della valuta dei prezzi: tre lettere maiuscole, per esempio EUR.',
       api_key_max_days: 'Dopo quanti giorni una chiave API scade al massimo.',
+      sharing_review_required:
+        'Un documento personale diventa condiviso solo dopo l’approvazione di un’altra persona.',
     },
     invalidCurrency: 'Usa tre lettere maiuscole, per esempio EUR.',
     invalidMinExclusive: 'Valore non valido: deve essere maggiore di {min}.',

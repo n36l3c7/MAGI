@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { isApiError } from '../../api/errors';
 import { sessionsApi } from '../../api/resources';
-import { PERMISSIONS, type Floor } from '../../api/types';
+import { PERMISSIONS, type Floor, type TemplateApplied } from '../../api/types';
 import {
   Button,
   EmptyState,
@@ -25,6 +25,7 @@ import { apiErrorText, isCode, streamErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
 import { useChatSession, useMessages } from './queries';
 import { SaveAsResearchDialog } from './SaveAsResearchDialog';
+import { TemplateNotice } from '../templates/TemplateNotice';
 import { SourcesPanel, type ReaderTarget } from './SourcesPanel';
 import { Thread, useCopy, type OpenCitation } from './Thread';
 import { useChatStream } from './useChatStream';
@@ -83,7 +84,18 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const session = useChatSession(sessionId);
   const messages = useMessages(sessionId);
   const events = useSessionEvents(sessionId);
-  const [draft, setDraft] = useState('');
+  const location = useLocation();
+  // What the new-session page hands over, read once.
+  const [handed] = useState(
+    () =>
+      location.state as {
+        firstMessage?: string;
+        draft?: string;
+        template?: TemplateApplied;
+      } | null,
+  );
+  const [draft, setDraft] = useState(handed?.draft ?? '');
+  const [applied, setApplied] = useState(handed?.template ?? null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [reader, setReader] = useState<ReaderTarget | null>(null);
@@ -139,13 +151,15 @@ function ChatView({ sessionId }: { sessionId: string }) {
   }, [messages.data]);
 
   // A session started from the empty state carries its first question: send it once.
-  const location = useLocation();
   const navigate = useNavigate();
   const copy = useCopy();
-  const firstMessage = useRef<string | null>(
-    (location.state as { firstMessage?: string } | null)?.firstMessage ?? null,
-  );
+  const firstMessage = useRef<string | null>(handed?.firstMessage ?? null);
   const sendFirst = stream.send;
+  // The handed state is used once: drop it, so a reload does not bring it back.
+  useEffect(() => {
+    if (!handed || handed.firstMessage) return;
+    void navigate(location.pathname, { replace: true, state: null });
+  }, [handed, navigate, location.pathname]);
   useEffect(() => {
     const question = firstMessage.current;
     if (!question) return;
@@ -247,6 +261,8 @@ function ChatView({ sessionId }: { sessionId: string }) {
         modelDialogOpen={modelDialog}
         onModelDialog={setModelDialog}
       />
+
+      {applied ? <TemplateNotice applied={applied} onClose={() => setApplied(null)} /> : null}
 
       <PanelBoundary name={t('sessions.chat.thread')}>
         {messages.isPending ? (

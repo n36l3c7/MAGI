@@ -76,8 +76,9 @@ export const usageApi = {
     api.get<UsageReport>('/usage/me', { ...params }, withSignal(o)),
   prices: (o?: Signal) => api.get<PriceList>('/usage/prices', undefined, withSignal(o)),
   /** A bare list that replaces the whole price list; answers with the new list. */
-  putPrices: (body: Pick<ModelPrice, 'provider_id' | 'model' | 'input_per_million' | 'output_per_million'>[]) =>
-    api.put<PriceList>('/usage/prices', body),
+  putPrices: (
+    body: Pick<ModelPrice, 'provider_id' | 'model' | 'input_per_million' | 'output_per_million'>[],
+  ) => api.put<PriceList>('/usage/prices', body),
   budgets: (o?: Signal) => api.get<BudgetList>('/usage/budgets', undefined, withSignal(o)),
   /** A bare list that replaces all budgets; answers with the new list. */
   putBudgets: (

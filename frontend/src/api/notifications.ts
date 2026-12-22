@@ -12,6 +12,12 @@ export const NOTIFICATION_KINDS = [
   'evaluation.run_finished',
   'budget.warning',
   'api_key.expiring',
+  'comment.mention',
+  'comment.reply',
+  'comment.on_my_document',
+  'share_request.created',
+  'share_request.decided',
+  'document.review_due',
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
@@ -35,12 +41,16 @@ export interface NotificationParams {
   off_topic_rejection?: string;
   percent?: number | string;
   key_name?: string;
+  /** Of a review: `soon` or `due`, and the date. */
+  stage?: string;
+  review_by?: string;
 }
 
 export interface NotificationLink {
-  type: 'session' | 'document' | 'run' | 'provider' | 'api_keys';
+  type: 'session' | 'document' | 'run' | 'provider' | 'api_keys' | 'share_request';
   id: string;
   message_id?: string;
+  comment_id?: string;
 }
 
 export interface NotificationItem {

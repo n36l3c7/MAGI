@@ -23,7 +23,8 @@ export function governanceErrorText(error: unknown): string {
 }
 
 export const isValidation = (error: unknown) =>
-  isApiError(error) && (error.code === ErrorCode.validation || error.code === ErrorCode.invalidSettings);
+  isApiError(error) &&
+  (error.code === ErrorCode.validation || error.code === ErrorCode.invalidSettings);
 
 /** Puts text on the clipboard; false when the browser refuses. */
 export async function copyText(text: string): Promise<boolean> {

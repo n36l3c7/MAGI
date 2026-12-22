@@ -32,6 +32,7 @@ describe('document row menu', () => {
       'Modifica il testoE',
       'Modifica metadati',
       'Sposta in collezione…',
+      'Segna come rivisto',
       'Sposta nel cestinoCanc',
     ]);
     await user.keyboard('{Escape}');

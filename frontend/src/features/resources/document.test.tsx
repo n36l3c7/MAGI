@@ -67,6 +67,7 @@ describe('document view', () => {
       'Metadati',
       'Versioni',
       'Entità',
+      'Commenti',
     ]);
   });
 

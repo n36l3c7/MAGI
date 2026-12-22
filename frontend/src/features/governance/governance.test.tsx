@@ -241,9 +241,27 @@ function newState() {
       { provider_id: 'local', model: 'llama', input_per_million: 0, output_per_million: 0 },
     ],
     budgets: [
-      { provider_id: 'claude', monthly_limit: 100, warn_at_percent: 80, hard_stop: true, month_to_date: 100 },
-      { provider_id: 'openai', monthly_limit: 100, warn_at_percent: 80, hard_stop: false, month_to_date: 85 },
-      { provider_id: 'local', monthly_limit: 50, warn_at_percent: 80, hard_stop: false, month_to_date: 10 },
+      {
+        provider_id: 'claude',
+        monthly_limit: 100,
+        warn_at_percent: 80,
+        hard_stop: true,
+        month_to_date: 100,
+      },
+      {
+        provider_id: 'openai',
+        monthly_limit: 100,
+        warn_at_percent: 80,
+        hard_stop: false,
+        month_to_date: 85,
+      },
+      {
+        provider_id: 'local',
+        monthly_limit: 50,
+        warn_at_percent: 80,
+        hard_stop: false,
+        month_to_date: 10,
+      },
     ],
     policy: { ...POLICY },
     providers: [
@@ -386,14 +404,14 @@ describe('Consumi', () => {
   it('shows a dash and a note where a price is missing', async () => {
     install(READER);
     state.usage = () =>
-      report({ totals: { answers: 4, calls: 4, input_tokens: 5000, output_tokens: 2500, cost: null } });
+      report({
+        totals: { answers: 4, calls: 4, input_tokens: 5000, output_tokens: 2500, cost: null },
+      });
     renderApp('/stato/consumi');
     const totals = await screen.findByRole('list', { name: 'Totali del periodo' });
     expect(within(totals).getByText('5000')).toBeInTheDocument();
     expect(within(totals).getByText('—')).toBeInTheDocument();
-    expect(
-      within(totals).getByText('Prezzo non impostato per alcuni modelli'),
-    ).toBeInTheDocument();
+    expect(within(totals).getByText('Prezzo non impostato per alcuni modelli')).toBeInTheDocument();
   });
 
   it('shows the cost with its currency when every price is known', async () => {
@@ -401,7 +419,15 @@ describe('Consumi', () => {
     state.usage = () =>
       report({
         items: [
-          { key: 'a', label: 'Claude', answers: 1, calls: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
+          {
+            key: 'a',
+            label: 'Claude',
+            answers: 1,
+            calls: 1,
+            input_tokens: 1,
+            output_tokens: 1,
+            cost: '1.5',
+          },
         ],
         totals: { answers: 1, calls: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
       });
@@ -861,7 +887,9 @@ describe('AT FIELD exclusion reasons', () => {
     expect(
       await screen.findByText(/Collezioni escluse per questo provider: Incidenti riservati$/),
     ).toBeInTheDocument();
-    expect(screen.getByText('TLP:RED · 3 documenti esclusi per classificazione')).toBeInTheDocument();
+    expect(
+      screen.getByText('TLP:RED · 3 documenti esclusi per classificazione'),
+    ).toBeInTheDocument();
   });
 
   it('writes the reason in the context of an answer', async () => {
@@ -1031,8 +1059,12 @@ describe('wave 13 server shapes', () => {
     });
     await user.clear(input);
     await user.type(input, '0');
-    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Caricamenti/ }));
-    expect(await screen.findByText('Valore non valido: deve essere maggiore di 0.')).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: /Salva le modifiche del gruppo Caricamenti/ }),
+    );
+    expect(
+      await screen.findByText('Valore non valido: deve essere maggiore di 0.'),
+    ).toBeInTheDocument();
     expect(callsTo('PUT', '/settings')).toHaveLength(0);
   });
 
@@ -1043,7 +1075,9 @@ describe('wave 13 server shapes', () => {
     await user.clear(input);
     await user.type(input, 'eur');
     await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Governo/ }));
-    expect(await screen.findByText('Usa tre lettere maiuscole, per esempio EUR.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('Usa tre lettere maiuscole, per esempio EUR.'),
+    ).toBeInTheDocument();
     await user.clear(input);
     await user.type(input, 'USD');
     await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Governo/ }));
@@ -1057,15 +1091,18 @@ describe('wave 13 server shapes', () => {
     const input = await screen.findByRole('spinbutton', { name: 'Budget di token del contesto' });
     await user.clear(input);
     await user.type(input, '20000');
-    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }));
+    await user.click(
+      screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }),
+    );
     await screen.findByText('Impostazioni salvate.');
     expect(callsTo('GET', '/settings')).toHaveLength(1);
 
-    state.putSettings = () =>
-      HttpResponse.json(errorBody('unknown_setting'), { status: 422 });
+    state.putSettings = () => HttpResponse.json(errorBody('unknown_setting'), { status: 422 });
     await user.clear(input);
     await user.type(input, '21000');
-    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }));
+    await user.click(
+      screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }),
+    );
     expect(
       await screen.findByText('Impostazione sconosciuta o non modificabile qui.'),
     ).toBeInTheDocument();
@@ -1084,7 +1121,9 @@ describe('wave 13 server shapes', () => {
     const drawer = within(await screen.findByRole('dialog'));
     await drawer.findByLabelText('Prezzo in ingresso per milione di token di claude-test');
     await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
-    expect(await drawer.findByText('Un modello compare due volte nella lista.')).toBeInTheDocument();
+    expect(
+      await drawer.findByText('Un modello compare due volte nella lista.'),
+    ).toBeInTheDocument();
   });
 });
 
@@ -1134,7 +1173,12 @@ describe('security review follow-ups', () => {
     await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
     await screen.findByText('Prezzi salvati.');
     expect(callsTo('PUT', '/usage/prices')[0]!.body).toEqual([
-      { provider_id: 'claude', model: 'claude-test', input_per_million: 3, output_per_million: 15.5 },
+      {
+        provider_id: 'claude',
+        model: 'claude-test',
+        input_per_million: 3,
+        output_per_million: 15.5,
+      },
     ]);
   });
 
@@ -1143,8 +1187,24 @@ describe('security review follow-ups', () => {
     state.usage = () =>
       report({
         items: [
-          { key: 'unknown', label: '', answers: 2, calls: 2, input_tokens: 1, output_tokens: 1, cost: '0.1' },
-          { key: 'u1', label: 'Bruno Verdi', answers: 1, calls: 1, input_tokens: 1, output_tokens: 1, cost: '0.1' },
+          {
+            key: 'unknown',
+            label: '',
+            answers: 2,
+            calls: 2,
+            input_tokens: 1,
+            output_tokens: 1,
+            cost: '0.1',
+          },
+          {
+            key: 'u1',
+            label: 'Bruno Verdi',
+            answers: 1,
+            calls: 1,
+            input_tokens: 1,
+            output_tokens: 1,
+            cost: '0.1',
+          },
         ],
       });
     const { user } = renderApp('/stato/consumi');
@@ -1213,7 +1273,9 @@ describe('security review follow-ups', () => {
     await user.type(drawer.getByLabelText('Indirizzo base'), 'https://example.test/v1');
     await user.click(drawer.getByRole('button', { name: 'Salva l’indirizzo' }));
     expect(
-      await screen.findByText('La località è stata riportata a «esterno» perché l’indirizzo è cambiato.'),
+      await screen.findByText(
+        'La località è stata riportata a «esterno» perché l’indirizzo è cambiato.',
+      ),
     ).toBeInTheDocument();
     expect(drawer.getByRole('combobox', { name: 'Località' })).toHaveTextContent('Esterno');
   });
