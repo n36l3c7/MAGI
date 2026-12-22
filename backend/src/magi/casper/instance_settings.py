@@ -1,0 +1,270 @@
+"""Instance settings editable in the web app, stored in ``instance_settings``.
+
+The registry below lists the editable keys. Their type and bounds are read from the
+fields of ``magi.config.Settings`` (never copied), so a value is validated exactly like
+its environment variable. Everything else in ``Settings`` is read-only: the API says
+only whether it is set, never its value.
+
+``effective()`` is the accessor consumers use: the environment settings with the
+database overrides applied. It is synchronous and reads a process-wide cache of the
+overrides. The cache is loaded at start-up, renewed by ``InstanceSettingsMiddleware``
+when it is older than ``CACHE_SECONDS`` (so another worker's change reaches this one
+within that time) and reloaded at once after a change made here. ``get_settings()``
+remains the environment-only view used by everything that is not editable.
+"""
+
+import time
+from dataclasses import dataclass
+from typing import Annotated, Any, Literal, get_args, get_origin
+
+from annotated_types import Ge, Gt, Le, Lt
+from pydantic import TypeAdapter, ValidationError
+from pydantic.fields import FieldInfo
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from magi.casper.models import InstanceSetting
+from magi.config import Settings, get_settings
+from magi.db import get_sessionmaker
+
+CACHE_SECONDS = 5.0
+
+SettingType = Literal["int", "float", "bool", "string"]
+
+
+@dataclass(frozen=True, slots=True)
+class Spec:
+    key: str
+    group: str
+    type: SettingType
+    min: float | None
+    max: float | None
+    choices: tuple[str, ...] | None
+    adapter: "TypeAdapter[Any]"
+
+    def validate(self, value: Any) -> Any:
+        """The value in its stored form; raises ``pydantic.ValidationError``."""
+        checked = self.adapter.validate_python(value, strict=True)
+        return float(checked) if self.type == "float" else checked
+
+
+# Editable key -> group. The order is the order of the API list.
+_GROUPS: dict[str, str] = {
+    "context_token_budget": "context",
+    "context_safety_margin": "context",
+    "context_retrieved_limit": "context",
+    "context_pinned_chunks": "context",
+    "context_followup_words": "context",
+    "session_max_pinned": "context",
+    "chat_history_token_budget": "context",
+    "search_rrf_k": "search",
+    "search_weight_exact": "search",
+    "search_weight_semantic": "search",
+    "search_weight_entity": "search",
+    "search_branch_limit": "search",
+    "search_semantic_min_similarity": "search",
+    "max_upload_mb": "uploads",
+    "ocr_enabled": "uploads",
+    "ocr_max_pages": "uploads",
+    "ocr_timeout_seconds": "uploads",
+    "floor_idle_seconds": "live",
+    "draft_min_interval_ms": "live",
+    "draft_max_chars": "live",
+    "provider_health_interval_seconds": "system",
+    "status_cache_seconds": "system",
+    "model_knowledge_default": "chat",
+    "chat_max_tokens": "chat",
+    "currency": "governance",
+    "api_key_max_days": "governance",
+}
+
+# Tighter lower bounds for a value set in the web app than for the environment: the
+# environment may switch the draft rate limit off (tests do), the web app may not.
+EDITABLE_MIN: dict[str, int] = {"draft_min_interval_ms": 50}
+
+# Groups of the read-only settings, by name or prefix.
+_READONLY_GROUPS: tuple[tuple[str, str], ...] = (
+    ("database_url", "database"),
+    ("secret_key", "security"),
+    ("environment", "security"),
+    ("argon2_", "security"),
+    ("trusted_proxies", "security"),
+    ("anthropic_", "providers"),
+    ("openai_", "providers"),
+    ("ollama_", "providers"),
+    ("google_", "providers"),
+    ("chat_", "chat"),
+    ("live_", "live"),
+    ("embed", "embeddings"),
+    ("model_cache_dir", "embeddings"),
+    ("indexer_", "indexer"),
+)
+_DEFAULT_READONLY_GROUP = "knowledge"
+
+
+def _bounds(field: FieldInfo) -> tuple[float | None, float | None]:
+    low: float | None = None
+    high: float | None = None
+    for item in field.metadata:
+        if isinstance(item, Ge | Gt):
+            low = float(item.ge if isinstance(item, Ge) else item.gt)  # type: ignore[arg-type]
+        elif isinstance(item, Le | Lt):
+            high = float(item.le if isinstance(item, Le) else item.lt)  # type: ignore[arg-type]
+    return low, high
+
+
+def _kind(field: FieldInfo) -> SettingType:
+    annotation = field.annotation
+    if get_origin(annotation) is Annotated:  # pragma: no cover - not used by Settings
+        annotation = get_args(annotation)[0]
+    if annotation is bool:
+        return "bool"
+    if annotation is int:
+        return "int"
+    if annotation is float:
+        return "float"
+    if annotation is str:
+        return "string"
+    raise TypeError(f"Setting {field} has no editable type")  # pragma: no cover
+
+
+def _build() -> dict[str, Spec]:
+    specs: dict[str, Spec] = {}
+    for key, group in _GROUPS.items():
+        field = Settings.model_fields[key]
+        low, high = _bounds(field)
+        kind = _kind(field)
+        metadata = list(field.metadata)
+        if key in EDITABLE_MIN:
+            metadata.append(Ge(EDITABLE_MIN[key]))
+            low = max(low or 0.0, float(EDITABLE_MIN[key]))
+        adapter: TypeAdapter[Any] = TypeAdapter(
+            Annotated[field.annotation, *metadata]  # type: ignore[arg-type]
+            if metadata
+            else field.annotation
+        )
+        specs[key] = Spec(key, group, kind, low, high, None, adapter)
+    return specs
+
+
+EDITABLE: dict[str, Spec] = _build()
+
+
+def readonly_keys() -> list[tuple[str, str]]:
+    """(key, group) of every setting that cannot be edited here."""
+    found: list[tuple[str, str]] = []
+    for key in Settings.model_fields:
+        if key in EDITABLE:
+            continue
+        group = next(
+            (g for prefix, g in _READONLY_GROUPS if key.startswith(prefix)),
+            _DEFAULT_READONLY_GROUP,
+        )
+        found.append((key, group))
+    return found
+
+
+def is_set(key: str) -> bool:
+    """Whether the environment provides a value (never the value)."""
+    settings = get_settings()
+    if key not in settings.model_fields_set:
+        return False
+    value = getattr(settings, key)
+    return value is not None and value != ""
+
+
+# --- the cache -------------------------------------------------------------------------
+
+_overrides: dict[str, Any] = {}
+_loaded_at: float | None = None
+_effective: tuple[Settings, frozenset[tuple[str, Any]], Settings] | None = None
+
+
+def overrides() -> dict[str, Any]:
+    return dict(_overrides)
+
+
+def effective() -> Settings:
+    """The settings in force: environment, then database overrides."""
+    global _effective
+    base = get_settings()
+    frozen = frozenset(_overrides.items())
+    if _effective is not None and _effective[0] is base and _effective[1] == frozen:
+        return _effective[2]
+    merged = base.model_copy(update=dict(_overrides)) if _overrides else base
+    _effective = (base, frozen, merged)
+    return merged
+
+
+def base_value(key: str) -> Any:
+    """The value without any override: the environment, else the default."""
+    return getattr(get_settings(), key)
+
+
+def reset() -> None:
+    """Forget the cached overrides (the next request reloads them)."""
+    global _overrides, _loaded_at, _effective
+    _overrides = {}
+    _loaded_at = None
+    _effective = None
+
+
+async def load(db: AsyncSession) -> dict[str, Any]:
+    """Read the overrides from the database into the cache. A stored value that no
+    longer validates (bounds changed in code) is ignored."""
+    global _overrides, _loaded_at
+    rows = (
+        await db.execute(
+            select(InstanceSetting.key, InstanceSetting.value).where(
+                InstanceSetting.key.in_(EDITABLE)
+            )
+        )
+    ).all()
+    found: dict[str, Any] = {}
+    for key, value in rows:
+        try:
+            found[key] = EDITABLE[key].validate(value)
+        except ValidationError:
+            continue
+    _overrides = found
+    _loaded_at = time.monotonic()
+    return dict(found)
+
+
+async def refresh_if_stale() -> None:
+    """Reload the overrides when the cache is older than ``CACHE_SECONDS``, by one
+    request at a time (it claims the period first). A database failure keeps what is
+    cached (and is not retried before the next period)."""
+    global _loaded_at
+    now = time.monotonic()
+    if _loaded_at is not None and now - _loaded_at < CACHE_SECONDS:
+        return
+    # Claim the period before awaiting: concurrent requests keep the cached overrides
+    # instead of all querying at once (no stampede).
+    _loaded_at = now
+    try:
+        async with get_sessionmaker()() as db:
+            await load(db)
+    except Exception:
+        _loaded_at = time.monotonic()
+
+
+class InstanceSettingsMiddleware:
+    """Keeps the overrides cache fresh: one cheap query per ``CACHE_SECONDS``."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            await refresh_if_stale()
+        await self.app(scope, receive, send)
+
+
+def current_value(key: str) -> Any:
+    return getattr(effective(), key)
+
+
+def source_of(key: str) -> Literal["database", "environment"]:
+    return "database" if key in _overrides else "environment"

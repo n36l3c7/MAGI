@@ -360,6 +360,22 @@ async def provider_down(
     )
 
 
+async def budget_warning(
+    db: AsyncSession, *, provider_id: str, percent: int, month: str
+) -> list[uuid.UUID]:
+    """A provider's month-to-date cost reached the warning threshold of its budget: to
+    the holders of ``providers.manage``. Sent once per month (the caller claims the
+    month on the budget row first)."""
+    return await _emit(
+        db,
+        NotificationKind.BUDGET_WARNING,
+        select(User.id),
+        permission=permissions.PROVIDERS_MANAGE,
+        data={"percent": percent, "month": month},
+        provider_id=provider_id,
+    )
+
+
 async def evaluation_run_finished(
     db: AsyncSession, *, run_id: uuid.UUID, starter_id: uuid.UUID
 ) -> None:
@@ -523,6 +539,15 @@ async def render(
                 {"provider_name": providers[r.provider_id]},
                 {"type": "provider", "id": str(r.provider_id)},
             )
+        if kind == NotificationKind.BUDGET_WARNING.value:
+            if r.provider_id not in providers:
+                return Rendered()
+            params = {"provider_name": providers[r.provider_id]}
+            for key in ("percent", "month"):
+                value = r.data.get(key)
+                if isinstance(value, int | str) and not isinstance(value, bool):
+                    params[key] = str(value)
+            return Rendered(params, {"type": "provider", "id": str(r.provider_id)})
         if kind == NotificationKind.EVALUATION_RUN_FINISHED.value:
             if r.run_id not in runs:
                 return Rendered()

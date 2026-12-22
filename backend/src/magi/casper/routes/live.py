@@ -12,11 +12,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import StringConstraints
 
-from magi.casper import floor, live, permissions, session_access
+from magi.casper import floor, instance_settings, live, permissions, session_access
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
 from magi.casper.schemas import MESSAGE_MAX_LENGTH, StrictModel
 from magi.casper.sse import Emit, EventStreamResponse
-from magi.config import get_settings
 from magi.orchestrator import store
 
 router = APIRouter(prefix="/sessions", tags=["live"])
@@ -98,7 +97,7 @@ async def put_draft(
     session_id: uuid.UUID, body: DraftPut, ctx: Member, db: DbSession, clock: ClockDep
 ) -> Response:
     """Publish the draft: takes the floor if free, renews it if held by the caller."""
-    settings = get_settings()
+    settings = instance_settings.effective()
     found = await session_access.load(db, ctx, session_id, lock=True)
     session_access.require_write(found)
     if len(body.text) > settings.draft_max_chars:
@@ -160,12 +159,12 @@ async def take_floor(
     await store.expire_stale(
         db,
         now=now,
-        cutoff=now - timedelta(seconds=get_settings().chat_stream_stale_seconds),
+        cutoff=now - timedelta(seconds=instance_settings.effective().chat_stream_stale_seconds),
         session_id=chat.id,
     )
     if await store.has_streaming(db, chat.id):
         raise _streaming_conflict()
-    until = now + timedelta(seconds=get_settings().floor_idle_seconds)
+    until = now + timedelta(seconds=instance_settings.effective().floor_idle_seconds)
     state, _ = await floor.claim(db, chat, ctx.user.id, now, until=until, force=True)
     await db.commit()
     live.hub.floor_changed(session_id, state, clock)

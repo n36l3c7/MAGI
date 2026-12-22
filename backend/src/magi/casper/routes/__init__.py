@@ -21,6 +21,8 @@ from magi.casper.routes import (
     settings,
     sources,
     status,
+    tlp_policy,
+    usage,
     users,
 )
 
@@ -39,6 +41,8 @@ api_router.include_router(notifications.router)
 api_router.include_router(sources.router)
 api_router.include_router(providers.router)
 api_router.include_router(collections.router)
+api_router.include_router(tlp_policy.router)
+api_router.include_router(usage.router)
 api_router.include_router(documents.router)
 api_router.include_router(entities.router)
 api_router.include_router(search.router)

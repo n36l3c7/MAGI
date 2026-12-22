@@ -28,10 +28,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import Select, and_, case, distinct, exists, func, literal, or_, select, tuple_
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from magi.config import get_settings
+from magi.casper import instance_settings
 from magi.melchior import access, entities
 from magi.melchior.embedding import EmbeddingRunner, get_runner, verify_model
 from magi.melchior.models import (
@@ -215,9 +216,15 @@ class _Scope:
 
     def chunks(self) -> list[ColumnElement[bool]]:
         """``documents()`` plus: the chunk belongs to the document's current version."""
-        current = exists().where(
-            VersionChunk.chunk_id == Chunk.id,
-            VersionChunk.version_id == Document.current_version_id,
+        # Correlated to the outer chunk and document even when the outer query joins
+        # ``VersionChunk`` itself (``_first_chunks``).
+        current = exists(
+            select(VersionChunk.chunk_id)
+            .where(
+                VersionChunk.chunk_id == Chunk.id,
+                VersionChunk.version_id == Document.current_version_id,
+            )
+            .correlate_except(VersionChunk)
         )
         return [*self.documents(), current]
 
@@ -375,7 +382,7 @@ async def _first_chunks(
             )
             .where(Document.id.in_(list(document_ids)))
             .order_by(Document.id, VersionChunk.ordinal)
-            .distinct(Document.id)
+            .ext(distinct_on(Document.id))
         )
     ).all()
     return {row[0]: row[1] for row in rows}
@@ -444,7 +451,7 @@ async def search(
     ``semantic=False`` skips the semantic branch (and the model check) entirely.
     ``query_vector`` is the query embedding computed beforehand, so the caller can run
     the model outside any database transaction."""
-    settings = get_settings()
+    settings = instance_settings.effective()
     limit = max(1, min(request.limit, MAX_LIMIT))
     n = max(settings.search_branch_limit, limit)
     scope = _Scope(user_id, include_shared, request)

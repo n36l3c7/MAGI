@@ -18,12 +18,12 @@ import anyio
 from sqlalchemy import and_, any_, case, exists, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.balthasar import tlp_policy
 from magi.balthasar.registry import ProviderLease, registry
 from magi.balthasar.types import ContextItem
-from magi.casper import permissions
+from magi.casper import instance_settings, permissions
 from magi.casper.models import ChatSession, Role, SessionVisibility, User
 from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
-from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.melchior import access
 from magi.melchior.embedding import EmbeddingModelMismatch, get_runner, verify_model
@@ -33,6 +33,7 @@ from magi.melchior.models import (
     Document,
     DocumentVersion,
     DocumentVisibility,
+    Tlp,
     VersionChunk,
 )
 from magi.melchior.search import SearchHit, SearchRequest, search
@@ -64,6 +65,17 @@ WARNING_SEMANTIC_UNAVAILABLE = {
     "message": "Search by meaning is unavailable; only exact and entity matches were used",
 }
 _WORD = re.compile(r"\w+")
+# Reasons of AT Field exclusion entries.
+EXCLUDED_COLLECTION = "collection"
+EXCLUDED_TLP = "tlp"
+# TLP levels, most restricted first (the order of the report).
+TLP_SEVERITY = (
+    Tlp.RED.value,
+    Tlp.AMBER_STRICT.value,
+    Tlp.AMBER.value,
+    Tlp.GREEN.value,
+    Tlp.CLEAR.value,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +121,8 @@ class TurnInput:
 class Retrieval:
     search_query: str
     warnings: list[dict[str, str]] = field(default_factory=list)
-    at_field_excluded: list[dict[str, str]] = field(default_factory=list)
+    # AT Field exclusions (see ``_at_field_excluded`` for the entry shape).
+    at_field_excluded: list[dict[str, Any]] = field(default_factory=list)
     # Names of the excluded collections the asker may see: the only ones the prompt names.
     at_field_named: list[str] = field(default_factory=list)
     pinned: list[PinnedDocument] = field(default_factory=list)
@@ -144,8 +157,9 @@ class PreparedContext:
 @dataclass(frozen=True, slots=True)
 class DocumentAccess:
     collection_id: uuid.UUID
-    # Effective allowed providers (collection ∩ document); empty when not visible or
-    # when the collection is archived.
+    # Effective allowed providers (collection ∩ document ∩ the providers the TLP policy
+    # admits for the document's level); empty when not visible or when the collection
+    # is archived.
     effective: frozenset[str]
     # The collection is archived (its documents are out of every answer).
     archived: bool = False
@@ -184,7 +198,7 @@ async def embed_query(query: str) -> tuple[list[float] | None, list[dict[str, st
 
 async def context_budget(lease: ProviderLease, model: str, max_tokens: int) -> int:
     """The model's context window minus the answer and a safety margin, capped."""
-    settings = get_settings()
+    settings = instance_settings.effective()
     cap = settings.context_token_budget
     window: int | None = None
     try:
@@ -209,8 +223,9 @@ async def fresh_access(
     *,
     include_own_personal: bool = True,
 ) -> dict[uuid.UUID, DocumentAccess]:
-    """One query: collection, effective providers, visibility and whether the collection
-    is archived, for every document."""
+    """One query: collection, effective providers (the lists and the TLP policy, read in
+    the same statement), visibility and whether the collection is archived, for every
+    document."""
     ids = list(set(document_ids))
     if not ids:
         return {}
@@ -225,6 +240,7 @@ async def fresh_access(
                 Document.collection_id,
                 Collection.allowed_providers,
                 Document.allowed_providers,
+                access.tlp_allowed_providers(),
                 visible,
                 ~access.collection_active(),
             )
@@ -233,10 +249,19 @@ async def fresh_access(
         )
     ).all()
     result: dict[uuid.UUID, DocumentAccess] = {}
-    for doc_id, collection_id, collection_list, document_list, is_visible, archived in rows:
+    for (
+        doc_id,
+        collection_id,
+        collection_list,
+        document_list,
+        tlp_list,
+        is_visible,
+        archived,
+    ) in rows:
         effective = set(collection_list or ())
         if document_list is not None:
             effective &= set(document_list)
+        effective &= set(tlp_list or ())
         usable = is_visible and not archived
         result[doc_id] = DocumentAccess(
             collection_id, frozenset(effective) if usable else frozenset(), bool(archived)
@@ -289,10 +314,18 @@ def _allowed(entry: DocumentAccess | None, provider_id: str) -> bool:
 
 async def _at_field_excluded(
     db: AsyncSession, inp: TurnInput, chosen: list[uuid.UUID]
-) -> list[dict[str, str]]:
-    """Chosen collections (or, with none chosen, the collections holding a document the
-    asker can see) whose AT Field does not allow the session's provider. Archived
-    collections are out of retrieval altogether and are not reported."""
+) -> list[dict[str, Any]]:
+    """What the AT Field leaves out for the session's provider, in two kinds of entry.
+
+    ``{"id", "name", "reason": "collection"}``: chosen collections (or, with none
+    chosen, the collections holding a document the asker can see) whose list does not
+    allow the provider. Archived collections are out of retrieval altogether and are not
+    reported.
+
+    ``{"id": "tlp:<level>", "name": "TLP:<LEVEL>", "reason": "tlp", "tlp": <level>,
+    "count": n}``: per TLP level, how many documents the asker can read (in the chosen
+    collections, active ones) the lists allow but the TLP policy does not. Counts only:
+    never a title; documents the asker cannot read are never counted."""
     stmt = select(Collection.id, Collection.name).where(
         ~(literal(inp.provider_id) == any_(Collection.allowed_providers)),
         access.collection_active(),
@@ -307,22 +340,57 @@ async def _at_field_excluded(
             )
         )
     rows = (await db.execute(stmt.order_by(Collection.name))).all()
-    return [{"id": str(row[0]), "name": row[1]} for row in rows]
+    entries: list[dict[str, Any]] = [
+        {"id": str(row[0]), "name": row[1], "reason": EXCLUDED_COLLECTION} for row in rows
+    ]
+    tlp_stmt = (
+        select(Document.tlp, func.count())
+        .join(Collection, Collection.id == Document.collection_id)
+        .where(
+            _visible(inp),
+            access.collection_active(),
+            access.lists_allow(inp.provider_id),
+            ~access.tlp_allows(inp.provider_id),
+        )
+        .group_by(Document.tlp)
+    )
+    if chosen:
+        tlp_stmt = tlp_stmt.where(Document.collection_id.in_(chosen))
+    counts = dict((await db.execute(tlp_stmt)).all())
+    for level in TLP_SEVERITY:
+        if counts.get(level):
+            entries.append(
+                {
+                    "id": f"tlp:{level}",
+                    "name": tlp_policy.LEVEL_LABELS[level],
+                    "reason": EXCLUDED_TLP,
+                    "tlp": level,
+                    "count": int(counts[level]),
+                }
+            )
+    return entries
+
+
+def collection_entries(excluded: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The collection entries of an AT Field report (saved before the reasons existed:
+    no ``reason``)."""
+    return [e for e in excluded if e.get("reason", EXCLUDED_COLLECTION) == EXCLUDED_COLLECTION]
 
 
 async def _named_for_asker(
-    db: AsyncSession, inp: TurnInput, excluded: list[dict[str, str]]
+    db: AsyncSession, inp: TurnInput, excluded: list[dict[str, Any]]
 ) -> list[str]:
     """Names of the excluded collections holding a live shared document. A collection
     holding only personal documents (the asker's own included) is never named to the
     model: the name would reveal that they exist."""
-    if not excluded:
+    collections = collection_entries(excluded)
+    if not collections:
         return []
-    ids = [uuid.UUID(e["id"]) for e in excluded]
+    ids = [uuid.UUID(e["id"]) for e in collections]
     visible = await visible_collection_ids(
         db, ids, Viewer(inp.asker_id, inp.include_shared), shared_only=True
     )
-    return [e["name"] for e in excluded if uuid.UUID(e["id"]) in visible]
+    return [e["name"] for e in collections if uuid.UUID(e["id"]) in visible]
 
 
 async def _load_pinned(
@@ -502,7 +570,7 @@ async def retrieve(
     warnings: list[dict[str, str]],
 ) -> Retrieval:
     """Search, pinned documents, AT Field report and history filter, in one transaction."""
-    settings = get_settings()
+    settings = instance_settings.effective()
     result = Retrieval(search_query=query, warnings=warnings)
     async with get_sessionmaker()() as db:
         chosen = list(
@@ -652,7 +720,7 @@ async def retrieve(
 
 
 def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
-    settings = get_settings()
+    settings = instance_settings.effective()
     assembly = context.assemble(
         budget=budget,
         question=inp.question,

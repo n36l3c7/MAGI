@@ -43,7 +43,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from magi.config import get_settings
+from magi.casper import instance_settings
 from magi.melchior import access, search
 from magi.melchior.embedding import get_runner, verify_model
 from magi.melchior.eval_models import EvalCase, EvalCaseKind, EvalResult, EvalRun, EvalRunStatus
@@ -297,7 +297,7 @@ def compute_metrics(outcomes: Sequence[Outcome]) -> dict[str, Any]:
 
 
 def settings_snapshot(provider_id: str | None) -> dict[str, Any]:
-    s = get_settings()
+    s = instance_settings.effective()
     return {
         "provider_id": provider_id,
         "reader": "shared",

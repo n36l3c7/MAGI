@@ -25,6 +25,7 @@ from magi.casper.routes.documents import (
     _load,
     _select_out,
     _service_error,
+    attach_reach,
 )
 from magi.casper.schemas import Page, StrictModel
 from magi.melchior import access, entities, entity_queries, service
@@ -339,7 +340,9 @@ async def find_documents_with_entity(
         )
     ).all()
     return Page(
-        items=[_build(r[0], r[1], r[2], r[3], ctx.user.id, r[4]) for r in rows],
+        items=await attach_reach(
+            db, [_build(r[0], r[1], r[2], r[3], ctx.user.id, r[4]) for r in rows]
+        ),
         total=total,
         limit=page.limit,
         offset=page.offset,

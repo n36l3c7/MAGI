@@ -28,11 +28,10 @@ from magi.balthasar.at_field import ATFieldViolation
 from magi.balthasar.dispatch import dispatch
 from magi.balthasar.registry import ProviderLease
 from magi.balthasar.types import ChatRequest, Done, ProviderError, TextDelta, TextReset, Usage
-from magi.casper import audit
+from magi.casper import audit, instance_settings
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
 from magi.casper.models import MessageStatus, User
-from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.orchestrator import pipeline, prompt, store
 from magi.orchestrator.grounding import grounding_of
@@ -238,7 +237,9 @@ Send = Callable[[str, dict[str, Any]], Awaitable[None]]
 async def _prepare(turn: Turn, send: Send) -> PreparedContext:
     """Phases ``melchior`` and ``at_field``: search and context assembly."""
     inp = turn.input
-    query = pipeline.search_query(inp.question, inp.previous, get_settings().context_followup_words)
+    query = pipeline.search_query(
+        inp.question, inp.previous, instance_settings.effective().context_followup_words
+    )
     vector, warnings = await pipeline.embed_query(query)
     await send(
         "phase",

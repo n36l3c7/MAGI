@@ -7,9 +7,12 @@ must use ``visible_to`` and ``allowed_for`` in the same ``WHERE``.
 
 import uuid
 
-from sqlalchemy import and_, any_, literal, or_
+from sqlalchemy import and_, any_, case, exists, func, literal, or_, select
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
+from magi.balthasar.models import ProviderRow, TlpPolicyRow
+from magi.balthasar.tlp_policy import LEVEL_COLUMNS, LOCALITY_RANKS, RULE_RANKS
 from magi.melchior.models import Collection, Document, DocumentVisibility
 
 
@@ -84,12 +87,62 @@ def collection_active() -> ColumnElement[bool]:
     return Collection.archived_at.is_(None)
 
 
-def allowed_for(provider_id: str) -> ColumnElement[bool]:
+def lists_allow(provider_id: str) -> ColumnElement[bool]:
     """The provider is in the collection's list and, if the document narrows the list,
-    in the document's list too. Requires ``Collection`` joined to ``Document``."""
+    in the document's list too. Requires ``Collection`` joined to ``Document``. Only a
+    part of the AT Field: retrieval uses ``allowed_for``."""
     in_collection = literal(provider_id) == any_(Collection.allowed_providers)
     in_document = or_(
         Document.allowed_providers.is_(None),
         literal(provider_id) == any_(Document.allowed_providers),
     )
     return and_(in_collection, in_document)
+
+
+def _tlp_permits(policy: type[TlpPolicyRow], locality: ColumnElement[str]) -> ColumnElement[bool]:
+    """The TLP rule: the policy's rule for ``Document.tlp`` admits ``locality`` (see
+    ``tlp_policy.RULE_RANKS``). An unknown level, rule or locality admits nothing."""
+    rule = case(
+        {level: getattr(policy, column) for level, column in LEVEL_COLUMNS.items()},
+        value=Document.tlp,
+    )
+    rule_rank = case(RULE_RANKS, value=rule)
+    locality_rank = case(LOCALITY_RANKS, value=locality)
+    return locality_rank <= rule_rank
+
+
+def tlp_allows(provider_id: str) -> ColumnElement[bool]:
+    """The TLP policy admits the provider's locality for the document's TLP level, read
+    from ``tlp_policy`` and ``providers`` inside the statement (never from a cache). An
+    unknown provider or a missing policy row admits nothing. Requires ``Document``."""
+    provider = aliased(ProviderRow)
+    policy = aliased(TlpPolicyRow)
+    return exists(
+        select(literal(1))
+        .select_from(provider)
+        .join(policy, policy.id == 1)
+        .where(provider.id == literal(provider_id), _tlp_permits(policy, provider.locality))  # type: ignore[arg-type]
+    )
+
+
+def allowed_for(provider_id: str) -> ColumnElement[bool]:
+    """The AT Field of a document for a provider, as one SQL predicate: the collection
+    allows the provider, the document's own list (if any) allows it, and the TLP policy
+    allows the provider's locality for the document's TLP level. Requires ``Collection``
+    joined to ``Document``."""
+    return and_(lists_allow(provider_id), tlp_allows(provider_id))
+
+
+def tlp_allowed_providers() -> ColumnElement[list[str] | None]:
+    """Ids of every provider whose locality the TLP policy admits for the document's
+    level (a correlated array; NULL when none). Requires ``Document``. With the lists,
+    it makes the document's effective AT Field: the same rule as ``tlp_allows``."""
+    provider = aliased(ProviderRow)
+    policy = aliased(TlpPolicyRow)
+    return (
+        select(func.array_agg(provider.id))
+        .select_from(provider)
+        .join(policy, policy.id == 1)
+        .where(_tlp_permits(policy, provider.locality))  # type: ignore[arg-type]
+        .scalar_subquery()
+    )

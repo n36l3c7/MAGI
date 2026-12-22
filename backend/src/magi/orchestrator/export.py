@@ -77,6 +77,54 @@ class SessionExport:
     usage: list[SourceUsage] | None
 
 
+async def _context_tlps(
+    db: AsyncSession, readable_answers: list[uuid.UUID], viewer: queries.Viewer
+) -> list[str]:
+    """The header's TLP values: every readable document in the context of an answer the
+    reader may see, pinned or retrieved, cited or not."""
+    return list(
+        (
+            await db.execute(
+                select(Document.tlp)
+                .select_from(MessageContextItem)
+                .join(Document, Document.id == MessageContextItem.document_id)
+                .where(
+                    MessageContextItem.message_id.in_(readable_answers),
+                    access.readable_in_sessions(
+                        viewer.user_id, include_shared=viewer.include_shared
+                    ),
+                )
+                .distinct()
+            )
+        ).scalars()
+    )
+
+
+async def header_tlp(db: AsyncSession, chat: ChatSession, viewer: queries.Viewer) -> str | None:
+    """The TLP the Markdown export shows in its header for this reader (None: no
+    document was used), computed by the same rule as ``collect``."""
+    rows = (
+        (
+            await db.execute(
+                select(Message)
+                .where(Message.session_id == chat.id)
+                .order_by(Message.seq)
+                .limit(MAX_MESSAGES + 1)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if len(rows) > MAX_MESSAGES:
+        raise TooLarge
+    messages = list(rows)
+    withheld = await queries.withheld_answers(db, chat, viewer, messages)
+    readable = [m.id for m in messages if m.role == "assistant" and m.id not in withheld]
+    if not readable:
+        return None
+    return strictest_tlp(await _context_tlps(db, readable, viewer))
+
+
 async def collect(
     db: AsyncSession,
     chat: ChatSession,
@@ -133,24 +181,7 @@ async def collect(
                 .order_by(MessageContextItem.message_id, MessageContextItem.ordinal)
             )
         ).all()
-        # The header's TLP: every readable document in the context of an answer the
-        # reader may see, pinned or retrieved, cited or not.
-        tlps = list(
-            (
-                await db.execute(
-                    select(Document.tlp)
-                    .select_from(MessageContextItem)
-                    .join(Document, Document.id == MessageContextItem.document_id)
-                    .where(
-                        MessageContextItem.message_id.in_(readable_answers),
-                        access.readable_in_sessions(
-                            viewer.user_id, include_shared=viewer.include_shared
-                        ),
-                    )
-                    .distinct()
-                )
-            ).scalars()
-        )
+        tlps = await _context_tlps(db, readable_answers, viewer)
         seen: set[tuple[uuid.UUID, str]] = set()
         for mid, label, doc_id, title, reasons, number, collection, tlp in cited:
             if (mid, label) in seen:
