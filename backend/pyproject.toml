@@ -1,6 +1,6 @@
 [project]
 name = "magi"
-version = "0.16.0"
+version = "0.17.0"
 description = "Knowledge and LLM engine for a cybersecurity team"
 requires-python = ">=3.13"
 dependencies = [
