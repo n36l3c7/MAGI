@@ -1,6 +1,4 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SystemStatusResponse } from '../../api/types';
@@ -21,12 +19,18 @@ const board = () => document.querySelector('svg[role="img"]') as SVGSVGElement;
 const inBoard = () => within(board() as unknown as HTMLElement);
 
 const indicators = () => document.querySelectorAll('[data-indicator]');
+
+function viewport(width: number, height: number) {
+  Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+  Object.defineProperty(window, 'innerHeight', { value: height, configurable: true });
+}
 const providerCells = () => document.querySelectorAll('[data-provider]');
 const provider = (id: string) => document.querySelector(`[data-provider="${id}"]`) as Element;
 
 const TLP = { clear: 'any', green: 'any', amber: 'trusted', amber_strict: 'local', red: 'local' };
 
 beforeEach(() => {
+  viewport(1920, 1000);
   server.use(
     http.get('/api/v1/collections', () => HttpResponse.json([])),
     http.get('/api/v1/tlp-policy', () => HttpResponse.json(TLP)),
@@ -34,6 +38,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  viewport(1024, 768);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -114,18 +119,22 @@ describe('Console view: layout and data', () => {
     renderApp('/stato/console');
     await screen.findByRole('heading', { name: 'Vista console' });
     await waitFor(() => expect(indicators()).toHaveLength(8));
-    const checks = screen.getByRole('list', { name: 'Controlli' });
-    expect(within(checks).getByText('01')).toBeInTheDocument();
-    expect(within(checks).getByText('Database')).toBeInTheDocument();
-    expect(within(checks).getAllByText('Fermo').length).toBeGreaterThan(0);
+    expect(inBoard().getByText('01')).toBeInTheDocument();
+    expect(inBoard().getByText('Database')).toBeInTheDocument();
+    expect(inBoard().getAllByText('Fermo').length).toBeGreaterThan(0);
+    for (const title of ['STATO', 'VERDETTO']) {
+      expect(inBoard().getByText(new RegExp(`^${title}$`, 'i'))).toBeInTheDocument();
+    }
+    // The text alternative lists the same checks.
+    expect(screen.getByRole('list', { name: 'Controlli' })).toBeInTheDocument();
     expect(board().querySelectorAll('[data-module]')).toHaveLength(3);
     expect(providerCells()).toHaveLength(2);
-    expect(screen.getByText('0.10.0')).toBeInTheDocument();
+    expect(inBoard().getByText('versione 0.10.0')).toBeInTheDocument();
     expect(screen.getByText('118 su 120')).toBeInTheDocument();
-    expect(await screen.findByRole('heading', { name: 'Politica TLP' })).toBeInTheDocument();
+    expect(await screen.findByText('Politica TLP')).toBeInTheDocument();
     // Neither permission: no usage block and no events block.
-    expect(screen.queryByRole('heading', { name: 'Consumi del mese' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Ultimi eventi' })).toBeNull();
+    expect(screen.queryByText('Consumi del mese')).toBeNull();
+    expect(screen.queryByText('Ultimi eventi')).toBeNull();
   });
 
   it('shows collections, month usage and the last events to whoever may read them', async () => {
@@ -174,17 +183,26 @@ describe('Console view: layout and data', () => {
     expect(await screen.findByText('document.update')).toBeInTheDocument();
   });
 
-  it('fills the screen with a grid, with no fixed aspect ratio around it', async () => {
+  it('draws the board in the pixels of its container, and follows a resize', async () => {
     serve(makeStatus());
     renderApp('/stato/console');
     await screen.findByRole('heading', { name: 'Vista console' });
-    expect(board()).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet');
-    const css = readFileSync(join(__dirname, 'ConsolePage.module.css'), 'utf8');
-    expect(css).toMatch(/height:\s*100dvh/);
-    expect(css).toMatch(
-      /grid-template-columns:\s*minmax\(18rem, 1fr\) minmax\(0, 2\.2fr\) minmax\(18rem, 1fr\)/,
-    );
-    expect(css).not.toMatch(/aspect-ratio|\*\s*1000\s*\/\s*600/);
+    expect(board()).toHaveAttribute('viewBox', '0 0 1920 952');
+    viewport(3440, 1440);
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(board()).toHaveAttribute('viewBox', '0 0 3440 1392');
+  });
+
+  it('turns into a plain list on a narrow screen, with the same menus', async () => {
+    viewport(800, 900);
+    serve(makeStatus());
+    renderApp('/stato/console');
+    expect(await screen.findByText('Nessun avviso attivo')).toBeInTheDocument();
+    expect(board()).toBeNull();
+    fireEvent.contextMenu(document.querySelector('[data-module="melchior"] button') as Element);
+    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
   });
 
   it('shows the real failure reason, with the hazard stripes only when critical', async () => {
@@ -192,15 +210,15 @@ describe('Console view: layout and data', () => {
     serve(makeStatus({ balthasar: down }));
     const first = renderApp('/stato/console');
     await waitFor(() => expect(document.querySelector('[data-alert]')).not.toBeNull());
-    expect(
-      screen.getByText('Nessun provider di modelli è utilizzabile.', { exact: false }),
-    ).toBeInTheDocument();
+    expect(document.querySelector('[data-alert]')).toHaveTextContent(/Nessun provider di modelli/);
+    expect(board().querySelectorAll('rect[fill="url(#console-hazard)"]')).toHaveLength(0);
     expect(screen.queryByRole('alert')).toBeNull();
     first.unmount();
 
     serve(makeStatus({ critical: true, balthasar: down }));
     renderApp('/stato/console');
     expect(await screen.findByRole('alert')).toHaveTextContent('Balthasar');
+    expect(board().querySelectorAll('rect[fill="url(#console-hazard)"]')).toHaveLength(2);
   });
 
   it('says there is no alert when everything works', async () => {

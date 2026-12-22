@@ -7,24 +7,23 @@ import { canAccessRoute } from '../../app/navigation';
 import { paths } from '../../app/paths';
 import {
   Button,
-  Card,
   ContextMenu,
   Kbd,
-  KeyValue,
   LinkButton,
-  StripeBand,
   useContextMenu,
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import type { ModuleId } from '../shell/useSystemStatus';
-import { formatClock, LEVEL_CLASS, type Indicator, type ProviderCell } from './board';
+import { formatClock, type ProviderCell } from './board';
 import { ConsoleBoard } from './ConsoleBoard';
+import { readBlocks, useConsoleData } from './consoleData';
+import { computeLayout, STACK_BELOW } from './consoleLayout';
 import styles from './ConsolePage.module.css';
-import { ConsoleDataPanels, instanceItems, useConsoleData } from './ConsolePanels';
-import { Honeycomb } from './Honeycomb';
+import { ConsoleStack } from './ConsoleStack';
 import { AUTO_REFRESH_SECONDS, useAutoRefresh } from './useAutoRefresh';
 import { useBoard, useProviderMenu } from './useBoard';
+import { useElementSize } from './useElementSize';
 
 function isTyping(target: EventTarget | null): boolean {
   return (
@@ -46,25 +45,7 @@ const REFRESHED = [
 
 const RING = 2 * Math.PI * 9;
 
-/**
- * The checks of the left list again, as numbered plates beside the triad. Decorative for
- * assistive technology: the list already says each check and its state.
- */
-function CheckPlates({ rows, first }: { rows: readonly Indicator[]; first: number }) {
-  return (
-    <ul className={styles.plates} aria-hidden="true">
-      {rows.map((row, i) => (
-        <li key={row.id} className={styles.plate} data-level={row.level}>
-          <span className={styles.plateNumber}>{String(first + i).padStart(2, '0')}</span>
-          <span className={styles.plateName}>{row.label}</span>
-          <span className={styles.plateWord}>{row.word}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** Full-screen console view of the status: a grid that fills the whole screen. */
+/** Full-screen console view of the status: one drawn board that fills the whole screen. */
 export function ConsolePage() {
   const { query, model } = useBoard({ providerFallback: true, poll: false });
   const data = useConsoleData();
@@ -77,6 +58,8 @@ export function ConsolePage() {
   const me = useMe();
   const canOpenModels = me ? canAccessRoute(paths.models, me.permissions) : false;
   const rootRef = useRef<HTMLElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const size = useElementSize(stageRef);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const moduleMenu = useContextMenu<ModuleId>();
   const providerMenu = useContextMenu<ProviderCell>();
@@ -142,22 +125,67 @@ export function ConsolePage() {
           },
         ];
 
-  const instance = instanceItems(query.data);
-  const half = Math.ceil(model.indicators.length / 2);
-  // Panel numbers follow the reading order of what is really on screen.
-  const providersIndex = instance.length > 0 ? 3 : 2;
-  const dataIndex = model.providers.length > 0 ? providersIndex + 1 : providersIndex;
+  const stacked = size.width < STACK_BELOW;
+  const readouts = readBlocks(query.data, data);
+  const collections = (data.collections ?? []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    detail: t('status.console.documentCount', { count: c.document_count }),
+  }));
 
   return (
-    <main ref={rootRef} className={styles.console} id="main">
-      <header className={styles.bar}>
+    <main
+      ref={rootRef}
+      className={stacked ? `${styles.console} ${styles.stacked}` : styles.console}
+      id="main"
+    >
+      {query.isError ? (
+        <p role="alert" className={styles.error}>
+          {t('status.loadFailed')}{' '}
+          <Button size="sm" onClick={() => void query.refetch()}>
+            {t('common.retry')}
+          </Button>
+        </p>
+      ) : null}
+
+      <div ref={stageRef} className={styles.stage}>
+        {stacked ? (
+          <ConsoleStack
+            model={model}
+            collections={collections}
+            blocks={[...readouts.left, ...readouts.right]}
+            bindModule={(id) => moduleMenu.bind(id)}
+            bindProvider={(cell) => providerMenu.bind(cell)}
+          />
+        ) : (
+          <ConsoleBoard
+            model={model}
+            layout={computeLayout(size.width, size.height)}
+            collections={collections}
+            readouts={readouts}
+            bindModule={(id) => moduleMenu.bind(id)}
+            bindProvider={(cell) => providerMenu.bind(cell)}
+          />
+        )}
+      </div>
+
+      {model.critical ? (
+        <div role="alert" className="sr-only">
+          {model.failures.map((f) => (
+            <p key={f.id}>
+              {f.name}: {f.reason}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
+      <footer className={styles.strip}>
         <LinkButton to={paths.status} size="sm">
           {t('status.console.back')}
         </LinkButton>
         <h1 ref={titleRef} tabIndex={-1} className={styles.title}>
           {t('status.console.title')}
         </h1>
-        <span className={styles.spacer} />
         <span className={styles.hints}>
           <span>
             <Kbd>Esc</Kbd> {t('status.console.shortcutEsc')}
@@ -169,137 +197,7 @@ export function ConsolePage() {
             <Kbd>P</Kbd> {t('status.console.shortcutPause')}
           </span>
         </span>
-        {canFullscreen ? (
-          <Button size="sm" onClick={toggleFullscreen}>
-            {fullscreen ? t('status.console.exitFullscreen') : t('status.console.fullscreen')}
-          </Button>
-        ) : null}
-      </header>
-
-      {query.isError ? (
-        <p role="alert" className={styles.error}>
-          {t('status.loadFailed')}{' '}
-          <Button size="sm" onClick={() => void query.refetch()}>
-            {t('common.retry')}
-          </Button>
-        </p>
-      ) : null}
-
-      <div className={styles.stage}>
-        <div className={styles.column}>
-          <Card
-            title={t('status.console.indicators')}
-            index={1}
-            headingLevel={2}
-            className={styles.checks}
-          >
-            <ol className={styles.checkList} aria-label={t('status.console.indicators')}>
-              {model.indicators.map((row, i) => (
-                <li key={row.id} data-indicator={row.id} className={styles.check}>
-                  <span className={styles.number}>{String(i + 1).padStart(2, '0')}</span>
-                  <span className={styles.checkName}>{row.label}</span>
-                  <span className={styles.meter} aria-hidden="true">
-                    <span
-                      className={styles[LEVEL_CLASS[row.level]]}
-                      style={{ width: `${row.fill * 100}%` }}
-                    />
-                  </span>
-                  <span className={styles.word}>{row.word}</span>
-                </li>
-              ))}
-            </ol>
-          </Card>
-          {instance.length > 0 ? (
-            <Card title={t('status.console.instanceTitle')} index={2} headingLevel={2}>
-              <KeyValue items={instance} />
-            </Card>
-          ) : null}
-        </div>
-
-        <Card level="signal" className={styles.centre} aria-label={t('status.console.stateTitle')}>
-          <div className={styles.field}>
-            <CheckPlates rows={model.indicators.slice(0, half)} first={1} />
-            <div className={styles.triad}>
-              <ConsoleBoard model={model} bindModule={(id) => moduleMenu.bind(id)} />
-            </div>
-            <CheckPlates rows={model.indicators.slice(half)} first={half + 1} />
-          </div>
-          <ul className="sr-only" aria-label={t('status.board.altTitle')}>
-            {model.modules.map((m) => (
-              <li key={m.id}>
-                {m.name} ({m.role}): {m.word}. {m.facts.join(', ')}
-              </li>
-            ))}
-          </ul>
-          <div className={styles.verdict}>
-            <p className={styles.verdictTitle}>{model.verdict.title}</p>
-            <p className={styles.verdictLine}>
-              {model.verdict.count ? <span>{model.verdict.count}</span> : null}
-              {model.state === 'ready' ? (
-                <>
-                  <span>
-                    {t('status.console.checksOk', {
-                      ok: model.indicators.filter((r) => r.level === 'operational').length,
-                      total: model.indicators.length,
-                    })}
-                  </span>
-                  <span>
-                    {t('status.board.readCheck')}: {formatClock(model.checkedAt)}
-                  </span>
-                </>
-              ) : null}
-            </p>
-          </div>
-        </Card>
-
-        <div className={styles.column}>
-          {model.providers.length > 0 ? (
-            <Card title={t('status.console.providers')} index={providersIndex} headingLevel={2}>
-              <Honeycomb
-                label={t('status.console.providers')}
-                cells={model.providers.map((cell) => ({
-                  id: cell.id,
-                  name: cell.name,
-                  detail: cell.word,
-                  tone: LEVEL_CLASS[cell.level],
-                  props: {
-                    ...providerMenu.bind(cell),
-                    tabIndex: 0,
-                    'data-provider': cell.id,
-                    title: [cell.name, cell.word, cell.detail].filter(Boolean).join(' · '),
-                  },
-                }))}
-              />
-            </Card>
-          ) : null}
-          <ConsoleDataPanels data={data} first={dataIndex} />
-        </div>
-      </div>
-
-      <footer className={styles.strip}>
-        <div className={styles.alerts}>
-          {model.failures.length > 0 ? (
-            model.critical ? (
-              <StripeBand>
-                {model.failures.map((f) => (
-                  <p key={f.id} data-alert="">
-                    <strong>{f.name}</strong>: {f.reason}
-                  </p>
-                ))}
-              </StripeBand>
-            ) : (
-              <ul className={styles.alertList} aria-label={t('status.console.alerts')}>
-                {model.failures.map((f) => (
-                  <li key={f.id} data-alert="">
-                    <strong>{f.name}</strong>: {f.reason}
-                  </li>
-                ))}
-              </ul>
-            )
-          ) : model.state === 'ready' ? (
-            <p className={styles.noAlert}>{t('status.console.noAlert')}</p>
-          ) : null}
-        </div>
+        <span className={styles.spacer} />
         <div className={styles.refresh} role="group" aria-label={t('status.console.autoRefresh')}>
           <svg
             className={styles.ring}
@@ -338,8 +236,12 @@ export function ConsolePage() {
             {t('status.refresh')}
           </Button>
         </div>
+        {canFullscreen ? (
+          <Button size="sm" onClick={toggleFullscreen}>
+            {fullscreen ? t('status.console.exitFullscreen') : t('status.console.fullscreen')}
+          </Button>
+        ) : null}
       </footer>
-
       <ContextMenu menu={moduleMenu} items={moduleItems} label={t('status.cards.label')} />
       <ContextMenu menu={providerMenu} items={providerItems} />
     </main>

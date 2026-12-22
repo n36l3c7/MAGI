@@ -6,13 +6,6 @@
   background: var(--color-black);
 }
 
-.triad {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
 .se {
   font-family: var(--font-display);
   font-weight: 800;
@@ -209,4 +202,34 @@
 
 .hazardStroke {
   stroke: var(--color-status-degraded);
+}
+
+/* The console canvas: exactly the measured box. */
+.screen {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+}
+
+.canvas {
+  display: block;
+}
+
+.plain {
+  font-family: var(--font-mono);
+}
+
+/* A collection: a dark cell with an orange edge, told apart from a status. */
+.data {
+  fill: var(--color-surface-2);
+  stroke: var(--color-orange);
+}
+
+.cell:focus-visible {
+  outline: none;
+}
+
+.cell:focus-visible > path {
+  stroke: var(--color-text);
+  stroke-width: 3;
 }
