@@ -146,3 +146,14 @@
   white-space: normal;
   overflow-wrap: normal;
 }
+
+/* A name is never broken inside a word: too long, it is cut with an ellipsis (title has it). */
+.keys .name {
+  display: block;
+  min-width: 8rem;
+  max-width: 14rem;
+  overflow: hidden;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  text-overflow: ellipsis;
+}

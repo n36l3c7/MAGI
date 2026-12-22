@@ -53,6 +53,8 @@ export interface LiveState {
   draft: RemoteDraft | null;
   live: LiveAnswer | null;
   outcome: Outcome | null;
+  /** Follow-ups that arrived after an answer ended (`answer.suggestions`). */
+  suggestions?: { messageId: Uuid; items: string[] } | null;
 }
 
 export const INITIAL_LIVE_STATE: LiveState = {
@@ -219,6 +221,19 @@ function applyEvent(state: LiveState, name: string, data: Record<string, unknown
       const text = str(data['text']) ?? '';
       if (!authorId) return state;
       return { ...state, draft: text === '' ? null : { authorId, text } };
+    }
+    // Handled before the answer events: it must not bring a finished answer back to life.
+    case 'answer.suggestions': {
+      const messageId = str(data['message_id']);
+      const items = data['suggestions'];
+      if (!messageId || !Array.isArray(items)) return state;
+      return {
+        ...state,
+        suggestions: {
+          messageId,
+          items: items.filter((i): i is string => typeof i === 'string').slice(0, 3),
+        },
+      };
     }
     default:
       if (name.startsWith('answer.')) return applyAnswerEvent(state, name, data);

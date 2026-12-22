@@ -6,6 +6,7 @@ import type { EvalCase, EvalCaseBody, EvalKind } from '../../api/types';
 import {
   Button,
   Checkbox,
+  ContextMenu,
   Dialog,
   FormError,
   Select,
@@ -14,6 +15,8 @@ import {
   Tag,
   TextArea,
   TextField,
+  useContextMenu,
+  type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { qualityErrorText } from './errors';
@@ -22,7 +25,8 @@ import styles from './Quality.module.css';
 
 /** What the dialog starts from: a new case (maybe a draft or a copy) or an existing one. */
 export type CaseDialogTarget =
-  { mode: 'create'; initial?: Partial<EvalCaseBody> } | { mode: 'edit'; value: EvalCase };
+  | { mode: 'create'; initial?: Partial<EvalCaseBody>; factsWithheld?: boolean }
+  | { mode: 'edit'; value: EvalCase };
 
 interface Props {
   target: CaseDialogTarget | null;
@@ -68,6 +72,14 @@ function CaseForm({
   const [phrases, setPhrases] = useState<string[]>(normal(start.expected_phrases));
   const [notes, setNotes] = useState(start.notes ?? '');
   const [enabled, setEnabled] = useState(start.enabled ?? true);
+  const [facts, setFacts] = useState<string[]>(normal(start.expected_facts));
+  const [answerNotes, setAnswerNotes] = useState(start.expected_answer_notes ?? '');
+
+  // Hidden text is kept by the server as long as it is not sent back.
+  const [replacing, setReplacing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const keepHidden = target.mode === 'edit' && target.value.facts_withheld === true && !replacing;
+  const hidden = keepHidden || (target.mode === 'create' && target.factsWithheld === true);
 
   const collections = useQuery({
     queryKey: queryKeys.collections,
@@ -84,10 +96,17 @@ function CaseForm({
         expected_phrases: offTopic ? [] : phrases,
         notes: notes.trim(),
         enabled,
+        expected_facts: facts,
+        expected_answer_notes: answerNotes.trim(),
       };
-      return target.mode === 'edit'
-        ? evaluationApi.updateCase(target.value.id, body)
-        : evaluationApi.createCase(body);
+      if (target.mode !== 'edit') return evaluationApi.createCase(body);
+      const patch: Partial<EvalCaseBody> = { ...body };
+      if (keepHidden) {
+        delete patch.expected_document_ids;
+        delete patch.expected_facts;
+        delete patch.expected_answer_notes;
+      }
+      return evaluationApi.updateCase(target.value.id, patch);
     },
     onSuccess: (saved) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.evalCases });
@@ -98,7 +117,9 @@ function CaseForm({
 
   const offTopic = kind === 'off_topic';
   // The server's rule: a case looks for something, an off-topic one looks for nothing.
-  const lacksExpected = !offTopic && documentIds.length === 0 && phrases.length === 0;
+  // With the documents left untouched the client cannot tell: the server decides.
+  const lacksExpected =
+    !keepHidden && !offTopic && documentIds.length === 0 && phrases.length === 0;
   const ready = question.trim() !== '' && !lacksExpected;
   return (
     <form
@@ -150,13 +171,55 @@ function CaseForm({
         <p className={styles.muted}>{t('quality.cases.dialog.offTopicNote')}</p>
       ) : (
         <>
-          <DocumentPicker value={documentIds} onChange={setDocumentIds} />
+          {keepHidden ? null : <DocumentPicker value={documentIds} onChange={setDocumentIds} />}
           <PhrasesInput value={phrases} onChange={setPhrases} />
           {lacksExpected ? (
             <p role="status" className={styles.muted}>
               {t('quality.cases.dialog.needsExpected')}
             </p>
           ) : null}
+        </>
+      )}
+
+      {hidden ? (
+        <p role="status" className={styles.muted}>
+          {t('quality.cases.factsWithheld')}
+        </p>
+      ) : null}
+      {keepHidden ? (
+        confirming ? (
+          <div
+            role="group"
+            aria-label={t('quality.cases.dialog.replaceFacts')}
+            className={styles.notice}
+          >
+            <p>{t('quality.cases.dialog.replaceFactsWarning')}</p>
+            <div className={styles.buttons}>
+              <Button onClick={() => setConfirming(false)}>{t('common.cancel')}</Button>
+              <Button variant="danger" onClick={() => setReplacing(true)}>
+                {t('quality.cases.dialog.replaceFactsConfirm')}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <Button onClick={() => setConfirming(true)}>
+              {t('quality.cases.dialog.replaceFacts')}
+            </Button>
+          </div>
+        )
+      ) : (
+        <>
+          <FactsInput value={facts} onChange={setFacts} />
+          <TextArea
+            label={t('quality.cases.dialog.answerNotes')}
+            hint={t('quality.cases.dialog.answerNotesHint')}
+            optional
+            value={answerNotes}
+            rows={2}
+            maxLength={2000}
+            onChange={(event) => setAnswerNotes(event.target.value)}
+          />
         </>
       )}
 
@@ -304,6 +367,109 @@ function PhrasesInput({ value, onChange }: { value: string[]; onChange: (v: stri
           {t('quality.cases.dialog.phraseAdd')}
         </Button>
       </div>
+    </fieldset>
+  );
+}
+
+const MAX_FACTS = 30;
+const MAX_FACT_LENGTH = 500;
+
+/** The statements a good answer contains: added, removed and put in order. */
+function FactsInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const [draft, setDraft] = useState('');
+  const menu = useContextMenu<string>();
+  const full = value.length >= MAX_FACTS;
+  const add = () => {
+    const fact = draft.trim();
+    if (!fact || full) return;
+    setDraft('');
+    if (!value.includes(fact)) onChange([...value, fact]);
+  };
+  const move = (fact: string, by: -1 | 1) => {
+    const from = value.indexOf(fact);
+    const to = from + by;
+    if (from < 0 || to < 0 || to >= value.length) return;
+    const next = [...value];
+    next.splice(from, 1);
+    next.splice(to, 0, fact);
+    onChange(next);
+  };
+  const remove = (fact: string) => onChange(value.filter((x) => x !== fact));
+  const items = (fact: string): MenuItem[] => [
+    {
+      id: 'up',
+      label: t('quality.cases.dialog.factUp'),
+      disabled: value.indexOf(fact) === 0,
+      onSelect: () => move(fact, -1),
+    },
+    {
+      id: 'down',
+      label: t('quality.cases.dialog.factDown'),
+      disabled: value.indexOf(fact) === value.length - 1,
+      onSelect: () => move(fact, 1),
+    },
+    {
+      id: 'remove',
+      label: t('quality.cases.dialog.factRemoveShort'),
+      separated: true,
+      danger: true,
+      onSelect: () => remove(fact),
+    },
+  ];
+  return (
+    <fieldset className={styles.fieldset}>
+      <legend>{t('quality.cases.dialog.facts')}</legend>
+      <p className={styles.muted}>{t('quality.cases.dialog.factsHint')}</p>
+      {value.length > 0 ? (
+        <ol className={styles.facts} aria-label={t('quality.cases.dialog.factsList')}>
+          {value.map((fact, index) => (
+            <li key={fact} className={styles.fact} {...menu.bind(fact)}>
+              <span className={styles.factText}>{fact}</span>
+              <Button
+                size="sm"
+                disabled={index === 0}
+                aria-label={t('quality.cases.dialog.factUpNamed', { fact })}
+                onClick={() => move(fact, -1)}
+              >
+                ↑
+              </Button>
+              <Button
+                size="sm"
+                disabled={index === value.length - 1}
+                aria-label={t('quality.cases.dialog.factDownNamed', { fact })}
+                onClick={() => move(fact, 1)}
+              >
+                ↓
+              </Button>
+              <Button
+                size="sm"
+                aria-label={t('quality.cases.dialog.factRemove', { fact })}
+                onClick={() => remove(fact)}
+              >
+                ×
+              </Button>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      <div className={styles.pickRow}>
+        <TextField
+          label={t('quality.cases.dialog.factField')}
+          value={draft}
+          maxLength={MAX_FACT_LENGTH}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              add();
+            }
+          }}
+        />
+        <Button onClick={add} disabled={!draft.trim() || full}>
+          {t('quality.cases.dialog.factAdd')}
+        </Button>
+      </div>
+      <ContextMenu menu={menu} items={items} label={t('quality.cases.dialog.factMenu')} />
     </fieldset>
   );
 }

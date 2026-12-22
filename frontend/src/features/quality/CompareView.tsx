@@ -1,12 +1,21 @@
 import type { EvalResult, EvalRun } from '../../api/types';
-import { Card, DataTable, type Column } from '../../components';
+import { Card, DataTable, KeyValue, type Column } from '../../components';
 import { t } from '../../i18n';
-import { formatDelta, formatMetric, kindLabel, METRIC_KEYS } from './labels';
+import {
+  ANSWER_METRIC_KEYS,
+  formatDelta,
+  formatMetric,
+  formatShare,
+  kindLabel,
+  METRIC_KEYS,
+  modeLabel,
+  rerankOf,
+} from './labels';
 import styles from './Quality.module.css';
 import { runName } from './runs';
 
 interface Row {
-  metric: (typeof METRIC_KEYS)[number];
+  metric: (typeof METRIC_KEYS)[number] | (typeof ANSWER_METRIC_KEYS)[number];
   here: number | null | undefined;
   there: number | null | undefined;
 }
@@ -60,14 +69,40 @@ function changeText(c: Change): string {
   })}`;
 }
 
+const isAnswerMetric = (m: Row['metric']): m is (typeof ANSWER_METRIC_KEYS)[number] =>
+  (ANSWER_METRIC_KEYS as readonly string[]).includes(m);
+
+const formatRow = (metric: Row['metric'], value: number | null | undefined) =>
+  isAnswerMetric(metric) ? formatShare(value) : formatMetric(metric, value);
+
+function setupText(run: EvalRun): string {
+  const rerank = rerankOf(run.settings);
+  return [
+    modeLabel(run.mode),
+    run.model,
+    rerank ? t(rerank.enabled ? 'quality.runs.rerankOn' : 'quality.runs.rerankOff') : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /** The current run against another: metric differences and the cases that changed. */
 export function CompareView({ current, other }: { current: EvalRun; other: EvalRun }) {
   const name = runName(other, t('quality.runs.unnamed'));
-  const rows: Row[] = METRIC_KEYS.map((metric) => ({
+  const rows: Row[] = METRIC_KEYS.map((metric): Row => ({
     metric,
     here: current.metrics?.overall?.[metric],
     there: other.metrics?.overall?.[metric],
   }));
+  if (current.metrics?.answer || other.metrics?.answer) {
+    for (const metric of ANSWER_METRIC_KEYS) {
+      rows.push({
+        metric,
+        here: current.metrics?.answer?.[metric],
+        there: other.metrics?.answer?.[metric],
+      });
+    }
+  }
   const metricColumns: Column<Row>[] = [
     {
       key: 'metric',
@@ -79,14 +114,14 @@ export function CompareView({ current, other }: { current: EvalRun; other: EvalR
       header: t('quality.runs.compare.thisRun'),
       align: 'right',
       mono: true,
-      render: (r) => formatMetric(r.metric, r.here),
+      render: (r) => formatRow(r.metric, r.here),
     },
     {
       key: 'there',
       header: t('quality.runs.compare.otherRun'),
       align: 'right',
       mono: true,
-      render: (r) => formatMetric(r.metric, r.there),
+      render: (r) => formatRow(r.metric, r.there),
     },
     {
       key: 'delta',
@@ -95,7 +130,7 @@ export function CompareView({ current, other }: { current: EvalRun; other: EvalR
       mono: true,
       render: (r) =>
         typeof r.here === 'number' && typeof r.there === 'number'
-          ? formatDelta(r.metric, r.here - r.there)
+          ? formatDelta(isAnswerMetric(r.metric) ? 'recall_at_5' : r.metric, r.here - r.there)
           : t('quality.common.notAvailable'),
     },
   ];
@@ -113,6 +148,12 @@ export function CompareView({ current, other }: { current: EvalRun; other: EvalR
   return (
     <Card title={t('quality.runs.compare.title', { label: name })} headingLevel={3}>
       <div className={styles.stack}>
+        <KeyValue
+          items={[
+            { label: t('quality.runs.compare.thisRun'), value: setupText(current) },
+            { label: t('quality.runs.compare.otherRun'), value: setupText(other) },
+          ]}
+        />
         <DataTable
           caption={t('quality.runs.compare.title', { label: name })}
           columns={metricColumns}

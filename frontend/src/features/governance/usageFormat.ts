@@ -1,5 +1,10 @@
-import type { UsageGroup, UsageItem, UsageReport } from '../../api/governance';
-import { t } from '../../i18n';
+import {
+  USAGE_PURPOSES,
+  type UsageGroup,
+  type UsageItem,
+  type UsageReport,
+} from '../../api/governance';
+import { t, type StringKey } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -40,13 +45,22 @@ export const GROUP_LABEL: Record<UsageGroup, () => string> = {
   provider: () => t('governance.usage.groupProvider'),
   model: () => t('governance.usage.groupModel'),
   user: () => t('governance.usage.groupUser'),
+  purpose: () => t('governance.usage.groupPurpose'),
 };
+
+/** The Italian name of a purpose of a model call; an unknown one as received. */
+export function purposeLabel(key: string): string {
+  return (USAGE_PURPOSES as readonly string[]).includes(key)
+    ? t(`governance.usage.purposes.${key}` as StringKey)
+    : key;
+}
 
 /** One tab-separated line with the values of a row, for the clipboard. */
 export function rowText(item: UsageItem, currency: string, group: UsageGroup = 'day'): string {
   return [
     itemLabel(item, group),
     formatNumber(item.answers),
+    formatNumber(item.calls ?? 0),
     formatNumber(item.input_tokens),
     formatNumber(item.output_tokens),
     formatCost(item.cost, currency),
@@ -55,6 +69,7 @@ export function rowText(item: UsageItem, currency: string, group: UsageGroup = '
 
 /** The name of a group; a deleted user has no label. */
 export function itemLabel(item: UsageItem, group: UsageGroup): string {
+  if (group === 'purpose') return purposeLabel(item.key);
   const label = item.label?.trim();
   if (label) return label;
   return group === 'user' ? t('governance.usage.deletedUser') : item.key;

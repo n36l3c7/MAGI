@@ -7,16 +7,22 @@ const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
 
 // --- usage ------------------------------------------------------------------------------
 
-export type UsageGroup = 'day' | 'provider' | 'model' | 'user';
+export type UsageGroup = 'day' | 'provider' | 'model' | 'user' | 'purpose';
+
+export const USAGE_PURPOSES = ['answer', 'judge', 'summary', 'suggestions', 'eval_answer'] as const;
+export type UsagePurpose = (typeof USAGE_PURPOSES)[number];
 
 export interface UsageParams {
   from?: string;
   to?: string;
   group: UsageGroup;
+  purpose?: UsagePurpose;
 }
 
 export interface UsageTotals {
   answers: number;
+  /** Every model call: answers plus summaries, suggestions and evaluation. */
+  calls: number;
   input_tokens: number;
   output_tokens: number;
   /** A decimal string (money is never a float on the wire); null when a price is missing. */

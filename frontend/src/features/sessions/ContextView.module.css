@@ -162,3 +162,8 @@
 .card {
   gap: var(--space-3);
 }
+
+.segment[data-part='summary'],
+.swatch[data-part='summary'] {
+  --level: #8fd8cc;
+}

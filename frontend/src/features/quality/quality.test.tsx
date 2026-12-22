@@ -408,6 +408,8 @@ describe('Valutazione: casi', () => {
       expected_phrases: ['accesso remoto'],
       notes: '',
       enabled: true,
+      expected_facts: [],
+      expected_answer_notes: '',
     });
   });
 
@@ -690,7 +692,7 @@ describe('Valutazione: esecuzioni', () => {
     row.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
     const menu = await screen.findByRole('menu', { name: 'Azioni sull’esecuzione' });
-    expect(labelsOf(menu)).toEqual(['Apri l’esecuzione', 'Confronta con un’altra esecuzione']);
+    expect(labelsOf(menu)).toEqual(['Apri l’esecuzione', 'Seleziona per il confronto']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Apri l’esecuzione' }));
     await waitFor(() =>
       expect(router.state.location.pathname).toBe('/stato/valutazione/esecuzioni/r1'),

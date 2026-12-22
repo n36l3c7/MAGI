@@ -45,6 +45,7 @@ const report = (overrides: Partial<UsageReport> = {}): UsageReport => ({
       key: '2026-12-01',
       label: '01/12/2026',
       answers: 3,
+      calls: 3,
       input_tokens: 1000,
       output_tokens: 500,
       cost: '0.5',
@@ -53,12 +54,13 @@ const report = (overrides: Partial<UsageReport> = {}): UsageReport => ({
       key: '2026-12-02',
       label: '02/12/2026',
       answers: 1,
+      calls: 1,
       input_tokens: 4000,
       output_tokens: 2000,
       cost: null,
     },
   ],
-  totals: { answers: 4, input_tokens: 5000, output_tokens: 2500, cost: '0.5' },
+  totals: { answers: 4, calls: 4, input_tokens: 5000, output_tokens: 2500, cost: '0.5' },
   currency: 'EUR',
   ...overrides,
 });
@@ -384,7 +386,7 @@ describe('Consumi', () => {
   it('shows a dash and a note where a price is missing', async () => {
     install(READER);
     state.usage = () =>
-      report({ totals: { answers: 4, input_tokens: 5000, output_tokens: 2500, cost: null } });
+      report({ totals: { answers: 4, calls: 4, input_tokens: 5000, output_tokens: 2500, cost: null } });
     renderApp('/stato/consumi');
     const totals = await screen.findByRole('list', { name: 'Totali del periodo' });
     expect(within(totals).getByText('5000')).toBeInTheDocument();
@@ -399,9 +401,9 @@ describe('Consumi', () => {
     state.usage = () =>
       report({
         items: [
-          { key: 'a', label: 'Claude', answers: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
+          { key: 'a', label: 'Claude', answers: 1, calls: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
         ],
-        totals: { answers: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
+        totals: { answers: 1, calls: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
       });
     renderApp('/stato/consumi');
     const totals = await screen.findByRole('list', { name: 'Totali del periodo' });
@@ -1141,8 +1143,8 @@ describe('security review follow-ups', () => {
     state.usage = () =>
       report({
         items: [
-          { key: 'unknown', label: '', answers: 2, input_tokens: 1, output_tokens: 1, cost: '0.1' },
-          { key: 'u1', label: 'Bruno Verdi', answers: 1, input_tokens: 1, output_tokens: 1, cost: '0.1' },
+          { key: 'unknown', label: '', answers: 2, calls: 2, input_tokens: 1, output_tokens: 1, cost: '0.1' },
+          { key: 'u1', label: 'Bruno Verdi', answers: 1, calls: 1, input_tokens: 1, output_tokens: 1, cost: '0.1' },
         ],
       });
     const { user } = renderApp('/stato/consumi');

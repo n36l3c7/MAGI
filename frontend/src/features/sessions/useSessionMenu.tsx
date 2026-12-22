@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useMe } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession } from '../../api/types';
@@ -40,6 +41,7 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
+  const suggestionsOffered = useMe()?.suggestions_enabled === true;
   const [renaming, setRenaming] = useState<ChatSession | null>(null);
   const [deleting, setDeleting] = useState<ChatSession | null>(null);
   const [sharing, setSharing] = useState<ChatSession | null>(null);
@@ -54,6 +56,24 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
       setRenaming(null);
       void refresh();
     },
+  });
+  const suggestions = useMutation({
+    mutationFn: (session: ChatSession) =>
+      sessionsApi.update(session.id, {
+        suggestions_enabled: session.suggestions_enabled === false,
+      }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.chatSession(updated.id), updated);
+      toast.show(
+        t(
+          updated.suggestions_enabled === false
+            ? 'sessions.suggestions.turnedOff'
+            : 'sessions.suggestions.turnedOn',
+        ),
+      );
+      return refresh();
+    },
+    onError: (error) => toast.show(apiErrorText(error)),
   });
   const archive = useMutation({
     mutationFn: (session: ChatSession) =>
@@ -108,6 +128,19 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
                 onSelect: () => setSharing(session),
               },
             ]),
+        ...(suggestionsOffered
+          ? [
+              {
+                id: 'suggestions',
+                label: t(
+                  session.suggestions_enabled === false
+                    ? 'sessions.suggestions.turnOn'
+                    : 'sessions.suggestions.turnOff',
+                ),
+                onSelect: () => suggestions.mutate(session),
+              },
+            ]
+          : []),
         {
           id: 'archive',
           label: t(session.archived_at ? 'sessions.list.restore' : 'sessions.list.archive'),

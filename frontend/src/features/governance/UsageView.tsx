@@ -1,12 +1,20 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { usageApi, type UsageGroup, type UsageItem, type UsageReport } from '../../api/governance';
+import {
+  USAGE_PURPOSES,
+  usageApi,
+  type UsageGroup,
+  type UsageItem,
+  type UsagePurpose,
+  type UsageReport,
+} from '../../api/governance';
 import { queryKeys } from '../../api/keys';
 import {
   Button,
   ContextMenu,
   DataTable,
   RouteProgress,
+  Select,
   TextField,
   useContextMenu,
   useToast,
@@ -24,11 +32,12 @@ import {
   GROUP_LABEL,
   hasMissingPrice,
   itemLabel,
+  purposeLabel,
   rowText,
 } from './usageFormat';
 
-const GROUPS_ALL: readonly UsageGroup[] = ['day', 'provider', 'model', 'user'];
-const GROUPS_ME: readonly UsageGroup[] = ['day', 'model'];
+const GROUPS_ALL: readonly UsageGroup[] = ['day', 'provider', 'model', 'user', 'purpose'];
+const GROUPS_ME: readonly UsageGroup[] = ['day', 'model', 'purpose'];
 
 /** Tokens per day, input below and output above; the table below holds the exact numbers. */
 function DayBars({ items }: { items: readonly UsageItem[] }) {
@@ -91,6 +100,11 @@ function Totals({ report }: { report: UsageReport }) {
       value: formatNumber(report.totals.answers),
     },
     {
+      id: 'calls',
+      label: t('governance.usage.calls'),
+      value: formatNumber(report.totals.calls ?? 0),
+    },
+    {
       id: 'in',
       label: t('governance.usage.inputTokens'),
       value: formatNumber(report.totals.input_tokens),
@@ -135,9 +149,10 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
   const [from, setFrom] = useState(month.from);
   const [to, setTo] = useState(month.to);
   const [group, setGroup] = useState<UsageGroup>('day');
+  const [purpose, setPurpose] = useState<UsagePurpose | ''>('');
   const menu = useContextMenu<UsageItem>();
   const rangeInvalid = from !== '' && to !== '' && from > to;
-  const params = { from, to, group };
+  const params = { from, to, group, ...(purpose ? { purpose } : {}) };
 
   const report = useQuery({
     queryKey: mode === 'all' ? queryKeys.usage(params) : queryKeys.usageMe(params),
@@ -160,6 +175,13 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
       align: 'right',
       mono: true,
       render: (item) => formatNumber(item.answers),
+    },
+    {
+      key: 'calls',
+      header: t('governance.usage.calls'),
+      align: 'right',
+      mono: true,
+      render: (item) => formatNumber(item.calls ?? 0),
     },
     {
       key: 'in',
@@ -210,6 +232,15 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
           min={from || undefined}
           error={rangeInvalid ? t('governance.usage.invalidRange') : null}
           onChange={(e) => setTo(e.target.value)}
+        />
+        <Select
+          label={t('governance.usage.purpose')}
+          value={purpose}
+          options={[
+            { value: '', label: t('governance.usage.anyPurpose') },
+            ...USAGE_PURPOSES.map((p) => ({ value: p, label: purposeLabel(p) })),
+          ]}
+          onValueChange={(value) => setPurpose(value as UsagePurpose | '')}
         />
         <fieldset className={styles.segment}>
           <legend>{t('governance.usage.group')}</legend>

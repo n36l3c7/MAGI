@@ -14,7 +14,7 @@ import {
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { qualityErrorText } from './errors';
-import { evalPaths, formatMetric, runPhase, runPhaseLabel } from './labels';
+import { evalPaths, formatMetric, modeLabel, runPhase, runPhaseLabel } from './labels';
 import { NewRunDialog } from './NewRunDialog';
 import styles from './Quality.module.css';
 import { runName, useRuns } from './runs';
@@ -27,8 +27,36 @@ export function RunsTab() {
   const [creating, setCreating] = useState(false);
   const menu = useContextMenu<EvalRun>();
   const runs = useRuns();
+  // Up to two runs chosen for a comparison: a third one replaces the oldest choice.
+  const [picked, setPicked] = useState<string[]>([]);
+  const chosen = (runs.data ?? []).filter((r) => picked.includes(r.id));
+  const toggle = (id: string) =>
+    setPicked((current) =>
+      current.includes(id) ? current.filter((x) => x !== id) : [...current, id].slice(-2),
+    );
+  // The list is newest first: the newer run is read against the older one.
+  const compare = () => {
+    const [newer, older] = chosen;
+    if (newer && older) void navigate(evalPaths.run(newer.id, older.id));
+  };
 
   const columns: Column<EvalRun>[] = [
+    {
+      key: 'pick',
+      header: t('quality.runs.columns.pick'),
+      render: (r) => (
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            checked={picked.includes(r.id)}
+            aria-label={t('quality.runs.pickNamed', {
+              name: runName(r, formatDateTime(r.started_at)),
+            })}
+            onChange={() => toggle(r.id)}
+          />
+        </label>
+      ),
+    },
     {
       key: 'date',
       header: t('quality.runs.columns.date'),
@@ -43,6 +71,11 @@ export function RunsTab() {
       key: 'status',
       header: t('quality.runs.columns.status'),
       render: (r) => runPhaseLabel(runPhase(r)),
+    },
+    {
+      key: 'mode',
+      header: t('quality.runs.columns.mode'),
+      render: (r) => (r.model ? `${modeLabel(r.mode)} · ${r.model}` : modeLabel(r.mode)),
     },
     {
       key: 'r5',
@@ -81,10 +114,13 @@ export function RunsTab() {
       onSelect: () => void navigate(evalPaths.run(run.id)),
     },
     {
-      id: 'compare',
-      label: t('quality.runs.menu.compare'),
-      onSelect: () => void navigate(evalPaths.run(run.id)),
+      id: 'pick',
+      label: t(picked.includes(run.id) ? 'quality.runs.menu.unpick' : 'quality.runs.menu.pick'),
+      onSelect: () => toggle(run.id),
     },
+    ...(chosen.length === 2 && picked.includes(run.id)
+      ? [{ id: 'compare', label: t('quality.runs.menu.compare'), onSelect: compare }]
+      : []),
   ];
 
   return (
@@ -95,6 +131,9 @@ export function RunsTab() {
             {t('quality.runs.new')}
           </Button>
         ) : null}
+        <Button disabled={chosen.length !== 2} onClick={compare}>
+          {t('quality.runs.compareSelected', { count: chosen.length })}
+        </Button>
       </div>
       {runs.isError ? (
         <div role="alert" className={styles.notice}>
