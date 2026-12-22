@@ -334,7 +334,7 @@ async def _write(
         ).scalars()
     )
     await db.execute(delete(Chunk).where(orphan))
-    await _collect_entities(db, gc_candidates)
+    await collect_entities(db, gc_candidates)
 
     current = doc.current_version_id == c.version_id
     if current and doc.index_status == IndexStatus.INDEXING.value:
@@ -388,7 +388,7 @@ async def _capped_entities(
     return links, truncated
 
 
-async def _collect_entities(db: AsyncSession, candidates: set[uuid.UUID]) -> None:
+async def collect_entities(db: AsyncSession, candidates: set[uuid.UUID]) -> None:
     """Delete entity rows no chunk or correction references. Rows another transaction is
     linking right now are locked by its foreign-key check and skipped."""
     if not candidates:
@@ -851,7 +851,7 @@ async def reextract_entities(
                 update(Chunk).where(Chunk.id == stored[h]).values(entities_truncated=h in truncated)
             )
         await _link_entities(db, {stored[h]: links[h] for h in hashes})
-        await _collect_entities(db, unlinked)
+        await collect_entities(db, unlinked)
         await db.commit()
     return ReextractOutcome.UPDATED
 

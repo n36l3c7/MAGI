@@ -30,10 +30,13 @@ class AuditAction(enum.StrEnum):
     USER_UPDATED = "user.updated"
     USER_DEACTIVATED = "user.deactivated"
     USER_UNLOCKED = "user.unlocked"
+    USER_DELETED = "user.deleted"
     ROLE_CREATED = "role.created"
     ROLE_UPDATED = "role.updated"
     ROLE_DELETED = "role.deleted"
     ROLE_ASSIGNED = "role.assigned"
+    # Written by ``rotate-secret-key``: how many stored secrets were encrypted again.
+    ENCRYPTION_KEY_ROTATED = "settings.encryption_key_rotated"
     SETTINGS_SECURITY_CHANGED = "settings.security_changed"
     SESSION_CREATED = "session.created"
     SESSION_UPDATED = "session.updated"
@@ -51,6 +54,8 @@ class AuditAction(enum.StrEnum):
     SESSION_COLLECTIONS_UPDATED = "session.collections_updated"
     SESSION_SAVED_AS_DOCUMENT = "session.saved_as_document"
     SESSION_EXPORTED = "session.exported"
+    # The owner was deleted: ``to`` is who took the session over, null for nobody.
+    SESSION_OWNER_CHANGED = "session.owner_changed"
     PROVIDER_UPDATED = "provider.updated"
     PROVIDER_TESTED = "provider.tested"
     COLLECTION_CREATED = "collection.created"

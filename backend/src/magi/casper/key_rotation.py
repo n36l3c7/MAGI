@@ -1,0 +1,81 @@
+"""Re-encryption of every stored secret after ``MAGI_SECRET_KEY`` changed.
+
+While ``MAGI_SECRET_KEY_PREVIOUS`` holds the old key, secrets are read with either key and
+written with the new one. ``rotate`` reads every stored secret and writes it again with the
+new key, in the caller's transaction: one that neither key can read stops the rotation, and
+nothing is changed.
+
+Login tokens, API keys and recovery codes are stored as hashes and do not depend on the key.
+"""
+
+from dataclasses import dataclass
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from magi.balthasar.models import ProviderRow
+from magi.balthasar.provider_config import decrypt_api_key, encrypt_api_key
+from magi.casper import security
+from magi.casper.models import User
+from magi.casper.security import SecretDecryptionError
+
+# Every column holding a value encrypted with the key.
+ENCRYPTED_COLUMNS = frozenset({"users.totp_secret_encrypted", "providers.api_key_encrypted"})
+
+
+class RotationError(Exception):
+    """A stored secret cannot be read with either key. The message is safe to show."""
+
+
+@dataclass(frozen=True)
+class Rotated:
+    providers: int
+    authenticators: int
+
+
+async def rotate(db: AsyncSession) -> Rotated:
+    """Encrypt every stored secret with the current key. The caller commits."""
+    providers = (
+        await db.execute(
+            select(ProviderRow.id, ProviderRow.api_key_encrypted)
+            .where(ProviderRow.api_key_encrypted.is_not(None))
+            .order_by(ProviderRow.id)
+            .with_for_update()
+        )
+    ).all()
+    users = (
+        await db.execute(
+            select(User.id, User.totp_secret_encrypted)
+            .where(User.totp_secret_encrypted.is_not(None))
+            .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
+    for provider_id, stored in providers:
+        assert stored is not None  # noqa: S101 - selected above
+        try:
+            fresh = encrypt_api_key(provider_id, decrypt_api_key(provider_id, stored))
+        except SecretDecryptionError as exc:
+            raise RotationError(
+                f"The credential of provider {provider_id!r} cannot be read with either key"
+            ) from exc
+        # Not an edit of the provider: ``updated_at`` stays.
+        await db.execute(
+            update(ProviderRow)
+            .where(ProviderRow.id == provider_id)
+            .values(api_key_encrypted=fresh, updated_at=ProviderRow.updated_at)
+        )
+    for user_id, stored in users:
+        assert stored is not None  # noqa: S101 - selected above
+        try:
+            fresh = security.rotate_totp_secret(stored)
+        except SecretDecryptionError as exc:
+            raise RotationError(
+                f"The authenticator of user {user_id} cannot be read with either key"
+            ) from exc
+        await db.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(totp_secret_encrypted=fresh, updated_at=User.updated_at)
+        )
+    return Rotated(len(providers), len(users))

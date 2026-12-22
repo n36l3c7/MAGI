@@ -10,7 +10,7 @@ import io
 import json
 import os
 import tarfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Container, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -57,8 +57,10 @@ class _Hashing:
         return data
 
 
-def original_files(data_dir: Path) -> Iterator[tuple[str, Path]]:
-    """``(archive name, path)`` of every stored original. Links are never followed."""
+def original_files(data_dir: Path, wanted: Container[str]) -> Iterator[tuple[str, Path]]:
+    """``(archive name, path)`` of the stored originals among ``wanted`` (as
+    ``Document.original_path``). Any other file on the disk belongs to no document: it is
+    waiting to be removed. Links are never followed."""
     root = data_dir / ORIGINALS
     for folder, dirs, names in os.walk(root, followlinks=False):
         dirs.sort()
@@ -66,7 +68,9 @@ def original_files(data_dir: Path) -> Iterator[tuple[str, Path]]:
             path = Path(folder) / name
             if name.startswith(".upload-") or path.is_symlink() or not path.is_file():
                 continue
-            yield DATA_PREFIX + path.relative_to(root).as_posix(), path
+            stored = path.relative_to(data_dir).as_posix()
+            if stored in wanted:
+                yield f"data/{stored}", path
 
 
 def _add(tar: tarfile.TarFile, name: str, path: Path) -> Entry:
@@ -86,10 +90,11 @@ def write(
     *,
     dump: Path,
     data_dir: Path,
+    originals: Container[str],
     alembic_head: str,
     passphrase: bytes | None,
 ) -> Manifest:
-    """Write a whole archive into ``out``."""
+    """Write a whole archive into ``out``, with the files in ``originals``."""
     encrypter = crypto.EncryptingWriter(out, passphrase) if passphrase is not None else None
     sink = cast(BinaryIO, encrypter) if encrypter is not None else out
     with tarfile.open(fileobj=sink, mode="w|", format=tarfile.PAX_FORMAT) as tar:
@@ -99,7 +104,7 @@ def write(
             created_at=datetime.now(UTC).isoformat(timespec="seconds"),
             dump=_add(tar, DUMP, dump),
         )
-        for name, path in original_files(data_dir):
+        for name, path in original_files(data_dir, originals):
             manifest.files[name] = _add(tar, name, path)
         body = json.dumps(
             {

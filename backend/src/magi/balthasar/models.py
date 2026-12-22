@@ -186,6 +186,25 @@ class UsagePurpose(enum.StrEnum):
     JUDGE = "judge"
 
 
+class ModelCallInFlight(Base):
+    """A model call around the answers (summary, suggestions, evaluation) that has not
+    ended: what it may still cost counts toward the budget. The answers themselves are
+    counted from ``messages``. A row left by a process that died stops counting at
+    ``expires_at`` (database clock)."""
+
+    __tablename__ = "model_calls_in_flight"
+    __table_args__ = {"prefixes": ["UNLOGGED"]}
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    provider_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False)
+    max_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class UsageEvent(Base):
     """The usage ledger: one row per model call that reported tokens, appended when the
     call ends (``purpose`` says what it was for). No foreign key to messages or sessions,

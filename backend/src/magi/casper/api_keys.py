@@ -53,12 +53,14 @@ _DUMMY_HASH = security.hash_token("no such key")
 _EXCLUDED_PATHS = re.compile(
     r"/api/v1/(?:"
     r"auth|api-keys"
-    r"|users/[^/]+/(?:api-keys|reset-password|reset-mfa)"
+    r"|users/[^/]+/(?:api-keys|reset-password|reset-mfa|deletion-preview)"
     r"|sessions/[^/]+/(?:draft|floor)"
     r")(?:/|$)"
 )
 
 
+# ``DELETE /users/{id}``.
+_USER_PATH = re.compile(r"/api/v1/users/[^/]+/?")
 # Notifications are the owner's own state: a key reads them and changes nothing.
 _READ_ONLY_PATHS = re.compile(r"/api/v1/notifications(?:/|$)")
 
@@ -69,6 +71,8 @@ def looks_like_key(token: str) -> bool:
 
 def is_excluded(method: str, path: str) -> bool:
     if _EXCLUDED_PATHS.search(path) is not None:
+        return True
+    if method.upper() == "DELETE" and _USER_PATH.fullmatch(path) is not None:
         return True
     return method.upper() not in ("GET", "HEAD") and _READ_ONLY_PATHS.search(path) is not None
 
@@ -253,32 +257,18 @@ async def create(
         raise AuthServiceError(
             422, "invalid_scope", "A scope is unknown, not yours or not available to keys"
         )
-    # Either way the user row is locked: it serializes the user's creations (the count),
-    # the use of a TOTP code, and the changes that revoke every key.
-    with_code = mfa_code_needed(user, mfa_required)
-    if with_code:
-        await auth_service.lock_user_row(db, user)
-    else:
-        if not current_password:
-            raise AuthServiceError(403, "invalid_password", "Enter your current password")
-        await auth_service.verify_current_password(
-            db,
-            user,
-            current_password,
-            now,
-            code="invalid_password",
-            message="Current password is not correct",
-            status_code=403,
-        )
-    # A password reset (or the like) may have been committed while this request waited:
-    # its sessions are revoked, and it must not leave a key behind.
-    await db.refresh(login_session)
-    if (
-        not user.is_active
-        or user.must_change_password
-        or not auth_service.session_is_valid(login_session, now)
-    ):
-        raise AuthServiceError(401, "not_authenticated", "Not authenticated")
+    # The user row is locked and the account checked again: it serializes the user's
+    # creations (the count), the use of a TOTP code, the changes that revoke every key and
+    # the deletion of the account.
+    await auth_service.confirm_identity(
+        db,
+        user,
+        login_session,
+        mfa_required=mfa_required,
+        mfa_code=mfa_code,
+        current_password=current_password,
+        now=now,
+    )
     active = (
         await db.execute(
             select(func.count())
@@ -290,9 +280,6 @@ async def create(
         raise AuthServiceError(
             409, "too_many_keys", f"You already have {MAX_ACTIVE_KEYS} active keys"
         )
-    if with_code or mfa_code_needed(user, mfa_required):
-        await auth_service.require_fresh_totp(db, user, mfa_code, now)
-
     secret = security.new_token()
     key = ApiKey(
         user_id=user.id,

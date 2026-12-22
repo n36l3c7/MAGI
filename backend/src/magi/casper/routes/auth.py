@@ -19,6 +19,7 @@ from magi.casper.deps import (
 )
 from magi.casper.models import LoginState
 from magi.casper.schemas import (
+    Capabilities,
     LoginRequest,
     LoginResponse,
     MeResponse,
@@ -160,6 +161,7 @@ async def me(ctx: SelfService) -> MeResponse:
         user=UserOut.model_validate(ctx.user),
         role=RoleRef.model_validate(ctx.role),
         permissions=sorted(ctx.permissions),
+        capabilities=Capabilities.of(ctx.permissions),
         mfa_required=ctx.mfa_required,
         model_knowledge_default=instance_settings.effective().model_knowledge_default,
         suggestions_enabled=instance_settings.effective().suggestions_enabled,

@@ -37,6 +37,8 @@ class Pair:
     answer_id: uuid.UUID | None = None
     # Position of the answer in the session (0: unknown).
     seq: int = 0
+    # Display name of who asked ("": nobody is named).
+    asker: str = ""
 
 
 def collect_pairs(previous: Sequence[StoredMessage]) -> list[Pair]:
@@ -48,11 +50,13 @@ def collect_pairs(previous: Sequence[StoredMessage]) -> list[Pair]:
     """
     pairs: list[Pair] = []
     pending_user: str | None = None
+    asker = ""
     for message in previous:
         complete = message.status == "complete"
         if message.role == "user":
             # A newer question replaces an earlier unanswered one.
             pending_user = message.content if complete else None
+            asker = getattr(message, "asker", "")
         elif message.role == "assistant":
             # An answer belongs to the question right before it; a failed or
             # cancelled answer leaves that question unanswered.
@@ -63,6 +67,7 @@ def collect_pairs(previous: Sequence[StoredMessage]) -> list[Pair]:
                         message.content,
                         getattr(message, "id", None),
                         getattr(message, "seq", 0),
+                        asker,
                     )
                 )
             pending_user = None

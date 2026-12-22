@@ -165,6 +165,30 @@ def _marking_table(objects: list[dict[str, Any]]) -> dict[str, str]:
     return table
 
 
+def _marking_refs(obj: dict[str, Any]) -> list[str]:
+    """The marking definitions an object says it is marked with."""
+    refs = obj.get("object_marking_refs")
+    granular = obj.get("granular_markings")
+    found = [
+        *(refs if isinstance(refs, list) else []),
+        *(
+            g.get("marking_ref")
+            for g in (granular if isinstance(granular, list) else [])
+            if isinstance(g, dict)
+        ),
+    ]
+    return [r for r in found if isinstance(r, str)]
+
+
+def without_unused_markings(data: Any) -> Any:
+    """The bundle without the marking definitions no object is marked with: their names
+    and texts say nothing about the file."""
+    objects = [o for o in data["objects"] if isinstance(o, dict)]
+    used = {ref for o in objects for ref in _marking_refs(o)}
+    kept = [o for o in objects if o.get("type") != "marking-definition" or o.get("id") in used]
+    return data | {"objects": kept}
+
+
 def _label(obj: dict[str, Any]) -> str:
     name = base.clean(obj.get("name"), 120)
     if name:
@@ -200,17 +224,8 @@ def parse(data: Any) -> StructuredImport:
 
     for obj in objects:
         kind = str(obj["type"])
-        refs = obj.get("object_marking_refs")
-        granular = obj.get("granular_markings")
-        for ref in [
-            *(refs if isinstance(refs, list) else []),
-            *(
-                g.get("marking_ref")
-                for g in (granular if isinstance(granular, list) else [])
-                if isinstance(g, dict)
-            ),
-        ]:
-            if isinstance(ref, str) and ref in markings:
+        for ref in _marking_refs(obj):
+            if ref in markings:
                 tlp = base.stricter(tlp, markings[ref])
         if kind == "indicator":
             context = base.clean(obj.get("name"), 120)

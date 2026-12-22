@@ -25,6 +25,7 @@ from sqlalchemy import (
     Select,
     Subquery,
     and_,
+    any_,
     case,
     cast,
     desc,
@@ -439,16 +440,16 @@ async def _citing_sessions(
     is_owner = ChatSession.owner_id == reader.user_id
     # The rules of the message list (``casper/routes/messages.py``), in SQL:
     # - another reader: an answer is withheld when its provenance holds a document they
-    #   may not read, except personal documents of the session owner (acknowledged when
-    #   the session was shared);
+    #   may not read, except personal documents acknowledged when the session was shared
+    #   (``ChatSession.acknowledged_authors``: its owner's);
     # - the owner: their own answers are never withheld; an answer someone else asked
-    #   (or whose asker is unknown) is withheld when its provenance holds a document the
-    #   owner may not read.
+    #   (or whose asker is unknown), or from before they took the session over, is withheld
+    #   when its provenance holds a document the owner may not read.
     acknowledged = and_(
-        Document.author_id == ChatSession.owner_id,
+        Document.author_id == any_(ChatSession.acknowledged_authors),
         Document.visibility == DocumentVisibility.PERSONAL.value,
     )
-    hidden = and_(not_(readable), or_(is_owner, not_(acknowledged)))
+    hidden = and_(not_(readable), not_(acknowledged))
 
     item = aliased(MessageContextItem)
     unreadable_provenance = or_(
@@ -475,7 +476,10 @@ async def _citing_sessions(
     withheld = (
         unreadable_provenance
         if reader.narrowed
-        else and_(not_(and_(is_owner, asked_by_owner)), unreadable_provenance)
+        else and_(
+            not_(and_(is_owner, asked_by_owner, ChatSession.owned_at_sql(Message.created_at))),
+            unreadable_provenance,
+        )
     )
     last = func.max(Message.created_at)
     rows = (

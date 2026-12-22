@@ -24,6 +24,8 @@ x-backend: &backend
 services:
   db:
     image: pgvector/pgvector:pg17
+    # Without DETAIL, which quotes the values of a failing row in the server log.
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     networks:
       - magi
     environment:

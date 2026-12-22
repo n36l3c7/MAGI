@@ -27,6 +27,7 @@ cases (``null`` where there is no such case). An ``answer`` run adds ``answer``:
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field, replace
@@ -472,6 +473,7 @@ async def create_run(
         model=model,
         judge_provider=plan.judge_provider if plan else None,
         judge_model=plan.judge_model if plan else None,
+        steps={"cases": len(chosen), "search": 0, "answer": 0, "judge": 0, "save": 0},
     )
     db.add(run)
     try:
@@ -578,6 +580,93 @@ def _answer_columns(answer: AnswerOutcome | None) -> dict[str, Any]:
     }
 
 
+# --- progress ------------------------------------------------------------------------
+
+StepStatus = Literal["pending", "running", "done", "failed", "stopped"]
+# Progress is announced at most this often; the end of a run always is.
+ANNOUNCE_SECONDS = 0.5
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    key: str
+    status: StepStatus
+    done: int
+    total: int
+
+
+def run_steps(run: EvalRun) -> list[Step]:
+    """The steps of a run and where each one is. Empty for runs made before steps were
+    counted."""
+    counts = run.steps
+    if not counts:
+        return []
+    cases = counts["cases"]
+    keys = ["search", "answer", "judge"] if run.mode == EvalRunMode.ANSWER.value else ["search"]
+    totals = [(key, cases) for key in keys] + [("save", 1)]
+    live = run.status in (EvalRunStatus.PENDING.value, EvalRunStatus.RUNNING.value)
+    steps: list[Step] = []
+    before: int | None = None
+    stopped = False
+    for key, total in totals:
+        done = counts.get(key, 0)
+        status: StepStatus = "pending"
+        if done >= total:
+            status = "done"
+        elif live:
+            started = run.status == EvalRunStatus.RUNNING.value and (
+                before is None or before > done
+            )
+            # Saving waits for every case.
+            if key == "save":
+                started = all(s.status == "done" for s in steps)
+            status = "running" if started else "pending"
+        elif not stopped:
+            stopped = True
+            status = "stopped" if run.status == EvalRunStatus.STOPPED_BUDGET.value else "failed"
+        steps.append(Step(key, status, done, total))
+        before = done
+    return steps
+
+
+class _Progress:
+    def __init__(
+        self, maker: async_sessionmaker[AsyncSession], run_id: uuid.UUID, cases: int
+    ) -> None:
+        self.maker, self.run_id = maker, run_id
+        self.counts = {"cases": cases, "search": 0, "answer": 0, "judge": 0, "save": 0}
+        self._announced = 0.0
+
+    async def advance(self, *keys: str) -> None:
+        """One more case through ``keys``. Never fails the run."""
+        for key in keys:
+            self.counts[key] += 1
+        try:
+            async with self.maker() as db:
+                await db.execute(
+                    update(EvalRun)
+                    .where(
+                        EvalRun.id == self.run_id,
+                        EvalRun.status == EvalRunStatus.RUNNING.value,
+                    )
+                    .values(steps=dict(self.counts))
+                )
+                await db.commit()
+        except Exception as exc:
+            log.warning("Progress of an evaluation run not saved (%s)", type(exc).__name__)
+            return
+        if time.monotonic() - self._announced >= ANNOUNCE_SECONDS:
+            self._announced = time.monotonic()
+            _announce(self.run_id)
+
+
+def _announce(run_id: uuid.UUID) -> None:
+    """Tell open notification streams, here and in the other processes: an id only."""
+    from magi.casper import notification_stream
+
+    notification_stream.run_progressed(run_id)
+
+
 async def _finish(
     maker: async_sessionmaker[AsyncSession],
     run_id: uuid.UUID,
@@ -587,6 +676,7 @@ async def _finish(
     metrics: dict[str, Any] | None = None,
     outcomes: Sequence[Outcome] = (),
     settings: dict[str, Any] | None = None,
+    steps: dict[str, int] | None = None,
 ) -> None:
     from magi.casper import notify
 
@@ -606,6 +696,7 @@ async def _finish(
                     metrics=metrics,
                     finished_at=datetime.now(UTC),
                     **({"settings": settings} if settings is not None else {}),
+                    **({"steps": steps} if steps is not None else {}),
                 )
                 .returning(EvalRun.started_by)
             )
@@ -634,6 +725,7 @@ async def _finish(
                     )
                 )
         await db.commit()
+    _announce(run_id)
 
 
 async def execute_run(
@@ -677,20 +769,35 @@ async def execute_run(
             await db.commit()
         status, error = EvalRunStatus.DONE, None
         rerank_used: list[bool] = []
+        progress = _Progress(maker, run_id, len(cases))
+        _announce(run_id)
         for case in cases:
             outcome, vector = await _evaluate_case(maker, case, provider_id, rerank_used)
+            await progress.advance("search")
             if plan is None:
                 outcomes.append(outcome)
                 continue
             answer = AnswerOutcome()
             try:
-                await answer_eval.evaluate(case, vector, plan, answer, started_by)
+                await answer_eval.evaluate(
+                    case,
+                    vector,
+                    plan,
+                    answer,
+                    started_by,
+                    answered=lambda: progress.advance("answer"),
+                )
             except BudgetExceeded:
                 # An answer already paid for is kept, without its scores.
                 if answer.answer is not None:
                     outcomes.append(replace(outcome, answer=answer))
                 status, error = EvalRunStatus.STOPPED_BUDGET, CODE_BUDGET_EXCEEDED
                 break
+            # A case that got no answer is through both steps all the same.
+            if answer.answer is None:
+                await progress.advance("answer", "judge")
+            else:
+                await progress.advance("judge")
             outcomes.append(replace(outcome, answer=answer))
         # What really happened, next to what was configured: searches the second stage
         # could not order (its model missing or too slow).
@@ -708,6 +815,7 @@ async def execute_run(
             metrics=compute_metrics(outcomes),
             outcomes=outcomes,
             settings=settings,
+            steps={**progress.counts, "save": 1},
         )
     except asyncio.CancelledError:
         await asyncio.shield(_finish(maker, run_id, status=EvalRunStatus.FAILED, error="cancelled"))

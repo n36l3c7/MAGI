@@ -17,6 +17,7 @@ ENTITIES_EDIT: Final = "entities.edit"
 COLLECTIONS_MANAGE: Final = "collections.manage"
 PROVIDERS_MANAGE: Final = "providers.manage"
 USERS_MANAGE: Final = "users.manage"
+USERS_DELETE: Final = "users.delete"
 ROLES_MANAGE: Final = "roles.manage"
 AUDIT_READ: Final = "audit.read"
 SETTINGS_MANAGE: Final = "settings.manage"
@@ -41,6 +42,7 @@ PERMISSIONS: Final[dict[str, str]] = {
     COLLECTIONS_MANAGE: "Manage collections",
     PROVIDERS_MANAGE: "Manage model providers",
     USERS_MANAGE: "Manage users",
+    USERS_DELETE: "Delete users with their personal documents and private sessions",
     ROLES_MANAGE: "Manage roles",
     AUDIT_READ: "Read the audit log",
     SETTINGS_MANAGE: "Manage instance security settings",
@@ -84,6 +86,7 @@ ADMIN_LOCKED_PERMISSIONS: Final[frozenset[str]] = frozenset({USERS_MANAGE, ROLES
 # left to a person who is signed in.
 KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
     USERS_MANAGE,
+    USERS_DELETE,
     ROLES_MANAGE,
     PROVIDERS_MANAGE,
     SETTINGS_MANAGE,

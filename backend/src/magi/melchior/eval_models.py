@@ -148,6 +148,8 @@ class EvalRun(Base):
     # {overall: {...}, by_kind: {...}} once done.
     metrics: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
+    # {cases, search, answer, judge, save}: how far the run got, as counts.
+    steps: Mapped[dict[str, int] | None] = mapped_column(JSONB)
 
 
 class EvalResult(Base):

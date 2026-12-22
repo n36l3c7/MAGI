@@ -7,12 +7,14 @@ from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Computed,
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Integer,
     String,
@@ -102,6 +104,20 @@ class OverrideOrigin(enum.StrEnum):
 
     MANUAL = "manual"  # a person, through the API
     IMPORT = "import"  # the structured fields of an imported file
+
+
+class FileRemoval(Base):
+    """An original file to remove, unless a document still uses it: written in the
+    transaction that deletes its document, so the removal is never forgotten
+    (``magi.melchior.storage.run_removals``)."""
+
+    __tablename__ = "file_removals"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
+    path: Mapped[str] = mapped_column(String(200), nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class ShareRequestStatus(enum.StrEnum):

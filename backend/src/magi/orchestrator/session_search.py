@@ -184,6 +184,24 @@ def literal_snippet(text: str, literals: Sequence[str]) -> str:
     return (_ELLIPSIS if start > 0 else "") + marked + (_ELLIPSIS if end < len(body) else "")
 
 
+def matching_sessions(viewer: Viewer, text: str) -> ColumnElement[bool]:
+    """The filter of the session list: the title, or a question or answer the viewer may
+    read (the rules of the search), matches ``text``. For a query on ``ChatSession``
+    already limited to what the viewer may read."""
+    in_title = ChatSession.title.ilike(_like_pattern(text), escape="\\")
+    parsed = parse(text)
+    if parsed.empty:
+        return in_title
+    tsquery = _tsquery(parsed.terms) if parsed.terms else None
+    in_messages = (
+        select(Message.session_id)
+        .join(ChatSession, ChatSession.id == Message.session_id)
+        .where(*_conditions(viewer, parsed, tsquery, owner="all", since=None, until=None))
+        .correlate(None)
+    )
+    return or_(in_title, ChatSession.id.in_(in_messages))
+
+
 async def search_sessions(
     db: AsyncSession,
     viewer: Viewer,

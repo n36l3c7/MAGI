@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from magi.casper.models import InstanceSetting
-from magi.config import Settings, get_settings
+from magi.config import OCR_MEMORY_MIN_MB, Settings, get_settings
 from magi.db import get_sessionmaker
 
 CACHE_SECONDS = 5.0
@@ -42,6 +42,8 @@ class Spec:
     max: float | None
     choices: tuple[str, ...] | None
     adapter: "TypeAdapter[Any]"
+    # A value allowed below ``min``: it switches the setting's feature or limit off.
+    off_value: int | None = None
 
     def validate(self, value: Any) -> Any:
         """The value in its stored form; raises ``pydantic.ValidationError``."""
@@ -92,6 +94,10 @@ _GROUPS: dict[str, str] = {
 # Tighter lower bounds for a value set in the web app than for the environment: the
 # environment may switch the draft rate limit off (tests do), the web app may not.
 EDITABLE_MIN: dict[str, int] = {"draft_min_interval_ms": 50}
+
+# Keys whose own validator allows "off", or else at least a minimum: (off, minimum), as
+# the metadata states them.
+_OFF_OR_AT_LEAST: dict[str, tuple[int, int]] = {"ocr_memory_mb": (0, OCR_MEMORY_MIN_MB)}
 
 # Groups of the read-only settings, by name or prefix.
 _READONLY_GROUPS: tuple[tuple[str, str], ...] = (
@@ -154,7 +160,10 @@ def _build() -> dict[str, Spec]:
             if metadata
             else field.annotation
         )
-        specs[key] = Spec(key, group, kind, low, high, None, adapter)
+        off = None
+        if key in _OFF_OR_AT_LEAST:
+            off, low = _OFF_OR_AT_LEAST[key]
+        specs[key] = Spec(key, group, kind, low, high, None, adapter, off)
     return specs
 
 

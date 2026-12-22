@@ -7,9 +7,11 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from magi.balthasar import service as provider_service
+from magi.balthasar.registry import ProviderUnavailable, registry
 from magi.casper import audit, auth_service, instance_settings, permissions, share_requests
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.models import InstanceSetting
 from magi.casper.schemas import SecuritySettings
 
@@ -27,6 +29,7 @@ async def get_security(_: Manager, db: DbSession) -> SecuritySettings:
 
 @router.put("/security")
 async def put_security(body: SecuritySettings, ctx: Manager, db: DbSession) -> SecuritySettings:
+    await hold_account(db, ctx)
     key = auth_service.SETTING_MFA_REQUIRED_FOR_ALL
     row = await db.get(InstanceSetting, key, with_for_update=True)
     old = bool(row.value) if row is not None else False
@@ -62,6 +65,8 @@ class EditableOut(BaseModel):
     min: float | None
     max: float | None
     choices: list[str] | None
+    # Also allowed, below ``min``: it switches the limit off.
+    off_value: int | None
     source: str
 
 
@@ -87,6 +92,7 @@ def _out() -> InstanceSettingsOut:
             min=spec.min,
             max=spec.max,
             choices=None if spec.choices is None else list(spec.choices),
+            off_value=spec.off_value,
             source=instance_settings.source_of(spec.key),
         )
         for spec in instance_settings.EDITABLE.values()
@@ -102,6 +108,32 @@ def _unknown(key: str) -> Exception:
     return api_error(
         status.HTTP_422_UNPROCESSABLE_CONTENT, CODE_UNKNOWN_SETTING, "Unknown or read-only setting"
     )
+
+
+_JUDGE_KEYS = ("eval_judge_provider", "eval_judge_model")
+
+
+async def _check_judge(db: DbSession, checked: dict[str, Any]) -> None:
+    """A judge saved here is a model that can judge: both keys or neither, the provider
+    usable and the model one of its own, as for a chat session. An unchanged pair is not
+    checked again. Ends the read transaction before the provider is contacted."""
+    before = tuple(instance_settings.current_value(k) for k in _JUDGE_KEYS)
+    provider_id, model = (checked.get(k, v) for k, v in zip(_JUDGE_KEYS, before, strict=True))
+    if (provider_id, model) == before or not (provider_id or model):
+        return
+    if not provider_id or not model:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "judge_incomplete",
+            "Choose the provider and the model of the judge together",
+        )
+    try:
+        config = await registry.load(db, provider_id)
+        registry.check_usable(config)
+        await db.commit()
+        await provider_service.check_model(config, model)
+    except ProviderUnavailable as exc:
+        raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
 
 
 @router.get("")
@@ -129,6 +161,8 @@ async def put_instance_settings(
     if problems:
         raise RequestValidationError(problems)
     await instance_settings.load(db)
+    await _check_judge(db, checked)
+    await hold_account(db, ctx)
     changes: list[dict[str, Any]] = []
     for key, value in checked.items():
         before = instance_settings.current_value(key)
@@ -159,6 +193,7 @@ async def put_instance_settings(
 async def reset_instance_setting(key: str, ctx: Manager, db: DbSession) -> Response:
     if key not in instance_settings.EDITABLE:
         raise _unknown(key)
+    await hold_account(db, ctx)
     await instance_settings.load(db)
     row = await db.get(InstanceSetting, key, with_for_update=True)
     if row is not None:

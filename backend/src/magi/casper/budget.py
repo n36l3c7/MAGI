@@ -8,18 +8,17 @@ when it reaches the limit and ``hard_stop`` is on, ``BudgetExceeded`` is raised 
 turn is refused before anything is stored, searched or sent.
 
 The hard stop counts, on top of the month-to-date cost (the usage ledger), the worst
-case of the answers still streaming on the provider: each may still write
-``chat_max_tokens`` output tokens at the current output price
+case of every call in flight on the provider, whatever its purpose: an answer may still
+write ``chat_max_tokens`` output tokens, a summary, a round of suggestions, an evaluation
+answer or a judgement the limit it was sent with, at the current output price
 (``costs.in_flight_worst_case``). How far the month can end above the limit is then
 bounded by:
 
-- the input tokens of the answers that were streaming when the last turn was let in
-  (unknown until they close; at most the context budget each);
-- turns let in concurrently, between this check and the moment their answer row
-  exists (the check takes no lock): at most one answer each, normally a handful;
-- answers on a model with no price, which cost 0 here and "unknown" in the reports;
-- the model calls around the answers still running (summaries, suggestions, judged
-  evaluation): they are short and have no row until they end.
+- the input tokens of the calls that were running when the last one was let in
+  (unknown until they end; at most the context budget each);
+- calls let in concurrently, between this check and the moment their row exists (the
+  check takes no lock): normally a handful;
+- answers on a model with no price, which cost 0 here and "unknown" in the reports.
 
 The warning compares the month-to-date cost alone with ``warn_at_percent``.
 """

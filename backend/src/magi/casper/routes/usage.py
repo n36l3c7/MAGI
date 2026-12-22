@@ -18,14 +18,14 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy import String, cast, delete, func, select
+from sqlalchemy import String, cast, delete, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import costs
 from magi.balthasar.models import ModelPrice, ProviderBudget, ProviderRow, UsageEvent, UsagePurpose
 from magi.casper import audit, instance_settings, permissions
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
+from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require, require_any
 from magi.casper.models import User
 from magi.casper.routes.common import MAX_WINDOW, check_window, date_window
 from magi.casper.schemas import StrictModel
@@ -66,6 +66,8 @@ class UsageTotals(BaseModel):
 class UsageItem(UsageTotals):
     key: str
     label: str
+    # By user only: the account was deleted.
+    deleted: bool = False
 
 
 class UsageOut(BaseModel):
@@ -110,10 +112,12 @@ async def _report(
     purpose: str | None = None,
 ) -> UsageOut:
     """Aggregates of the usage ledger (``usage_events``): deleting a session or a user
-    never changes them. A deleted user's usage stays, under ``UNKNOWN_USER``."""
+    never changes them. A deleted user's usage stays, under the name and id their account
+    row keeps (``UNKNOWN_USER`` when there is no row)."""
     cost = costs.answer_cost()
     key: Any
     label: Any
+    deleted: Any = literal(False)
     if group == "day":
         key = func.to_char(func.timezone("UTC", UsageEvent.created_at), "YYYY-MM-DD")
         label = key
@@ -129,6 +133,7 @@ async def _report(
     else:
         key = func.coalesce(cast(UsageEvent.user_id, String), UNKNOWN_USER)
         label = func.coalesce(User.display_name, UNKNOWN_USER)
+        deleted = User.deleted_at.is_not(None)
     stmt: Any = (
         select(
             key.label("key"),
@@ -139,9 +144,10 @@ async def _report(
             func.coalesce(func.sum(func.coalesce(UsageEvent.output_tokens, 0)), 0),
             func.sum(cost),
             func.count(UsageEvent.id).filter(cost.is_(None)),
+            deleted.label("deleted"),
         )
         .select_from(UsageEvent)
-        .group_by(key, label)
+        .group_by(key, label, *([deleted] if group == "user" else []))
     )
     if group == "provider":
         stmt = stmt.outerjoin(ProviderRow, ProviderRow.id == UsageEvent.provider_id)
@@ -157,11 +163,12 @@ async def _report(
         stmt = stmt.where(UsageEvent.created_at < until)
     rows = (await db.execute(stmt.order_by(key))).all()
     items: list[UsageItem] = []
-    for k, lab, answers, calls, tokens_in, tokens_out, total, unpriced in rows:
+    for k, lab, answers, calls, tokens_in, tokens_out, total, unpriced, gone in rows:
         items.append(
             UsageItem(
                 key=str(k),
                 label=str(lab),
+                deleted=gone,
                 answers=int(answers),
                 calls=int(calls),
                 input_tokens=int(tokens_in),
@@ -304,6 +311,7 @@ async def put_prices(body: list[PriceIn], ctx: Manager, db: DbSession) -> Prices
     """Replace the price list. A changed price is a new row valid from now (the past
     keeps its price); a pair left out ends its price (an end marker row); unchanged
     pairs are not touched."""
+    await hold_account(db, ctx)
     wanted: dict[tuple[str, str], PriceIn] = {}
     known = await _known_providers(db)
     for entry in body:
@@ -465,6 +473,7 @@ async def get_budgets(ctx: Viewer, db: DbSession) -> BudgetsOut:
 @router.put("/budgets")
 async def put_budgets(body: list[BudgetIn], ctx: Manager, db: DbSession) -> BudgetsOut:
     """Replace the budgets: a provider left out has its budget removed."""
+    await hold_account(db, ctx)
     known = await _known_providers(db)
     wanted: dict[str, BudgetIn] = {}
     for entry in body:

@@ -409,7 +409,7 @@ def candidates(limit: int) -> int:
     settings = instance_settings.effective()
     if not settings.rerank_enabled:
         return limit
-    return min(MAX_LIMIT, max(limit, settings.rerank_top_n))
+    return max(limit, min(MAX_LIMIT, settings.rerank_top_n))
 
 
 async def rerank(

@@ -7,7 +7,7 @@ are closed as ``error`` / ``interrupted``.
 """
 
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from magi.balthasar.models import UsageEvent
-from magi.casper.models import ChatSession, Message, MessageStatus
+from magi.casper.models import ChatSession, Message, MessageStatus, User
 from magi.orchestrator.history import estimate_tokens
 
 STREAMING_INDEX = "uq_messages_one_streaming"
@@ -112,6 +112,20 @@ async def count_user_streaming(db: AsyncSession, user_id: uuid.UUID) -> int:
     return int((await db.execute(stmt)).scalar_one())
 
 
+async def user_streaming(db: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
+    """The answers streaming to questions asked by ``user_id``."""
+    question = _question()
+    stmt = (
+        select(Message.id)
+        .join(
+            question,
+            and_(question.session_id == Message.session_id, question.seq == Message.seq - 1),
+        )
+        .where(question.author_id == user_id, Message.status == MessageStatus.STREAMING.value)
+    )
+    return list((await db.execute(stmt)).scalars())
+
+
 async def answer_askers(
     db: AsyncSession, answer_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, uuid.UUID | None]:
@@ -128,6 +142,26 @@ async def answer_askers(
         .where(Message.id.in_(list(answer_ids)))
     )
     return {row[0]: row[1] for row in rows.all()}
+
+
+@dataclass(frozen=True, slots=True)
+class Person:
+    display_name: str = ""
+    # The account was deleted: the name is only a placeholder.
+    deleted: bool = False
+
+
+async def people_of(
+    db: AsyncSession, user_ids: Iterable[uuid.UUID | None]
+) -> dict[uuid.UUID | None, Person]:
+    """Who the users are, by id."""
+    ids = {i for i in user_ids if i is not None}
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(User.id, User.display_name, User.deleted_at).where(User.id.in_(ids))
+    )
+    return {user_id: Person(name, gone is not None) for user_id, name, gone in rows.all()}
 
 
 async def has_streaming(db: AsyncSession, session_id: uuid.UUID) -> bool:

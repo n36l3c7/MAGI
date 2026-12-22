@@ -24,7 +24,7 @@ from sqlalchemy import ColumnElement, and_, case, exists, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import permissions
-from magi.casper.deps import AuthContext, api_error
+from magi.casper.deps import AuthContext, api_error, hold_account
 from magi.casper.models import ChatSession, MemberLevel, SessionMember, TeamAccess, User
 
 
@@ -105,6 +105,7 @@ class SessionAccess:
     chat: ChatSession
     owner_name: str
     level: Level
+    owner_deleted: bool = False
 
     @property
     def owned(self) -> bool:
@@ -119,9 +120,12 @@ async def load(
     db: AsyncSession, ctx: AuthContext, session_id: uuid.UUID, *, lock: bool = False
 ) -> SessionAccess:
     """The session with the caller's level, in one query filtered by ``readable_by``.
-    404 when the caller may not read it. ``lock`` takes the session row lock."""
+    404 when the caller may not read it. ``lock`` takes the session row lock, after
+    holding the caller's account (``deps.hold_account``)."""
+    if lock:
+        await hold_account(db, ctx)
     stmt = (
-        select(ChatSession, User.display_name, raw_level(ctx.user.id))
+        select(ChatSession, User.display_name, raw_level(ctx.user.id), User.deleted_at)
         .join(User, User.id == ChatSession.owner_id)
         .where(ChatSession.id == session_id, readable_by(ctx.user.id))
     )
@@ -133,7 +137,7 @@ async def load(
     level = effective_level(row[2], ctx.permissions)
     if level is Level.NONE:  # pragma: no cover - excluded by the WHERE above
         raise not_found()
-    return SessionAccess(row[0], row[1], level)
+    return SessionAccess(row[0], row[1], level, row[3] is not None)
 
 
 async def has_members(db: AsyncSession, session_id: uuid.UUID) -> bool:

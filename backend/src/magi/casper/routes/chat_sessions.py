@@ -26,7 +26,7 @@ from magi.casper import (
     session_templates,
 )
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.models import ChatSession, SessionMember, SessionVisibility, TeamAccess, User
 from magi.casper.routes.common import Pagination, date_bound
 from magi.casper.schemas import (
@@ -61,11 +61,14 @@ SEARCH_MAX_CHARS = 200
 SEARCH_MAX_LIMIT = 50
 
 
-def _out(chat: ChatSession, owner_name: str, level: Level) -> ChatSessionOut:
+def _out(
+    chat: ChatSession, owner_name: str, level: Level, *, owner_deleted: bool = False
+) -> ChatSessionOut:
     return ChatSessionOut(
         id=chat.id,
         owner_id=chat.owner_id,
         owner_display_name=owner_name,
+        owner_deleted=owner_deleted,
         owned=level is Level.OWNER,
         title=chat.title,
         provider=chat.provider,
@@ -79,6 +82,7 @@ def _out(chat: ChatSession, owner_name: str, level: Level) -> ChatSessionOut:
         created_at=chat.created_at,
         updated_at=chat.updated_at,
         archived_at=chat.archived_at,
+        owner_transferred_at=chat.owner_transferred_at,
     )
 
 
@@ -124,6 +128,11 @@ async def _check_first_share(
                 "personal_sources": personal,
             },
         )
+    # A session taken over from a deleted user: its new owner has now accepted it for the
+    # personal documents counted above, and only then.
+    held = chat.acknowledged_author_ids
+    if personal and held is not None and chat.owner_id not in held:
+        chat.acknowledged_author_ids = [*held, chat.owner_id]
 
 
 async def _sync_visibility(
@@ -200,9 +209,15 @@ async def list_sessions(
     page: Pagination,
     scope: Annotated[Literal["mine", "shared", "all"], Query()] = "all",
     include_archived: bool = False,
+    q: Annotated[str | None, Query(max_length=SEARCH_MAX_CHARS)] = None,
 ) -> Page[ChatSessionOut]:
+    """``q`` keeps the sessions whose title, or a question or answer the caller may read,
+    matches."""
     me = ctx.user.id
     conditions: list[object] = [session_access.readable_by(me)]
+    if q and (text := q.strip()):
+        viewer = Viewer(me, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
+        conditions.append(session_search.matching_sessions(viewer, text))
     if scope == "mine":
         conditions.append(session_access.owned_by(me))
     elif scope == "shared":
@@ -215,7 +230,7 @@ async def list_sessions(
     ).scalar_one()
     rows = (
         await db.execute(
-            select(ChatSession, User.display_name, raw_level(me))
+            select(ChatSession, User.display_name, raw_level(me), User.deleted_at)
             .join(User, User.id == ChatSession.owner_id)
             .where(*conditions)  # type: ignore[arg-type]
             .order_by(ChatSession.updated_at.desc(), ChatSession.id)
@@ -224,7 +239,15 @@ async def list_sessions(
         )
     ).all()
     return Page(
-        items=[_out(chat, name, effective_level(raw, ctx.permissions)) for chat, name, raw in rows],
+        items=[
+            _out(
+                chat,
+                name,
+                effective_level(raw, ctx.permissions),
+                owner_deleted=gone is not None,
+            )
+            for chat, name, raw, gone in rows
+        ],
         total=total,
         limit=page.limit,
         offset=page.offset,
@@ -252,6 +275,7 @@ async def create_session(
             "The template names no model: choose one",
         )
     await validate_selection(db, provider, model)
+    await hold_account(db, ctx)
     if template is not None:
         # That ended the transaction: the template may have changed or gone meanwhile.
         template = await session_templates.load(db, ctx, template.id)
@@ -387,7 +411,7 @@ async def search_sessions(
 @router.get("/{session_id}")
 async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ChatSessionOut:
     found = await session_access.load(db, ctx, session_id)
-    return _out(found.chat, found.owner_name, found.level)
+    return _out(found.chat, found.owner_name, found.level, owner_deleted=found.owner_deleted)
 
 
 @router.patch("/{session_id}")
@@ -520,6 +544,8 @@ async def update_session(
                 AuditAction.SESSION_MEMBER_REMOVED,
                 {"user_id": str(user_id), "level": level},
             )
+    if sharing_changed:
+        await live.drop_lost_drafts(db, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
     await db.commit()
     # Live listeners refetch; a sharing change re-checks each of them at once.
@@ -533,14 +559,31 @@ async def update_session(
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Response:
-    chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
-    require_owner(chat, ctx)
+    """The owner deletes their session. A session whose owner was deleted, and that nobody
+    could take over, is deleted by a holder of ``users.delete``: that is all they get,
+    whether they may read it or not."""
+    chat = None
+    if ctx.has(permissions.USERS_DELETE):
+        await hold_account(db, ctx)
+        chat = (
+            await db.execute(
+                select(ChatSession)
+                .join(User, User.id == ChatSession.owner_id)
+                .where(ChatSession.id == session_id, User.deleted_at.is_not(None))
+                .with_for_update(of=ChatSession)
+            )
+        ).scalar_one_or_none()
+    ownerless = chat is not None
+    if chat is None:
+        chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
+        require_owner(chat, ctx)
     audit.record(
         db,
         ctx.user,
         AuditAction.SESSION_DELETED,
         AuditTarget.SESSION,
         chat.id,
+        {"owner_deleted": True} if ownerless else None,
         at=ctx.now,
         personal=private(chat),
     )
@@ -559,7 +602,7 @@ async def list_members(session_id: uuid.UUID, ctx: Member, db: DbSession) -> lis
     require_owner(chat, ctx)
     rows = (
         await db.execute(
-            select(SessionMember, User.display_name)
+            select(SessionMember, User.display_name, User.deleted_at)
             .join(User, User.id == SessionMember.user_id)
             .where(SessionMember.session_id == chat.id)
             .order_by(func.lower(User.display_name), User.id)
@@ -569,10 +612,11 @@ async def list_members(session_id: uuid.UUID, ctx: Member, db: DbSession) -> lis
         SessionMemberOut(
             user_id=m.user_id,
             display_name=name,
+            deleted=gone is not None,
             level=m.level,  # type: ignore[arg-type]
             added_at=m.added_at,
         )
-        for m, name in rows
+        for m, name, gone in rows
     ]
 
 
@@ -643,6 +687,7 @@ async def put_member(
         await notify.session_level_changed(
             db, session_id=chat.id, user_id=user_id, actor_id=ctx.user.id, level=body.level
         )
+    await live.drop_lost_drafts(db, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
     out = SessionMemberOut(
         user_id=user_id,
@@ -679,6 +724,7 @@ async def delete_member(
         AuditAction.SESSION_MEMBER_REMOVED,
         {"user_id": str(user_id), "level": level},
     )
+    await live.drop_lost_drafts(db, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=False)
     await db.commit()
     live.hub.session_changed(chat.id, members=True)

@@ -97,6 +97,10 @@ def summary_cost(text: str, estimate: TokenEstimator = estimate_tokens) -> int:
     return estimate(prompt.summary_block(text)) + estimate(prompt.SUMMARY_NOTE)
 
 
+def pair_cost(pair: Pair, estimate: TokenEstimator = estimate_tokens) -> int:
+    return estimate(prompt.asker_line(pair.asker) + pair.question) + estimate(pair.answer)
+
+
 @dataclass(slots=True)
 class Assembly:
     budget: int
@@ -169,11 +173,13 @@ def assemble(
     at_field_excluded: Sequence[str] = (),
     summary: Summary | None = None,
     template_instructions: str = "",
+    asker: str = "",
 ) -> Assembly:
     """Fill ``budget`` tokens. ``dropped`` carries counts decided earlier (pinned
     documents no longer available, history pairs refused by the AT Field).
     ``model_knowledge`` and ``at_field_excluded`` (collection names the asker may see)
-    shape the system prompt, and so do ``template_instructions`` (the session's own)."""
+    shape the system prompt, and so do ``template_instructions`` (the session's own).
+    ``asker`` is the display name put before the question."""
     drops: dict[str, int] = {
         DROP_PINNED_UNAVAILABLE: 0,
         DROP_PINNED_PERSONAL: 0,
@@ -192,7 +198,7 @@ def assemble(
     # The system prompt variant depends on whether material is sent; reserve the longer.
     instructions = max(estimate(v) for v in prompt.system_prompt_variants(at_field_excluded))
     block_overhead = estimate(f"<{prompt.BLOCK_TAG}>\n\n</{prompt.BLOCK_TAG}>\n\n")
-    question_tokens = estimate(question)
+    question_tokens = estimate(prompt.asker_line(asker) + question)
     template_note = prompt.instructions_note(template_instructions)
     template_tokens = estimate(template_note) if template_note else 0
     used = instructions + template_tokens + block_overhead + question_tokens
@@ -260,7 +266,7 @@ def assemble(
     kept: list[Pair] = []
     history_tokens = 0
     for index, pair in enumerate(reversed(pairs)):
-        cost = estimate(pair.question) + estimate(pair.answer)
+        cost = pair_cost(pair, estimate)
         if summary_tokens + history_tokens + cost > allowance:
             drops[DROP_HISTORY_BUDGET] += len(pairs) - index
             break
@@ -306,13 +312,16 @@ def assemble(
         summary=summary is not None,
         instructions=template_instructions,
     )
-    turn = prompt.user_turn(sources, question, summary.text if summary is not None else None)
+    turn = prompt.user_turn(sources, question, summary.text if summary is not None else None, asker)
     history: list[ChatMessage] = []
     for pair in kept:
         # Old turns may hold delimiter-like text (an answer quoting a source): neutralized
         # like the live question, so they can never open or close the reference block.
         history.append(
-            ChatMessage(role="user", content=prompt.neutralize_delimiters(pair.question))
+            ChatMessage(
+                role="user",
+                content=prompt.asker_line(pair.asker) + prompt.neutralize_delimiters(pair.question),
+            )
         )
         history.append(
             ChatMessage(role="assistant", content=prompt.neutralize_delimiters(pair.answer))

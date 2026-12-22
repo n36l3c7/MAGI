@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 import anyio
-from sqlalchemy import and_, any_, case, exists, func, literal, select
+from sqlalchemy import and_, any_, case, exists, func, literal, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import tlp_policy
@@ -24,7 +24,7 @@ from magi.balthasar.registry import ProviderLease, registry
 from magi.balthasar.types import ContextItem
 from magi.casper import api_keys, instance_settings, permissions
 from magi.casper.api_keys import KeyRef
-from magi.casper.models import ChatSession, Role, SessionVisibility, User
+from magi.casper.models import ChatSession, Message, Role, SessionVisibility, User
 from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
 from magi.db import get_sessionmaker
 from magi.melchior import access, rerank
@@ -38,7 +38,7 @@ from magi.melchior.models import (
     Tlp,
     VersionChunk,
 )
-from magi.melchior.search import SearchHit, SearchRequest, search
+from magi.melchior.search import MAX_CONTEXT_LIMIT, SearchHit, SearchRequest, search
 from magi.orchestrator import context, prompt, store
 from magi.orchestrator.context import Assembly, Passage, PinnedDocument
 from magi.orchestrator.history import Pair, collect_pairs, estimate_tokens
@@ -48,6 +48,7 @@ from magi.orchestrator.models import (
     MessageProvenance,
     SessionCollection,
     SessionSource,
+    SessionSummary,
     SourceState,
 )
 from magi.orchestrator.queries import (
@@ -88,6 +89,9 @@ class PastMessage:
     role: str
     content: str
     status: str
+    # Questions: display name of who asked.
+    asker: str = ""
+    seq: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +121,12 @@ class TurnInput:
     api_key: KeyRef | None = None
     # The instructions the session took from its template.
     instructions: str = ""
+    # Display name of who asks, shown to the model (``prompt.asker_line``).
+    asker_name: str = ""
+    # ``ChatSession.acknowledged_authors``; None: the owner.
+    acknowledged_authors: Sequence[uuid.UUID] | None = None
+    # ``ChatSession.owner_transferred_at``: older answers are not the owner's own.
+    owner_since: datetime | None = None
 
     @property
     def own_personal(self) -> bool:
@@ -612,19 +622,26 @@ async def check_history(
             refused[answer] = context.DROP_HISTORY_NO_CONTEXT
     # Fail closed: an answer withheld from the asker when they read the session never
     # reaches the model as their history, and neither does the question it answered. The
-    # rule of ``list_messages``: a participant is checked on every answer (the owner's
-    # acknowledged personal documents aside); the owner on the answers others asked.
+    # rule of ``list_messages``: a participant is checked on every answer (personal
+    # documents acknowledged at sharing aside); the owner on the answers others asked.
     candidates = [a for a in answer_ids if a not in refused]
-    acknowledged: uuid.UUID | None = inp.owner_id
+    acknowledged = inp.acknowledged_authors
     if inp.asked_by_owner:
         askers = await store.answer_askers(db, candidates)
-        candidates = [a for a in candidates if askers.get(a) != inp.owner_id]
-        acknowledged = None
+        earlier: set[uuid.UUID] = set()
+        if inp.owner_since is not None:
+            found = await db.execute(
+                select(Message.id).where(
+                    Message.id.in_(candidates), Message.created_at <= inp.owner_since
+                )
+            )
+            earlier = set(found.scalars())
+        candidates = [a for a in candidates if askers.get(a) != inp.owner_id or a in earlier]
     for answer in await answers_with_unreadable_sources(
         db,
         candidates,
         Viewer(inp.asker_id, inp.include_shared),
-        acknowledged_author=acknowledged,
+        acknowledged_authors=(inp.owner_id,) if acknowledged is None else acknowledged,
     ):
         refused[answer] = context.DROP_HISTORY_UNREADABLE
     used = await _history_documents(db, [a for a in answer_ids if a not in refused])
@@ -720,7 +737,7 @@ async def retrieve(
                     query=query,
                     provider_id=inp.provider_id,
                     document_ids=list(wholes),
-                    limit=min(50, settings.context_pinned_chunks * len(wholes)),
+                    limit=min(MAX_CONTEXT_LIMIT, settings.context_pinned_chunks * len(wholes)),
                     include_own_personal=inp.own_personal,
                 ),
                 vector,
@@ -789,6 +806,7 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
         at_field_excluded=retrieval.at_field_named,
         summary=retrieval.summary,
         template_instructions=inp.instructions,
+        asker=inp.asker_name,
     )
     assembly.composition["warnings"] = [w["code"] for w in retrieval.warnings]
     return assembly
@@ -863,14 +881,37 @@ async def barrier(
 # --- saving --------------------------------------------------------------------------
 
 
-def add_context(
+async def add_context(
     db: AsyncSession,
     prepared: PreparedContext,
     message_id: uuid.UUID,
     cited: Sequence[str],
 ) -> None:
-    """Add the context and its items to ``db`` (the caller's transaction)."""
+    """Add the context and its items to ``db`` (the caller's transaction). A document purged
+    with its author while the answer was written leaves no text here: not its items, nor
+    the prompt that quotes it. Its provenance row stays, and keeps the answer withheld."""
     inp, assembly = prepared.input, prepared.assembly
+    summary_id = assembly.summary.id if assembly.summary is not None else None
+    if summary_id is not None:
+        # The same deletion takes the summaries first, then the documents.
+        # access: internal — whether it still exists; nothing is read
+        summary_id = (
+            await db.execute(
+                select(SessionSummary.id)
+                .where(SessionSummary.id == summary_id)
+                .with_for_update(read=True, key_share=True)
+            )
+        ).scalar_one_or_none()
+    wanted = {item.passage.document_id for item in assembly.items}
+    # Locked until the commit: a deletion waits, and then finds what is saved here.
+    # access: internal — ids of the documents the model was given; nothing is read
+    held = await db.execute(
+        select(Document.id)
+        .where(Document.id.in_(wanted), not_(access.emptied_document()))
+        .order_by(Document.id)
+        .with_for_update(read=True, key_share=True)
+    )
+    kept = set(held.scalars())
     db.add(
         MessageContext(
             message_id=message_id,
@@ -883,8 +924,8 @@ def add_context(
             at_field_excluded=prepared.retrieval.at_field_excluded,
             search_query=prepared.retrieval.search_query,
             system_prompt=assembly.system,
-            user_turn=assembly.user_turn,
-            summary_id=assembly.summary.id if assembly.summary is not None else None,
+            user_turn=assembly.user_turn if kept == wanted else "",
+            summary_id=summary_id,
         )
     )
     cited_set = set(cited)
@@ -906,6 +947,7 @@ def add_context(
             cited=item.label in cited_set,
         )
         for item in assembly.items
+        if item.passage.document_id in kept
     )
 
 

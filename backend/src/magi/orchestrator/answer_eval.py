@@ -25,7 +25,7 @@ while every document behind them is live and shared (``document_ids`` of the out
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -231,8 +231,10 @@ async def evaluate(
     run_plan: AnswerPlan,
     outcome: AnswerOutcome,
     user_id: uuid.UUID | None,
+    answered: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
-    """Answer ``case`` and have it judged, filling ``outcome`` as it goes. Raises only
+    """Answer ``case`` and have it judged, filling ``outcome`` as it goes; ``answered``
+    is called once there is an answer. Raises only
     ``BudgetExceeded``, on either provider (and what a broken database raises)."""
     settings = instance_settings.effective()
     passages = await _retrieve(case, run_plan.provider_id, vector)
@@ -292,6 +294,8 @@ async def evaluate(
         outcome.answer_error = "empty"
         return
     outcome.answer = answer
+    if answered is not None:
+        await answered()
     if closed:
         outcome.judge_status = JudgeStatus.SKIPPED
         return

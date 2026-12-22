@@ -1,20 +1,34 @@
-"""User administration: ``users.manage``."""
+"""User administration: ``users.manage``; deleting a user: ``users.delete``.
+
+A deleted account is not listed and answers 404 everywhere: its row is only a tombstone
+(``magi.casper.user_deletion``)."""
 
 import uuid
+from dataclasses import asdict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from magi.casper import accounts, api_keys, audit, auth_service, live, permissions
+from magi.casper import accounts, api_keys, audit, auth_service, live, permissions, user_deletion
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
-from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.deps import (
+    AuthContext,
+    DbSession,
+    api_error,
+    hold_account,
+    hold_accounts,
+    hold_managers,
+    require,
+)
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination, raise_service_error
 from magi.casper.schemas import (
     ApiKeyOut,
+    DeletionPreviewOut,
+    IdentityConfirmation,
     Page,
     PasswordResetRequest,
     UserApiKeysOut,
@@ -26,6 +40,9 @@ from magi.casper.schemas import (
 router = APIRouter(prefix="/users", tags=["users"])
 
 Manager = Annotated[AuthContext, Depends(require(permissions.USERS_MANAGE))]
+
+
+Deleter = Annotated[AuthContext, Depends(require(permissions.USERS_DELETE))]
 
 
 def _not_found() -> Exception:
@@ -52,7 +69,8 @@ async def _load_target(db: DbSession, ctx: AuthContext, user_id: uuid.UUID) -> t
 
 
 async def _load_user(db: DbSession, user_id: uuid.UUID) -> User:
-    stmt = select(User).where(User.id == user_id).with_for_update()
+    stmt = select(User).where(User.id == user_id, User.deleted_at.is_(None))
+    stmt = stmt.with_for_update(key_share=True)
     user = (await db.execute(stmt)).scalar_one_or_none()
     if user is None:
         raise _not_found()
@@ -68,7 +86,7 @@ async def list_users(
     is_active: bool | None = None,
     role_id: uuid.UUID | None = None,
 ) -> Page[UserOut]:
-    conditions = []
+    conditions: list[ColumnElement[bool]] = [User.deleted_at.is_(None)]
     if q:
         pattern = f"%{q.strip().lower().replace('%', '').replace('_', '')}%"
         conditions.append(
@@ -119,6 +137,8 @@ async def create_user(body: UserCreate, ctx: Manager, db: DbSession) -> UserOut:
         await auth_service.set_password(user, body.password, must_change=True)
     except AuthServiceError as exc:
         raise_service_error(exc)
+    # Checking the password took a while: the caller's account may be gone.
+    await hold_account(db, ctx)
     db.add(user)
     try:
         await db.flush()
@@ -144,14 +164,14 @@ async def create_user(body: UserCreate, ctx: Manager, db: DbSession) -> UserOut:
 @router.get("/{user_id}")
 async def get_user(user_id: uuid.UUID, _: Manager, db: DbSession) -> UserOut:
     user = await db.get(User, user_id)
-    if user is None:
+    if user is None or user.deleted_at is not None:
         raise _not_found()
     return UserOut.model_validate(user)
 
 
 @router.patch("/{user_id}")
 async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: DbSession) -> UserOut:
-    holders = await accounts.lock_managers(db)
+    holders = await hold_managers(db, ctx)
     user, old_role = await _load_target(db, ctx, user_id)
     fields = body.model_fields_set
     changed: list[str] = []
@@ -219,6 +239,7 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
 async def reset_password(
     user_id: uuid.UUID, body: PasswordResetRequest, ctx: Manager, db: DbSession
 ) -> UserOut:
+    await hold_accounts(db, ctx, user_id)
     user, _role = await _load_target(db, ctx, user_id)
     try:
         await auth_service.set_password(user, body.password, must_change=True)
@@ -237,6 +258,7 @@ async def reset_password(
 
 @router.post("/{user_id}/reset-mfa")
 async def reset_mfa(user_id: uuid.UUID, ctx: Manager, db: DbSession) -> UserOut:
+    await hold_accounts(db, ctx, user_id)
     user, _role = await _load_target(db, ctx, user_id)
     await auth_service.reset_mfa(db, user, ctx.user, ctx.now)
     await db.commit()
@@ -247,7 +269,8 @@ async def reset_mfa(user_id: uuid.UUID, ctx: Manager, db: DbSession) -> UserOut:
 
 @router.get("/{user_id}/api-keys")
 async def list_user_keys(user_id: uuid.UUID, _: Manager, db: DbSession) -> UserApiKeysOut:
-    if await db.get(User, user_id) is None:
+    owner = await db.get(User, user_id)
+    if owner is None or owner.deleted_at is not None:
         raise _not_found()
     keys = await api_keys.list_keys(db, user_id)
     return UserApiKeysOut(items=[ApiKeyOut.model_validate(k) for k in keys])
@@ -258,6 +281,7 @@ async def revoke_user_key(
     user_id: uuid.UUID, key_id: uuid.UUID, ctx: Manager, db: DbSession
 ) -> Response:
     """Only removes access: allowed over a user holding more than the caller."""
+    await hold_accounts(db, ctx, user_id)
     await _load_user(db, user_id)
     try:
         await api_keys.revoke(db, owner_id=user_id, key_id=key_id, actor=ctx.user, now=ctx.now)
@@ -265,4 +289,62 @@ async def revoke_user_key(
         raise_service_error(exc)
     await db.commit()
     live.hub.recheck_user(user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{user_id}/deletion-preview")
+async def deletion_preview(user_id: uuid.UUID, ctx: Deleter, db: DbSession) -> DeletionPreviewOut:
+    user = await db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        raise _not_found()
+    found = await user_deletion.preview(db, user.id, ctx.now)
+    with_code = api_keys.mfa_code_needed(ctx.user, ctx.mfa_required)
+    return DeletionPreviewOut(
+        user_id=user.id,
+        username=user.username,
+        display_name=user.display_name,
+        **asdict(found),
+        mfa_required=with_code,
+        password_required=not with_code,
+    )
+
+
+@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_user(
+    user_id: uuid.UUID, body: IdentityConfirmation, ctx: Deleter, db: DbSession
+) -> Response:
+    """Delete an account for good (``magi.casper.user_deletion``), after the caller proved
+    who they are. Never one's own, nor the last one able to manage users or roles."""
+    holders = await hold_managers(db, ctx)
+    user, _role = await _load_target(db, ctx, user_id)
+    try:
+        if user.id == ctx.user.id:
+            raise accounts.forbid_self("You cannot delete yourself")
+        await auth_service.confirm_identity(
+            db,
+            ctx.user,
+            ctx.login_session,
+            mfa_required=ctx.mfa_required,
+            mfa_code=body.mfa_code,
+            current_password=body.current_password,
+            now=ctx.now,
+        )
+        await user_deletion.close_account(db, user, ctx.user, ctx.now)
+        await db.flush()
+        await accounts.ensure_manager_remains(db, holders)
+    except AuthServiceError as exc:
+        if exc.persist:
+            await db.commit()
+        raise_service_error(exc)
+    await db.commit()
+    # The account is closed: its streams end and nothing of it goes on being written.
+    live.hub.recheck_user(user_id)
+    await live.stop_answers_of(user_id, ctx.now)
+    try:
+        done = await user_deletion.purge(db, user, ctx.user, ctx.now)
+    except AuthServiceError as exc:
+        raise_service_error(exc)
+    await db.commit()
+    await db.close()  # no pooled connection held while the sweep takes its own
+    await user_deletion.finish(user_id, done)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -15,6 +15,7 @@ All return an ``AuthContext``. Failures: 401 ``not_authenticated`` for a missing
 invalid, expired or revoked token or key; 403 with a machine-readable ``code`` otherwise.
 """
 
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,7 +25,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import api_keys, auth_service, permissions, security
+from magi.casper import accounts, api_keys, auth_service, permissions, security
 from magi.casper.audit import API_KEY_INFO
 from magi.casper.client_address import request_address
 from magi.casper.clock import Clock, get_clock
@@ -227,6 +228,46 @@ async def current_self_service(
             status.HTTP_403_FORBIDDEN, CODE_MFA_PENDING, "Complete the MFA verification first"
         )
     return ctx
+
+
+async def hold_account(db: AsyncSession, ctx: AuthContext, *, alone: bool = False) -> None:
+    """Hold the caller's account until the transaction ends: 401 if it was closed since the
+    request was let in, and nobody deletes it before the commit. For every transaction that
+    writes something of the caller's, so that a deletion finds all of it.
+
+    Before any other lock: everybody locks accounts first, then sessions, then documents
+    and collections (``magi.casper.user_deletion``). ``alone`` also keeps other requests of
+    the same user waiting."""
+    stmt = select(User.is_active, User.deleted_at).where(User.id == ctx.user.id)
+    # Neither waits for the foreign keys of other rows (KEY SHARE).
+    stmt = stmt.with_for_update(key_share=True) if alone else stmt.with_for_update(read=True)
+    row = (await db.execute(stmt)).one_or_none()
+    if row is None or not row.is_active or row.deleted_at is not None:
+        raise _unauthenticated()
+
+
+async def hold_managers(db: AsyncSession, ctx: AuthContext) -> dict[str, int]:
+    """``accounts.lock_managers`` for a caller who is one of them, in place of
+    ``hold_account``: their row is locked in its turn, so two managers never wait for each
+    other. 401 if the account was closed meanwhile."""
+    holders = await accounts.lock_managers(db)
+    stmt = select(User.is_active, User.deleted_at).where(User.id == ctx.user.id)
+    row = (await db.execute(stmt)).one_or_none()
+    if row is None or not row.is_active or row.deleted_at is not None:
+        raise _unauthenticated()
+    return holders
+
+
+async def hold_accounts(db: AsyncSession, ctx: AuthContext, user_id: uuid.UUID) -> None:
+    """``hold_account`` for a request that also changes the account of ``user_id``: both are
+    locked, in the order everybody locks accounts."""
+    await db.execute(
+        select(User.id)
+        .where(User.id.in_({ctx.user.id, user_id}))
+        .order_by(User.id)
+        .with_for_update(key_share=True)
+    )
+    await hold_account(db, ctx)
 
 
 _RESTRICTION_MESSAGES = {

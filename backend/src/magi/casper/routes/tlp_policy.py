@@ -14,7 +14,7 @@ from magi.balthasar import tlp_policy
 from magi.balthasar.models import TlpPolicyRow
 from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, require, require_any
+from magi.casper.deps import AuthContext, DbSession, hold_account, require, require_any
 from magi.casper.schemas import StrictModel
 
 router = APIRouter(prefix="/tlp-policy", tags=["tlp-policy"])
@@ -50,6 +50,7 @@ async def get_tlp_policy(_: Member, db: DbSession) -> TlpPolicyBody:
 
 @router.put("")
 async def put_tlp_policy(body: TlpPolicyBody, ctx: Manager, db: DbSession) -> TlpPolicyBody:
+    await hold_account(db, ctx)
     row = await db.get(TlpPolicyRow, 1, with_for_update=True)
     wanted = body.model_dump()
     if row is None:

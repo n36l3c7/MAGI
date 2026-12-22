@@ -18,7 +18,7 @@ answer of a ``feedback.received`` only if it is not withheld from the reader
 import logging
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal
 
@@ -56,6 +56,7 @@ from magi.melchior.models import Document, DocumentComment, ShareRequest
 from magi.orchestrator.feedback import readable_answers
 from magi.orchestrator.models import MessageContextItem, SessionSource, SourceState
 from magi.orchestrator.queries import Viewer
+from magi.orchestrator.store import people_of
 
 log = logging.getLogger(__name__)
 
@@ -83,14 +84,14 @@ async def _emit(
     permission: str | None = None,
     dedup: Literal["unread", "ever"] | None = None,
     data: dict[str, str | int | bool] | None = None,
-    opt_in: str | None = None,
+    switch: str | None = None,
     **targets: uuid.UUID | str | None,
 ) -> list[uuid.UUID]:
     """Insert one notification per recipient (``recipients`` selects user ids) and
     return who got one. ``permission``: only holders of it. ``dedup="unread"``: nothing
     for a user who still has an unread one of the same kind about the same targets;
     ``dedup="ever"``: nothing for a user who ever had one of the same kind about the
-    same targets from the same actor. ``opt_in``: only users who turned that switch on.
+    same targets from the same actor. ``switch``: a second switch that silences it.
     The recipients' open streams hear of it after commit."""
     unknown = set(targets) - set(_TARGETS)
     if unknown:  # pragma: no cover - programming error
@@ -107,10 +108,12 @@ async def _emit(
             )
         ),
     ]
-    if opt_in is not None:
-        wanted = aliased(NotificationPreference)
+    if switch is not None:
+        extra = aliased(NotificationPreference)
         conditions.append(
-            exists().where(wanted.user_id == uid, wanted.kind == opt_in, wanted.enabled.is_(True))
+            not_(
+                exists().where(extra.user_id == uid, extra.kind == switch, extra.enabled.is_(False))
+            )
         )
     if actor_id is not None:
         conditions.append(uid != actor_id)
@@ -249,9 +252,9 @@ async def session_invited(
 async def session_team_shared(
     db: AsyncSession, *, session_id: uuid.UUID, actor_id: uuid.UUID, level: str
 ) -> None:
-    """The session was opened to the whole team: only to users who asked to hear of it
-    (``PREF_TEAM_SHARED``, off by default) and may use sessions. Its named members were
-    invited already."""
+    """The session was opened to the whole team: an invitation to everybody who can open
+    it (``sessions.use``), unless they switched these off (``PREF_TEAM_SHARED``). Its named
+    members were invited already."""
     named = exists().where(SessionMember.session_id == session_id, SessionMember.user_id == User.id)
     await _emit(
         db,
@@ -260,7 +263,7 @@ async def session_team_shared(
         actor_id=actor_id,
         permission=permissions.SESSIONS_USE,
         dedup="unread",
-        opt_in=PREF_TEAM_SHARED,
+        switch=PREF_TEAM_SHARED,
         data={"level": level, "scope": "team"},
         session_id=session_id,
     )
@@ -282,6 +285,14 @@ async def session_level_changed(
         data={"level": level},
         session_id=session_id,
     )
+
+
+async def session_owner_changed(
+    db: AsyncSession, *, session_id: uuid.UUID, user_id: uuid.UUID
+) -> None:
+    """``user_id`` is the owner now: the one before was deleted. Who deleted them is not
+    said."""
+    await _emit(db, NotificationKind.SESSION_OWNER_CHANGED, _user(user_id), session_id=session_id)
 
 
 async def document_changed(
@@ -566,6 +577,8 @@ async def document_review_due(
 class Rendered:
     params: dict[str, str] = field(default_factory=dict)
     link: dict[str, str] | None = None
+    # ``actor_name`` is the placeholder of a deleted account.
+    actor_deleted: bool = False
 
 
 RUN_METRICS = ("recall_at_5", "recall_at_10", "mrr", "off_topic_rejection")
@@ -574,7 +587,8 @@ RUN_METRICS = ("recall_at_5", "recall_at_10", "mrr", "off_topic_rejection")
 def _run_params(run: EvalRun, failed: int) -> dict[str, str]:
     """The outcome of an evaluation run: numbers only, a metric nothing measured is left
     out. A run that did not finish has a status and no figures."""
-    params = {"status": run.status}
+    # ``outcome``: how the run ended (done, failed, stopped_budget).
+    params = {"status": run.status, "outcome": run.status}
     if run.label:
         params["run_label"] = run.label
     if run.status != EvalRunStatus.DONE.value:
@@ -676,16 +690,8 @@ async def render(
                 )
             ).scalars()
         )
-    actors: dict[uuid.UUID, str] = {}
-    if actor_ids:
-        actors = {
-            uid: name
-            for uid, name in (
-                await db.execute(
-                    select(User.id, User.display_name).where(User.id.in_(list(actor_ids)))
-                )
-            ).all()
-        }
+    # The name is never stored with a notification: a deleted user has only a placeholder.
+    actors = await people_of(db, actor_ids)
     providers: dict[str, str] = {}
     if provider_ids and permissions.PROVIDERS_MANAGE in granted:
         providers = {
@@ -753,9 +759,11 @@ async def render(
 
     def one(r: Notification) -> Rendered:
         kind = r.kind
-        actor = actors.get(r.actor_id) if r.actor_id is not None else None
+        person = actors.get(r.actor_id)
+        actor = None if person is None else person.display_name
         if kind in (
             NotificationKind.SESSION_INVITED.value,
+            NotificationKind.SESSION_OWNER_CHANGED.value,
             NotificationKind.SESSION_LEVEL_CHANGED.value,
         ):
             if r.session_id not in sessions:
@@ -843,4 +851,9 @@ async def render(
             return Rendered({"key_name": keys[key_id]}, {"type": "api_keys", "id": key_id})
         return Rendered()  # pragma: no cover - every kind is handled above
 
-    return {r.id: one(r) for r in rows}
+    shown = {r.id: one(r) for r in rows}
+    for r in rows:
+        person = actors.get(r.actor_id)
+        if person is not None and person.deleted and "actor_name" in shown[r.id].params:
+            shown[r.id] = replace(shown[r.id], actor_deleted=True)
+    return shown
