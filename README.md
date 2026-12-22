@@ -175,7 +175,16 @@ index. Holders of `providers.manage` or `settings.manage` also get the details
 (versions, queue length, document numbers, one row per provider). The numbers cover
 shared documents and the caller's own: another user's personal documents are never
 counted. No provider is called to answer; the result is cached for
-`MAGI_STATUS_CACHE_SECONDS` (default 5). `/health` and `/health/ready` stay
+`MAGI_STATUS_CACHE_SECONDS` (default 5). The details also hold the answers being written
+now, the size and free space of the data disk and the uptime of each module over 24 hours,
+7 and 30 days.
+
+The health monitor stores every change of state of a module or provider;
+`GET /api/v1/status/history?since=&module=&limit=` lists them, newest first, for the same
+people who get the details. Uptime is the share of the known time a module was not `down`.
+Time nobody was checking (before the first check, after a clean stop, with the checks
+switched off) is unknown, not up; after a crash the last state counts until the next start.
+Changes are kept for `MAGI_STATUS_HISTORY_DAYS` (default 90). `/health` and `/health/ready` stay
 unauthenticated and say nothing beyond up/ready.
 
 ## Network exposure
@@ -379,6 +388,8 @@ them and marks it `ready` (or `error`, with a short reason in `index_error`).
   version re-embeds only the chunks that changed; boundaries are content-defined, so an
   edit usually touches one or two chunks.
 - Old versions keep their chunks, so citations to them keep resolving.
+- `POST /documents/{id}/versions/{n}/restore` saves the content of version `n` as a new
+  version, by the rules of a content save (`409 already_current` when nothing would change).
 - Entities (IPs, domains, hashes, CVEs, AS numbers, MITRE techniques) are extracted
   per chunk; manual corrections (`/documents/{id}/entities/overrides`) survive
   re-indexing.
@@ -408,7 +419,12 @@ a Markdown rendering (heading, description, one table per indicator type, relati
 indicators read from structured fields are stored as entity corrections that survive
 re-indexing and are reported with source `import`. A TLP marking in the file is used
 when the upload did not choose one; when the upload chose a less strict level the
-file's level is applied and the response lists it in `warnings`. Files are untrusted:
+file's level is applied and the response lists it in `warnings`, each with a `code`, its
+`params` and an English `message`. The strictest marking anywhere in the file counts, also a
+`TLP:...` written in plain text, in any file type. Text is untrusted, though: it can raise
+the level but never lower it below `amber`; only the marking fields of STIX and MISP can.
+`tlp=as_stated` (the same as leaving `tlp` out) asks for exactly this, and `tlp_source`
+says where the applied level comes from. Files are untrusted:
 strings are length-capped and escaped, nesting depth, object count and size are
 limited (`422 structured_too_deep` / `structured_too_large`), and no reference in the
 file is ever fetched.
@@ -420,7 +436,10 @@ the OCR page count and the confidence (0-100) per page. `MAGI_OCR_ENABLED` (defa
 true), `MAGI_OCR_MAX_PAGES` (50) and `MAGI_OCR_TIMEOUT_SECONDS` (120, for the whole
 document) set the limits. The backend image installs `tesseract-ocr` (with the Italian
 and English data) and `poppler-utils`; when the programs are missing, OCR is disabled or
-a limit is hit, the text layer is kept and the import note says so.
+a limit is hit, the text layer is kept and the import note says so. Each of the two programs
+may use up to `MAGI_OCR_MEMORY_MB` of memory (1024, at least 256, `0` for no limit;
+not applied on Windows); a page that needs more is skipped and reported with the warning
+`ocr_memory_limit`.
 
 Exposing a document to more model providers (removing its own provider list, or
 moving it to a collection that allows more) is reserved to its author and to
@@ -596,6 +615,8 @@ does not exist for anyone else, administrators included.
   read every source of that answer; otherwise both are `null` and `prompt_withheld` is
   `true`. `GET /sessions/{id}/messages` also returns each answer's `citations` (label,
   document, version, title, heading path) and a `redacted` flag.
+- `GET /messages/{id}/entities`: the entities written in an answer that a document it
+  cites, readable by you now, also holds. Nothing for an answer withheld from you.
 - `GET /sessions/{id}/sources/{document_id}/versions/{n}`: the text of a version the
   session actually used, also when the document was deleted since (`deleted: true`).
 - `POST /sessions/{id}/save-as-document` with `{"title", "collection_id"}`: saves the
@@ -689,7 +710,10 @@ Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
   failed, feedback on your session, a provider down (for `providers.manage`), an
   evaluation run you started finished. Each kind can be switched off. A notification
   stores no text; titles are shown only while you may still read the target. At most
-  500 are kept per user.
+  500 are kept per user. Hearing of sessions opened to the whole team is a separate switch,
+  off by default. `GET /api/v1/notifications/stream` (server-sent events) reports changes to
+  your own notifications as ids and the unread count, within the one API process; the
+  polling endpoints work as before.
 - **Search in sessions.** `GET /api/v1/sessions/search?q=` finds questions and answers in
   the sessions you may read: words in Italian and English, and IP addresses, hashes and
   CVE ids matched exactly. Answers withheld from you are never found nor counted.
@@ -977,6 +1001,12 @@ Upgrading to 0.15.0 (migration 0014) adds personal API keys and the `api_keys.us
 permission. The migration grants it to the default roles (`reader`, `editor`, `admin`)
 and to every role that holds `users.manage`, so that those roles can still manage the
 users who have it. Grant it to other custom roles if their members need API keys.
+
+Upgrading to 0.16.0 (migration 0015) changes two things API clients may notice. Import
+responses return `warnings` as objects (`{code, params, message}`) instead of plain
+strings. A `TLP:` marking written in the text of an imported file is now read even when
+no `tlp` is sent: it can raise the classification but never lower it below the default
+(amber), and the strictest marking anywhere in the file wins.
 
 ## Layout
 
