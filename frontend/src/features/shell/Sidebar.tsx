@@ -118,6 +118,9 @@ export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
         )}
       </button>
 
+      <p className={styles.section} aria-hidden="true">
+        <span>{t('shell.sidebar.sections')}</span>
+      </p>
       <nav aria-label={t('nav.main')}>
         <ul className={styles.nav}>
           {visibleNavItems(permissions).map((item) => (

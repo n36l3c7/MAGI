@@ -172,6 +172,7 @@ export const sessionsStrings = {
       'Le risposte già ricevute restano come sono; le prossime useranno il nuovo modello.',
     modelLockedWhileStreaming: 'Il modello non si può cambiare mentre arriva una risposta.',
     sharedBy: 'Condivisa da {owner}',
+    ownedByYou: 'Proprietario: tu',
     archivedNotice: 'La sessione è archiviata. Ripristinala dall’elenco per continuare.',
     context: 'Contesto',
     citedCount: 'Fonti citate: {count}',

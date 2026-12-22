@@ -76,6 +76,8 @@
 }
 
 .checkList {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   margin: 0;
@@ -84,7 +86,9 @@
   list-style: none;
 }
 
+/* The rows share the height of the panel. */
 .check {
+  flex: 1 0 auto;
   display: grid;
   grid-template-columns: 2ch minmax(0, 1fr) 3rem auto;
   align-items: center;
@@ -133,34 +137,133 @@
 
 .centre {
   --cut-behind: var(--color-black);
+  container-type: inline-size;
   min-height: 0;
   gap: var(--space-3);
 }
 
+/* Triad in the middle, the numbered checks on its two sides. */
+.field {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 3.6fr) minmax(7rem, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-height: 18rem;
+}
+
 .triad {
   position: relative;
-  flex: 1;
-  min-height: 18rem;
+  min-height: 0;
+}
+
+.plates {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+}
+
+.plate {
+  flex: 0 1 6rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-left: 4px solid var(--plate-color, var(--color-text-faint));
+  background: var(--color-black);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  text-transform: uppercase;
+}
+
+.plate[data-level='operational'] {
+  --plate-color: var(--color-status-ok);
+}
+
+.plate[data-level='degraded'] {
+  --plate-color: var(--color-status-degraded);
+}
+
+.plate[data-level='down'] {
+  --plate-color: var(--color-status-down);
+}
+
+.plateNumber {
+  font-size: var(--text-lg);
+  line-height: 1.1;
+  color: var(--color-orange);
+}
+
+.plateName {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.plateWord {
+  color: var(--color-text-muted);
+}
+
+/* A narrow centre keeps the triad only: the list on the left has every check. */
+@container (max-width: 36rem) {
+  .field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plates {
+    display: none;
+  }
 }
 
 .verdict {
   text-align: center;
   color: var(--color-text-muted);
+  border-top: 3px double var(--line-teal);
+  padding-top: var(--space-3);
 }
 
 .verdictTitle {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: var(--text-xl);
+  font-size: var(--text-2xl);
+  line-height: 1.1;
   color: var(--color-orange);
 }
 
+.verdictLine {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+/* The last events take what is left of the column. */
+.column > .eventsCard {
+  flex: 1 1 0;
+  min-height: 10rem;
+}
+
+/* Rows that do not fit wrap into a hidden second column: a row is never cut. */
 .events {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  flex: 1;
+  min-height: 0;
+  gap: var(--space-2) var(--space-6);
   margin: 0;
   padding: 0;
+  overflow: hidden;
   list-style: none;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
@@ -168,15 +271,14 @@
 
 .events li {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  flex-direction: column;
+  width: 100%;
   padding-left: var(--space-2);
   border-left: 2px solid var(--line-teal);
   overflow-wrap: anywhere;
 }
 
-.when,
-.who {
+.when {
   color: var(--color-text-faint);
 }
 
@@ -274,7 +376,15 @@
     order: -1;
   }
 
-  .triad {
+  .field {
     min-height: 26rem;
+  }
+
+  .column > .eventsCard {
+    flex: none;
+  }
+
+  .events {
+    flex-wrap: nowrap;
   }
 }

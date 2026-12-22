@@ -2,6 +2,7 @@ import { useDeferredValue, useId, useRef, useState, type ReactNode } from 'react
 import { Button, Icon, Markdown } from '../../components';
 import { t, type StringKey } from '../../i18n';
 import styles from './Editor.module.css';
+import prose from './Prose.module.css';
 import { applyFormat, type FormatKind } from './markdownFormat';
 
 interface MarkdownEditorProps {
@@ -65,6 +66,9 @@ export function MarkdownEditor({ value, onChange, disabled, describedBy }: Markd
       </div>
       <div className={styles.panes} data-view={view}>
         <div className={styles.source}>
+          <label htmlFor={id} className={styles.label}>
+            {t('resources.editor.source')}
+          </label>
           <div
             role="toolbar"
             aria-label={t('resources.editor.toolbar')}
@@ -75,6 +79,7 @@ export function MarkdownEditor({ value, onChange, disabled, describedBy }: Markd
               <Button
                 key={tool.kind}
                 size="sm"
+                className={styles.tool}
                 aria-label={t(tool.label)}
                 title={t(tool.label)}
                 disabled={disabled}
@@ -84,9 +89,6 @@ export function MarkdownEditor({ value, onChange, disabled, describedBy }: Markd
               </Button>
             ))}
           </div>
-          <label htmlFor={id} className={styles.label}>
-            {t('resources.editor.source')}
-          </label>
           <textarea
             id={id}
             ref={ref}
@@ -101,7 +103,7 @@ export function MarkdownEditor({ value, onChange, disabled, describedBy }: Markd
         <section className={styles.preview} aria-label={t('resources.editor.preview')}>
           <h3 className={styles.label}>{t('resources.editor.preview')}</h3>
           {preview.trim() ? (
-            <Markdown>{preview}</Markdown>
+            <Markdown className={prose.prose}>{preview}</Markdown>
           ) : (
             <p className={styles.empty}>{t('resources.editor.previewEmpty')}</p>
           )}

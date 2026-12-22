@@ -6,8 +6,8 @@ import {
   ContextMenu,
   DataTable,
   KeyValue,
+  RouteProgress,
   Select,
-  Skeleton,
   useContextMenu,
   useToast,
   type Column,
@@ -15,6 +15,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
+import { Readouts } from '../governance';
 import { qualityErrorText } from './errors';
 import { CompareView } from './CompareView';
 import { evalPaths, formatMetric, kindLabel, METRIC_KEYS, runPhase, runPhaseLabel } from './labels';
@@ -45,12 +46,7 @@ export function RunPage() {
   const menu = useContextMenu<EvalResult>();
 
   if (run.isPending) {
-    return (
-      <div role="status" aria-busy="true" className={styles.stack}>
-        <span className="sr-only">{t('common.loading')}</span>
-        <Skeleton />
-      </div>
-    );
+    return <RouteProgress section={t('quality.evaluation.runs')} />;
   }
   if (run.isError) {
     return (
@@ -141,11 +137,16 @@ export function RunPage() {
       ) : null}
 
       <div className={styles.metrics}>
-        <Card title={t('quality.runs.summary')} headingLevel={3}>
+        <Card
+          title={t('quality.runs.summary')}
+          headingLevel={3}
+          level="signal"
+          className={styles.summaryCard}
+        >
+          <Readouts items={metricItems(overall)} />
           <KeyValue
-            plain
+            className={styles.runFacts}
             items={[
-              ...metricItems(overall),
               { label: t('quality.runs.started'), value: formatDateTime(data.started_at) },
               ...(data.finished_at
                 ? [{ label: t('quality.runs.finished'), value: formatDateTime(data.finished_at) }]
@@ -162,7 +163,7 @@ export function RunPage() {
             title={`${t('quality.runs.byKind')}: ${kindLabel(kind)}`}
             headingLevel={3}
           >
-            <KeyValue plain items={metricItems(metrics)} />
+            <KeyValue items={metricItems(metrics)} />
           </Card>
         ))}
       </div>

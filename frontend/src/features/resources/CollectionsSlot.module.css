@@ -1,6 +1,5 @@
 .list {
   display: grid;
-  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -21,12 +20,16 @@
 
 .link:hover,
 .active {
-  background: var(--color-surface);
-  color: var(--color-text);
+  background: var(--tint-orange-strong);
+  box-shadow: inset 2px 0 var(--color-orange);
 }
 
 .active {
   box-shadow: inset 2px 0 var(--color-orange);
+}
+
+.active .count {
+  color: var(--color-orange);
 }
 
 .name {
@@ -38,8 +41,10 @@
 
 .count {
   flex: none;
+  min-width: 2.5ch;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+  text-align: right;
   color: var(--color-text-faint);
 }
 
@@ -75,7 +80,7 @@
 
 .toggle:hover,
 .new:hover {
-  background: var(--color-surface);
+  background: var(--tint-orange);
   color: var(--color-text);
 }
 
@@ -87,4 +92,12 @@
 
 .new {
   margin-top: var(--space-2);
+}
+
+.new {
+  border: 1px solid var(--color-line);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
 }

@@ -11,6 +11,7 @@ import {
   FormError,
   PageHeader,
   PageLayout,
+  RouteProgress,
   Skeleton,
   StripeBand,
   LinkButton,
@@ -38,10 +39,9 @@ export function ChatPage() {
 
   if (session.isPending) {
     return (
-      <div aria-busy="true" className={styles.loading}>
-        <Skeleton className={styles.skeletonTitle} />
-        <Skeleton className={styles.skeletonBody} />
-      </div>
+      <PageLayout>
+        <RouteProgress section={t('nav.sessions')} />
+      </PageLayout>
     );
   }
   if (session.isError) {

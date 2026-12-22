@@ -22,6 +22,7 @@ import { t } from '../../i18n';
 import { DiffView } from './DiffView';
 import styles from './Document.module.css';
 import { resourceErrorMessage } from './messages';
+import prose from './Prose.module.css';
 
 const LIMIT = 20;
 
@@ -48,7 +49,7 @@ function VersionView({
   const exporter = useDocumentExport();
   return (
     <section className={styles.panelBox} aria-labelledby="version-view-title">
-      <div className={styles.actionsRow}>
+      <div className={`${styles.actionsRow} ${styles.panelHead}`}>
         <h3 id="version-view-title" className={styles.subTitle}>
           {t('resources.versions.viewTitle', { number })}
         </h3>
@@ -73,7 +74,7 @@ function VersionView({
       ) : version.isError ? (
         <p role="alert">{resourceErrorMessage(version.error)}</p>
       ) : version.data.content.trim() ? (
-        <Markdown>{version.data.content}</Markdown>
+        <Markdown className={prose.prose}>{version.data.content}</Markdown>
       ) : (
         <p className={styles.muted}>{t('resources.content.empty')}</p>
       )}
@@ -97,7 +98,7 @@ function Compare({
   const failed = older.error ?? newer.error;
   return (
     <section className={styles.panelBox} aria-labelledby="version-compare-title">
-      <div className={styles.actionsRow}>
+      <div className={`${styles.actionsRow} ${styles.panelHead}`}>
         <h3 id="version-compare-title" className={styles.subTitle}>
           {t('resources.versions.compareTitle', { from, to })}
         </h3>
@@ -184,6 +185,8 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
     {
       key: 'date',
       header: t('resources.versions.date'),
+      align: 'right',
+      mono: true,
       render: (v) => formatDateTime(v.created_at),
     },
     {
@@ -195,6 +198,7 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
     {
       key: 'size',
       header: t('resources.versions.size'),
+      align: 'right',
       mono: true,
       render: (v) => formatBytes(v.size),
     },

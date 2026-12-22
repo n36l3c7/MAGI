@@ -19,9 +19,9 @@ import {
   ContextMenu,
   DataTable,
   FilterBar,
-  KeyValue,
   Pagination,
   Select,
+  RouteProgress,
   Skeleton,
   TextField,
   useContextMenu,
@@ -31,6 +31,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
+import { Readouts } from '../governance';
 import { qualityErrorText } from './errors';
 import { sessionPath } from '../sessions/links';
 import { CaseDialog } from './CaseDialog';
@@ -275,8 +276,7 @@ export function FeedbackTab() {
             {summary.data.map((row) => (
               <li key={`${row.provider}/${row.model}`}>
                 <Card title={`${row.provider} · ${row.model}`} headingLevel={3}>
-                  <KeyValue
-                    plain
+                  <Readouts
                     items={[
                       { label: t('quality.feedback.up'), value: formatNumber(row.up) },
                       { label: t('quality.feedback.down'), value: formatNumber(row.down) },
@@ -353,10 +353,7 @@ export function FeedbackTab() {
           <Button onClick={() => void list.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : list.isPending ? (
-        <div role="status" aria-busy="true">
-          <span className="sr-only">{t('common.loading')}</span>
-          <Skeleton />
-        </div>
+        <RouteProgress section={t('quality.tabs.feedback')} />
       ) : (
         <>
           <DataTable

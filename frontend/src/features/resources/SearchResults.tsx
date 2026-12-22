@@ -4,6 +4,7 @@ import { queryKeys } from '../../api/keys';
 import { searchApi } from '../../api/resources';
 import type { MatchReason, SearchHit, SearchRequest } from '../../api/types';
 import {
+  Badge,
   Button,
   ContextMenu,
   EmptyState,
@@ -69,9 +70,9 @@ function Hit({
           <span className={styles.tagRow}>
             <span className="sr-only">{t('resources.search.reasons')}</span>
             {hit.reasons.map((reason) => (
-              <span key={reason} className={styles.reason}>
+              <Badge key={reason} tone="muted" mono>
                 {reasonLabel(reason)}
-              </span>
+              </Badge>
             ))}
           </span>
           <TlpBadge tlp={hit.tlp} />
@@ -131,7 +132,11 @@ export function SearchResults({ search, onClose }: SearchResultsProps) {
           <Button onClick={() => void results.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : results.data.items.length === 0 ? (
-        <EmptyState title={t('resources.search.noResultsTitle')} headingLevel={3}>
+        <EmptyState
+          title={t('resources.search.noResultsTitle')}
+          headingLevel={3}
+          code={t('resources.search.found', { count: 0 })}
+        >
           {t('resources.search.noResults')}
         </EmptyState>
       ) : (

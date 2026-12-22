@@ -5,6 +5,7 @@ import { usePermissions } from '../../api/auth';
 import { documentsApi } from '../../api/resources';
 import type { DocumentSummary } from '../../api/types';
 import {
+  Badge,
   Button,
   DataTable,
   ContextMenu,
@@ -61,7 +62,15 @@ export function TrashPage() {
           doc.title
         ),
     },
-    { key: 'doc_type', header: t('resources.table.type'), render: (d) => docTypeLabel(d.doc_type) },
+    {
+      key: 'doc_type',
+      header: t('resources.table.type'),
+      render: (d) => (
+        <Badge tone="muted" mono>
+          {docTypeLabel(d.doc_type)}
+        </Badge>
+      ),
+    },
     { key: 'tlp', header: t('resources.table.tlp'), render: (d) => <TlpBadge tlp={d.tlp} /> },
     {
       key: 'visibility',
@@ -72,6 +81,8 @@ export function TrashPage() {
     {
       key: 'deleted_at',
       header: t('resources.trash.deletedAt'),
+      align: 'right',
+      mono: true,
       render: (d) => formatDateTime(d.deleted_at),
     },
     {
@@ -96,7 +107,7 @@ export function TrashPage() {
   return (
     <>
       <PageHeader title={t('resources.trash.title')} />
-      <p className={styles.muted}>
+      <p className={`${styles.muted} ${styles.introStrip}`}>
         {t(has('documents.edit_shared') ? 'resources.trash.introEditor' : 'resources.trash.intro')}
       </p>
       {list.isPending ? (
@@ -111,7 +122,10 @@ export function TrashPage() {
           <Button onClick={() => void list.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : list.data.total === 0 ? (
-        <EmptyState title={t('resources.trash.emptyTitle')}>
+        <EmptyState
+          title={t('resources.trash.emptyTitle')}
+          code={t('resources.description', { count: 0 })}
+        >
           {t('resources.trash.emptyBody')}
         </EmptyState>
       ) : (

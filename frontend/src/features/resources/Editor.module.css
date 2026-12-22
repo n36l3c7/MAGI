@@ -20,8 +20,8 @@
 }
 
 .switch button[aria-pressed='true'] {
-  border-color: var(--color-orange-dim);
-  background: var(--color-surface-2);
+  border-color: var(--color-orange);
+  background: var(--tint-orange-strong);
   color: var(--color-text);
 }
 
@@ -44,30 +44,36 @@
 
 .source,
 .preview {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
+  min-height: 26rem;
+  overflow: auto;
 }
 
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-line);
 }
 
 .label {
-  font-size: var(--text-sm);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 3px double var(--line-teal);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
 }
 
 .textarea {
   width: 100%;
   min-height: 26rem;
   padding: var(--space-3);
-  background: var(--color-surface);
-  border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  border: 0;
+  border-bottom: 2px solid var(--color-control);
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
@@ -87,7 +93,24 @@
   color: var(--color-text-muted);
 }
 
+.preview > :not(.label) {
+  margin-inline: var(--space-4);
+}
+
+.preview > .label {
+  margin-bottom: var(--space-3);
+}
+
+.textarea:focus {
+  border-bottom-color: var(--color-orange);
+}
+
 .textarea:focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
+}
+
+.tool {
+  border-color: var(--color-line);
+  font-family: var(--font-mono);
 }

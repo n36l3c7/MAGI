@@ -18,7 +18,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import type { ModuleId } from '../shell/useSystemStatus';
-import { formatClock, LEVEL_CLASS, type ProviderCell } from './board';
+import { formatClock, LEVEL_CLASS, type Indicator, type ProviderCell } from './board';
 import { ConsoleBoard } from './ConsoleBoard';
 import styles from './ConsolePage.module.css';
 import { ConsoleDataPanels, instanceItems, useConsoleData } from './ConsolePanels';
@@ -45,6 +45,24 @@ const REFRESHED = [
 ] as const;
 
 const RING = 2 * Math.PI * 9;
+
+/**
+ * The checks of the left list again, as numbered plates beside the triad. Decorative for
+ * assistive technology: the list already says each check and its state.
+ */
+function CheckPlates({ rows, first }: { rows: readonly Indicator[]; first: number }) {
+  return (
+    <ul className={styles.plates} aria-hidden="true">
+      {rows.map((row, i) => (
+        <li key={row.id} className={styles.plate} data-level={row.level}>
+          <span className={styles.plateNumber}>{String(first + i).padStart(2, '0')}</span>
+          <span className={styles.plateName}>{row.label}</span>
+          <span className={styles.plateWord}>{row.word}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** Full-screen console view of the status: a grid that fills the whole screen. */
 export function ConsolePage() {
@@ -125,6 +143,7 @@ export function ConsolePage() {
         ];
 
   const instance = instanceItems(query.data);
+  const half = Math.ceil(model.indicators.length / 2);
   // Panel numbers follow the reading order of what is really on screen.
   const providersIndex = instance.length > 0 ? 3 : 2;
   const dataIndex = model.providers.length > 0 ? providersIndex + 1 : providersIndex;
@@ -198,8 +217,12 @@ export function ConsolePage() {
         </div>
 
         <Card level="signal" className={styles.centre} aria-label={t('status.console.stateTitle')}>
-          <div className={styles.triad}>
-            <ConsoleBoard model={model} bindModule={(id) => moduleMenu.bind(id)} />
+          <div className={styles.field}>
+            <CheckPlates rows={model.indicators.slice(0, half)} first={1} />
+            <div className={styles.triad}>
+              <ConsoleBoard model={model} bindModule={(id) => moduleMenu.bind(id)} />
+            </div>
+            <CheckPlates rows={model.indicators.slice(half)} first={half + 1} />
           </div>
           <ul className="sr-only" aria-label={t('status.board.altTitle')}>
             {model.modules.map((m) => (
@@ -210,7 +233,22 @@ export function ConsolePage() {
           </ul>
           <div className={styles.verdict}>
             <p className={styles.verdictTitle}>{model.verdict.title}</p>
-            {model.verdict.count ? <p>{model.verdict.count}</p> : null}
+            <p className={styles.verdictLine}>
+              {model.verdict.count ? <span>{model.verdict.count}</span> : null}
+              {model.state === 'ready' ? (
+                <>
+                  <span>
+                    {t('status.console.checksOk', {
+                      ok: model.indicators.filter((r) => r.level === 'operational').length,
+                      total: model.indicators.length,
+                    })}
+                  </span>
+                  <span>
+                    {t('status.board.readCheck')}: {formatClock(model.checkedAt)}
+                  </span>
+                </>
+              ) : null}
+            </p>
           </div>
         </Card>
 

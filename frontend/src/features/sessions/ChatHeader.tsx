@@ -121,6 +121,23 @@ export function ChatHeader({
                 })}
               </span>
             </>
+          ) : (
+            <>
+              <span>{t('sessions.chat.ownedByYou')}</span>
+              <span>{t('sessions.chat.myLevel', { level: t('sessions.chat.levels.owner') })}</span>
+            </>
+          )}
+          {/* Only where the composer has no switch of its own to show it. */}
+          {session.my_level === 'read' || session.archived_at ? (
+            <span className={styles.tag}>
+              <Badge>
+                {t(
+                  (session.model_knowledge ?? true)
+                    ? 'sessions.knowledge.chipOn'
+                    : 'sessions.knowledge.chipOff',
+                )}
+              </Badge>
+            </span>
           ) : null}
         </p>
       </div>

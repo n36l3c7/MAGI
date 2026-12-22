@@ -6,7 +6,7 @@ import {
   Button,
   ContextMenu,
   DataTable,
-  Skeleton,
+  RouteProgress,
   useContextMenu,
   type Column,
   type MenuItem,
@@ -102,10 +102,7 @@ export function RunsTab() {
           <Button onClick={() => void runs.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : runs.isPending ? (
-        <div role="status" aria-busy="true">
-          <span className="sr-only">{t('common.loading')}</span>
-          <Skeleton />
-        </div>
+        <RouteProgress section={t('quality.evaluation.runs')} />
       ) : (
         <DataTable
           caption={t('quality.runs.tableCaption')}

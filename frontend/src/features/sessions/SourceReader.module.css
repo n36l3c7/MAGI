@@ -10,11 +10,15 @@
 .head {
   display: grid;
   gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 3px double var(--line-teal);
 }
 
 .title {
+  font-family: var(--font-display);
   font-size: var(--text-lg);
-  font-weight: 600;
+  font-weight: 800;
+  color: var(--color-orange);
   overflow-wrap: anywhere;
 }
 
@@ -24,7 +28,8 @@
   align-items: center;
   gap: var(--space-2);
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
 }
 
 .note {

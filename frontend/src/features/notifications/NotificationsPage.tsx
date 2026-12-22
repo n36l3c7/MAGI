@@ -18,8 +18,8 @@ import {
   PageHeader,
   PageLayout,
   Pagination,
+  RouteProgress,
   Select,
-  Skeleton,
   Switch,
   useContextMenu,
   useToast,
@@ -128,12 +128,7 @@ export function NotificationsPage() {
       />
 
       {list.isPending ? (
-        <div aria-busy="true" className={styles.panelBody}>
-          <span className="sr-only">{t('notifications.loading')}</span>
-          <Skeleton className={styles.skeleton} />
-          <Skeleton className={styles.skeleton} />
-          <Skeleton className={styles.skeleton} />
-        </div>
+        <RouteProgress section={t('notifications.title')} />
       ) : list.isError ? (
         <div role="alert" className={styles.error}>
           <p>{failure(list.error)}</p>

@@ -9,7 +9,7 @@ import {
   Icon,
   PageHeader,
   PageLayout,
-  Skeleton,
+  RouteProgress,
   useToast,
 } from '../../components';
 import { t } from '../../i18n';
@@ -67,7 +67,7 @@ export function ApiKeysPage() {
       <div className={styles.stack}>
         <p>{t('apiKeys.intro')}</p>
 
-        {query.isLoading ? <Skeleton /> : null}
+        {query.isLoading ? <RouteProgress section={t('apiKeys.title')} /> : null}
         {query.isError ? (
           <div role="alert" className="stack">
             <p>{keysErrorText(query.error)}</p>
@@ -79,7 +79,7 @@ export function ApiKeysPage() {
 
         {data ? (
           <>
-            <p className={styles.muted}>
+            <p className={styles.count}>
               {active === 1
                 ? t('apiKeys.countOne', { max: maxKeys })
                 : t('apiKeys.count', { active, max: maxKeys })}

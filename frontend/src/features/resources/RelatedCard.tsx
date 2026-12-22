@@ -16,7 +16,7 @@ const LIMIT = 10;
  * Documents that share indicators with this one, from the correlation endpoint. A failure
  * leaves the card out: the rest of the page does not depend on it.
  */
-export function RelatedCard({ doc }: { doc: DocumentDetail }) {
+export function RelatedCard({ doc, index }: { doc: DocumentDetail; index?: number }) {
   const navigate = useNavigate();
   const menu = useContextMenu<RelatedDocument>();
   const related = useQuery({
@@ -28,7 +28,11 @@ export function RelatedCard({ doc }: { doc: DocumentDetail }) {
   const items = related.data.items ?? [];
 
   return (
-    <Card title={t('resources.rail.related')} aria-label={t('resources.rail.related')}>
+    <Card
+      {...(index !== undefined ? { index } : {})}
+      title={t('resources.rail.related')}
+      aria-label={t('resources.rail.related')}
+    >
       {items.length === 0 ? (
         <p className={styles.muted}>{t('resources.rail.relatedNone')}</p>
       ) : (

@@ -17,8 +17,8 @@ import {
   PageHeader,
   PageLayout,
   Pagination,
+  RouteProgress,
   Select,
-  Skeleton,
   Switch,
   useContextMenu,
   type Column,
@@ -136,6 +136,7 @@ export function SessionListPage() {
     {
       key: 'updated',
       header: t('sessions.list.columns.updated'),
+      mono: true,
       render: (s) => formatDateTime(s.updated_at),
     },
     {
@@ -194,11 +195,7 @@ export function SessionListPage() {
     return (
       <PageLayout>
         {header}
-        <div aria-busy="true" className={styles.skeleton}>
-          <Skeleton className={styles.skeletonRow} />
-          <Skeleton className={styles.skeletonRow} />
-          <Skeleton className={styles.skeletonRow} />
-        </div>
+        <RouteProgress section={t('sessions.list.title')} />
       </PageLayout>
     );
   }

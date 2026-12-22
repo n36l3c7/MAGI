@@ -9,8 +9,8 @@ import {
   EmptyState,
   FormError,
   PageHeader,
+  SegmentedProgress,
   Skeleton,
-  Spinner,
   cx,
   LinkButton,
 } from '../../components';
@@ -70,7 +70,9 @@ export function ImportPage() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ collection?: string }>({});
   const [dragging, setDragging] = useState(false);
-  const [imported, setImported] = useState<(DocumentSummary & { warnings?: string[] }) | null>(null);
+  const [imported, setImported] = useState<(DocumentSummary & { warnings?: string[] }) | null>(
+    null,
+  );
 
   const send = useMutation({
     mutationFn: (selected: File) =>
@@ -136,6 +138,23 @@ export function ImportPage() {
         <PageHeader title={t('resources.import.doneTitle')} />
         <div className="stack">
           <p role="status">{t('resources.import.done', { title: imported.title })}</p>
+          <SegmentedProgress
+            label={t('resources.import.steps.label')}
+            steps={[
+              { id: 'upload', label: t('resources.import.steps.upload'), state: 'done' },
+              {
+                id: 'index',
+                label: t('resources.import.steps.index'),
+                // The state the server reported for the new document, not a guess.
+                state:
+                  imported.index_status === 'ready'
+                    ? 'done'
+                    : imported.index_status === 'error'
+                      ? 'error'
+                      : 'pending',
+              },
+            ]}
+          />
           {imported.import_note ? (
             <p role="note" className={doc.notice}>
               <strong>{t('resources.content.importNote')}</strong>{' '}
@@ -147,7 +166,7 @@ export function ImportPage() {
           {imported.warnings && imported.warnings.length > 0 ? (
             <div role="note" className={doc.notice}>
               <strong>{t('resources.import.warnings')}</strong>
-              <ul>
+              <ul className={styles.warnings}>
                 {imported.warnings.map((warning) => (
                   <li key={warning}>{warning}</li>
                 ))}
@@ -253,8 +272,17 @@ export function ImportPage() {
           <LinkButton to={resourcePaths.root}>{t('common.cancel')}</LinkButton>
         </div>
         {send.isPending ? (
+          <SegmentedProgress
+            label={t('resources.import.steps.label')}
+            steps={[
+              { id: 'upload', label: t('resources.import.steps.upload'), state: 'active' },
+              { id: 'index', label: t('resources.import.steps.index'), state: 'pending' },
+            ]}
+          />
+        ) : null}
+        {send.isPending ? (
           <p role="status" className={styles.progress}>
-            <Spinner size={16} decorative /> {t('resources.import.progress')}
+            {t('resources.import.progress')}
           </p>
         ) : null}
       </form>

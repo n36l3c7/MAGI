@@ -4,7 +4,7 @@ import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { providersApi } from '../../api/resources';
 import { PERMISSIONS } from '../../api/types';
-import { Button, EmptyState, PageHeader, PageLayout, Skeleton } from '../../components';
+import { Button, EmptyState, PageHeader, PageLayout, RouteProgress } from '../../components';
 import { t } from '../../i18n';
 import { useCollections } from '../resources/hooks';
 import { ManageDrawer } from './ManageDrawer';
@@ -31,11 +31,7 @@ export function ModelsPage() {
     <PageLayout width="wide">
       <PageHeader title={t('models.title')} description={t('models.intro')} />
 
-      {providers.isLoading ? (
-        <div aria-hidden="true">
-          <Skeleton className={styles.skeleton} />
-        </div>
-      ) : null}
+      {providers.isLoading ? <RouteProgress section={t('models.title')} /> : null}
 
       {providers.isError ? (
         <div role="alert" className="stack">

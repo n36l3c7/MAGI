@@ -20,11 +20,12 @@
   border: 0;
   color: var(--color-text);
   font: inherit;
-  font-size: 0.90625rem;
+  font-size: 0.9375rem;
   line-height: 1.6;
   resize: none;
 }
 
+/* The frame shows the focus: its bottom rule turns orange. */
 .input:focus {
   outline: none;
 }
@@ -44,8 +45,9 @@
 .hint {
   margin: var(--space-2) 0 0;
   color: var(--color-text-faint);
-  font-size: 0.71875rem;
-  text-align: center;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  text-align: right;
 }
 
 .counter {
@@ -54,15 +56,27 @@
   font-size: var(--text-xs);
 }
 
+/* Read only: a labelled strip. */
 .readOnly {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
   margin: 0;
   padding: var(--space-3) var(--space-4);
-  border: 1px dashed var(--color-control);
-  border-radius: var(--radius-md);
+  background: var(--color-surface-deep);
+  border: 1px solid var(--color-line);
+  border-left: 2px solid var(--color-orange);
+  border-radius: var(--radius);
 }
 
 .readOnlyLabel {
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-orange);
 }
 
 .muted {
@@ -78,7 +92,15 @@
   margin: 0;
   min-height: 1.25rem;
   color: var(--color-text-muted);
-  font-size: 0.78125rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.status:not(:empty) {
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-line);
+  border-left: 2px solid var(--color-orange);
 }
 
 .draft {
@@ -87,8 +109,8 @@
   overflow-y: auto;
   padding: var(--space-3);
   background: var(--color-surface);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius);
 }
 
 .draftText {

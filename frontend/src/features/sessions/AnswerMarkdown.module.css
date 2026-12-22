@@ -1,19 +1,35 @@
-/* Orange mono chip; the hit area is larger than the chip so touch targets stay usable. */
+/* Citation as a bracket tag [ S1 ]; the hit area is larger than the tag for touch. */
 .chip {
   position: relative;
   display: inline-block;
-  margin: 0 1px;
-  padding: 0 5px;
-  background: transparent;
-  border: 1px solid var(--color-orange-dim);
-  border-radius: 3px;
+  margin: 0 2px;
+  padding: 0 6px;
+  background: var(--tint-orange);
+  border: 0;
   color: var(--color-orange);
   font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 1.5;
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  line-height: 1.6;
   vertical-align: baseline;
   cursor: pointer;
+}
+
+/* The two brackets and the hit area share the pseudo elements. */
+.chip::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(var(--color-orange-dim), var(--color-orange-dim)) left top / 1px 100% no-repeat,
+    linear-gradient(var(--color-orange-dim), var(--color-orange-dim)) left top / 4px 1px no-repeat,
+    linear-gradient(var(--color-orange-dim), var(--color-orange-dim)) left bottom / 4px 1px
+      no-repeat,
+    linear-gradient(var(--color-orange-dim), var(--color-orange-dim)) right top / 1px 100% no-repeat,
+    linear-gradient(var(--color-orange-dim), var(--color-orange-dim)) right top / 4px 1px no-repeat,
+    linear-gradient(var(--color-orange-dim), var(--color-orange-dim)) right bottom / 4px 1px
+      no-repeat;
+  pointer-events: none;
 }
 
 .chip::after {
@@ -23,5 +39,5 @@
 }
 
 .chip:hover {
-  background: var(--color-surface-hover);
+  background: var(--tint-orange-strong);
 }

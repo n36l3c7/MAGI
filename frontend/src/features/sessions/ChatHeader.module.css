@@ -6,37 +6,51 @@
   min-height: 56px;
   padding: var(--space-2) clamp(var(--space-4), 3vw, 28px);
   background: var(--color-bg);
-  border-bottom: 1px solid var(--color-line);
+  border-bottom: 3px double var(--line-teal);
 }
 
 .titles {
   display: grid;
+  gap: 2px;
   min-width: 0;
 }
 
 .title {
   margin: 0;
   overflow: hidden;
-  font-family: var(--font-sans);
-  font-size: 0.9375rem;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 800;
   line-height: 1.3;
+  color: var(--color-orange);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* The data strip: mono values separated by hairlines. */
 .meta {
   display: flex;
-  gap: var(--space-3);
+  align-items: center;
   margin: 0;
   overflow: hidden;
   color: var(--color-text-faint);
-  font-size: 0.71875rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
   white-space: nowrap;
 }
 
+.meta > * + * {
+  margin-left: var(--space-2);
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--color-line-strong);
+}
+
 .model {
-  font-family: var(--font-mono);
+  color: var(--color-text);
+}
+
+.tag {
+  display: inline-flex;
 }
 
 .pill {
@@ -85,7 +99,7 @@
     gap: var(--space-2);
   }
 
-  .meta span:not(.model) {
+  .meta > span:not(.model, .tag) {
     display: none;
   }
 }

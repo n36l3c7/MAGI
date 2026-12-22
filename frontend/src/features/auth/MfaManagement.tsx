@@ -131,6 +131,7 @@ function DisableDialog({
       open={open}
       onClose={onClose}
       title={t('auth.account.disableTitle')}
+      hazard
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
