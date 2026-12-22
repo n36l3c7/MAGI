@@ -61,7 +61,7 @@ async def test_create_list_read_update_delete(
     case = r.json()
     assert set(case) == {
         "id", "question", "kind", "collection_ids", "expected_document_ids", "expected_phrases",
-        "notes", "enabled",
+        "notes", "enabled", "expected_facts", "expected_answer_notes", "facts_withheld",
     }  # fmt: skip
     assert case["expected_document_ids"] == [doc] and case["enabled"] is False
     assert case["expected_phrases"] == [] and case["notes"] == "n"
