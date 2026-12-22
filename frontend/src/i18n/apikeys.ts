@@ -4,7 +4,11 @@ export const apiKeysStrings = {
   palette: 'Chiavi API',
   description: 'Chiavi personali per usare le API di MAGI da script e strumenti.',
   intro:
-    'Una chiave API permette a uno script o a uno strumento di chiamare le API di MAGI al posto tuo, con i tuoi permessi (o con un loro sottoinsieme). La chiave completa si vede una sola volta, al momento della creazione: poi resta solo il prefisso. Una chiave non può gestire utenti, ruoli, provider, impostazioni o altre chiavi.',
+    'Una chiave API permette a uno script o a uno strumento di chiamare le API di MAGI al posto tuo, con i tuoi permessi (o con un loro sottoinsieme). La chiave completa si vede una sola volta, al momento della creazione: poi resta solo il prefisso. Una chiave non può gestire utenti, ruoli, provider, impostazioni, collezioni, password, MFA o altre chiavi, né leggere il registro attività. Se temi che una chiave sia stata esposta, revocala.',
+  passwordNote:
+    'Cambiare o reimpostare la password, reimpostare la MFA o disattivare l’account revoca per sempre tutte le tue chiavi.',
+  noPermission:
+    'Il tuo ruolo non permette di usare le chiavi API: puoi solo vedere e revocare quelle già create.',
   loadFailed: 'Non riesco a caricare le chiavi.',
   count: '{active} chiavi attive su {max}',
   countOne: '1 chiave attiva su {max}',
@@ -15,6 +19,7 @@ export const apiKeysStrings = {
   empty: {
     title: 'Nessuna chiave',
     body: 'Non hai ancora creato chiavi API. Creane una per usare MAGI da uno script.',
+    bodyReadOnly: 'Non hai chiavi API.',
   },
   columns: {
     name: 'Nome',
@@ -27,7 +32,7 @@ export const apiKeysStrings = {
     actions: 'Azioni',
   },
   scopes: {
-    all: 'Tutti i tuoi permessi consentiti',
+    none: 'nessun permesso',
     count: '{count} permessi',
     countOne: '1 permesso',
   },
@@ -58,13 +63,16 @@ export const apiKeysStrings = {
     scope: 'Ambiti',
     scopeAll: 'Tutti i permessi consentiti',
     scopeAllHint:
-      'La chiave usa i tuoi permessi del momento, esclusi quelli che una chiave non può avere.',
+      'I permessi che hai adesso, esclusi quelli che una chiave non può avere. Quelli che otterrai dopo non si aggiungono.',
     scopeChoose: 'Scegli',
     scopeList: 'Permessi della chiave',
     scopeNone: 'Scegli almeno un permesso.',
     code: 'Codice di verifica',
     codeHint: 'Il codice a sei cifre della tua app di autenticazione.',
     codeRequired: 'Scrivi il codice di verifica.',
+    password: 'Password attuale',
+    passwordHint: 'Serve a confermare che sei tu a creare la chiave.',
+    passwordRequired: 'Scrivi la tua password attuale.',
     submit: 'Crea la chiave',
   },
   reveal: {
@@ -103,6 +111,7 @@ export const apiKeysStrings = {
     caption: 'Chiavi API di {name}',
   },
   errors: {
+    invalid_password: 'La password attuale manca o non è corretta.',
     mfa_code_required: 'Serve il codice di verifica a sei cifre.',
     invalid_mfa_code: 'Il codice di verifica non è valido.',
     too_many_keys: 'Hai già il numero massimo di chiavi attive. Revocane una prima.',
@@ -111,5 +120,11 @@ export const apiKeysStrings = {
     validation: 'Controlla i campi e riprova.',
     forbidden: 'Non hai il permesso di gestire le chiavi API.',
     notFound: 'La chiave non esiste più.',
+    userNotFound: 'L’utente non esiste più.',
+    too_many_requests: 'Troppi tentativi falliti: aspetta un minuto e riprova.',
+    not_allowed_with_api_key: 'Questa azione non si può fare con una chiave API: accedi a MAGI.',
+    not_authenticated: 'Accesso scaduto: accedi di nuovo.',
+    insufficient_privilege:
+      'Non puoi revocare la chiave di un utente che ha permessi che tu non hai.',
   },
 } as const;

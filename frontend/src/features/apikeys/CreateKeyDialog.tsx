@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { apiKeysApi, type ApiKeyCreate } from '../../api/apiKeys';
-import { Button, Checkbox, Dialog, FormError, TextField } from '../../components';
+import { Button, Checkbox, Dialog, FormError, PasswordField, TextField } from '../../components';
 import { t } from '../../i18n';
 import { copyText } from '../governance/errors';
 import styles from './ApiKeys.module.css';
@@ -9,6 +9,7 @@ import { keysErrorText } from './keyModel';
 interface CreateKeyDialogProps {
   maxDays: number;
   mfaRequired: boolean;
+  passwordRequired: boolean;
   /** Permissions a key of this user may carry. */
   scopeChoices: readonly string[];
   /** Called after the key exists, so the list can refresh. The key is not passed. */
@@ -25,6 +26,7 @@ type Phase = { kind: 'form' } | { kind: 'reveal'; secret: string; copied: boolea
 export function CreateKeyDialog({
   maxDays,
   mfaRequired,
+  passwordRequired,
   scopeChoices,
   onCreated,
   onClose,
@@ -34,6 +36,7 @@ export function CreateKeyDialog({
   const [all, setAll] = useState(true);
   const [chosen, setChosen] = useState<string[]>([]);
   const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<unknown>(null);
   const [pending, setPending] = useState(false);
@@ -51,14 +54,19 @@ export function CreateKeyDialog({
     if (!/^\d+$/.test(days.trim()) || n < 1 || n > maxDays) {
       next['days'] = t('apiKeys.create.daysInvalid', { max: maxDays });
     }
-    if (!all && chosen.length === 0) next['scopes'] = t('apiKeys.create.scopeNone');
+    // Only what is still offered counts: the server refuses an empty list.
+    const picked = scopeChoices.filter((s) => chosen.includes(s));
+    if (!all && picked.length === 0) next['scopes'] = t('apiKeys.create.scopeNone');
     if (mfaRequired && !code.replace(/\s+/g, '')) next['code'] = t('apiKeys.create.codeRequired');
+    if (passwordRequired && !password) next['password'] = t('apiKeys.create.passwordRequired');
     setErrors(next);
     if (Object.keys(next).length > 0) return;
 
     const body: ApiKeyCreate = { name: trimmed, expires_in_days: n };
-    if (!all) body.scopes = scopeChoices.filter((s) => chosen.includes(s));
+    if (!all) body.scopes = picked;
     if (mfaRequired) body.mfa_code = code.replace(/\s+/g, '');
+    if (passwordRequired) body.current_password = password;
+    setPassword('');
     setPending(true);
     setServerError(null);
     try {
@@ -208,6 +216,17 @@ export function CreateKeyDialog({
           ) : null}
           <FormError>{errors['scopes']}</FormError>
         </fieldset>
+        {passwordRequired ? (
+          <PasswordField
+            label={t('apiKeys.create.password')}
+            hint={t('apiKeys.create.passwordHint')}
+            name="current_password"
+            autoComplete="current-password"
+            value={password}
+            error={errors['password']}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        ) : null}
         {mfaRequired ? (
           <TextField
             label={t('apiKeys.create.code')}

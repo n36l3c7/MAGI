@@ -26,7 +26,7 @@ interface KeysTableProps {
 
 function ScopesCell({ keyItem }: { keyItem: ApiKey }) {
   const scopes = keyItem.scopes;
-  if (!scopes || scopes.length === 0) return <Badge mono>{t('apiKeys.scopes.all')}</Badge>;
+  if (scopes.length === 0) return <Badge mono>{t('apiKeys.scopes.none')}</Badge>;
   return (
     <span className={styles.stacked}>
       <span className={styles.muted}>

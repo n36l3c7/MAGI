@@ -1,6 +1,5 @@
 import { KEY_FORBIDDEN_SCOPES, type ApiKey } from '../../api/apiKeys';
 import { ErrorCode } from '../../api/errors';
-import { isApiError } from '../../api/errors';
 import { t, type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
@@ -36,11 +35,19 @@ export function allowedScopes(permissions: readonly string[]): string[] {
 }
 
 const CODES: Record<string, StringKey> = {
+  invalid_password: 'apiKeys.errors.invalid_password',
   mfa_code_required: 'apiKeys.errors.mfa_code_required',
   invalid_mfa_code: 'apiKeys.errors.invalid_mfa_code',
   too_many_keys: 'apiKeys.errors.too_many_keys',
   invalid_expiry: 'apiKeys.errors.invalid_expiry',
   invalid_scope: 'apiKeys.errors.invalid_scope',
+  api_key_not_found: 'apiKeys.errors.notFound',
+  user_not_found: 'apiKeys.errors.userNotFound',
+  too_many_requests: 'apiKeys.errors.too_many_requests',
+  not_allowed_with_api_key: 'apiKeys.errors.not_allowed_with_api_key',
+  [ErrorCode.notAuthenticated]: 'apiKeys.errors.not_authenticated',
+  [ErrorCode.permissionDenied]: 'apiKeys.errors.forbidden',
+  [ErrorCode.insufficientPrivilege]: 'apiKeys.errors.insufficient_privilege',
   [ErrorCode.network]: 'common.networkError',
 };
 
@@ -54,5 +61,3 @@ export function keysErrorText(error: unknown): string {
       e.status === 422 || e.code === ErrorCode.validation ? 'apiKeys.errors.validation' : null,
   });
 }
-
-export const isKnownKeyError = (error: unknown) => isApiError(error) && error.code in CODES;

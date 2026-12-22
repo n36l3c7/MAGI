@@ -51,6 +51,7 @@ function event(n: number, overrides: Partial<AuditEvent> = {}): AuditEvent {
     action: 'user.created',
     target_type: 'user',
     target_id: `target-${n}`,
+    api_key_public_id: null,
     details: { username: 'bruno' },
     ...overrides,
   };
@@ -683,6 +684,16 @@ describe('Team: Registro attività', () => {
     expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
     expect(rows[2]).toHaveTextContent('sistema');
     expect(rows[2]).toHaveTextContent('—');
+  });
+
+  it('tags the rows done through an API key, in the row and in its details', async () => {
+    world.audit = [event(1, { api_key_public_id: 'ab12cd34', details: {} }), event(2)];
+    renderApp('/team');
+    const table = await screen.findByRole('table', { name: 'Eventi del registro attività' });
+    const rows = within(table).getAllByRole('row');
+    expect(within(rows[1]!).getByText('chiave ab12cd34')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('Fatto con la chiave API ab12cd34')).toBeInTheDocument();
+    expect(rows[2]).not.toHaveTextContent(/chiave/i);
   });
 
   it('filters by actor, action, target type and date range through the filter bar, then resets', async () => {

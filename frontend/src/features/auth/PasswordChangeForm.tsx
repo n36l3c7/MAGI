@@ -62,6 +62,7 @@ export function PasswordChangeForm({ onChanged }: PasswordChangeFormProps) {
   return (
     <form onSubmit={onSubmit} noValidate className="stack">
       <FormError>{formError}</FormError>
+      <p>{t('auth.password.keysRevoked')}</p>
       <PasswordField
         label={t('auth.password.current')}
         name="current_password"

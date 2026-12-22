@@ -12,6 +12,7 @@ import { notificationPath, notificationText } from '../notifications/labels';
 const DAY = 86_400_000;
 const iso = (offsetDays: number) => new Date(Date.now() + offsetDays * DAY).toISOString();
 const SECRET = 'magi_ABCD1234_' + 'x'.repeat(43);
+const PASSWORD = 'correct horse battery staple';
 const CARLA_ID = '55555555-5555-4555-8555-555555555555';
 
 const MEMBER = ['sessions.use', 'documents.read_shared', 'documents.write_own', 'api_keys.use'];
@@ -21,7 +22,7 @@ const makeKey = (overrides: Partial<ApiKey> = {}): ApiKey => ({
   id: 'k1',
   name: 'Script notturno',
   public_id: 'AbCd1234',
-  scopes: null,
+  scopes: ['sessions.use'],
   created_at: iso(-10),
   expires_at: iso(40),
   last_used_at: null,
@@ -65,6 +66,7 @@ function install(permissions: string[], overrides: Partial<World> = {}) {
     max_days: world.max_days,
     max_keys: world.max_keys,
     mfa_required: world.mfa_required,
+    password_required: !world.mfa_required,
   });
   server.use(
     http.get('/api/v1/api-keys', () => HttpResponse.json(list())),
@@ -124,6 +126,7 @@ describe('page and list', () => {
         makeKey({ id: 'c', name: 'Vecchia', expires_at: iso(-2) }),
         makeKey({ id: 'd', name: 'Tolta', revoked_at: iso(-1) }),
         makeKey({ id: 'e', name: 'Con ambiti', scopes: ['sessions.use', 'documents.read_shared'] }),
+        makeKey({ id: 'f', name: 'Senza nulla', scopes: [] }),
       ],
     });
     renderApp('/profilo/chiavi');
@@ -135,9 +138,7 @@ describe('page and list', () => {
     expect(within(row('Chiave A')).getByText(/da 10\.0\.0\.5/)).toBeInTheDocument();
     expect(within(row('Chiave A')).getByText('magi_AbCd1234…')).toBeInTheDocument();
     expect(within(row('Chiave A')).getByText('scade tra 40 giorni')).toBeInTheDocument();
-    expect(
-      within(row('Chiave A')).getByText('Tutti i tuoi permessi consentiti'),
-    ).toBeInTheDocument();
+    expect(within(row('Senza nulla')).getByText('nessun permesso')).toBeInTheDocument();
     expect(within(row('In scadenza')).getByText('scade tra 3 giorni')).toBeInTheDocument();
     expect(within(row('In scadenza')).getByText('mai usata')).toBeInTheDocument();
     expect(within(row('Vecchia')).getByText('scaduta', { selector: 'span' })).toBeInTheDocument();
@@ -146,7 +147,7 @@ describe('page and list', () => {
     expect(within(row('Con ambiti')).getByText('2 permessi')).toBeInTheDocument();
     // Revoked: no actions.
     expect(within(row('Tolta')).queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByText(/3 chiavi attive su 10/)).toBeInTheDocument();
+    expect(screen.getByText(/4 chiavi attive su 10/)).toBeInTheDocument();
   });
 
   it('shows an empty state and the usage example', async () => {
@@ -157,7 +158,9 @@ describe('page and list', () => {
       `curl -H "Authorization: Bearer <chiave>" ${window.location.origin}/api/v1/sessions`,
     );
     expect(
-      screen.getByText(/non può gestire utenti, ruoli, provider, impostazioni o altre chiavi/),
+      screen.getByText(
+        /non può gestire utenti, ruoli, provider, impostazioni, collezioni.*altre chiavi/,
+      ),
     ).toBeInTheDocument();
   });
 
@@ -169,14 +172,24 @@ describe('page and list', () => {
     expect(await navigator.clipboard.readText()).toContain('Authorization: Bearer <chiave>');
   });
 
-  it('is hidden without api_keys.use', async () => {
-    install(['sessions.use', 'documents.read_shared']);
+  it('lists and revokes without api_keys.use, but does not create', async () => {
+    install(['sessions.use'], { keys: [makeKey()] });
     const { user } = renderApp('/profilo/chiavi');
-    expect(
-      await screen.findAllByRole('heading', { name: 'Accesso non consentito' }),
-    ).not.toHaveLength(0);
-    await user.click(await screen.findByRole('button', { name: 'Menu utente' }));
-    expect(screen.queryByRole('menuitem', { name: 'Chiavi API' })).not.toBeInTheDocument();
+    await table();
+    expect(screen.queryByRole('button', { name: 'Nuova chiave' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Il tuo ruolo non permette di usare le chiavi API/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Azioni per la chiave Script notturno' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Revoca' }));
+    await user.click(within(await dialog()).getByRole('button', { name: 'Revoca la chiave' }));
+    await waitFor(() =>
+      expect(world.calls).toEqual([{ method: 'DELETE', path: '/api-keys/k1', body: null }]),
+    );
+  });
+
+  it('warns that changing the password revokes the keys', async () => {
+    install(MEMBER);
+    renderApp('/profilo/chiavi');
+    expect(await screen.findByText(/revoca per sempre tutte le tue chiavi/)).toBeVisible();
   });
 
   it('is in the user menu and the palette with the permission', async () => {
@@ -205,14 +218,20 @@ describe('create', () => {
     await user.click(await screen.findByRole('button', { name: 'Nuova chiave' }));
     let d = await dialog();
     await user.type(within(d).getByLabelText('Nome'), 'Tutti');
+    await user.type(within(d).getByLabelText('Password attuale'), PASSWORD);
     await user.click(within(d).getByRole('button', { name: 'Crea la chiave' }));
     await within(await dialog()).findByText('La tua chiave');
-    expect(world.calls[0]!.body).toEqual({ name: 'Tutti', expires_in_days: 30 });
+    expect(world.calls[0]!.body).toEqual({
+      name: 'Tutti',
+      expires_in_days: 30,
+      current_password: PASSWORD,
+    });
     await user.click(screen.getByRole('button', { name: 'Ho copiato la chiave' }));
 
     await user.click(await screen.findByRole('button', { name: 'Nuova chiave' }));
     d = await dialog();
     await user.type(within(d).getByLabelText('Nome'), 'Scelti');
+    await user.type(within(d).getByLabelText('Password attuale'), PASSWORD);
     await user.click(within(d).getByRole('radio', { name: 'Scegli' }));
     await user.click(within(d).getByRole('checkbox', { name: 'sessions.use' }));
     await user.click(within(d).getByRole('button', { name: 'Crea la chiave' }));
@@ -221,6 +240,7 @@ describe('create', () => {
       name: 'Scelti',
       expires_in_days: 30,
       scopes: ['sessions.use'],
+      current_password: PASSWORD,
     });
   });
 
@@ -275,7 +295,7 @@ describe('create', () => {
     expect(within(d).getByText('Scrivi il codice di verifica.')).toBeInTheDocument();
 
     const cases: [number, string, string][] = [
-      [422, 'mfa_code_required', 'Serve il codice di verifica a sei cifre.'],
+      [403, 'mfa_code_required', 'Serve il codice di verifica a sei cifre.'],
       [403, 'invalid_mfa_code', 'Il codice di verifica non è valido.'],
       [409, 'too_many_keys', 'Hai già il numero massimo di chiavi attive. Revocane una prima.'],
       [
@@ -284,6 +304,13 @@ describe('create', () => {
         'La scadenza non è valida: controlla il numero di giorni consentito.',
       ],
       [422, 'invalid_scope', 'Uno degli ambiti scelti non è consentito per una chiave.'],
+      [403, 'permission_denied', 'Non hai il permesso di gestire le chiavi API.'],
+      [429, 'too_many_requests', 'Troppi tentativi falliti: aspetta un minuto e riprova.'],
+      [
+        403,
+        'not_allowed_with_api_key',
+        'Questa azione non si può fare con una chiave API: accedi a MAGI.',
+      ],
     ];
     for (const [status, code, text] of cases) {
       world.createError = { status, code };
@@ -294,12 +321,46 @@ describe('create', () => {
     expect(world.calls.at(-1)!.body).toMatchObject({ mfa_code: '123456' });
   });
 
+  it('asks for the current password, clears it and maps a wrong one', async () => {
+    install(MEMBER);
+    world.createError = { status: 403, code: 'invalid_password' };
+    const { user, client } = renderApp('/profilo/chiavi');
+    await user.click(await screen.findByRole('button', { name: 'Nuova chiave' }));
+    const d = await dialog();
+    const field = within(d).getByLabelText('Password attuale');
+    expect(field).toHaveAttribute('type', 'password');
+    expect(field).toHaveAttribute('autocomplete', 'current-password');
+    expect(within(d).queryByLabelText('Codice di verifica')).not.toBeInTheDocument();
+    await user.type(within(d).getByLabelText('Nome'), 'Password');
+    await user.click(within(d).getByRole('button', { name: 'Crea la chiave' }));
+    expect(within(d).getByText('Scrivi la tua password attuale.')).toBeInTheDocument();
+    expect(world.calls).toHaveLength(0);
+    await user.type(field, PASSWORD);
+    await user.click(within(d).getByRole('button', { name: 'Crea la chiave' }));
+    expect(
+      await within(d).findByText('La password attuale manca o non è corretta.'),
+    ).toBeInTheDocument();
+    expect(field).toHaveValue('');
+    const cached = JSON.stringify([
+      client
+        .getQueryCache()
+        .getAll()
+        .map((q) => q.state.data),
+      client
+        .getMutationCache()
+        .getAll()
+        .map((m) => m.state.variables),
+    ]);
+    expect(cached).not.toContain(PASSWORD);
+  });
+
   it('reveals the key once, copies it and keeps it out of the caches', async () => {
     install(MEMBER);
     const { user, client } = renderApp('/profilo/chiavi');
     await user.click(await screen.findByRole('button', { name: 'Nuova chiave' }));
     let d = await dialog();
     await user.type(within(d).getByLabelText('Nome'), 'Mia');
+    await user.type(within(d).getByLabelText('Password attuale'), PASSWORD);
     await user.click(within(d).getByRole('button', { name: 'Crea la chiave' }));
     d = await dialog();
     expect(await within(d).findByTestId('api-key-secret')).toHaveTextContent(SECRET);
@@ -335,6 +396,7 @@ describe('create', () => {
     await user.click(await screen.findByRole('button', { name: 'Nuova chiave' }));
     let d = await dialog();
     await user.type(within(d).getByLabelText('Nome'), 'Mia');
+    await user.type(within(d).getByLabelText('Password attuale'), PASSWORD);
     await user.click(within(d).getByRole('button', { name: 'Crea la chiave' }));
     d = await dialog();
     await within(d).findByTestId('api-key-secret');
@@ -431,6 +493,26 @@ describe('team', () => {
         { method: 'DELETE', path: `/users/${CARLA_ID}/api-keys/u1`, body: null },
       ]),
     );
+  });
+
+  it('explains why a key of a more privileged user cannot be revoked', async () => {
+    install(ADMIN, { userKeys: [makeKey({ id: 'u1', name: 'Chiave di Carla' })] });
+    server.use(
+      http.delete(`/api/v1/users/${CARLA_ID}/api-keys/:kid`, () =>
+        HttpResponse.json(errorBody('insufficient_privilege'), { status: 403 }),
+      ),
+    );
+    const { user } = await openCarla();
+    await screen.findByRole('table', { name: 'Chiavi API di Carla Neri' });
+    await user.click(screen.getByRole('button', { name: 'Azioni per la chiave Chiave di Carla' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Revoca' }));
+    const d = await dialog();
+    await user.click(within(d).getByRole('button', { name: 'Revoca la chiave' }));
+    expect(
+      await within(d).findByText(
+        'Non puoi revocare la chiave di un utente che ha permessi che tu non hai.',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('shows an empty line for a user without keys and supports the context menu', async () => {

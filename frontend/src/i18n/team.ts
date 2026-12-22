@@ -70,17 +70,17 @@ export const teamStrings = {
     },
     deactivateTitle: 'Disattivare {name}?',
     deactivateBody:
-      'Il membro non potrà più accedere e le sue sessioni di accesso vengono chiuse. I suoi documenti e le sue sessioni restano.',
+      'Il membro non potrà più accedere e le sue sessioni di accesso vengono chiuse. I suoi documenti e le sue sessioni restano. Tutte le sue chiavi API personali vengono revocate per sempre.',
     reactivateTitle: 'Riattivare {name}?',
     reactivateBody: 'Il membro potrà di nuovo accedere con la sua password.',
     deactivated: 'Membro disattivato.',
     reactivated: 'Membro riattivato.',
     resetPasswordTitle: 'Reimpostare la password di {name}?',
     resetPasswordBody:
-      'MAGI genera una nuova password temporanea e chiude le sessioni di accesso del membro. Dovrà cambiarla al primo accesso.',
+      'MAGI genera una nuova password temporanea e chiude le sessioni di accesso del membro. Dovrà cambiarla al primo accesso. Tutte le sue chiavi API personali vengono revocate per sempre.',
     resetMfaTitle: 'Reimpostare la MFA di {name}?',
     resetMfaBody:
-      'La verifica in due passaggi del membro viene disattivata e i suoi codici di recupero annullati. Potrà configurarla di nuovo.',
+      'La verifica in due passaggi del membro viene disattivata e i suoi codici di recupero annullati. Potrà configurarla di nuovo. Tutte le sue chiavi API personali vengono revocate per sempre.',
     mfaReset: 'MFA reimpostata.',
   },
   temporary: {
@@ -244,6 +244,17 @@ export const teamStrings = {
       'evaluation.run_started': 'Valutazione avviata',
       'api_key.created': 'Chiave API creata',
       'api_key.revoked': 'Chiave API revocata',
+      'backup.created': 'Backup creato',
+      'backup.restored': 'Backup ripristinato',
+    },
+    targetTypeNames: { backup: 'Backup' },
+    reasonLabel: 'motivo',
+    revocationReasons: {
+      requested: 'revoca richiesta',
+      password_changed: 'password cambiata',
+      password_reset: 'password reimpostata',
+      mfa_reset: 'MFA reimpostata',
+      account_deactivated: 'account disattivato',
     },
     actorPlaceholder: 'Cerca per autore e premi Invio',
     menuLabel: 'Azioni sull’evento',
@@ -273,6 +284,8 @@ export const teamStrings = {
     system: 'sistema',
     empty: 'Nessun evento corrisponde ai filtri.',
     noDetails: '—',
+    keyTag: 'chiave {id}',
+    keyDetail: 'Fatto con la chiave API {id}',
     catalogueFailed:
       'L’elenco delle azioni non è disponibile: i filtri per azione e tipo sono disattivati.',
     rangeInvalid: 'La data iniziale è dopo quella finale.',
