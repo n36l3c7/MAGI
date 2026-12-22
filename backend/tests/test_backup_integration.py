@@ -95,6 +95,23 @@ def test_backup_and_restore(
     original = source / "originals" / "aa" / "bb" / "file"
     original.parent.mkdir(parents=True)
     original.write_bytes(b"original bytes" * 1000)
+    # A file no document uses is waiting to be removed: it must stay out of the archive.
+    loose = source / "originals" / "cc" / "dd" / "loose"
+    loose.parent.mkdir(parents=True)
+    loose.write_bytes(b"nobody uses this")
+    tag = uuid.uuid4().hex[:8]
+    asyncio.run(
+        _execute(
+            test_database,
+            f"INSERT INTO users (username, display_name, role_id) "  # noqa: S608
+            f"SELECT 'backup-{tag}', 'Backup', id FROM roles WHERE name = 'reader'",
+            f"INSERT INTO collections (name) VALUES ('backup-{tag}')",  # noqa: S608
+            f"INSERT INTO documents (collection_id, author_id, title, kind, original_path) "  # noqa: S608
+            f"SELECT c.id, u.id, 'backup-{tag}', 'imported', 'originals/aa/bb/file' "
+            f"FROM collections c, users u "
+            f"WHERE c.name = 'backup-{tag}' AND u.username = 'backup-{tag}'",
+        )
+    )
     monkeypatch.setattr(settings, "data_dir", source)
     monkeypatch.setattr(settings, "database_url", test_database.render_as_string(False))
     archive_path = tmp_path / "b.enc"
@@ -109,7 +126,9 @@ def test_backup_and_restore(
     assert not done.needs_upgrade
     # Same totals: the source got "backup.created" after the dump, the copy "backup.restored".
     assert asyncio.run(_row_counts(second_database)) == counts
-    assert _hashes(target) == _hashes(source)
+    kept = _hashes(source)
+    assert kept.pop("cc/dd/loose")
+    assert _hashes(target) == kept and "aa/bb/file" in kept
     # Other tests leave events dated in the future in the shared database, so "the last
     # one by time" is not reliable: each event must be there exactly where it belongs.
     restored = asyncio.run(_actions(second_database))

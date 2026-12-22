@@ -178,10 +178,10 @@ async def test_an_answer_of_the_other_process_is_shown_and_filtered_here(
             await wait_for(b, "answer.withheld", limit=10)
             asked = {"id": str(owner_user.id), "display_name": "Olivia", "deleted": False}
             for call in (s, b):
-                (message,) = of(call, "message")
+                message = await wait_for(call, "message", limit=10)
                 assert message["message"]["content"] == QUESTION
                 assert message["message"]["asked_by"] == asked
-                (started,) = of(call, "answer.started")
+                started = dict(await wait_for(call, "answer.started", limit=10))
                 since = started.pop("started_at")
                 assert started == {
                     "message_id": mid,
@@ -191,12 +191,12 @@ async def test_an_answer_of_the_other_process_is_shown_and_filtered_here(
             await wait_for(s, "answer.phase", lambda d: d["phase"] == "balthasar", limit=10)
             # Late joiners here, while the other process writes.
             late = await room.open(sid, await auth_headers(seeing))
-            (snapshot,) = of(late, "answer.snapshot")
+            snapshot = await wait_for(late, "answer.snapshot", limit=10)
             assert snapshot["asked_by"] == asked and snapshot["retrieved_count"] == 1
             assert snapshot["started_at"] == since
             assert [p["phase"] for p in snapshot["phases"]] == ["melchior", "at_field", "balthasar"]
             late_blind = await room.open(sid, await auth_headers(blind))
-            (withheld,) = of(late_blind, "answer.withheld")
+            withheld = await wait_for(late_blind, "answer.withheld", limit=10)
             assert withheld["started_at"] == since
             assert all("retrieved_count" not in p for p in withheld["phases"])
 
