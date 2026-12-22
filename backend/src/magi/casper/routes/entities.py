@@ -21,7 +21,7 @@ from magi.casper.deps import AuthContext, DbSession, api_error, require, require
 from magi.casper.routes.common import Pagination
 from magi.casper.routes.documents import (
     DocumentOut,
-    _build,
+    _from_row,
     _load,
     _select_out,
     _service_error,
@@ -334,7 +334,7 @@ async def find_documents_with_entity(
     ).scalar_one()
     rows = (
         await db.execute(
-            _select_out()
+            _select_out(ctx.user.id)
             .where(*conditions)
             .order_by(Document.updated_at.desc(), Document.id)
             .limit(page.limit)
@@ -342,9 +342,7 @@ async def find_documents_with_entity(
         )
     ).all()
     return Page(
-        items=await attach_reach(
-            db, [_build(r[0], r[1], r[2], r[3], ctx.user.id, r[4]) for r in rows]
-        ),
+        items=await attach_reach(db, [_from_row(r, ctx) for r in rows]),
         total=total,
         limit=page.limit,
         offset=page.offset,

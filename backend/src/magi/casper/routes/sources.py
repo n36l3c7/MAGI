@@ -69,6 +69,8 @@ class SourceOut(BaseModel):
     times_cited: int
     state: Literal["pinned", "excluded"] | None
     last_used_at: datetime | None
+    review_overdue: bool
+    last_reviewed_at: datetime | None
 
 
 class SourceStateBody(StrictModel):
@@ -102,6 +104,9 @@ class ContextItemOut(BaseModel):
     reasons: list[str]
     scores: dict[str, Any]
     cited: bool
+    # State of the document's review now, not when the answer was written.
+    review_overdue: bool
+    last_reviewed_at: datetime | None
 
 
 class AtFieldExcludedOut(BaseModel):
@@ -205,7 +210,10 @@ def _personal(visibility: str) -> bool:
 @router.get("/sessions/{session_id}/sources")
 async def list_sources(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list[SourceOut]:
     await session_access.load(db, ctx, session_id)
-    usage = await queries.session_sources(db, session_id, _viewer(ctx))
+    viewer = _viewer(ctx)
+    usage = await queries.session_sources(db, session_id, viewer)
+    reviews = await queries.review_dates(db, [u.document_id for u in usage], viewer)
+    today = ctx.now.date()
     return [
         SourceOut(
             document_id=u.document_id,
@@ -215,6 +223,7 @@ async def list_sources(session_id: uuid.UUID, ctx: Member, db: DbSession) -> lis
             times_cited=u.times_cited,
             state=u.state,  # type: ignore[arg-type]
             last_used_at=u.last_used_at,
+            **reviews.get(u.document_id, queries.NOT_REVIEWED).payload(today),
         )
         for u in usage
     ]
@@ -498,6 +507,7 @@ async def get_message_context(
             )
         ).all()
     )
+    reviews = await queries.review_dates(db, [i.document_id for i in view.items], viewer)
     excluded = list(saved.at_field_excluded)
     composition = dict(saved.composition)
     answer = await db.get(Message, message_id)
@@ -555,6 +565,7 @@ async def get_message_context(
                 reasons=list(i.reasons),
                 scores=dict(i.scores),
                 cited=i.cited,
+                **reviews.get(i.document_id, queries.NOT_REVIEWED).payload(ctx.now.date()),
             )
             for i in view.items
         ],

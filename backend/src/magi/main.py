@@ -16,6 +16,7 @@ from magi.casper.api_key_expiry import ExpirySweep
 from magi.casper.clock import SystemClock
 from magi.casper.errors import install_error_handlers
 from magi.casper.health import router as health_router
+from magi.casper.review_due import notify_reviews
 from magi.casper.routes import api_router
 from magi.casper.upload_limit import UploadLimitMiddleware
 from magi.config import get_settings
@@ -73,6 +74,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     monitor.start()
     expiry = ExpirySweep()
     expiry.start()
+    reviews = ExpirySweep(notify_reviews)
+    reviews.start()
     live.reset()
     yield
     # Running answers are stopped (closed as cancelled) while the database is still up.
@@ -80,6 +83,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await evaluation.manager.shutdown()
     await monitor.stop()
     await expiry.stop()
+    await reviews.stop()
     if worker is not None:
         await worker.stop()
     embedding.close_runner()

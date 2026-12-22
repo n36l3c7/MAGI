@@ -33,7 +33,7 @@ from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
 from magi.casper.models import MessageStatus, User
 from magi.db import get_sessionmaker
-from magi.orchestrator import pipeline, prompt, store, summary
+from magi.orchestrator import pipeline, prompt, queries, store, summary
 from magi.orchestrator.grounding import grounding_of
 from magi.orchestrator.pipeline import PreparedContext, TurnInput
 
@@ -105,6 +105,8 @@ class _Progress:
     saved: bool = False
     # Computed from the text as saved when the answer closes.
     grounding: str | None = None
+    # Review state of the cited documents, read when the answer is complete.
+    reviews: dict[uuid.UUID, queries.ReviewDates] = field(default_factory=dict)
 
     @property
     def text(self) -> str:
@@ -337,7 +339,11 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
             if usage
             else None
         ),
-        "citations": pipeline.citations(assembly, progress.cited) if assembly else [],
+        "citations": (
+            pipeline.citations(assembly, progress.cited, progress.reviews, turn.clock.now().date())
+            if assembly
+            else []
+        ),
         "grounding": progress.grounding,
         "context": {
             "total_tokens": assembly.composition["total"] if assembly else 0,
@@ -345,6 +351,20 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
             "cited": cited_items,
         },
     }
+
+
+async def _read_reviews(turn: Turn, progress: _Progress) -> None:
+    """Review state of the cited documents. Best effort: the answer is saved already."""
+    if not progress.cited or progress.context is None:
+        return
+    items = progress.context.assembly.items
+    ids = {i.passage.document_id for i in items if i.label in progress.cited}
+    viewer = queries.Viewer(turn.input.asker_id, turn.input.include_shared)
+    try:
+        async with get_sessionmaker()() as db:
+            progress.reviews = await queries.review_dates(db, ids, viewer)
+    except Exception as exc:
+        log.warning("Reading review dates failed: %s", type(exc).__name__)
 
 
 async def _announce_closed(send: Send, progress: _Progress) -> None:
@@ -405,6 +425,7 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
                 turn.finished = FinishedAnswer(
                     progress.text, prepared.provenance, bool(prepared.assembly.items)
                 )
+                await _read_reviews(turn, progress)
                 await send("done", _done_payload(turn, progress))
             else:
                 await send("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})

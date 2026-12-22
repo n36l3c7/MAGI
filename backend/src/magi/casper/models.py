@@ -278,6 +278,58 @@ class ChatSession(Base):
     suggestions_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="true"
     )
+    # Copied from the template the session was created from, whatever happens to it later.
+    instructions: Mapped[str | None] = mapped_column(Text)
+    template_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("session_templates.id", ondelete="SET NULL", name="fk_sessions_template_id"),
+        index=True,
+    )
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SessionTemplate(Base):
+    """Values to start a session from. ``personal``: its owner's alone, admins excluded.
+    ``shared``: everyone's to use, written by holders of ``templates.manage``.
+
+    ``instructions`` are sent to the model as instructions of the session. Collections and
+    pinned documents are ids to check again at every use: a template gives nobody access to
+    anything (``magi.casper.session_templates``)."""
+
+    __tablename__ = "session_templates"
+    __table_args__ = (
+        CheckConstraint(
+            "visibility IN ('personal', 'shared')", name="ck_session_templates_visibility"
+        ),
+        CheckConstraint(
+            "(provider_id IS NULL) = (model IS NULL)", name="ck_session_templates_model"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    visibility: Mapped[str] = mapped_column(String(16), nullable=False, server_default="personal")
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    instructions: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    collection_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]")
+    )
+    pinned_document_ids: Mapped[list[uuid.UUID]] = mapped_column(
+        ARRAY(UUID(as_uuid=True)), nullable=False, server_default=text("'{}'::uuid[]")
+    )
+    model_knowledge: Mapped[bool | None] = mapped_column(Boolean)
+    suggestions_enabled: Mapped[bool | None] = mapped_column(Boolean)
+    provider_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("providers.id", ondelete="RESTRICT")
+    )
+    model: Mapped[str | None] = mapped_column(String(200))
+    # Proposed to the user as the first question: never sent on its own.
+    first_message: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

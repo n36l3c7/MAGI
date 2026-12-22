@@ -41,10 +41,11 @@ class NotificationOut(BaseModel):
     read_at: datetime | None
     # session_title, document_title, actor_name, level, scope ("team"), provider_name, percent,
     # month, run_label and a run's outcome (status, cases, failed_cases, recall_at_5,
-    # recall_at_10, mrr, off_topic_rejection), key_name: each only when the caller may read
-    # the target now.
+    # recall_at_10, mrr, off_topic_rejection), key_name, stage (soon, due) and review_by of a
+    # review, status of a share request: each only when the caller may read the target now.
     params: dict[str, str]
-    # {type: session|document|run|provider|api_keys, id, message_id?}; null when not readable.
+    # {type: session|document|run|provider|api_keys|share_request, id, message_id?,
+    # comment_id?}; null when not readable.
     link: dict[str, str] | None
 
 

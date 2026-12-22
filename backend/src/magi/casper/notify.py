@@ -19,6 +19,7 @@ import logging
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Literal
 
 from sqlalchemy import (
@@ -30,6 +31,7 @@ from sqlalchemy import (
     insert,
     literal,
     not_,
+    or_,
     select,
     union,
 )
@@ -40,7 +42,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
 from magi.balthasar.models import ProviderRow
-from magi.casper import notification_stream, permissions, session_access
+from magi.casper import instance_settings, notification_stream, permissions, session_access
 from magi.casper.models import ApiKey, ChatSession, Message, Role, SessionMember, User
 from magi.casper.notification_models import (
     PREF_TEAM_SHARED,
@@ -50,7 +52,7 @@ from magi.casper.notification_models import (
 )
 from magi.melchior import access
 from magi.melchior.eval_models import EvalResult, EvalRun, EvalRunStatus
-from magi.melchior.models import Document
+from magi.melchior.models import Document, DocumentComment, ShareRequest
 from magi.orchestrator.feedback import readable_answers
 from magi.orchestrator.models import MessageContextItem, SessionSource, SourceState
 from magi.orchestrator.queries import Viewer
@@ -58,6 +60,7 @@ from magi.orchestrator.queries import Viewer
 log = logging.getLogger(__name__)
 
 MAX_PER_USER = 500
+ReviewStage = Literal["soon", "due"]
 KINDS: tuple[str, ...] = tuple(k.value for k in NotificationKind)
 
 _TARGETS = ("session_id", "message_id", "document_id", "run_id", "provider_id")
@@ -429,6 +432,133 @@ async def api_key_expiring(db: AsyncSession, *, key_id: uuid.UUID, user_id: uuid
     )
 
 
+def _readers(document_id: uuid.UUID, *who: ColumnElement[bool]) -> Select[Any]:
+    """Users among ``who`` who may read the document now."""
+    return (
+        select(User.id)
+        .join(Role, Role.id == User.role_id)
+        .join(Document, Document.id == document_id)
+        .where(*who, access.readable_by_account())
+    )
+
+
+async def comment_added(
+    db: AsyncSession,
+    *,
+    document_id: uuid.UUID,
+    comment_id: uuid.UUID,
+    thread_id: uuid.UUID | None,
+    actor_id: uuid.UUID,
+    mentioned: Sequence[uuid.UUID],
+) -> None:
+    """A comment that is not private was written, in the thread ``thread_id`` when it is a
+    reply. Only to users who may read the document, and one notification each: a mention,
+    else a reply in a thread they take part in, else a comment on their document."""
+    told = await comment_mentions(
+        db,
+        document_id=document_id,
+        comment_id=comment_id,
+        actor_id=actor_id,
+        mentioned=mentioned,
+    )
+    data: dict[str, str | int | bool] = {"comment_id": str(comment_id)}
+    if thread_id is not None:
+        # access: internal — author ids only; the readers among them are chosen below
+        taking_part = select(DocumentComment.author_id).where(
+            or_(DocumentComment.id == thread_id, DocumentComment.parent_id == thread_id),
+            DocumentComment.deleted_at.is_(None),
+        )
+        told += await _emit(
+            db,
+            NotificationKind.COMMENT_REPLY,
+            _readers(document_id, User.id.in_(taking_part), User.id.not_in(told)),
+            actor_id=actor_id,
+            data=data,
+            document_id=document_id,
+        )
+    await _emit(
+        db,
+        NotificationKind.COMMENT_ON_MY_DOCUMENT,
+        _readers(document_id, User.id == Document.author_id, User.id.not_in(told)),
+        actor_id=actor_id,
+        data=data,
+        document_id=document_id,
+    )
+
+
+async def comment_mentions(
+    db: AsyncSession,
+    *,
+    document_id: uuid.UUID,
+    comment_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    mentioned: Sequence[uuid.UUID],
+) -> list[uuid.UUID]:
+    """``mentioned`` were named in a comment. Returns who was told."""
+    if not mentioned:
+        return []
+    return await _emit(
+        db,
+        NotificationKind.COMMENT_MENTION,
+        _readers(document_id, User.id.in_(list(mentioned))),
+        actor_id=actor_id,
+        data={"comment_id": str(comment_id)},
+        document_id=document_id,
+    )
+
+
+async def share_request_created(
+    db: AsyncSession, *, request_id: uuid.UUID, document_id: uuid.UUID, actor_id: uuid.UUID
+) -> None:
+    """A document waits for a sharing decision: to the holders of ``documents.review``."""
+    await _emit(
+        db,
+        NotificationKind.SHARE_REQUEST_CREATED,
+        select(User.id),
+        actor_id=actor_id,
+        permission=permissions.DOCUMENTS_REVIEW,
+        data={"share_request_id": str(request_id)},
+        document_id=document_id,
+    )
+
+
+async def share_request_decided(
+    db: AsyncSession,
+    *,
+    request_id: uuid.UUID,
+    document_id: uuid.UUID,
+    requester_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    status: str,
+) -> None:
+    await _emit(
+        db,
+        NotificationKind.SHARE_REQUEST_DECIDED,
+        _user(requester_id),
+        actor_id=actor_id,
+        data={"share_request_id": str(request_id), "status": status},
+        document_id=document_id,
+    )
+
+
+async def document_review_due(
+    db: AsyncSession, *, document_id: uuid.UUID, stage: ReviewStage, review_by: date
+) -> None:
+    """The review of a document is near (``soon``) or due: to its review owner, else its
+    author, whoever of them may read it now. The caller claims the notice first."""
+    for person in (Document.review_owner_id, Document.author_id):
+        found = (await db.execute(_readers(document_id, User.id == person))).scalar_one_or_none()
+        if found is not None:
+            await _emit(
+                db,
+                NotificationKind.DOCUMENT_REVIEW_DUE,
+                _user(found),
+                data={"stage": stage, "review_by": review_by.isoformat()},
+                document_id=document_id,
+            )
+            return
+
+
 # --- reading -------------------------------------------------------------------------
 
 
@@ -518,6 +648,23 @@ async def render(
                 )
             ).all()
         }
+    # A private comment is known to the author of its document only.
+    comments: set[str] = set()
+    comment_ids = {str(r.data["comment_id"]) for r in rows if r.data.get("comment_id")}
+    if comment_ids and may_documents:
+        comments = {
+            str(cid)
+            for cid in (
+                await db.execute(
+                    select(DocumentComment.id)
+                    .join(Document, Document.id == DocumentComment.document_id)
+                    .where(
+                        DocumentComment.id.in_([uuid.UUID(c) for c in comment_ids]),
+                        access.comment_open_to(user_id, include_shared=viewer.include_shared),
+                    )
+                )
+            ).scalars()
+        }
     answers: set[uuid.UUID] = set()
     if answer_ids:
         answers = set(
@@ -583,6 +730,27 @@ async def render(
             ).all()
         }
 
+    requests: set[str] = set()
+    request_ids = {r.data.get("share_request_id") for r in rows} - {None}
+    if request_ids:
+        requests = {
+            str(rid)
+            for rid in (
+                await db.execute(
+                    select(ShareRequest.id)
+                    .join(Document, Document.id == ShareRequest.document_id)
+                    .where(
+                        ShareRequest.id.in_([uuid.UUID(str(k)) for k in request_ids]),
+                        access.share_request_open_to(
+                            user_id,
+                            review=permissions.DOCUMENTS_REVIEW in granted
+                            and instance_settings.effective().sharing_review_required,
+                        ),
+                    )
+                )
+            ).scalars()
+        }
+
     def one(r: Notification) -> Rendered:
         kind = r.kind
         actor = actors.get(r.actor_id) if r.actor_id is not None else None
@@ -613,13 +781,41 @@ async def render(
         if kind in (
             NotificationKind.DOCUMENT_CHANGED.value,
             NotificationKind.DOCUMENT_INDEX_FAILED.value,
+            NotificationKind.DOCUMENT_REVIEW_DUE.value,
+            NotificationKind.COMMENT_MENTION.value,
+            NotificationKind.COMMENT_REPLY.value,
+            NotificationKind.COMMENT_ON_MY_DOCUMENT.value,
         ):
-            if r.document_id not in documents:
+            comment_id = r.data.get("comment_id")
+            if r.document_id not in documents or (comment_id and comment_id not in comments):
                 return Rendered()
             params = {"document_title": documents[r.document_id]}
             if actor is not None:
                 params["actor_name"] = actor
-            return Rendered(params, {"type": "document", "id": str(r.document_id)})
+            for key in ("stage", "review_by"):
+                if isinstance(r.data.get(key), str):
+                    params[key] = r.data[key]
+            link = {"type": "document", "id": str(r.document_id)}
+            if isinstance(comment_id, str):
+                link["comment_id"] = comment_id
+            return Rendered(params, link)
+        if kind in (
+            NotificationKind.SHARE_REQUEST_CREATED.value,
+            NotificationKind.SHARE_REQUEST_DECIDED.value,
+        ):
+            request_id = str(r.data.get("share_request_id"))
+            if request_id not in requests:
+                return Rendered()
+            # A reviewer learns the title from the request itself, where reading is
+            # recorded: it is here only for who may read the document anyway.
+            params = {}
+            if r.document_id in documents:
+                params["document_title"] = documents[r.document_id]
+            if actor is not None:
+                params["actor_name"] = actor
+            if isinstance(r.data.get("status"), str):
+                params["status"] = r.data["status"]
+            return Rendered(params, {"type": "share_request", "id": request_id})
         if kind == NotificationKind.PROVIDER_DOWN.value:
             if r.provider_id not in providers:
                 return Rendered()

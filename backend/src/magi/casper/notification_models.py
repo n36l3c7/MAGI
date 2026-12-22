@@ -39,6 +39,12 @@ class NotificationKind(enum.StrEnum):
     EVALUATION_RUN_FINISHED = "evaluation.run_finished"
     BUDGET_WARNING = "budget.warning"
     API_KEY_EXPIRING = "api_key.expiring"
+    COMMENT_MENTION = "comment.mention"
+    COMMENT_REPLY = "comment.reply"
+    COMMENT_ON_MY_DOCUMENT = "comment.on_my_document"
+    SHARE_REQUEST_CREATED = "share_request.created"
+    SHARE_REQUEST_DECIDED = "share_request.decided"
+    DOCUMENT_REVIEW_DUE = "document.review_due"
 
 
 # Switches that are not kinds and are off until the user turns them on. This one adds the
