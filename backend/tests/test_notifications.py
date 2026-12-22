@@ -39,6 +39,8 @@ ALL_KINDS = {
     "budget.warning",
     "api_key.expiring",
 }
+# Every kind is on, the opt-in switch is off.
+DEFAULTS = {**dict.fromkeys(ALL_KINDS, True), "session.team_shared": False}
 
 
 async def rows(db: AsyncSession, user: User | None = None) -> list[dict[str, Any]]:
@@ -139,6 +141,56 @@ async def test_invite_and_level_change(
         assert item["params"] == {} and item["link"] is None
 
 
+async def test_sharing_with_the_team_reaches_only_who_opted_in(
+    p: People,
+    fake_provider: FakeProvider,
+    db_session: AsyncSession,
+    make_user: MakeUser,
+    client_for: ClientFor,
+) -> None:
+    alice, bob, carol = (p.users[n] for n in ("alice", "bob", "carol"))
+    # Opted in: the owner, a named member, bob, and someone who may not use sessions.
+    blocked = await make_user("blocked", permissions=["documents.read_shared"])
+    p.clients["blocked"] = await client_for(blocked)
+    on = {"session.team_shared": True}
+    for name in ("alice", "bob", "boss", "blocked", "narrow"):
+        r = await p[name].put(f"{NOTES}/preferences", json=on)
+        assert r.status_code == 200 and r.json()["session.team_shared"] is True
+    # The switch of the kind itself wins over the opt-in.
+    r = await p["narrow"].put(f"{NOTES}/preferences", json={"session.invited": False})
+    assert r.status_code == 200
+    sid = await titled_session(p["alice"])
+    boss = p.users["boss"]
+    r = await p["alice"].put(f"{API}/sessions/{sid}/members/{boss.id}", json={"level": "read"})
+    assert r.status_code == 200, r.text
+    before = len(await rows(db_session))
+
+    r = await p["alice"].patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
+    assert r.status_code == 200, r.text
+    added = (await rows(db_session))[before:]
+    assert [(x["user_id"], x["kind"]) for x in added] == [(bob.id, "session.invited")]
+    assert added[0]["data"] == {"level": "read", "scope": "team"}
+    assert added[0]["actor_id"] == alice.id
+    assert await rows(db_session, carol) == [] and await rows(db_session, blocked) == []
+    no_text_stored(added)
+    (shown,) = (await items(p["bob"]))["items"]
+    assert shown["params"] == {
+        "session_title": TITLE,
+        "actor_name": alice.display_name,
+        "level": "read",
+        "scope": "team",
+    }
+    # Another level, or closing and opening again while unread: nothing new.
+    for access in ("write", "none", "read"):
+        r = await p["alice"].patch(f"{API}/sessions/{sid}", json={"team_access": access})
+        assert r.status_code == 200, r.text
+    assert len(await rows(db_session)) == before + 1
+    # Closed again: the notification shows nothing.
+    await p["alice"].patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
+    (shown,) = (await items(p["bob"]))["items"]
+    assert shown["params"] == {} and shown["link"] is None
+
+
 async def test_sharing_with_the_team_notifies_nobody(
     p: People, fake_provider: FakeProvider, db_session: AsyncSession
 ) -> None:
@@ -153,12 +205,12 @@ async def test_preferences_suppress_and_validate(
 ) -> None:
     bob = p.users["bob"]
     r = await p["bob"].get(f"{NOTES}/preferences")
-    assert r.status_code == 200 and r.json() == dict.fromkeys(ALL_KINDS, True)
+    assert r.status_code == 200 and r.json() == DEFAULTS
     r = await p["bob"].put(f"{NOTES}/preferences", json={"session.invited": False})
     assert r.status_code == 200
-    assert r.json() == {**dict.fromkeys(ALL_KINDS, True), "session.invited": False}
+    assert r.json() == {**DEFAULTS, "session.invited": False}
     # Full map, and an unknown kind changes nothing.
-    full = {**dict.fromkeys(ALL_KINDS, True), "session.invited": False, "provider.down": False}
+    full = {**DEFAULTS, "session.invited": False, "provider.down": False}
     assert (await p["bob"].put(f"{NOTES}/preferences", json=full)).json() == full
     r = await p["bob"].put(f"{NOTES}/preferences", json={"session.invited": True, "spam": True})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "unknown_kind"
@@ -166,7 +218,7 @@ async def test_preferences_suppress_and_validate(
     r = await p["bob"].put(f"{NOTES}/preferences", json={"session.invited": "maybe"})
     assert r.status_code == 422
     # Another user's switches are their own.
-    assert (await p["alice"].get(f"{NOTES}/preferences")).json() == dict.fromkeys(ALL_KINDS, True)
+    assert (await p["alice"].get(f"{NOTES}/preferences")).json() == DEFAULTS
 
     sid = await titled_session(p["alice"])
     await p["alice"].put(f"{API}/sessions/{sid}/members/{bob.id}", json={"level": "read"})
@@ -453,8 +505,19 @@ async def test_evaluation_run_finished_to_the_starter(
     assert await kinds(db_session, manager) == ["evaluation.run_finished"]
     assert [x["user_id"] for x in await rows(db_session)] == [manager.id]
     item = (await items(c))["items"][0]
-    assert item["params"] == {"run_label": "nightly"}
+    assert item["params"] == {
+        "run_label": "nightly",
+        "status": "done",
+        "cases": "1",
+        "failed_cases": "0",
+        "off_topic_rejection": "1.0",
+    }
     assert item["link"] == {"type": "run", "id": run_id}
+    # A run that failed says so, without figures.
+    await db_session.execute(text("UPDATE eval_runs SET status = 'failed', metrics = NULL"))
+    await db_session.commit()
+    item = (await items(c))["items"][0]
+    assert item["params"] == {"run_label": "nightly", "status": "failed"}
     # Without evaluation.read any more, nothing to show.
     await db_session.execute(
         text("UPDATE roles SET permissions = ARRAY['sessions.use'] WHERE id = :r"),

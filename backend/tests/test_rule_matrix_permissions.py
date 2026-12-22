@@ -28,6 +28,7 @@ from magi.casper.deps import (
 )
 from magi.casper.models import Role
 from magi.casper.permissions import ALL_PERMISSIONS, KEY_ALLOWED_PERMISSIONS
+from magi.config import get_settings
 from magi.main import create_app
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 
@@ -110,6 +111,13 @@ GROUPS = sorted({c for r in PROTECTED for c in r.clauses}, key=sorted)
 
 async def call(c: AsyncClient, r: RouteInfo) -> Any:
     return await c.request(r.method, r.url(), json={} if r.method in BODY_METHODS else None)
+
+
+@pytest.fixture(autouse=True)
+def no_open_notification_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The notification stream never ends: with no stream allowed it answers 429 right
+    after its access checks, which is all this file is about."""
+    monkeypatch.setattr(get_settings(), "live_max_streams_per_user", 0)
 
 
 def code_of(response: Any) -> str | None:

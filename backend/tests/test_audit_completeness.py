@@ -305,6 +305,12 @@ async def _put_content(e: Env) -> httpx.Response:
     return await e.c.put(f"{API}/documents/{await e.doc()}/content", json={"content": "new"})
 
 
+async def _restore_version(e: Env) -> httpx.Response:
+    did = await e.doc()
+    await e.ok(await e.c.put(f"{API}/documents/{did}/content", json={"content": "new"}))
+    return await e.c.post(f"{API}/documents/{did}/versions/1/restore")
+
+
 async def _reindex(e: Env) -> httpx.Response:
     return await e.c.post(f"{API}/documents/{await e.doc()}/reindex")
 
@@ -464,6 +470,7 @@ RECIPES: dict[str, Recipe] = {
     "DELETE /api/v1/documents/{doc_id}": _delete_document,
     "POST /api/v1/documents/{doc_id}/restore": _restore_document,
     "PUT /api/v1/documents/{doc_id}/content": _put_content,
+    "POST /api/v1/documents/{doc_id}/versions/{number}/restore": _restore_version,
     "POST /api/v1/documents/{doc_id}/reindex": _reindex,
     "POST /api/v1/documents/{doc_id}/entities/overrides": _add_override,
     "DELETE /api/v1/documents/{doc_id}/entities/overrides": _clear_override,

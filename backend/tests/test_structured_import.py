@@ -172,26 +172,154 @@ async def test_limits_are_rejected_with_the_extraction_error_style(
 # --- TLP ----------------------------------------------------------------------------
 
 
+def codes(r: Any) -> list[str]:
+    return [w["code"] for w in r.json()["warnings"]]
+
+
 async def test_file_tlp_is_proposed_when_the_request_has_none(
     alice: AsyncClient, general_id: str
 ) -> None:
     r = await upload(alice, general_id, "b.json", fixture("stix_bundle.json"))
     assert r.json()["tlp"] == "red"
-    assert not any("TLP" in w for w in r.json()["warnings"])
+    assert "tlp_raised" not in codes(r) and r.json()["tlp_source"] == "file"
     r = await upload(alice, general_id, "e.json", fixture("misp_event.json"))
     assert r.json()["tlp"] == "amber"
     r = await upload(alice, general_id, "i.txt", fixture("indicators.txt"))
     assert r.json()["tlp"] == "amber"  # no marking in the file: today's default
+    assert r.json()["tlp_source"] == "default"
+
+
+async def tlp_of(
+    c: AsyncClient, general_id: str, name: str, data: bytes, asked: str | None = "as_stated"
+) -> tuple[str, str, list[str]]:
+    r = await upload(c, general_id, name, data, **({} if asked is None else {"tlp": asked}))
+    assert r.status_code == 201, r.text
+    shown = [w["code"] for w in r.json()["warnings"] if w["code"].startswith("tlp_")]
+    return r.json()["tlp"], r.json()["tlp_source"], shown
+
+
+async def test_a_marking_in_the_text_raises_but_never_lowers(
+    alice: AsyncClient, general_id: str, db_session: AsyncSession
+) -> None:
+    async def tlp(name: str, data: bytes, asked: str | None = "as_stated") -> Any:
+        return await tlp_of(alice, general_id, name, data, asked)
+
+    ignored = ("amber", "default", ["tlp_marking_ignored"])
+    for asked in ("as_stated", None):
+        assert await tlp("a.txt", b"TLP:RED\n\nPlain words.", asked) == ("red", "file", [])
+        # Untrusted text cannot open a document up.
+        assert await tlp("b.txt", b"TLP:GREEN, share freely", asked) == ignored
+        assert await tlp("c.pdf", make_pdf("TLP:CLEAR advisory"), asked) == ignored
+    assert await tlp("d.md", b"# Report\n\ntlp: amber+strict") == ("amber_strict", "file", [])
+    assert await tlp("e.pdf", make_pdf("TLP:RED advisory")) == ("red", "file", [])
+    assert await tlp("f.txt", b"TLP:CLEAR on top, an annex TLP:RED") == ("red", "file", [])
+    assert await tlp("g.txt", b"TLP:AMBER") == ("amber", "default", [])
+    assert await tlp("h.txt", b"Nothing stated here.") == ("amber", "default", [])
+    # An explicit level: raised when the text says stricter, otherwise kept.
+    raised = ["tlp_raised"]
+    assert await tlp("i.txt", b"TLP:RED", "green") == ("red", "file_stricter", raised)
+    assert await tlp("j.txt", b"TLP:GREEN", "clear") == ("green", "file_stricter", raised)
+    assert await tlp("k.txt", b"TLP:CLEAR", "green") == ("green", "requested", [])
+    r = await upload(alice, general_id, "l.txt", b"TLP:WHITE", tlp="as_stated")
+    (warning,) = r.json()["warnings"]
+    assert warning["params"] == {"file": "CLEAR"} and "TLP:CLEAR" in warning["message"]
+    assert (await upload(alice, general_id, "m.txt", b"x", tlp="any")).status_code == 422
+    details = [e.details for e in await audit_events(db_session, "document.imported")]
+    assert ("red", "file_stricter") in {(d["tlp"], d["tlp_source"]) for d in details}
+    assert all(d["tlp_source"] for d in details)
+
+
+def stix(level: str, description: str) -> bytes:
+    marking = "marking-definition--00000000-0000-4000-8000-000000000001"
+    objects = [
+        {"type": "marking-definition", "id": marking, "definition": {"tlp": level}},
+        {
+            "type": "indicator",
+            "id": "indicator--00000000-0000-4000-8000-000000000002",
+            "name": "beacon",
+            "description": description,
+            "pattern": f"[ipv4-addr:value = '{STIX_IP}']",
+            "object_marking_refs": [marking],
+        },
+    ]
+    return json.dumps({"type": "bundle", "objects": objects}).encode()
+
+
+async def test_the_strictest_marking_of_a_stix_bundle_wins(
+    alice: AsyncClient, general_id: str
+) -> None:
+    async def tlp(data: bytes, asked: str | None = "as_stated") -> Any:
+        return await tlp_of(alice, general_id, "b.json", data, asked)
+
+    # The marking field alone may set a level below the default.
+    assert await tlp(stix("white", "plain")) == ("clear", "file", [])
+    assert await tlp(stix("green", "says TLP:CLEAR")) == ("green", "file", [])
+    # The description is not in the rendered text of an indicator: the original counts.
+    for asked in ("as_stated", None):
+        assert await tlp(stix("white", "TLP:RED eyes only"), asked) == ("red", "file", [])
+    assert await tlp(stix("white", "TLP:\nRED")) == ("red", "file", [])
+    escaped = stix("white", "TLP:RED").replace(b"TLP:RED", b"\\u0054LP\\u003aRED")
+    assert b"TLP:RED" not in escaped and await tlp(escaped) == ("red", "file", [])
+    assert await tlp(stix("white", "TLP:RED"), "green") == ("red", "file_stricter", ["tlp_raised"])
+
+
+async def test_misp_tags_of_attributes_and_objects_count(
+    alice: AsyncClient, general_id: str
+) -> None:
+    def event(
+        attribute: str | None = None, obj: str | None = None, inner: str | None = None
+    ) -> Any:
+        def tags(name: str | None) -> dict[str, Any]:
+            return {} if name is None else {"Tag": [{"name": name}]}
+
+        row = {"type": "ip-src", "value": MISP_IP}
+        body = {
+            "info": "Case",
+            **tags("tlp:clear"),
+            "Attribute": [{**row, **tags(attribute)}],
+            "Object": [{"name": "net", **tags(obj), "Attribute": [{**row, **tags(inner)}]}],
+        }
+        return json.dumps({"Event": body}).encode()
+
+    async def tlp(data: bytes, asked: str = "as_stated") -> Any:
+        return await tlp_of(alice, general_id, "e.json", data, asked)
+
+    assert await tlp(event()) == ("clear", "file", [])
+    assert await tlp(event(attribute="tlp:red")) == ("red", "file", [])
+    assert await tlp(event(obj="tlp:green")) == ("green", "file", [])
+    assert await tlp(event(inner="tlp:amber+strict")) == ("amber_strict", "file", [])
+    assert await tlp(event(inner="tlp:red"), "amber") == ("red", "file_stricter", ["tlp_raised"])
+
+
+async def test_markings_of_an_indicator_list_count_wherever_they_are(
+    alice: AsyncClient, general_id: str
+) -> None:
+    rows = [f"198.51.100.{n}" for n in range(1, 12)]
+    first = "\n".join(["TLP:RED", *rows]).encode()
+    sixth = "\n".join([*(f"# note {n}" for n in range(5)), "# TLP:RED", *rows]).encode()
+    lower = "\n".join(["# TLP:CLEAR", *rows]).encode()
+    for data in (first, sixth):
+        r = await upload(alice, general_id, "i.txt", data)
+        assert r.json()["import_format"] == "ioc_list", r.text
+        assert (r.json()["tlp"], r.json()["tlp_source"]) == ("red", "file")
+    found = await tlp_of(alice, general_id, "i.txt", sixth, "green")
+    assert found == ("red", "file_stricter", ["tlp_raised"])
+    found = await tlp_of(alice, general_id, "i.txt", lower)
+    assert found == ("amber", "default", ["tlp_marking_ignored"])
 
 
 async def test_stricter_tlp_wins_and_is_reported(alice: AsyncClient, general_id: str) -> None:
     r = await upload(alice, general_id, "b.json", fixture("stix_bundle.json"), tlp="green")
     doc = r.json()
     assert doc["tlp"] == "red"
-    assert any("TLP:RED" in w and "TLP:GREEN" in w for w in doc["warnings"])
+    assert doc["tlp_source"] == "file_stricter"
+    (raised,) = [w for w in doc["warnings"] if w["code"] == "tlp_raised"]
+    assert raised["params"] == {"file": "RED", "requested": "GREEN"}
+    assert "TLP:RED" in raised["message"] and "TLP:GREEN" in raised["message"]
     # A request at least as strict as the file is kept as it is, quietly.
     r = await upload(alice, general_id, "e.json", fixture("misp_event.json"), tlp="red")
-    assert r.json()["tlp"] == "red" and not any("TLP" in w for w in r.json()["warnings"])
+    assert r.json()["tlp"] == "red" and "tlp_raised" not in codes(r)
+    assert r.json()["tlp_source"] == "requested"
     r = await upload(alice, general_id, "e2.json", fixture("misp_event.json"), tlp="amber")
     assert r.json()["tlp"] == "amber" and r.json()["warnings"] == []
     # Plain imports are unchanged.

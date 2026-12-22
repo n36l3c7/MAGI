@@ -586,13 +586,18 @@ EXPECTED_EDITABLE = {
         "ocr_enabled": "bool",
         "ocr_max_pages": "int",
         "ocr_timeout_seconds": "float",
+        "ocr_memory_mb": "int",
     },
     "live": {
         "floor_idle_seconds": "float",
         "draft_min_interval_ms": "int",
         "draft_max_chars": "int",
     },
-    "system": {"provider_health_interval_seconds": "float", "status_cache_seconds": "float"},
+    "system": {
+        "provider_health_interval_seconds": "float",
+        "status_cache_seconds": "float",
+        "status_history_days": "int",
+    },
     "chat": {"model_knowledge_default": "bool", "chat_max_tokens": "int"},
     "governance": {"currency": "string", "api_key_max_days": "int"},
 }
@@ -754,6 +759,8 @@ async def test_put_changes_the_effective_value_and_delete_restores_it(
         ("search_weight_entity", 100),
         ("floor_idle_seconds", 3601),
         ("ocr_timeout_seconds", 1801),
+        ("ocr_memory_mb", 1),
+        ("ocr_memory_mb", 255),
         ("status_cache_seconds", 301),
         ("status_cache_seconds", -1),
         ("draft_min_interval_ms", 0),
