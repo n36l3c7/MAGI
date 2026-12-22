@@ -8,6 +8,6 @@
   margin: 0;
   color: var(--color-text);
   font-size: var(--text-sm);
-  border-left: 3px solid var(--color-text);
+  border-left: 3px solid var(--color-danger-text);
   padding-left: var(--space-3);
 }

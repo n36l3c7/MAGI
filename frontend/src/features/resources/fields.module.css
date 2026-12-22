@@ -1,6 +1,10 @@
 .label {
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
 }
 
 .hint {
@@ -10,7 +14,7 @@
 
 .problem {
   font-size: var(--text-sm);
-  border-left: 3px solid var(--color-text);
+  border-left: 2px solid var(--color-danger-text);
   padding-left: var(--space-2);
 }
 
@@ -39,10 +43,12 @@
   min-width: 0;
   min-height: var(--target);
   padding: var(--space-2) var(--space-3);
-  background: var(--color-surface);
+  background: #0d0d0d;
   border: 1px solid var(--color-control);
+  border-bottom-width: 2px;
   border-radius: var(--radius);
   color: var(--color-text);
+  font-family: var(--font-mono);
 }
 
 .fieldset {
@@ -58,8 +64,12 @@
 
 .legend {
   padding: 0 var(--space-2);
-  font-size: var(--text-sm);
+  color: var(--color-orange-label);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
 }
 
 .providerRow {
@@ -68,6 +78,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   flex-wrap: wrap;
+  border-bottom: 1px solid var(--color-line);
 }
 
 .note {
@@ -79,4 +90,8 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
   gap: var(--space-4);
+}
+
+.input:focus {
+  border-bottom-color: var(--color-orange);
 }

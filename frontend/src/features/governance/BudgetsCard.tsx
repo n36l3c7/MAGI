@@ -1,8 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { usageApi, type ProviderBudget } from '../../api/governance';
 import { queryKeys } from '../../api/keys';
-import { Card, DataTable, Skeleton, StatusLabel, type Column, type StatusLevel } from '../../components';
+import {
+  Card,
+  DataTable,
+  Skeleton,
+  StatusLabel,
+  type Column,
+  type StatusLevel,
+} from '../../components';
 import { t } from '../../i18n';
+import { formatNumber } from '../../lib/format';
 import { useProviderNames } from '../resources/hooks';
 import { governanceErrorText } from './errors';
 import styles from './Governance.module.css';
@@ -16,6 +24,8 @@ export function budgetState(spent: number, budget: ProviderBudget): BudgetState 
   if (spent >= (limit * budget.warn_at_percent) / 100) return 'warn';
   return 'ok';
 }
+
+const SEGMENTS = 20;
 
 const LEVEL: Record<BudgetState, StatusLevel> = {
   ok: 'operational',
@@ -36,7 +46,11 @@ export function BudgetsCard() {
     Number(budgets.data?.items.find((b) => b.provider_id === id)?.month_to_date ?? 0);
 
   const columns: Column<ProviderBudget>[] = [
-    { key: 'provider', header: t('governance.budgets.provider'), render: (b) => name(b.provider_id) },
+    {
+      key: 'provider',
+      header: t('governance.budgets.provider'),
+      render: (b) => name(b.provider_id),
+    },
     {
       key: 'spent',
       header: t('governance.budgets.spent'),
@@ -55,8 +69,21 @@ export function BudgetsCard() {
       key: 'state',
       header: t('governance.budgets.state'),
       render: (b) => {
-        const state = budgetState(costOf(b.provider_id), b);
-        return <StatusLabel status={LEVEL[state]} text={t(`governance.budgets.${state}`)} />;
+        const spent = costOf(b.provider_id);
+        const state = budgetState(spent, b);
+        const limit = Number(b.monthly_limit);
+        const share = limit > 0 ? spent / limit : 1;
+        return (
+          <span className={styles.meter}>
+            <StatusLabel status={LEVEL[state]} text={t(`governance.budgets.${state}`)} />
+            <span className={styles.segments} data-state={state} aria-hidden="true">
+              {Array.from({ length: SEGMENTS }, (_, i) => (
+                <span key={i} data-on={i < Math.ceil(share * SEGMENTS) ? '' : undefined} />
+              ))}
+            </span>
+            <span className={styles.percent}>{formatNumber(Math.round(share * 100))}%</span>
+          </span>
+        );
       },
     },
     {

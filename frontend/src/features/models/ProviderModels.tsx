@@ -4,7 +4,7 @@ import { isApiError } from '../../api/errors';
 import { queryKeys } from '../../api/keys';
 import { providersApi } from '../../api/resources';
 import type { Provider } from '../../api/types';
-import { Button, ContextMenu, Icon, Spinner, useContextMenu, useToast } from '../../components';
+import { Button, ContextMenu, Icon, Skeleton, useContextMenu, useToast } from '../../components';
 import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import styles from './Models.module.css';
@@ -58,7 +58,12 @@ export function ProviderModels({ provider, open, onToggle, query }: ProviderMode
       </button>
       {open ? (
         <div id={regionId}>
-          {query.isLoading ? <Spinner label={t('models.models.loading')} /> : null}
+          {query.isLoading ? (
+            <div role="status" aria-busy="true">
+              <span className="sr-only">{t('models.models.loading')}</span>
+              <Skeleton />
+            </div>
+          ) : null}
           {query.isError ? (
             <div role="alert" className="stack">
               <p>{unusable ? t('models.models.unusable') : t('models.models.unreachable')}</p>

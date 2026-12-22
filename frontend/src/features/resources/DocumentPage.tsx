@@ -13,7 +13,7 @@ import {
   Menu,
   PageHeader,
   PageLayout,
-  Skeleton,
+  RouteProgress,
   Tabs,
   TlpBadge,
   useShortcut,
@@ -138,12 +138,6 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
           </>
         ) : null}
       </nav>
-      {doc.current_version !== null ? (
-        <Badge tone="muted" mono className={styles.version}>
-          {t('resources.versions.label', { number: doc.current_version })}
-          {doc.kind === 'imported' ? ` \u00b7 ${t('resources.doc.imported').toLowerCase()}` : ''}
-        </Badge>
-      ) : null}
       <span className={styles.spacer} />
       {caps.restore ? (
         <Button
@@ -174,22 +168,17 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
   const notes = (
     <ul className={styles.badges} aria-label={t('resources.doc.properties')}>
       <li>
-        <Badge>
-          {doc.kind === 'imported' ? t('resources.doc.imported') : t('resources.doc.native')}
-        </Badge>
-      </li>
-      <li>
-        <Badge>{docTypeLabel(doc.doc_type)}</Badge>
+        <Badge mono>{docTypeLabel(doc.doc_type)}</Badge>
       </li>
       <li>
         <TlpBadge tlp={doc.tlp} />
       </li>
       <li>
-        <Badge>{visibilityLabel(doc.visibility)}</Badge>
+        <Badge mono>{visibilityLabel(doc.visibility)}</Badge>
       </li>
       {doc.text_source === 'ocr' || doc.text_source === 'mixed' ? (
         <li>
-          <Badge>{t('resources.rail.ocr')}</Badge>
+          <Badge mono>{t('resources.rail.ocr')}</Badge>
           {doc.ocr ? (
             <span className={styles.ocrDetail}>
               {' '}
@@ -204,7 +193,7 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
       ) : null}
       {doc.import_format ? (
         <li>
-          <Badge>{importFormatLabel(doc.import_format)}</Badge>
+          <Badge mono>{importFormatLabel(doc.import_format)}</Badge>
         </li>
       ) : null}
       {doc.text_modified ? (
@@ -223,6 +212,24 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
   return (
     <PageLayout width="wide" topBar={topBar}>
       <PageHeader title={doc.title} />
+      <dl className={styles.dataStrip}>
+        <div>
+          <dt className="label">{t('resources.fields.collection')}</dt>
+          <dd>{collection?.name ?? '—'}</dd>
+        </div>
+        {doc.current_version !== null ? (
+          <div>
+            <dt className="label">{t('resources.versions.number')}</dt>
+            <dd>{t('resources.versions.label', { number: doc.current_version })}</dd>
+          </div>
+        ) : null}
+        <div>
+          <dt className="label">{t('resources.rail.origin')}</dt>
+          <dd>
+            {doc.kind === 'imported' ? t('resources.doc.imported') : t('resources.doc.native')}
+          </dd>
+        </div>
+      </dl>
       {notes}
       {doc.index_status === 'error' && doc.index_error && caps.edit ? (
         <p role="note" className={styles.notice}>
@@ -293,11 +300,7 @@ export function DocumentPage() {
   if (document.isPending) {
     return (
       <PageLayout width="wide">
-        <div role="status" aria-busy="true">
-          <span className="sr-only">{t('common.loading')}</span>
-          <Skeleton className={styles.titleSkeleton} />
-          <Skeleton className={styles.blockSkeleton} />
-        </div>
+        <RouteProgress section={t('resources.title')} />
       </PageLayout>
     );
   }

@@ -183,7 +183,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
         })}
       </p>
 
-      <Card title={t('sessions.context.composition')} className={styles.card}>
+      <Card index={1} title={t('sessions.context.composition')} className={styles.card}>
         <div className={styles.bar} aria-hidden="true">
           {PARTS.map((key) => (
             <span
@@ -224,6 +224,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
 
       {context.at_field_excluded.length > 0 ? (
         <Card
+          index={2}
           title={
             <AtFieldMark size={24} rings={context.at_field_excluded.length} state="raised">
               {t('sessions.context.atField')}
@@ -242,7 +243,11 @@ function ContextDetails({ context }: { context: MessageContext }) {
       ) : null}
 
       {warnings.length > 0 ? (
-        <Card title={t('sessions.context.warnings')} className={styles.card}>
+        <Card
+          index={context.at_field_excluded.length > 0 ? 3 : 2}
+          title={t('sessions.context.warnings')}
+          className={styles.card}
+        >
           <ul className={styles.plainList}>
             {warnings.map((w) => (
               <li key={w}>{w}</li>
@@ -251,7 +256,11 @@ function ContextDetails({ context }: { context: MessageContext }) {
         </Card>
       ) : null}
 
-      <Card title={t('sessions.context.itemsTitle')} className={styles.card}>
+      <Card
+        index={2 + (context.at_field_excluded.length > 0 ? 1 : 0) + (warnings.length > 0 ? 1 : 0)}
+        title={t('sessions.context.itemsTitle')}
+        className={styles.card}
+      >
         <DataTable
           caption={t('sessions.context.itemsCaption')}
           columns={columns}

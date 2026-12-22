@@ -60,7 +60,7 @@ export function DocumentRail({
 
   return (
     <div className={styles.rail}>
-      <Card title={t('resources.rail.meta')} aria-label={t('resources.rail.meta')}>
+      <Card index={1} title={t('resources.rail.meta')} aria-label={t('resources.rail.meta')}>
         <KeyValue
           plain
           items={[
@@ -83,6 +83,7 @@ export function DocumentRail({
         />
       </Card>
       <Card
+        index={2}
         title={<AtFieldMark size={24} rings={excludedCount} />}
         aria-label={t('resources.rail.atField')}
       >
@@ -112,7 +113,11 @@ export function DocumentRail({
         )}
       </Card>
       {counts.size > 0 ? (
-        <Card title={t('resources.rail.entities')} aria-label={t('resources.rail.entities')}>
+        <Card
+          index={3}
+          title={t('resources.rail.entities')}
+          aria-label={t('resources.rail.entities')}
+        >
           <KeyValue
             plain
             items={[...counts].map(([type, count]) => ({
@@ -125,7 +130,7 @@ export function DocumentRail({
           </button>
         </Card>
       ) : null}
-      <RelatedCard doc={doc} />
+      <RelatedCard doc={doc} index={counts.size > 0 ? 4 : 3} />
     </div>
   );
 }

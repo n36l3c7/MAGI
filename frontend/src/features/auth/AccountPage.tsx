@@ -35,16 +35,16 @@ export function AccountPage() {
         }
       />
       <div className={styles.grid}>
-        <Card title={t('auth.account.profile')}>
+        <Card index={1} headingLevel={2} title={t('auth.account.profile')}>
           <KeyValue items={facts} plain />
           <p>{t('auth.account.sessionExpires', { date: formatDateTime(me.session.expires_at) })}</p>
         </Card>
 
-        <Card title={t('auth.account.passwordSection')}>
+        <Card index={2} headingLevel={2} title={t('auth.account.passwordSection')}>
           <PasswordChangeForm onChanged={() => toast.show(t('auth.password.changed'))} />
         </Card>
 
-        <Card title={t('auth.account.mfaSection')}>
+        <Card index={3} headingLevel={2} title={t('auth.account.mfaSection')}>
           <MfaManagement />
         </Card>
       </div>

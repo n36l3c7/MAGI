@@ -20,6 +20,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
+import { actionLabel } from './actionLabels';
 import { detailLines } from './auditDetails';
 import { teamErrorMessage } from './messages';
 import styles from './Team.module.css';
@@ -61,18 +62,27 @@ const columns: Column<AuditEvent>[] = [
   {
     key: 'at',
     header: t('team.audit.columns.at'),
+    mono: true,
     render: (e) => formatDateTime(e.at),
   },
   {
     key: 'actor',
     header: t('team.audit.columns.actor'),
+    mono: true,
     render: (e) => e.actor_username ?? t('team.audit.system'),
   },
   {
     key: 'action',
     header: t('team.audit.columns.action'),
-    mono: true,
-    render: (e) => e.action,
+    render: (e) => {
+      const label = actionLabel(e.action);
+      return (
+        <span className={styles.stacked}>
+          <span className={styles.actionName}>{label}</span>
+          {label === e.action ? null : <span className={styles.code}>{e.action}</span>}
+        </span>
+      );
+    },
   },
   {
     key: 'target',
@@ -249,18 +259,20 @@ export function AuditTab() {
       ) : null}
       {events.data ? (
         <>
-          <DataTable
-            caption={t('team.audit.caption')}
-            columns={columns}
-            rows={events.data.items}
-            getRowKey={(e) => e.id}
-            empty={t('team.audit.empty')}
-            getRowProps={(e) => ({
-              ...menu.bind(e),
-              tabIndex: 0,
-              'aria-selected': menu.state?.target.id === e.id || undefined,
-            })}
-          />
+          <div className={styles.stream}>
+            <DataTable
+              caption={t('team.audit.caption')}
+              columns={columns}
+              rows={events.data.items}
+              getRowKey={(e) => e.id}
+              empty={t('team.audit.empty')}
+              getRowProps={(e) => ({
+                ...menu.bind(e),
+                tabIndex: 0,
+                'aria-selected': menu.state?.target.id === e.id || undefined,
+              })}
+            />
+          </div>
           <Pagination
             total={events.data.total}
             limit={events.data.limit}

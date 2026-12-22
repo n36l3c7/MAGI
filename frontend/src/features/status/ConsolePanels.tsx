@@ -10,6 +10,7 @@ import { t } from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { currentMonth, formatCost } from '../governance/usageFormat';
 import { useTlpPolicy } from '../resources/tlp';
+import { actionLabel } from '../team/actionLabels';
 import { formatClock } from './board';
 import styles from './ConsolePage.module.css';
 import { readCasper, readMelchior } from './details';
@@ -85,7 +86,12 @@ export function ConsoleDataPanels({
   data: ReturnType<typeof useConsoleData>;
   first: number;
 }) {
-  const blocks: { id: string; title: string; content: ReactNode }[] = [];
+  const blocks: {
+    id: string;
+    title: string;
+    content: ReactNode;
+    className?: string | undefined;
+  }[] = [];
   const { collections, tlp, usage, events } = data;
   if (collections && collections.length > 0) {
     blocks.push({
@@ -145,15 +151,16 @@ export function ConsoleDataPanels({
     blocks.push({
       id: 'events',
       title: t('status.console.events'),
+      className: styles.eventsCard,
       content: (
         <ul className={styles.events}>
           {events.map((event) => (
             <li key={event.id}>
-              <span className={styles.when}>{formatDateTime(event.at)}</span>
-              <span>{event.action}</span>
-              {event.actor_username ? (
-                <span className={styles.who}>{event.actor_username}</span>
-              ) : null}
+              <span className={styles.when}>
+                {formatDateTime(event.at)}
+                {event.actor_username ? ` · ${event.actor_username}` : ''}
+              </span>
+              <span title={event.action}>{actionLabel(event.action)}</span>
             </li>
           ))}
         </ul>
@@ -163,7 +170,13 @@ export function ConsoleDataPanels({
   return (
     <>
       {blocks.map((block, i) => (
-        <Card key={block.id} title={block.title} index={first + i} headingLevel={2}>
+        <Card
+          key={block.id}
+          title={block.title}
+          index={first + i}
+          headingLevel={2}
+          {...(block.className ? { className: block.className } : {})}
+        >
           {block.content}
         </Card>
       ))}

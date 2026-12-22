@@ -9,6 +9,7 @@ export const shellStrings = {
     modules: 'Moduli',
     palette: 'Comandi',
     paletteButton: 'Apri i comandi',
+    sections: 'Sezioni',
   },
   select: { empty: 'Nessuna opzione', choose: 'Scegli…' },
   filters: {

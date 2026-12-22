@@ -1,7 +1,7 @@
 import type { ApiKey } from '../../api/apiKeys';
 import { ConfirmDialog } from '../../components';
 import { t } from '../../i18n';
-import { keysErrorText } from './keyModel';
+import { keyPrefix, keysErrorText } from './keyModel';
 
 interface RevokeKeyDialogProps {
   keyItem: ApiKey;
@@ -21,6 +21,7 @@ export function RevokeKeyDialog({ keyItem, ownerName, onRevoke, onClose }: Revok
       }
       confirmLabel={t('apiKeys.revoke.confirm')}
       danger
+      objectName={keyPrefix(keyItem)}
       errorMessage={keysErrorText}
       onConfirm={onRevoke}
       onClose={onClose}

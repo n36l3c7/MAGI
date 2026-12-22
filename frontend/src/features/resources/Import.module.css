@@ -1,17 +1,29 @@
 .drop {
+  /* Corner brackets: eight short strokes painted on the frame. */
+  --bracket: linear-gradient(var(--color-orange), var(--color-orange));
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-2);
   padding: var(--space-5);
-  background: var(--color-black);
-  border: 2px dashed var(--color-control);
+  background:
+    var(--bracket) top left / 24px 2px,
+    var(--bracket) top left / 2px 24px,
+    var(--bracket) top right / 24px 2px,
+    var(--bracket) top right / 2px 24px,
+    var(--bracket) bottom left / 24px 2px,
+    var(--bracket) bottom left / 2px 24px,
+    var(--bracket) bottom right / 24px 2px,
+    var(--bracket) bottom right / 2px 24px;
+  background-color: var(--color-black);
+  background-repeat: no-repeat;
+  border: 1px dashed var(--color-line-strong);
   border-radius: var(--radius);
 }
 
 .dragging {
   border-style: solid;
-  border-color: var(--color-text);
+  border-color: var(--color-orange);
 }
 
 .dropTitle {
@@ -46,12 +58,16 @@
 .problem {
   margin: 0;
   padding-left: var(--space-2);
-  border-left: 3px solid var(--color-text);
+  border-left: 2px solid var(--color-danger-text);
 }
 
 .progress {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
   margin: 0;
+}
+
+.warnings {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
 }

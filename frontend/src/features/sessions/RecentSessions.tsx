@@ -7,6 +7,8 @@ import { paths } from '../../app/paths';
 import { t } from '../../i18n';
 import { SidebarSlot, SidebarSlotLink, SidebarSlotList } from '../shell/SidebarSlot';
 import { sessionPath } from './links';
+import { formatShortStamp } from './stamps';
+import styles from '../shell/Sidebar.module.css';
 import { useSessionMenu } from './useSessionMenu';
 
 const RECENT = 8;
@@ -31,7 +33,12 @@ export function RecentSessions() {
         <SidebarSlotList>
           {(recent.data?.items ?? []).map((session) => (
             <li key={session.id} {...menu.bind(session)}>
-              <SidebarSlotLink to={sessionPath(session.id)}>{session.title}</SidebarSlotLink>
+              <SidebarSlotLink to={sessionPath(session.id)}>
+                <span className={styles.slotDate} aria-hidden="true">
+                  {formatShortStamp(session.updated_at)}
+                </span>
+                <span>{session.title}</span>
+              </SidebarSlotLink>
             </li>
           ))}
           <li>

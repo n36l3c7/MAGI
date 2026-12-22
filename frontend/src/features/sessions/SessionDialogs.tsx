@@ -78,6 +78,7 @@ export function DeleteSessionDialog({ session, onClose, onConfirm, pending, erro
       open={session !== null}
       onClose={onClose}
       title={t('sessions.list.deleteTitle')}
+      hazard
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
@@ -87,6 +88,7 @@ export function DeleteSessionDialog({ session, onClose, onConfirm, pending, erro
         </>
       }
     >
+      <p className={styles.object}>{session?.title}</p>
       <p>{t('sessions.list.deleteBody', { title: session?.title ?? '' })}</p>
       <FormError>{error}</FormError>
     </Dialog>

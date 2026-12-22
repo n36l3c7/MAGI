@@ -249,6 +249,7 @@ export function ExplorerPage() {
   ) : emptyCollection ? (
     <EmptyState
       title={t(selected ? 'resources.empty.collectionTitle' : 'resources.empty.title')}
+      code={t('resources.description', { count: formatNumber(0) })}
       action={
         canCreate && !archivedSelected ? (
           <div className={styles.actions}>
@@ -271,7 +272,7 @@ export function ExplorerPage() {
         getRowKey={(d) => d.id}
         sort={sort}
         onSortChange={params.setSort}
-        empty={t('resources.table.noMatch')}
+        empty={<span className={styles.noMatch}>{t('resources.table.noMatch')}</span>}
         getRowProps={(doc) => {
           const bound = docMenu.menu.bind(doc);
           return {

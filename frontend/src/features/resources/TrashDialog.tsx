@@ -1,9 +1,9 @@
 import { documentsApi } from '../../api/resources';
 import type { DocumentSummary } from '../../api/types';
-import { useToast } from '../../components';
+import { ConfirmDialog, useToast } from '../../components';
 import { t } from '../../i18n';
-import { ConfirmDialog } from './ConfirmDialog';
 import { useInvalidateDocuments } from './hooks';
+import { resourceErrorMessage } from './messages';
 
 interface TrashDialogProps {
   doc: Pick<DocumentSummary, 'id' | 'title'>;
@@ -18,9 +18,11 @@ export function TrashDialog({ doc, onClose, onTrashed }: TrashDialogProps) {
   const invalidate = useInvalidateDocuments();
   return (
     <ConfirmDialog
+      errorMessage={resourceErrorMessage}
       title={t('resources.doc.deleteTitle')}
       confirmLabel={t('resources.doc.delete')}
       danger
+      objectName={doc.title}
       onClose={onClose}
       onConfirm={async () => {
         await documentsApi.remove(doc.id);

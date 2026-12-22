@@ -119,13 +119,21 @@ export function MembersTab() {
         </span>
       ),
     },
-    { key: 'role', header: t('team.members.columns.role'), render: roleName },
+    {
+      key: 'role',
+      header: t('team.members.columns.role'),
+      render: (u) => <Badge mono>{roleName(u)}</Badge>,
+    },
     {
       key: 'state',
       header: t('team.members.columns.state'),
       render: (u) => (
         <span className={styles.stacked}>
-          <span>{u.is_active ? t('team.members.active') : t('team.members.inactive')}</span>
+          <span>
+            <Badge mono tone={u.is_active ? 'outline' : 'muted'}>
+              {u.is_active ? t('team.members.active') : t('team.members.inactive')}
+            </Badge>
+          </span>
           {u.must_change_password ? (
             <span className={styles.muted}>{t('team.members.mustChange')}</span>
           ) : null}
@@ -135,7 +143,11 @@ export function MembersTab() {
     {
       key: 'mfa',
       header: t('team.members.columns.mfa'),
-      render: (u) => (u.mfa_enabled ? t('team.members.mfaOn') : t('team.members.mfaOff')),
+      render: (u) => (
+        <Badge mono tone={u.mfa_enabled ? 'outline' : 'muted'}>
+          {u.mfa_enabled ? t('team.members.mfaOn') : t('team.members.mfaOff')}
+        </Badge>
+      ),
     },
     {
       key: 'lastLogin',
@@ -233,7 +245,6 @@ export function MembersTab() {
                   }
                 >
                   <KeyValue
-                    plain
                     items={[
                       { label: t('team.members.username'), value: selected.username },
                       { label: t('team.members.columns.role'), value: roleName(selected) },
@@ -311,6 +322,7 @@ export function MembersTab() {
             action.kind === 'deactivate' ? 'team.members.deactivate' : 'team.members.reactivate',
           )}
           danger={action.kind === 'deactivate'}
+          objectName={action.user.username}
           errorMessage={teamErrorMessage}
           onClose={close}
           onConfirm={async () => {
@@ -334,6 +346,7 @@ export function MembersTab() {
         <ConfirmDialog
           title={t('team.members.resetPasswordTitle', { name: action.user.display_name })}
           confirmLabel={t('team.members.resetPassword')}
+          objectName={action.user.username}
           errorMessage={teamErrorMessage}
           onClose={close}
           onConfirm={async () => {
@@ -352,6 +365,7 @@ export function MembersTab() {
           title={t('team.members.resetMfaTitle', { name: action.user.display_name })}
           confirmLabel={t('team.members.resetMfa')}
           danger
+          objectName={action.user.username}
           errorMessage={teamErrorMessage}
           onClose={close}
           onConfirm={async () => {

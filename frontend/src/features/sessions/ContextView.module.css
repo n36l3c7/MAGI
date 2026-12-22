@@ -15,11 +15,12 @@
 }
 
 .heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-md);
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-orange-label);
 }
 
 .bar {
@@ -30,31 +31,31 @@
   border-radius: var(--radius);
 }
 
-/* Monochrome: each part has its own grey level; the table beside it carries the names. */
+/* One theme shade per part; the table beside it carries the names. */
 .segment,
 .swatch {
-  --level: #ececec;
+  --level: var(--color-teal);
   background: var(--level);
 }
 .segment[data-part='instructions'],
 .swatch[data-part='instructions'] {
-  --level: #ececec;
+  --level: var(--color-teal);
 }
 .segment[data-part='pinned'],
 .swatch[data-part='pinned'] {
-  --level: #bdbdbd;
+  --level: var(--color-orange);
 }
 .segment[data-part='retrieved'],
 .swatch[data-part='retrieved'] {
-  --level: #8f8f8f;
+  --level: var(--color-orange-dim);
 }
 .segment[data-part='history'],
 .swatch[data-part='history'] {
-  --level: #636363;
+  --level: #2f6f66;
 }
 .segment[data-part='question'],
 .swatch[data-part='question'] {
-  --level: #3a3a3a;
+  --level: var(--color-text);
 }
 
 .segment + .segment {
@@ -142,7 +143,10 @@
   display: flex;
   align-items: center;
   cursor: pointer;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
 }
 
 .prompt > * + * {

@@ -25,23 +25,24 @@
 
 .chipList {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+  flex-direction: column;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .chipItem {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-line);
 }
 
 .sessionList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -50,8 +51,11 @@
 .sessionItem {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--color-line);
 }
 
 .sessionItem a {
@@ -62,10 +66,10 @@
 
 .notice {
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-line-strong);
-  border-left: 3px solid var(--color-orange-dim);
+  background: var(--tint-orange);
+  border: 1px solid var(--color-line);
+  border-left: 2px solid var(--color-orange);
   border-radius: var(--radius);
-  background: var(--color-surface);
 }
 
 .titleLink {
@@ -75,4 +79,21 @@
 .skeleton {
   display: block;
   height: 8rem;
+}
+
+.chipItem:hover,
+.sessionItem:hover {
+  background: var(--tint-orange);
+}
+
+.chipCount,
+.date {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.titleLink:hover {
+  text-decoration-color: var(--color-teal);
 }

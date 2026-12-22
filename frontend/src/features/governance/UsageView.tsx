@@ -1,18 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import {
-  usageApi,
-  type UsageGroup,
-  type UsageItem,
-  type UsageReport,
-} from '../../api/governance';
+import { usageApi, type UsageGroup, type UsageItem, type UsageReport } from '../../api/governance';
 import { queryKeys } from '../../api/keys';
 import {
   Button,
-  Card,
   ContextMenu,
   DataTable,
-  Skeleton,
+  RouteProgress,
   TextField,
   useContextMenu,
   useToast,
@@ -23,6 +17,7 @@ import { formatNumber } from '../../lib/format';
 import { BudgetsCard } from './BudgetsCard';
 import { copyText, governanceErrorText } from './errors';
 import styles from './Governance.module.css';
+import readout from './Readout.module.css';
 import {
   currentMonth,
   formatCost,
@@ -35,49 +30,77 @@ import {
 const GROUPS_ALL: readonly UsageGroup[] = ['day', 'provider', 'model', 'user'];
 const GROUPS_ME: readonly UsageGroup[] = ['day', 'model'];
 
-/** One simple bar per day, drawn with plain elements; the table below holds the numbers. */
+/** Tokens per day, input below and output above; the table below holds the exact numbers. */
 function DayBars({ items }: { items: readonly UsageItem[] }) {
   const days = [...items].sort((a, b) => a.key.localeCompare(b.key));
-  if (days.length === 0) return null;
+  const first = days[0];
+  const last = days[days.length - 1];
+  if (!first || !last) return null;
   const tokens = (item: UsageItem) => item.input_tokens + item.output_tokens;
   const max = Math.max(...days.map(tokens), 1);
   return (
     <figure className={styles.bars}>
       <figcaption className={styles.barCaption}>
-        {t('governance.usage.bars')} · {t('governance.usage.barsNote')}
+        <span className={styles.barTitle}>{t('governance.usage.bars')}</span>
+        <span className={styles.legend}>
+          <span className={styles.legendIn}>{t('governance.usage.inputTokens')}</span>
+          <span className={styles.legendOut}>{t('governance.usage.outputTokens')}</span>
+        </span>
+        <span>{t('governance.usage.barsNote')}</span>
       </figcaption>
-      <ul className={styles.barList} aria-label={t('governance.usage.bars')}>
-        {days.map((item) => (
-          <li key={item.key} className={styles.barItem}>
-            <span
-              role="img"
-              className={styles.bar}
-              style={{ height: `${Math.round((tokens(item) / max) * 100)}%` }}
-              aria-label={t('governance.usage.barLabel', {
-                label: item.label || item.key,
-                tokens: formatNumber(tokens(item)),
-              })}
-            />
-          </li>
-        ))}
-      </ul>
+      <div className={styles.plot}>
+        <div className={styles.yAxis} aria-hidden="true">
+          <span>{formatNumber(max)}</span>
+          <span>{formatNumber(Math.round(max / 2))}</span>
+          <span>0</span>
+        </div>
+        <ul className={styles.barList} aria-label={t('governance.usage.bars')}>
+          {days.map((item) => (
+            <li key={item.key} className={styles.barItem}>
+              <span
+                role="img"
+                className={styles.bar}
+                style={{ height: `${Math.round((tokens(item) / max) * 100)}%` }}
+                aria-label={t('governance.usage.barLabel', {
+                  label: item.label || item.key,
+                  tokens: formatNumber(tokens(item)),
+                })}
+              >
+                <span className={styles.barOut} style={{ flexGrow: item.output_tokens }} />
+                <span className={styles.barIn} style={{ flexGrow: item.input_tokens }} />
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className={styles.xAxis} aria-hidden="true">
+          <span>{first.label || first.key}</span>
+          {days.length > 1 ? <span>{last.label || last.key}</span> : null}
+        </div>
+      </div>
     </figure>
   );
 }
 
 function Totals({ report }: { report: UsageReport }) {
   const missing = hasMissingPrice(report);
-  const cards: { id: string; label: string; value: string; note?: boolean }[] = [
-    { id: 'answers', label: t('governance.usage.answers'), value: formatNumber(report.totals.answers) },
+  const unit = t('governance.usage.unitTokens');
+  const cards: { id: string; label: string; value: string; unit?: string; note?: boolean }[] = [
+    {
+      id: 'answers',
+      label: t('governance.usage.answers'),
+      value: formatNumber(report.totals.answers),
+    },
     {
       id: 'in',
       label: t('governance.usage.inputTokens'),
       value: formatNumber(report.totals.input_tokens),
+      unit,
     },
     {
       id: 'out',
       label: t('governance.usage.outputTokens'),
       value: formatNumber(report.totals.output_tokens),
+      unit,
     },
     {
       id: 'cost',
@@ -87,13 +110,15 @@ function Totals({ report }: { report: UsageReport }) {
     },
   ];
   return (
-    <ul className={styles.totals} aria-label={t('governance.usage.totals')}>
+    <ul className={readout.grid} aria-label={t('governance.usage.totals')}>
       {cards.map((card) => (
-        <li key={card.id}>
-          <Card title={card.label} headingLevel={3}>
-            <p className={styles.figure}>{card.value}</p>
-            {card.note ? <p className={styles.note}>{t('governance.usage.noPrice')}</p> : null}
-          </Card>
+        <li key={card.id} className={readout.readout}>
+          <h3 className={readout.label}>{card.label}</h3>
+          <p className={readout.value}>
+            <span>{card.value}</span>
+            {card.unit ? <span className={readout.unit}>{card.unit}</span> : null}
+          </p>
+          {card.note ? <p className={readout.note}>{t('governance.usage.noPrice')}</p> : null}
         </li>
       ))}
     </ul>
@@ -190,11 +215,7 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
           <legend>{t('governance.usage.group')}</legend>
           <div className={styles.segmentButtons}>
             {groups.map((g) => (
-              <Button
-                key={g}
-                aria-pressed={group === g}
-                onClick={() => setGroup(g)}
-              >
+              <Button key={g} aria-pressed={group === g} onClick={() => setGroup(g)}>
                 {GROUP_LABEL[g]()}
               </Button>
             ))}
@@ -209,10 +230,9 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
           <Button onClick={() => void report.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : report.isPending && !rangeInvalid ? (
-        <div role="status" aria-busy="true">
-          <span className="sr-only">{t('common.loading')}</span>
-          <Skeleton />
-        </div>
+        <RouteProgress
+          section={t(mode === 'all' ? 'governance.tabs.usage' : 'governance.usage.myTitle')}
+        />
       ) : report.data ? (
         <>
           <Totals report={report.data} />

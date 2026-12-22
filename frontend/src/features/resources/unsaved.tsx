@@ -30,6 +30,7 @@ export function UnsavedDialog({ blocker }: { blocker: ReturnType<typeof useUnsav
   return (
     <Dialog
       open
+      hazard
       title={t('resources.unsaved.title')}
       onClose={() => blocker.reset()}
       footer={

@@ -129,13 +129,6 @@ export function Composer({
             {t('sessions.composer.readOnlyHint', { owner: session.owner_display_name })}
           </span>
         </p>
-        <p className={styles.muted}>
-          {t(
-            (session.model_knowledge ?? true)
-              ? 'sessions.knowledge.chipOn'
-              : 'sessions.knowledge.chipOff',
-          )}
-        </p>
         <WriterStatus text={writer ? t('sessions.composer.writing', { name: writer.name }) : ''} />
         {writer && writer.draft !== '' ? <DraftBlock writer={writer} /> : null}
       </section>

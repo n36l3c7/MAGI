@@ -10,13 +10,14 @@ import {
 } from '../../api/governance';
 import { queryKeys } from '../../api/keys';
 import {
+  Badge,
   Button,
   Card,
   ContextMenu,
   DataTable,
   FormError,
+  RouteProgress,
   Select,
-  Skeleton,
   Switch,
   TextField,
   useContextMenu,
@@ -103,6 +104,22 @@ function SettingField({
         />
       )}
       <div className={styles.defaultLine}>
+        <span className={styles.tags}>
+          {setting.source === 'database' ? (
+            <Badge mono className={styles.overridden}>
+              {t('governance.settings.overridden')}
+            </Badge>
+          ) : (
+            <Badge mono tone="muted">
+              {t('governance.settings.fromEnvironment')}
+            </Badge>
+          )}
+          {isChanged(setting, draft) ? (
+            <Badge mono className={styles.overridden}>
+              {t('governance.settings.unsaved')}
+            </Badge>
+          ) : null}
+        </span>
         <span>{t('governance.settings.default', { value: writeValue(setting.default) })}</span>
         {setting.source === 'database' ? (
           <Button
@@ -113,15 +130,13 @@ function SettingField({
           >
             {t('governance.settings.reset')}
           </Button>
-        ) : (
-          <span>{t('governance.settings.fromEnvironment')}</span>
-        )}
+        ) : null}
       </div>
     </>
   );
 }
 
-function ReadonlyList({ items }: { items: readonly ReadonlySetting[] }) {
+function ReadonlyList({ items, index }: { items: readonly ReadonlySetting[]; index: number }) {
   const columns: Column<ReadonlySetting>[] = [
     {
       key: 'key',
@@ -137,7 +152,7 @@ function ReadonlyList({ items }: { items: readonly ReadonlySetting[] }) {
     },
   ];
   return (
-    <Card title={t('governance.settings.readonly.title')} headingLevel={2}>
+    <Card title={t('governance.settings.readonly.title')} headingLevel={2} index={index}>
       <p className={styles.muted}>{t('governance.settings.readonly.description')}</p>
       <DataTable
         caption={t('governance.settings.readonly.caption')}
@@ -242,7 +257,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
   return (
     <div className={styles.stack}>
       {data.editable.length === 0 ? <p>{t('governance.settings.empty')}</p> : null}
-      {groups.map((group) => {
+      {groups.map((group, position) => {
         const settings = data.editable.filter((s) => s.group === group);
         const changed = changedIn(settings);
         const title = groupLabel(group);
@@ -251,6 +266,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
             key={group}
             title={title}
             headingLevel={2}
+            index={position + 1}
             footer={
               <>
                 <span className={styles.spacerFill} />
@@ -275,6 +291,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
                   aria-label={settingLabel(setting.key) ?? setting.key}
                   // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
                   tabIndex={0}
+                  data-overridden={setting.source === 'database' ? '' : undefined}
                   {...menu.bind(setting)}
                 >
                   <SettingField
@@ -293,7 +310,9 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
         );
       })}
 
-      {data.readonly.length > 0 ? <ReadonlyList items={data.readonly} /> : null}
+      {data.readonly.length > 0 ? (
+        <ReadonlyList items={data.readonly} index={groups.length + 1} />
+      ) : null}
 
       <ContextMenu
         menu={menu}
@@ -337,12 +356,7 @@ export function SettingsTab() {
     );
   }
   if (!settings.data) {
-    return (
-      <div role="status" aria-busy="true">
-        <span className="sr-only">{t('common.loading')}</span>
-        <Skeleton />
-      </div>
-    );
+    return <RouteProgress section={t('governance.tabs.settings')} />;
   }
   return <SettingsForm data={settings.data} />;
 }

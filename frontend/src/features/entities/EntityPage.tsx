@@ -14,7 +14,7 @@ import {
   PageHeader,
   PageLayout,
   ContextMenu,
-  Skeleton,
+  RouteProgress,
   TlpBadge,
   useContextMenu,
   useToast,
@@ -102,10 +102,7 @@ export function EntityPage() {
   if (detail.isPending) {
     return (
       <PageLayout width="wide">
-        <div role="status" aria-busy="true">
-          <span className="sr-only">{t('common.loading')}</span>
-          <Skeleton className={styles.skeleton} />
-        </div>
+        <RouteProgress section={t('entities.title')} />
       </PageLayout>
     );
   }
@@ -133,7 +130,15 @@ export function EntityPage() {
         </Link>
       ),
     },
-    { key: 'type', header: t('entities.docColumns.type'), render: (d) => docTypeLabel(d.doc_type) },
+    {
+      key: 'type',
+      header: t('entities.docColumns.type'),
+      render: (d) => (
+        <Badge tone="muted" mono>
+          {docTypeLabel(d.doc_type)}
+        </Badge>
+      ),
+    },
     {
       key: 'collection',
       header: t('entities.docColumns.collection'),
@@ -178,7 +183,7 @@ export function EntityPage() {
         }
       />
       <div className={styles.stack}>
-        <Card title={t('entities.page.summary')} aria-label={t('entities.page.summary')}>
+        <Card index={1} title={t('entities.page.summary')} aria-label={t('entities.page.summary')}>
           <KeyValue
             plain
             items={[
@@ -189,7 +194,11 @@ export function EntityPage() {
           />
         </Card>
 
-        <Card title={t('entities.page.documents')} aria-label={t('entities.page.documents')}>
+        <Card
+          index={2}
+          title={t('entities.page.documents')}
+          aria-label={t('entities.page.documents')}
+        >
           <DataTable
             caption={t('entities.page.documentsTable')}
             columns={columns}
@@ -207,7 +216,11 @@ export function EntityPage() {
           ) : null}
         </Card>
 
-        <Card title={t('entities.page.cooccurring')} aria-label={t('entities.page.cooccurring')}>
+        <Card
+          index={3}
+          title={t('entities.page.cooccurring')}
+          aria-label={t('entities.page.cooccurring')}
+        >
           {data.cooccurring.length === 0 ? (
             <p className={styles.muted}>{t('entities.page.cooccurringNone')}</p>
           ) : (
@@ -218,7 +231,7 @@ export function EntityPage() {
                     {entityTypeSingular(e.type)}
                   </Badge>
                   <EntityChip type={e.type} value={e.value} />
-                  <span className={styles.muted}>
+                  <span className={styles.chipCount}>
                     {t('entities.page.cooccurringDocs', { count: e.documents })}
                   </span>
                 </li>
@@ -227,7 +240,11 @@ export function EntityPage() {
           )}
         </Card>
 
-        <Card title={t('entities.page.sessions')} aria-label={t('entities.page.sessions')}>
+        <Card
+          index={4}
+          title={t('entities.page.sessions')}
+          aria-label={t('entities.page.sessions')}
+        >
           {data.sessions.length === 0 ? (
             <p className={styles.muted}>{t('entities.page.sessionsNone')}</p>
           ) : (
@@ -241,7 +258,7 @@ export function EntityPage() {
                   {...sessionMenu.bind({ id: s.session_id, title: s.title })}
                 >
                   <Link to={sessionPath(s.session_id)}>{s.title}</Link>
-                  <span className={styles.muted}>
+                  <span className={styles.date}>
                     {t('entities.page.lastCited', { date: formatDateTime(s.last_cited_at) })}
                   </span>
                 </li>

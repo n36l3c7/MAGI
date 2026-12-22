@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   ContextMenu,
+  cx,
   FormError,
   KeyValue,
   StatusLabel,
@@ -72,16 +73,16 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
       role="article"
       aria-labelledby={titleId}
       headingLevel={2}
-      className={styles.card}
+      className={cx(styles.card, !provider.enabled && styles.disabled)}
+      data-enabled={provider.enabled}
       tabIndex={0}
       {...menu.bind(provider)}
-      title={<span id={titleId}>{provider.display_name}</span>}
-      actions={
-        <>
-          <Badge mono>{kindLabel(provider.kind)}</Badge>
-          <StatusLabel status={state.level} text={state.text} />
-        </>
+      title={
+        <span id={titleId} className={styles.identity}>
+          {provider.display_name}
+        </span>
       }
+      actions={<Badge mono>{kindLabel(provider.kind)}</Badge>}
       footer={
         <>
           <Switch
@@ -114,11 +115,17 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
         </>
       }
     >
+      <div className={styles.plate} data-level={state.level}>
+        <StatusLabel status={state.level} text={state.text} className={styles.state} />
+        <dl className={styles.locality}>
+          <dt>{t('governance.locality.label')}</dt>
+          <dd>{localityLabel(provider.locality)}</dd>
+        </dl>
+      </div>
+
       <KeyValue
-        plain
         items={[
           { label: t('models.facts.keySource'), value: keySourceText(provider) },
-          { label: t('governance.locality.label'), value: localityLabel(provider.locality) },
           {
             label: t('models.facts.lastCheck'),
             value: provider.health.checked_at
@@ -145,6 +152,9 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
       />
 
       <div className={styles.allowed}>
+        <p className={styles.allowedTitle} aria-hidden="true">
+          {t('models.collections.title')}
+        </p>
         {collections === null ? (
           <p className={styles.muted}>{t('models.collections.unavailable')}</p>
         ) : allowing.length === 0 ? (

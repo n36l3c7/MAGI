@@ -147,6 +147,7 @@ export function CredentialSection({ provider }: SectionProps) {
           )}
           confirmLabel={t(serviceAccount ? 'models.serviceAccount.clear' : 'models.key.clear')}
           danger
+          objectName={provider.id}
           errorMessage={modelsErrorMessage}
           onClose={() => setClearing(false)}
           onConfirm={async () => {

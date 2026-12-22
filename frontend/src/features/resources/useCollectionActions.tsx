@@ -5,10 +5,9 @@ import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { collectionsApi } from '../../api/resources';
 import { PERMISSIONS, type Collection } from '../../api/types';
-import { useToast, type MenuItem } from '../../components';
+import { ConfirmDialog, useToast, type MenuItem } from '../../components';
 import { t } from '../../i18n';
 import { CollectionDialog } from './CollectionDialog';
-import { ConfirmDialog } from './ConfirmDialog';
 import { resourceErrorMessage } from './messages';
 import { resourcePaths } from './paths';
 
@@ -84,9 +83,11 @@ export function useCollectionActions(): CollectionActions {
       {editing ? <CollectionDialog collection={editing} onClose={() => setEditing(null)} /> : null}
       {deleting ? (
         <ConfirmDialog
+          errorMessage={resourceErrorMessage}
           title={t('resources.collections.deleteTitle', { name: deleting.name })}
           confirmLabel={t('resources.collections.delete')}
           danger
+          objectName={deleting.name}
           onClose={() => setDeleting(null)}
           onConfirm={async () => {
             await collectionsApi.remove(deleting.id);

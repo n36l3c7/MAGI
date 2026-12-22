@@ -10,6 +10,7 @@ import {
   ReasoningSection,
   TestSection,
 } from './ManageSections';
+import styles from './Models.module.css';
 
 /** Configuration of one provider, for `providers.manage`. */
 export function ManageDrawer({ provider, onClose }: { provider: Provider; onClose: () => void }) {
@@ -20,7 +21,7 @@ export function ManageDrawer({ provider, onClose }: { provider: Provider; onClos
       onClose={onClose}
       title={t('models.manage.title', { name: provider.display_name })}
     >
-      <div className="stack">
+      <div className={`stack ${styles.drawer}`}>
         <EnabledSection provider={provider} />
         <LocalitySection provider={provider} />
         <CredentialSection provider={provider} />

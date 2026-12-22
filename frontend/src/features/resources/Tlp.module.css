@@ -1,0 +1,69 @@
+.board {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--space-3);
+}
+
+.level {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-surface-deep);
+  border: 1px solid var(--color-line);
+  border-top: 2px solid var(--line-orange);
+}
+
+/* Local, trusted, external: one segment each, lit when the level reaches it. */
+.reach {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.reach i {
+  width: 2rem;
+  height: 6px;
+  border: 1px solid var(--color-line-strong);
+  transform: skewX(-24deg);
+}
+
+.reach i[data-on] {
+  background: var(--color-orange);
+  border-color: var(--color-orange);
+}
+
+.cell {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-4);
+}
+
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.muted,
+.note {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.note {
+  margin-top: var(--space-3);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}

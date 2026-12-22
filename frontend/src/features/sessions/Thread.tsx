@@ -8,7 +8,6 @@ import {
   ContextMenu,
   Icon,
   PhaseIndicator,
-  Spinner,
   phaseStates,
   useContextMenu,
   useToast,
@@ -20,6 +19,7 @@ import { AnswerMarkdown, type CitationInfo } from './AnswerMarkdown';
 import { streamErrorText } from './errors';
 import { GroundingTag } from './GroundingTag';
 import { useSources } from './queries';
+import { formatStamp } from './stamps';
 import { useSourceItems } from './sourceActions';
 import { canGiveFeedback, useAnswerFeedback } from './useAnswerFeedback';
 import { atFieldCountText, isTlpExclusion, tlpExclusionText } from './atField';
@@ -195,7 +195,9 @@ export function Thread({
     >
       <div className={styles.col}>
         {messages.length === 0 && !live && !waiting ? (
-          <p className={styles.empty}>{t('sessions.chat.noMessages')}</p>
+          <div className={styles.empty}>
+            <p>{t('sessions.chat.noMessages')}</p>
+          </div>
         ) : null}
         <ol className={styles.list}>
           {shown.map((message) => (
@@ -277,11 +279,24 @@ function UserBubble({
       {...menu.bind({ id: message.id, text: message.content, hasContext: false, live: false })}
     >
       <div className={styles.bubble}>
-        <h3 className={styles.who}>{author}</h3>
+        <div className={styles.strip}>
+          <h3 className={styles.who}>{author}</h3>
+          <Stamp at={message.created_at} />
+        </div>
         <p className={styles.question}>{message.content}</p>
       </div>
     </article>
   );
+}
+
+/** When the message was written, on the right of its header strip. */
+function Stamp({ at }: { at: string | undefined }) {
+  const text = formatStamp(at);
+  return text ? (
+    <time className={styles.stamp} dateTime={at}>
+      {text}
+    </time>
+  ) : null;
 }
 
 function statusText(message: Message): string | null {
@@ -301,17 +316,22 @@ function AnswerHead({
   model,
   grounding,
   modelKnowledge,
+  at,
 }: {
   model?: string | null | undefined;
   grounding?: Message['grounding'];
   modelKnowledge?: boolean | null | undefined;
+  at?: string | undefined;
 }) {
   return (
-    <h3 className={styles.answerWho}>
-      <span className={styles.brand}>{t('sessions.chat.assistant')}</span>
-      {model ? <span className={styles.model}>{model}</span> : null}
-      <GroundingTag grounding={grounding} modelKnowledge={modelKnowledge} />
-    </h3>
+    <div className={styles.strip}>
+      <h3 className={styles.answerWho}>
+        <span className={styles.brand}>{t('sessions.chat.assistant')}</span>
+        {model ? <span className={styles.model}>· {model}</span> : null}
+        <GroundingTag grounding={grounding} modelKnowledge={modelKnowledge} />
+      </h3>
+      <Stamp at={at} />
+    </div>
   );
 }
 
@@ -375,7 +395,7 @@ function AssistantBubble({
         tabIndex={0}
         {...menu.bind({ id: target.id, text: '', hasContext: false, live: false })}
       >
-        <AnswerHead />
+        <AnswerHead at={message.created_at} />
         <Redacted />
       </article>
     );
@@ -393,6 +413,7 @@ function AssistantBubble({
         model={message.model}
         grounding={message.grounding}
         modelKnowledge={message.model_knowledge}
+        at={message.created_at}
       />
       {message.content ? (
         <AnswerMarkdown
@@ -410,26 +431,31 @@ function AssistantBubble({
         </p>
       ) : null}
       {citations.length > 0 ? (
-        <ul
-          className={styles.sources}
-          aria-label={t('sessions.chat.citedCount', { count: citations.length })}
-        >
-          {citations.map((citation) => (
-            <li key={citation.label}>
-              <button
-                type="button"
-                className={styles.source}
-                onClick={() => onOpenCitation(citation)}
-                {...citationMenu.bind(citation)}
-              >
-                <b>{citation.label}</b>
-                <span className={styles.sourceTitle}>
-                  {citation.title} · {t('sessions.reader.version', { number: citation.version })}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className={styles.sourceFrame}>
+          <p className={styles.sourceHead}>
+            {t('sessions.chat.citedCount', { count: citations.length })}
+          </p>
+          <ul
+            className={styles.sources}
+            aria-label={t('sessions.chat.citedCount', { count: citations.length })}
+          >
+            {citations.map((citation) => (
+              <li key={citation.label}>
+                <button
+                  type="button"
+                  className={styles.source}
+                  onClick={() => onOpenCitation(citation)}
+                  {...citationMenu.bind(citation)}
+                >
+                  <b>{citation.label}</b>
+                  <span className={styles.sourceTitle}>
+                    {citation.title} · {t('sessions.reader.version', { number: citation.version })}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       <div className={styles.actions}>
         <Button
@@ -452,11 +478,6 @@ function AssistantBubble({
             onSave={onSaveDown}
             onRemove={onRemoveFeedback}
           />
-        ) : null}
-        {citations.length > 0 ? (
-          <span className={styles.cites}>
-            {t('sessions.chat.citedCount', { count: citations.length })}
-          </span>
         ) : null}
       </div>
     </article>
@@ -510,6 +531,16 @@ function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
         : {})}
       className={styles.phases}
     />
+  );
+}
+
+/** The written wait, with the block caret where the text will start. */
+function Waiting() {
+  return (
+    <p className={styles.waiting} role="status">
+      {t('sessions.chat.waiting')}
+      <span className={styles.caret} aria-hidden="true" />
+    </p>
   );
 }
 
@@ -589,15 +620,13 @@ function LiveAnswerView({
               ))}
             </ul>
           ) : null}
-          {live.text === '' && !live.finished ? (
-            <Spinner label={t('sessions.chat.waiting')} />
-          ) : null}
+          {live.text === '' && !live.finished ? <Waiting /> : null}
         </article>
       ) : waiting ? (
         <article className={styles.assistant} aria-label={t('sessions.chat.answerLabel')}>
           <AnswerHead model={model} />
           <PhaseIndicator states={phaseStates(null)} className={styles.phases} />
-          <Spinner label={t('sessions.chat.waiting')} />
+          <Waiting />
         </article>
       ) : null}
       {/* Streamed text is announced politely and never takes focus. */}

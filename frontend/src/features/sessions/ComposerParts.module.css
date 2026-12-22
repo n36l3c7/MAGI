@@ -1,15 +1,29 @@
 .surface {
+  position: relative;
   display: grid;
   gap: var(--space-2);
   width: 100%;
   padding: var(--space-3) var(--space-3) var(--space-2) var(--space-4);
-  background: var(--color-surface);
+  background: linear-gradient(180deg, var(--color-surface), var(--color-surface-deep));
   border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-lg);
+  border-bottom: 2px solid var(--color-control);
+  border-radius: var(--radius);
+}
+
+/* Cut corner, painted so the chip popovers are never clipped. */
+.surface::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: var(--cut);
+  height: var(--cut);
+  background: var(--corner-tr);
+  pointer-events: none;
 }
 
 .surface:focus-within {
-  border-color: var(--color-control);
+  border-bottom-color: var(--color-orange);
 }
 
 .row {
@@ -33,15 +47,17 @@
   padding: 0 10px;
   background: transparent;
   border: 1px solid var(--color-line-strong);
-  border-radius: 5px;
+  border-radius: var(--radius);
   color: var(--color-text-muted);
-  font-size: 0.78125rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
   line-height: 1;
   cursor: pointer;
 }
 
 button.chip:hover {
-  background: var(--color-surface-hover);
+  background: var(--tint-orange);
+  border-color: var(--color-orange);
   color: var(--color-text);
 }
 
@@ -50,8 +66,7 @@ button.chip:hover {
 }
 
 .mono {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
 }
 
 .chipText {
@@ -65,10 +80,12 @@ button.chip:hover {
   display: grid;
   flex: none;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
-  background: var(--color-orange);
+  /* The cut corner is part of the fill, so the focus ring is never clipped. */
+  --fill: var(--color-orange);
+  background: linear-gradient(225deg, transparent 0 7px, var(--fill) 7px);
   border: 0;
   border-radius: var(--radius);
   color: var(--color-on-accent);
@@ -91,13 +108,13 @@ button.chip:hover {
 
 .send:disabled,
 .send[aria-disabled='true'] {
-  background: var(--color-surface-2);
+  --fill: var(--color-surface-2);
   color: var(--color-text-faint);
   cursor: not-allowed;
 }
 
-.send:not([aria-disabled='true']):hover {
-  filter: brightness(1.08);
+.send:not(:disabled, [aria-disabled='true']):hover {
+  --fill: #ff9c42;
 }
 
 @media (pointer: coarse) {

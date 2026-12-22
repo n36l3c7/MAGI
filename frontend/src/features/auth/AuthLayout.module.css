@@ -2,7 +2,7 @@
   display: grid;
   grid-template-columns: 1.1fr 0.9fr;
   min-height: 100%;
-  background: var(--color-black);
+  background: var(--color-black) var(--texture-hex);
   color: var(--color-text);
   /* Inputs and buttons are 44 px on these pages. */
   --target: var(--control-lg);
@@ -13,7 +13,7 @@
   flex-direction: column;
   justify-content: center;
   padding: clamp(var(--space-5), 5vw, 56px);
-  border-right: 1px solid #1a1a1a;
+  border-right: 3px double var(--line-teal);
 }
 
 .rule {
@@ -55,24 +55,64 @@
   gap: var(--space-4);
 }
 
+.form,
+.formWide {
+  position: relative;
+  padding: var(--space-5);
+  background: linear-gradient(180deg, var(--color-surface), var(--color-surface-deep));
+  border: 1px solid var(--color-line);
+  border-top: 2px solid var(--color-orange);
+  border-radius: var(--radius);
+}
+
+/* Cut corners, painted so nothing inside is clipped. */
+.form::before,
+.formWide::before,
+.form::after,
+.formWide::after {
+  content: '';
+  position: absolute;
+  width: var(--cut);
+  height: var(--cut);
+  --cut-behind: var(--color-black);
+  pointer-events: none;
+}
+
+.form::before,
+.formWide::before {
+  bottom: -1px;
+  left: -1px;
+  background: var(--corner-bl);
+}
+
+.form::after,
+.formWide::after {
+  top: -2px;
+  right: -1px;
+  background: var(--corner-tr);
+}
+
 .form {
-  max-width: 24rem;
+  max-width: 27rem;
 }
 
 .formWide {
-  max-width: 38rem;
+  max-width: 41rem;
 }
 
 .head {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 3px double var(--line-teal);
 }
 
 .title {
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: 1.875rem;
+  color: var(--color-orange);
+  font-size: var(--text-2xl);
   line-height: 1.1;
 }
 
@@ -89,7 +129,7 @@
   .brand {
     padding: var(--space-5) var(--space-4) var(--space-4);
     border-right: 0;
-    border-bottom: 1px solid #1a1a1a;
+    border-bottom: 3px double var(--line-teal);
   }
 
   .big {
@@ -99,6 +139,11 @@
 
   .tagline {
     display: none;
+  }
+
+  .form,
+  .formWide {
+    padding: var(--space-4);
   }
 
   .side {

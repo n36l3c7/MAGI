@@ -99,6 +99,7 @@ export const statusStrings = {
     versionLabel: 'Versione',
     embedding: 'Embedding',
     documents: 'Documenti pronti',
+    checksOk: '{ok} controlli su {total} operativi',
     documentsValue: '{ready} su {total}',
     errors: 'Documenti in errore',
     collections: 'Collezioni',

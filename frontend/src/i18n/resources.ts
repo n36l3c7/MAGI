@@ -380,6 +380,11 @@ export const resourcesStrings = {
     denied: 'Il tuo ruolo non permette di creare documenti.',
   },
   import: {
+    steps: {
+      label: 'Avanzamento dell’importazione',
+      upload: 'Caricamento ed estrazione',
+      index: 'Indicizzazione',
+    },
     warnings: 'Avvisi dell’importazione',
     title: 'Importa un file',
     formatsHelp:

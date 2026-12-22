@@ -9,7 +9,7 @@ import {
   ConfirmDialog,
   ContextMenu,
   DataTable,
-  Skeleton,
+  RouteProgress,
   useContextMenu,
   useToast,
   type Column,
@@ -188,10 +188,7 @@ export function CasesTab() {
           <Button onClick={() => void cases.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : cases.isPending ? (
-        <div role="status" aria-busy="true">
-          <span className="sr-only">{t('common.loading')}</span>
-          <Skeleton />
-        </div>
+        <RouteProgress section={t('quality.evaluation.cases')} />
       ) : (
         <DataTable
           caption={t('quality.cases.tableCaption')}

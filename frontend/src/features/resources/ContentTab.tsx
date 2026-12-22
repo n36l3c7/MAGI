@@ -4,6 +4,7 @@ import { Markdown } from '../../components';
 import { formatBytes } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Document.module.css';
+import prose from './Prose.module.css';
 
 /** The current text, rendered as untrusted Markdown, and the original file of an import. */
 export function ContentTab({ doc }: { doc: DocumentDetail }) {
@@ -17,6 +18,7 @@ export function ContentTab({ doc }: { doc: DocumentDetail }) {
       ) : null}
       {imported ? (
         <div className={styles.originalBox}>
+          <span className={`label ${styles.stripLabel}`}>{t('resources.doc.imported')}</span>
           <p>
             {t('resources.content.importedNote')}
             {doc.text_modified ? ` ${t('resources.content.textModifiedNote')}` : ''}
@@ -37,7 +39,7 @@ export function ContentTab({ doc }: { doc: DocumentDetail }) {
         </p>
       ) : null}
       {doc.content.trim() ? (
-        <Markdown>{doc.content}</Markdown>
+        <Markdown className={prose.prose}>{doc.content}</Markdown>
       ) : (
         <p className={styles.muted}>{t('resources.content.empty')}</p>
       )}

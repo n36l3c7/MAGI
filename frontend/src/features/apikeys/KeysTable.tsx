@@ -6,7 +6,6 @@ import {
   DataTable,
   Icon,
   Menu,
-  Tooltip,
   useContextMenu,
   useToast,
   type Column,
@@ -27,17 +26,24 @@ interface KeysTableProps {
 
 function ScopesCell({ keyItem }: { keyItem: ApiKey }) {
   const scopes = keyItem.scopes;
-  if (!scopes || scopes.length === 0) return <span>{t('apiKeys.scopes.all')}</span>;
-  const label =
-    scopes.length === 1
-      ? t('apiKeys.scopes.countOne')
-      : t('apiKeys.scopes.count', { count: scopes.length });
+  if (!scopes || scopes.length === 0) return <Badge mono>{t('apiKeys.scopes.all')}</Badge>;
   return (
-    <Tooltip text={scopes.join(', ')}>
-      <button type="button" className={styles.scopeTrigger}>
-        {label}
-      </button>
-    </Tooltip>
+    <span className={styles.stacked}>
+      <span className={styles.muted}>
+        {scopes.length === 1
+          ? t('apiKeys.scopes.countOne')
+          : t('apiKeys.scopes.count', { count: scopes.length })}
+      </span>
+      <ul className={styles.scopeTags}>
+        {scopes.map((scope) => (
+          <li key={scope}>
+            <Badge mono tone="muted">
+              {scope}
+            </Badge>
+          </li>
+        ))}
+      </ul>
+    </span>
   );
 }
 
@@ -121,7 +127,11 @@ export function KeysTable({ keys, caption, onRevoke }: KeysTableProps) {
     {
       key: 'status',
       header: t('apiKeys.columns.status'),
-      render: (k) => <Badge tone="muted">{t(`apiKeys.status.${keyStatus(k, now)}`)}</Badge>,
+      render: (k) => (
+        <Badge mono tone={keyStatus(k, now) === 'active' ? 'outline' : 'muted'}>
+          {t(`apiKeys.status.${keyStatus(k, now)}`)}
+        </Badge>
+      ),
     },
     {
       key: 'actions',

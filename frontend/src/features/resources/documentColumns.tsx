@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import type { DocumentSummary } from '../../api/types';
-import { StatusLabel, TlpBadge, type Column } from '../../components';
+import { Badge, StatusLabel, TlpBadge, type Column } from '../../components';
 import { formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Explorer.module.css';
@@ -39,7 +39,11 @@ export function documentColumns(
       key: 'doc_type',
       header: t('resources.table.type'),
       sortable,
-      render: (doc) => docTypeLabel(doc.doc_type),
+      render: (doc) => (
+        <Badge tone="muted" mono>
+          {docTypeLabel(doc.doc_type)}
+        </Badge>
+      ),
     },
     {
       key: 'collection',
@@ -61,6 +65,8 @@ export function documentColumns(
       key: 'updated_at',
       header: t('resources.table.updated'),
       sortable,
+      align: 'right',
+      mono: true,
       render: (doc) => formatDateTime(doc.updated_at),
     },
   ];

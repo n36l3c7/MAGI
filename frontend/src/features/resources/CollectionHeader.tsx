@@ -1,4 +1,4 @@
-import { Badge, Button, Icon, StatusLabel } from '../../components';
+import { Badge, Button, Icon, StatusLabel, cx } from '../../components';
 import { t } from '../../i18n';
 import type { Collection } from '../../api/types';
 import styles from './Explorer.module.css';
@@ -13,6 +13,7 @@ export function CollectionHeader({ collection }: { collection: Collection }) {
 
   return (
     <section className={styles.collectionHeader} aria-labelledby="collection-title">
+      <p className={cx('label', styles.strip)}>{t('resources.filters.collection')}</p>
       <div className={styles.collectionTitleRow}>
         <h2 id="collection-title" className={styles.collectionTitle}>
           {collection.name}
@@ -25,10 +26,12 @@ export function CollectionHeader({ collection }: { collection: Collection }) {
       <p className={styles.tagRow}>
         <span className={styles.muted}>{t('resources.collections.providersShort')}</span>
         {collection.allowed_providers.length === 0 ? (
-          <Badge tone="muted">{t('resources.collections.noProviders')}</Badge>
+          <Badge tone="muted" mono>
+            {t('resources.collections.noProviders')}
+          </Badge>
         ) : (
           collection.allowed_providers.map((id) => (
-            <Badge key={id} tone="muted">
+            <Badge key={id} mono>
               {providerName(id)}
             </Badge>
           ))

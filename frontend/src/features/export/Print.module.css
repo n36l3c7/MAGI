@@ -133,6 +133,7 @@
 }
 
 .who {
+  font-family: var(--font-mono);
   font-size: 10pt;
   font-weight: 700;
   text-transform: uppercase;

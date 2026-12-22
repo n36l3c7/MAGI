@@ -16,11 +16,11 @@ import {
   Skeleton,
   Select,
   TextField,
+  ConfirmDialog,
   useToast,
 } from '../../components';
 import { t } from '../../i18n';
 import type { DocumentCapabilities } from './capabilities';
-import { ConfirmDialog } from './ConfirmDialog';
 import styles from './Document.module.css';
 import fields from './fields.module.css';
 import { useCollections, useInvalidateDocuments, useProviderNames } from './hooks';
@@ -65,6 +65,8 @@ function VisibilitySection({ doc, caps }: { doc: DocumentSummary; caps: Document
       )}
       {asking ? (
         <ConfirmDialog
+          errorMessage={resourceErrorMessage}
+          objectName={doc.title}
           title={t(shared ? 'resources.meta.makePersonalTitle' : 'resources.meta.shareTitle')}
           confirmLabel={t(
             shared ? 'resources.meta.makePersonalConfirm' : 'resources.meta.shareConfirm',

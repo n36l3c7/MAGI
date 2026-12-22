@@ -20,11 +20,6 @@
   flex: 1;
 }
 
-.skeleton {
-  display: block;
-  height: 12rem;
-}
-
 .card {
   gap: var(--space-4);
   padding: var(--space-5);
@@ -57,6 +52,119 @@
   display: inline-flex;
   align-items: center;
   min-height: var(--control-sm);
+}
+
+/* The provider's name is read first. */
+.identity {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* State plate: the left bar takes the status colour, the word says it. */
+.plate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-black);
+  border: 1px solid var(--color-line);
+  border-left: 6px solid var(--plate-color, var(--color-text-faint));
+}
+
+.plate[data-level='operational'] {
+  --plate-color: var(--color-status-ok);
+}
+
+.plate[data-level='degraded'] {
+  --plate-color: var(--color-status-degraded);
+}
+
+.plate[data-level='down'] {
+  --plate-color: var(--color-status-down);
+}
+
+.state {
+  font-size: var(--text-sm);
+}
+
+.locality {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.locality dt {
+  color: var(--color-text-muted);
+}
+
+/* Square brackets drawn with borders: [ LOCALE ] */
+.locality dd {
+  position: relative;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+}
+
+.locality dd::before,
+.locality dd::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  border: 1px solid var(--color-control);
+}
+
+.locality dd::before {
+  left: 0;
+  border-right: 0;
+}
+
+.locality dd::after {
+  right: 0;
+  border-left: 0;
+}
+
+.allowedTitle {
+  margin: 0 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+/* Disabled: hatched header and flat, dimmed surface; text stays readable. */
+.disabled {
+  background: var(--color-bg);
+  border-style: dashed;
+}
+
+.disabled > :first-child {
+  padding: var(--space-2);
+  background: var(--texture-hatch);
+}
+
+.disabled > :first-child [id] {
+  color: var(--color-text-muted);
+}
+
+/* Drawer sections are numbered in the order they appear. */
+.drawer {
+  counter-reset: section;
+}
+
+.drawer > section > h3::before {
+  counter-increment: section;
+  content: counter(section, decimal-leading-zero) ' ── ';
+  color: var(--color-orange);
 }
 
 .models {
@@ -95,12 +203,12 @@
 }
 
 .model {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius);
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-line);
 }
 
 .model:hover {
-  background: var(--color-surface-hover);
+  background: var(--tint-orange);
 }
 
 .mono {
