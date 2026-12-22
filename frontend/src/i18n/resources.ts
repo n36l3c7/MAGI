@@ -379,6 +379,8 @@ export const resourcesStrings = {
     tlp: 'Classificazione TLP',
     visibility: 'Visibilità',
     visibilityHint: 'Personale: solo tu. Condiviso: tutto il team.',
+    visibilityNeedsReview:
+      'Per condividere serve una revisione: salvalo come personale, poi chiedila.',
     visibilityNoShare: 'Il tuo ruolo non permette di condividere: il documento resta personale.',
   },
   new: {
@@ -464,6 +466,22 @@ export const resourcesStrings = {
     lastActiveCollection: 'Deve restare almeno una collezione attiva.',
     collectionNotEmpty:
       'La collezione contiene ancora dei documenti (anche nel cestino): non si può eliminare.',
+    commentNotFound: 'Il commento non è più disponibile.',
+    nestedReply: 'Si risponde solo al primo commento della discussione.',
+    requesterCannotShare: 'Chi ha inviato la richiesta non può più condividere documenti.',
+    metadataChanged:
+      'I dati del documento sono cambiati dopo la richiesta: chi l’ha inviata deve ritirarla e inviarne una nuova.',
+    sharingReviewRequired:
+      'Per condividere serve una revisione: chiedila dalla scheda del documento.',
+    sharingReviewNotRequired: 'La revisione non è richiesta: puoi condividere direttamente.',
+    alreadyShared: 'Il documento è già condiviso.',
+    shareRequestPending: 'C’è già una richiesta in attesa per questo documento.',
+    shareRequestClosed: 'La richiesta è già stata decisa o ritirata.',
+    shareRequestNotFound: 'La richiesta non è più disponibile.',
+    ownShareRequest: 'La tua richiesta deve deciderla un’altra persona.',
+    versionChanged: 'Il documento è cambiato dopo la richiesta: ne serve una nuova.',
+    reviewOwnerNotAllowed:
+      'Il responsabile deve essere un utente attivo che può leggere il documento.',
     collectionInUse:
       'La collezione è selezionata da alcune sessioni: non si può eliminare finché restano attive.',
     providerWidening:

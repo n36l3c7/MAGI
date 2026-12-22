@@ -1,7 +1,7 @@
 import type { NotificationItem, NotificationLink } from '../../api/notifications';
 import { paths } from '../../app/paths';
 import { t } from '../../i18n';
-import { formatDateTime } from '../../lib/format';
+import { formatDate, formatDateTime } from '../../lib/format';
 import { evalPaths, formatMetric, METRIC_KEYS } from '../quality/labels';
 import { resourcePaths } from '../resources/paths';
 
@@ -74,6 +74,44 @@ export function notificationText(item: NotificationItem): string {
         : t('notifications.sentences.apiKeyExpiringPlain');
     case 'evaluation.run_finished':
       return runText(p);
+    case 'comment.mention':
+    case 'comment.reply':
+    case 'comment.on_my_document': {
+      const where = doc
+        ? t('notifications.sentences.onDocument', { title: doc })
+        : t('notifications.sentences.onADocument');
+      if (item.kind === 'comment.mention') {
+        return t('notifications.sentences.commentMention', { actor, document: where });
+      }
+      if (item.kind === 'comment.reply') {
+        return t('notifications.sentences.commentReply', { actor, document: where });
+      }
+      return t('notifications.sentences.commentOnMine', {
+        actor,
+        document: doc ? t('notifications.sentences.named', { title: doc }) : '',
+      });
+    }
+    case 'share_request.created':
+      return doc
+        ? t('notifications.sentences.shareCreatedTitled', { actor, title: doc })
+        : t('notifications.sentences.shareCreated', { actor });
+    case 'share_request.decided':
+      if (p.status === 'approved') {
+        return t('notifications.sentences.shareApproved', { actor, document: ofDocument });
+      }
+      return p.status === 'rejected'
+        ? t('notifications.sentences.shareRejected', { actor, document: ofDocument })
+        : t('notifications.sentences.shareDecided');
+    case 'document.review_due': {
+      const date = p.review_by ? formatDate(p.review_by) : '';
+      if (!date) return t('notifications.sentences.reviewPlain', { document: theDocument });
+      return t(
+        p.stage === 'due'
+          ? 'notifications.sentences.reviewDue'
+          : 'notifications.sentences.reviewSoon',
+        { document: theDocument, date },
+      );
+    }
     default:
       return t('notifications.generic');
   }
@@ -111,8 +149,14 @@ export function notificationPath(link: NotificationLink | null): string | null {
       return `${paths.sessions}/${encodeURIComponent(link.id)}${
         link.message_id ? `#message-${link.message_id}` : ''
       }`;
-    case 'document':
-      return resourcePaths.document(encodeURIComponent(link.id));
+    case 'document': {
+      const id = encodeURIComponent(link.id);
+      return link.comment_id
+        ? `${resourcePaths.document(id, 'comments')}&comment=${encodeURIComponent(link.comment_id)}`
+        : resourcePaths.document(id);
+    }
+    case 'share_request':
+      return resourcePaths.review(encodeURIComponent(link.id));
     case 'run':
       return evalPaths.run(link.id);
     case 'provider':

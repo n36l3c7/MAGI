@@ -13,6 +13,7 @@ import { ProviderModelPicker } from './ProviderModelPicker';
 import { useSources } from './queries';
 import { useSessionMenu } from './useSessionMenu';
 import styles from './ChatHeader.module.css';
+import templateStyles from '../templates/Templates.module.css';
 
 interface Props {
   session: ChatSession;
@@ -59,6 +60,7 @@ export function ChatHeader({
     },
   });
 
+  const [showInstructions, setShowInstructions] = useState(false);
   const owner = session.owned;
   const titleRef = useRef<HTMLHeadingElement>(null);
   // Same as the page headers: the title takes the focus on arrival, so the move is announced.
@@ -168,6 +170,17 @@ export function ChatHeader({
           ))}
         </ul>
       ) : null}
+      {session.instructions ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          title={t('teamwork.templates.tagLabel')}
+          aria-label={t('teamwork.templates.tagLabel')}
+          onClick={() => setShowInstructions(true)}
+        >
+          {t('teamwork.templates.tag')}
+        </Button>
+      ) : null}
       <span className={styles.spacer} />
       {owner && !compact ? (
         <Button
@@ -205,6 +218,13 @@ export function ChatHeader({
         </>
       ) : null}
       {actions.dialogs}
+      <Dialog
+        open={showInstructions}
+        onClose={() => setShowInstructions(false)}
+        title={t('teamwork.templates.instructionsTitle')}
+      >
+        <p className={templateStyles.instructions}>{session.instructions}</p>
+      </Dialog>
       <ModelDialog
         open={modelDialogOpen}
         session={session}

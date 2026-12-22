@@ -51,7 +51,11 @@ export interface SessionExportMeta {
 
 export const exportsApi = {
   sessionMeta: (id: Uuid, o?: { signal?: AbortSignal }) =>
-    api.get<SessionExportMeta>(`/sessions/${id}/export/meta`, undefined, o?.signal ? { signal: o.signal } : {}),
+    api.get<SessionExportMeta>(
+      `/sessions/${id}/export/meta`,
+      undefined,
+      o?.signal ? { signal: o.signal } : {},
+    ),
   session: (id: Uuid, sources: boolean): Promise<ExportedFile> =>
     fetchExport(`/sessions/${id}/export`, { format: 'markdown', sources }),
   document: (id: Uuid, version?: number): Promise<ExportedFile> =>

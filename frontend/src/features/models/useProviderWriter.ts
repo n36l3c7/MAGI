@@ -21,7 +21,12 @@ export function useProviderWriter(providerId: string) {
         ?.find((p) => p.id === providerId)?.locality;
       const updated = await providersApi.update(providerId, patch);
       // The server may move the locality by itself (a new address): say so.
-      if (patch.locality === undefined && before && updated.locality && updated.locality !== before) {
+      if (
+        patch.locality === undefined &&
+        before &&
+        updated.locality &&
+        updated.locality !== before
+      ) {
         toast.show(t('governance.locality.resetNotice'));
       }
       client.setQueryData<Provider[]>(queryKeys.providers, (list) =>

@@ -166,6 +166,7 @@ describe('session list', () => {
       'Apri',
       'Rinomina',
       'Condividi',
+      'Salva come modello',
       'Archivia',
       'Esporta in Markdown…',
       'Stampa / PDF',

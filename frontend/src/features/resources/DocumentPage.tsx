@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { documentsApi } from '../../api/resources';
-import type { DocumentDetail } from '../../api/types';
+import { PERMISSIONS, type CommentAnchor, type DocumentDetail } from '../../api/types';
 import {
   Badge,
   Button,
@@ -14,6 +14,7 @@ import {
   PageHeader,
   PageLayout,
   RouteProgress,
+  TabCount,
   Tabs,
   TlpBadge,
   useShortcut,
@@ -21,7 +22,10 @@ import {
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
+import { CommentsTab } from '../comments/CommentsTab';
 import { useDocumentExport } from '../export/useDocumentExport';
+import { reviewNote } from '../reviews/reviewNote';
+import { isStale, PendingShare, useOwnPendingRequest } from '../reviews/ShareRequestControls';
 import { documentCapabilities } from './capabilities';
 import { ContentTab } from './ContentTab';
 import styles from './Document.module.css';
@@ -37,7 +41,7 @@ import { TrashDialog } from './TrashDialog';
 import { UnsavedDialog, useUnsavedGuard } from './unsaved';
 import { VersionsTab } from './VersionsTab';
 
-const TABS = ['content', 'edit', 'meta', 'versions', 'entities'] as const;
+const TABS = ['content', 'edit', 'meta', 'versions', 'entities', 'comments'] as const;
 type TabId = (typeof TABS)[number];
 
 function NotFound() {
@@ -54,6 +58,7 @@ function NotFound() {
 }
 
 function DocumentView({ doc }: { doc: DocumentDetail }) {
+  const pending = useOwnPendingRequest(doc.pending_share_request_id);
   const { has } = usePermissions();
   const toast = useToast();
   const navigate = useNavigate();
@@ -63,6 +68,9 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
   const collections = useCollections();
   const [draft, setDraft] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // The passage selected for a new comment, and the one to show in the text.
+  const [anchor, setAnchor] = useState<CommentAnchor | null>(null);
+  const [passage, setPassage] = useState<CommentAnchor | null>(null);
 
   const dirty = draft !== null && draft !== doc.content;
   const blocker = useUnsavedGuard(dirty);
@@ -201,6 +209,18 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
           <Badge tone="solid">{t('resources.doc.textModified')}</Badge>
         </li>
       ) : null}
+      {doc.pending_share_request_id ? (
+        <li>
+          <Badge mono>
+            {t(isStale(pending) ? 'teamwork.sharing.stale' : 'teamwork.sharing.pending')}
+          </Badge>
+        </li>
+      ) : null}
+      {doc.review_overdue ? (
+        <li>
+          <Badge tone="solid">{reviewNote(doc)}</Badge>
+        </li>
+      ) : null}
       {doc.deleted_at ? (
         <li>
           <Badge tone="solid">{t('resources.doc.deleted')}</Badge>
@@ -231,6 +251,7 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
         </div>
       </dl>
       {notes}
+      {doc.pending_share_request_id ? <PendingShare doc={doc} /> : null}
       {doc.index_status === 'error' && doc.index_error && caps.edit ? (
         <p role="note" className={styles.notice}>
           {t('resources.doc.indexError')} <span className={styles.mono}>{doc.index_error}</span>
@@ -247,7 +268,20 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
               {
                 id: 'content',
                 label: t('resources.tabs.content'),
-                content: <ContentTab doc={doc} />,
+                content: (
+                  <ContentTab
+                    doc={doc}
+                    passage={passage}
+                    onComment={
+                      has(PERMISSIONS.commentsWrite) && !doc.deleted_at
+                        ? (selected) => {
+                            setAnchor(selected);
+                            goTo('comments');
+                          }
+                        : undefined
+                    }
+                  />
+                ),
               },
               {
                 id: 'edit',
@@ -270,6 +304,32 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
                 id: 'entities',
                 label: t('resources.tabs.entities'),
                 content: <EntitiesTab doc={doc} canEdit={caps.editEntities} />,
+              },
+              {
+                id: 'comments',
+                label: (
+                  <>
+                    {t('teamwork.comments.tab')}
+                    {doc.open_threads ? (
+                      <>
+                        {' '}
+                        <TabCount>{doc.open_threads}</TabCount>
+                      </>
+                    ) : null}
+                  </>
+                ),
+                content: (
+                  <CommentsTab
+                    doc={doc}
+                    anchor={anchor}
+                    onClearAnchor={() => setAnchor(null)}
+                    onShowPassage={(target) => {
+                      setPassage({ ...target });
+                      goTo('content');
+                    }}
+                    focusId={params.get('comment')}
+                  />
+                ),
               },
             ]}
           />

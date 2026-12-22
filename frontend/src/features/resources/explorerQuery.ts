@@ -8,6 +8,7 @@ import type {
   DocumentSummary,
   DocumentVisibility,
   Page,
+  ReviewState,
   Tlp,
 } from '../../api/types';
 import type { SortState } from '../../components';
@@ -20,6 +21,7 @@ export const SORT_FIELDS: readonly DocumentSortField[] = [
   'created_at',
   'doc_type',
   'tlp',
+  'review_by',
 ];
 
 export type VisibilityFilter = '' | 'personal' | 'shared';
@@ -31,6 +33,8 @@ export interface ExplorerFilters {
   visibility: VisibilityFilter;
   tag: string;
   title: string;
+  /** `due`, `overdue`, `none` or empty. */
+  review?: string;
 }
 
 export const DEFAULT_SORT: SortState = { key: 'updated_at', direction: 'desc' };
@@ -42,10 +46,11 @@ export const EMPTY_FILTERS: ExplorerFilters = {
   visibility: '',
   tag: '',
   title: '',
+  review: '',
 };
 
 export function hasActiveFilters(filters: ExplorerFilters): boolean {
-  return Object.entries(filters).some(([key, value]) => key !== 'collection' && value !== '');
+  return Object.entries(filters).some(([key, value]) => key !== 'collection' && Boolean(value));
 }
 
 export function serverParams(
@@ -60,6 +65,7 @@ export function serverParams(
   if (filters.visibility) params.visibility = filters.visibility as DocumentVisibility;
   if (filters.tag) params.tag = filters.tag;
   if (filters.title) params.q = filters.title;
+  if (filters.review) params.review = filters.review as ReviewState;
   if (SORT_FIELDS.includes(sort.key as DocumentSortField)) {
     params.sort = sort.key as DocumentSortField;
     params.order = sort.direction;

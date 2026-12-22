@@ -38,6 +38,10 @@ export const PERMISSIONS = {
   evaluationRead: 'evaluation.read',
   evaluationManage: 'evaluation.manage',
   apiKeysUse: 'api_keys.use',
+  commentsWrite: 'comments.write',
+  commentsModerate: 'comments.moderate',
+  documentsReview: 'documents.review',
+  templatesManage: 'templates.manage',
 } as const;
 
 export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -86,6 +90,8 @@ export interface Me {
   model_knowledge_default: boolean;
   /** Whether the instance allows suggested follow-ups. */
   suggestions_enabled?: boolean;
+  /** Sharing a personal document needs a review. Absent on a server that does not say. */
+  sharing_review_required?: boolean;
 }
 
 /** What the client knows about the login session. Cached under one query key. */
@@ -282,12 +288,15 @@ export interface Collection {
   archived_at: IsoDateTime | null;
   created_at: IsoDateTime;
   updated_at: IsoDateTime;
+  /** How often its documents are to be reviewed; null: no schedule. */
+  review_interval_days?: number | null;
 }
 
 export interface CollectionCreate {
   name: string;
   description?: string;
   allowed_providers: string[];
+  review_interval_days?: number | null;
 }
 
 export type CollectionPatch = Partial<CollectionCreate> & { archived?: boolean };
@@ -352,6 +361,17 @@ export interface DocumentSummary {
   ocr?: OcrInfo | null;
   /** Set when the document was built from a structured indicator file. */
   import_format?: ImportFormat | null;
+  // Team work (wave 17); absent in older responses.
+  comment_count?: number;
+  open_threads?: number;
+  review_by?: string | null;
+  review_overdue?: boolean;
+  review_owner_id?: Uuid | null;
+  review_owner_name?: string | null;
+  last_reviewed_at?: IsoDateTime | null;
+  last_reviewed_by_name?: string | null;
+  /** The author's request to share it that waits for a decision. */
+  pending_share_request_id?: Uuid | null;
 }
 
 export type TextSource = 'native' | 'extracted' | 'ocr' | 'mixed' | 'structured';
@@ -408,6 +428,8 @@ export interface DocumentPatch {
   visibility?: DocumentVisibility;
   allowed_providers?: string[] | null;
   tags?: string[];
+  review_by?: string | null;
+  review_owner_id?: Uuid | null;
 }
 
 export interface DocumentImport {
@@ -421,7 +443,10 @@ export interface DocumentImport {
   tags?: string[];
 }
 
-export type DocumentSortField = 'updated_at' | 'title' | 'created_at' | 'doc_type' | 'tlp';
+export type DocumentSortField =
+  'updated_at' | 'title' | 'created_at' | 'doc_type' | 'tlp' | 'review_by';
+
+export type ReviewState = 'due' | 'overdue' | 'none';
 
 export interface DocumentListParams extends PageParams {
   collection_id?: Uuid;
@@ -437,6 +462,7 @@ export interface DocumentListParams extends PageParams {
   visibility?: DocumentVisibility;
   sort?: DocumentSortField;
   order?: 'asc' | 'desc';
+  review?: ReviewState;
 }
 
 // --- entities ---------------------------------------------------------------------------
@@ -626,6 +652,10 @@ export interface ChatSession {
   model_knowledge?: boolean | null;
   /** Suggested follow-ups in this session, while the instance allows them. */
   suggestions_enabled?: boolean;
+  /** Copied from a session template and sent to the model with every question. */
+  instructions?: string | null;
+  /** Only in the answer to the creation of a session from a template. */
+  template?: TemplateApplied | null;
 }
 
 export interface SessionMember {
@@ -645,6 +675,17 @@ export interface ChatSessionCreate {
   provider: string;
   model: string;
   model_knowledge?: boolean;
+  template_id?: Uuid;
+}
+
+/** What a new session took from its template, and how much was left out. */
+export interface TemplateApplied {
+  template_id: Uuid;
+  first_message: string | null;
+  collections_dropped: number;
+  pins_unavailable: number;
+  pins_not_allowed: number;
+  pins_over_limit: number;
 }
 
 export interface ChatSessionUpdate {
@@ -672,6 +713,8 @@ export interface Citation {
   title: string;
   /** Section of the document the cited text comes from; empty when unknown. */
   heading_path: string;
+  review_overdue?: boolean;
+  last_reviewed_at?: IsoDateTime | null;
 }
 
 export type MessageStatus = 'complete' | 'streaming' | 'error' | 'cancelled';
@@ -896,6 +939,8 @@ export interface SessionSource {
   times_cited: number;
   state: SourceState | null;
   last_used_at: IsoDateTime | null;
+  review_overdue?: boolean;
+  last_reviewed_at?: IsoDateTime | null;
 }
 
 export interface SourceStateBody {
@@ -926,6 +971,8 @@ export interface ContextItem {
   reasons: string[];
   scores: Record<string, unknown>;
   cited: boolean;
+  review_overdue?: boolean;
+  last_reviewed_at?: IsoDateTime | null;
 }
 
 export interface AtFieldExcluded {
@@ -947,6 +994,8 @@ export interface ContextComposition {
   total: number;
   /** Tokens of the summary of older turns, when one was sent. */
   summary?: number;
+  /** Tokens of the instructions taken from a session template. */
+  template_instructions?: number;
   history_pairs?: number;
   dropped?: unknown;
   warnings?: string[];
@@ -1154,4 +1203,143 @@ export interface StatusEvent {
 export interface StatusHistory {
   items: StatusEvent[];
   total: number;
+}
+
+// --- team work: comments, share requests, session templates ------------------------------
+
+export interface CommentAnchor {
+  quote: string;
+  prefix: string;
+  suffix: string;
+}
+
+export interface Mention {
+  user_id: Uuid;
+  display_name: string;
+}
+
+export type MentionCandidate = Mention;
+
+export interface Comment {
+  id: Uuid;
+  document_id: Uuid;
+  parent_id: Uuid | null;
+  version_number: number;
+  /** A note only the author of the document reads, whatever its visibility. */
+  private: boolean;
+  deleted: boolean;
+  author_id: Uuid | null;
+  author_display_name: string | null;
+  own: boolean;
+  /** Untrusted text written by a person. */
+  body: string;
+  anchor: CommentAnchor | null;
+  mentions: Mention[];
+  created_at: IsoDateTime;
+  edited_at: IsoDateTime | null;
+  resolved_at: IsoDateTime | null;
+  resolved_by_name: string | null;
+  can_edit: boolean;
+  can_delete: boolean;
+  can_resolve: boolean;
+}
+
+export interface CommentThread extends Comment {
+  replies: Comment[];
+}
+
+export type CommentFilter = 'all' | 'open' | 'resolved';
+
+export interface CommentPage extends Page<CommentThread> {
+  comment_count: number;
+  open_threads: number;
+}
+
+export interface CommentCreate {
+  body: string;
+  /** Who is told: an `@name` in the text alone is only text. */
+  mention_user_ids?: Uuid[];
+  parent_id?: Uuid;
+  anchor?: CommentAnchor;
+}
+
+export type ShareRequestStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
+
+export interface ShareRequest {
+  id: Uuid;
+  status: ShareRequestStatus;
+  version_number: number;
+  version_changed: boolean;
+  /** Pending, but the document is no longer described as submitted: not approvable. */
+  metadata_changed: boolean;
+  requested_by: Uuid;
+  requested_by_name: string;
+  own: boolean;
+  can_decide: boolean;
+  note: string;
+  created_at: IsoDateTime;
+  decided_by_name: string | null;
+  decided_at: IsoDateTime | null;
+  decision_note: string;
+  document_id: Uuid | null;
+  document_title: string | null;
+}
+
+export interface SharedDocument {
+  id: Uuid;
+  title: string;
+  kind: string;
+  doc_type: string;
+  tags: string[];
+  tlp: string;
+  collection_id: Uuid;
+  collection_name: string;
+  allowed_providers: string[] | null;
+  providers: ProviderReach[];
+  text_source: string;
+  content: string;
+}
+
+export interface ShareRequestDetail extends ShareRequest {
+  /** The document as it was when the request was made. */
+  document: SharedDocument;
+  /** What else readers get with an approval. */
+  text_modified: boolean;
+  has_original: boolean;
+  earlier_versions: number;
+  comments_becoming_visible: number;
+}
+
+export interface ShareRequestListParams extends PageParams {
+  status?: ShareRequestStatus;
+  scope?: 'all' | 'mine' | 'to_review';
+}
+
+export type TemplateScope = 'all' | 'mine' | 'shared';
+
+export interface SessionTemplateBody {
+  name: string;
+  visibility: 'personal' | 'shared';
+  description: string;
+  instructions: string;
+  collection_ids: Uuid[];
+  pinned_document_ids: Uuid[];
+  model_knowledge: boolean | null;
+  suggestions_enabled: boolean | null;
+  provider_id: string | null;
+  model: string | null;
+  first_message: string | null;
+}
+
+export interface SessionTemplate extends Omit<SessionTemplateBody, 'pinned_document_ids'> {
+  id: Uuid;
+  owner_id: Uuid;
+  owner_display_name: string;
+  owned: boolean;
+  can_edit: boolean;
+  pinned_documents: { document_id: Uuid; title: string }[];
+  collections_unavailable: number | null;
+  pins_unavailable: number | null;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
 }

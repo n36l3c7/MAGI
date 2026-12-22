@@ -42,6 +42,11 @@ export function RecentSessions() {
             </li>
           ))}
           <li>
+            <SidebarSlotLink to={paths.sessionTemplates}>
+              {t('teamwork.templates.title')}
+            </SidebarSlotLink>
+          </li>
+          <li>
             <SidebarSlotLink to={paths.sessions}>{t('sessions.recent.all')}</SidebarSlotLink>
           </li>
         </SidebarSlotList>

@@ -1,9 +1,10 @@
 import { Link } from 'react-router-dom';
 import type { DocumentSummary } from '../../api/types';
 import { Badge, StatusLabel, TlpBadge, type Column } from '../../components';
-import { formatDateTime } from '../../lib/format';
+import { formatDate, formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Explorer.module.css';
+import { reviewNote } from '../reviews/reviewNote';
 import { docTypeLabel, indexStatus, visibilityLabel } from './labels';
 import { resourcePaths } from './paths';
 
@@ -32,6 +33,7 @@ export function documentColumns(
             {doc.title}
           </Link>
           {doc.index_status !== 'ready' ? <IndexStatusLabel status={doc.index_status} /> : null}
+          {doc.review_overdue ? <Badge tone="solid">{reviewNote(doc)}</Badge> : null}
         </span>
       ),
     },
@@ -60,6 +62,13 @@ export function documentColumns(
       key: 'visibility',
       header: t('resources.table.visibility'),
       render: (doc) => visibilityLabel(doc.visibility),
+    },
+    {
+      key: 'review_by',
+      header: t('teamwork.review.column'),
+      sortable,
+      mono: true,
+      render: (doc) => (doc.review_by ? formatDate(doc.review_by) : '—'),
     },
     {
       key: 'updated_at',

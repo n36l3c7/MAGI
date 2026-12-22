@@ -15,6 +15,8 @@ export interface CitationInfo {
   title: string;
   /** Section of the document (heading path), when the server knows it. */
   section?: string | undefined;
+  /** Set when the document is past its review date. */
+  review?: string | undefined;
 }
 
 interface AnswerMarkdownProps {

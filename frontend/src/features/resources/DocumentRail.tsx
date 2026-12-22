@@ -14,6 +14,7 @@ import { formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Document.module.css';
 import { RelatedCard } from './RelatedCard';
+import { ReviewCard } from '../reviews/ReviewCard';
 import { useCollections, useProviderNames } from './hooks';
 import { tlpAllows, useTlpPolicy } from './tlp';
 import { docTypeLabel, entityTypeLabel, indexStatus, visibilityLabel } from './labels';
@@ -112,9 +113,10 @@ export function DocumentRail({
           />
         )}
       </Card>
+      {doc.deleted_at ? null : <ReviewCard doc={doc} index={3} />}
       {counts.size > 0 ? (
         <Card
-          index={3}
+          index={4}
           title={t('resources.rail.entities')}
           aria-label={t('resources.rail.entities')}
         >
@@ -130,7 +132,7 @@ export function DocumentRail({
           </button>
         </Card>
       ) : null}
-      <RelatedCard doc={doc} index={counts.size > 0 ? 4 : 3} />
+      <RelatedCard doc={doc} index={counts.size > 0 ? 5 : 4} />
     </div>
   );
 }

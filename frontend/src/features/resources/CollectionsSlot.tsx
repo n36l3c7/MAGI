@@ -12,6 +12,7 @@ import { useCollections } from './hooks';
 import { resourceErrorMessage } from './messages';
 import { resourcePaths } from './paths';
 import { useCollectionActions } from './useCollectionActions';
+import { ReviewEntries } from './ReviewEntries';
 
 function CollectionLink({
   collection,
@@ -125,6 +126,8 @@ export function CollectionsSlot() {
             ) : null}
           </div>
         ) : null}
+
+        <ReviewEntries />
 
         <ul className={cx(styles.list, styles.trash)}>
           <li>

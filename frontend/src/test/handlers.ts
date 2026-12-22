@@ -23,4 +23,14 @@ export const handlers = [
   http.get('/api/v1/providers', () =>
     HttpResponse.json(errorBody('not_authenticated', 'Not authenticated'), { status: 401 }),
   ),
+  // The sidebar and the new-session page read these.
+  http.get('/api/v1/documents/review-counts', () =>
+    HttpResponse.json({ due: 0, overdue: 0, none: 0 }),
+  ),
+  http.get('/api/v1/session-templates', () =>
+    HttpResponse.json({ items: [], total: 0, limit: 50, offset: 0 }),
+  ),
+  http.get('/api/v1/share-requests', () =>
+    HttpResponse.json({ items: [], total: 0, limit: 25, offset: 0 }),
+  ),
 ];

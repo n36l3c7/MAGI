@@ -26,6 +26,11 @@ export function CollectionDialog({ collection, onClose, onSaved }: CollectionDia
   const [description, setDescription] = useState(collection?.description ?? '');
   const [allowed, setAllowed] = useState<string[]>(collection?.allowed_providers ?? []);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [interval, setReviewInterval] = useState(
+    collection?.review_interval_days ? String(collection.review_interval_days) : '',
+  );
+  const days = interval.trim() === '' ? null : Number(interval);
+  const intervalInvalid = days !== null && (!Number.isInteger(days) || days < 1);
 
   const removed = collection
     ? collection.allowed_providers.filter((p) => !allowed.includes(p))
@@ -37,6 +42,10 @@ export function CollectionDialog({ collection, onClose, onSaved }: CollectionDia
         name: name.trim(),
         description: description.trim(),
         allowed_providers: allowed,
+        // Sent only when it changes: an older server does not know it.
+        ...(days === (collection?.review_interval_days ?? null)
+          ? {}
+          : { review_interval_days: days }),
       };
       return collection ? collectionsApi.update(collection.id, body) : collectionsApi.create(body);
     },
@@ -59,6 +68,7 @@ export function CollectionDialog({ collection, onClose, onSaved }: CollectionDia
       return;
     }
     setNameError(null);
+    if (intervalInvalid) return;
     mutation.mutate();
   };
 
@@ -105,6 +115,16 @@ export function CollectionDialog({ collection, onClose, onSaved }: CollectionDia
           value={description}
           maxLength={2000}
           onChange={(e) => setDescription(e.target.value)}
+        />
+        <TextField
+          label={t('teamwork.review.interval')}
+          hint={t('teamwork.review.intervalHint')}
+          optional
+          type="number"
+          min={1}
+          value={interval}
+          error={intervalInvalid ? t('teamwork.review.intervalInvalid') : undefined}
+          onChange={(e) => setReviewInterval(e.target.value)}
         />
         {providersError ? (
           <FormError>{t('resources.providers.loadFailed')}</FormError>

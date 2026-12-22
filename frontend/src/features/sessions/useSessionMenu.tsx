@@ -14,6 +14,7 @@ import { sessionPath } from './links';
 import { DeleteSessionDialog, RenameSessionDialog } from './SessionDialogs';
 import { useChatSession } from './queries';
 import { ShareDialog } from './ShareDialog';
+import { SaveAsTemplate } from '../templates/SaveAsTemplate';
 
 interface ItemOptions {
   /** Leave out "Apri" (the session is already open). */
@@ -46,6 +47,7 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
   const [deleting, setDeleting] = useState<ChatSession | null>(null);
   const [sharing, setSharing] = useState<ChatSession | null>(null);
   const [exporting, setExporting] = useState<ChatSession | null>(null);
+  const [templating, setTemplating] = useState<ChatSession | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
 
@@ -142,6 +144,11 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
             ]
           : []),
         {
+          id: 'template',
+          label: t('teamwork.templates.saveAs'),
+          onSelect: () => setTemplating(session),
+        },
+        {
           id: 'archive',
           label: t(session.archived_at ? 'sessions.list.restore' : 'sessions.list.archive'),
           onSelect: () => archive.mutate(session),
@@ -193,6 +200,9 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
         error={remove.isError ? apiErrorText(remove.error) : undefined}
       />
       <ExportSessionDialog session={exporting} onClose={() => setExporting(null)} />
+      {templating ? (
+        <SaveAsTemplate session={templating} onClose={() => setTemplating(null)} />
+      ) : null}
       {sharing ? <ShareHost session={sharing} onClose={() => setSharing(null)} /> : null}
     </>
   );

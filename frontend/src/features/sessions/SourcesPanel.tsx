@@ -19,6 +19,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
+import { reviewNote } from '../reviews/reviewNote';
 import { apiErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
 import { useCollections, useSources } from './queries';
@@ -137,6 +138,9 @@ function SourceList({
                     <span className={styles.badges}>
                       {source.deleted ? (
                         <Badge tone="solid">{t('sessions.reader.deleted')}</Badge>
+                      ) : null}
+                      {source.review_overdue ? (
+                        <Badge tone="solid">{reviewNote(source)}</Badge>
                       ) : null}
                       {source.state === 'pinned' ? (
                         <Badge>{t('sessions.sources.pinned')}</Badge>

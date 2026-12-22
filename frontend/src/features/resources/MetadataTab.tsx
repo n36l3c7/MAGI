@@ -25,7 +25,9 @@ import styles from './Document.module.css';
 import fields from './fields.module.css';
 import { useCollections, useInvalidateDocuments, useProviderNames } from './hooks';
 import { docTypeLabel, tlpLabel, visibilityLabel } from './labels';
-import { resourceErrorMessage } from './messages';
+import { errorCode, resourceErrorMessage } from './messages';
+import { AskReview } from '../reviews/ShareRequestControls';
+import { useSharingNeedsReview } from '../reviews/useSharingNeedsReview';
 import { ProviderMatrix } from './ProviderMatrix';
 import { TagsInput } from './TagsInput';
 
@@ -36,6 +38,10 @@ function VisibilitySection({ doc, caps }: { doc: DocumentSummary; caps: Document
   const toast = useToast();
   const invalidate = useInvalidateDocuments();
   const [asking, setAsking] = useState(false);
+  const needsReview = useSharingNeedsReview();
+  // Set when the server says so, either in advance or by refusing a direct share.
+  const [refused, setRefused] = useState(false);
+  const reviewNeeded = refused || needsReview;
   const shared = doc.visibility === 'shared';
   const target = shared ? 'personal' : 'shared';
   const blockedShare = !shared && !caps.share;
@@ -53,11 +59,17 @@ function VisibilitySection({ doc, caps }: { doc: DocumentSummary; caps: Document
       </p>
       {caps.changeVisibility ? (
         <>
-          <div>
-            <Button disabled={blockedShare} onClick={() => setAsking(true)}>
-              {t(shared ? 'resources.meta.makePersonal' : 'resources.meta.share')}
-            </Button>
-          </div>
+          {!shared && doc.pending_share_request_id ? (
+            <p className={styles.muted}>{t('teamwork.sharing.pendingBody')}</p>
+          ) : !shared && reviewNeeded && !blockedShare ? (
+            <AskReview doc={doc} />
+          ) : (
+            <div>
+              <Button disabled={blockedShare} onClick={() => setAsking(true)}>
+                {t(shared ? 'resources.meta.makePersonal' : 'resources.meta.share')}
+              </Button>
+            </div>
+          )}
           {blockedShare ? <p className={styles.muted}>{t('resources.meta.shareDenied')}</p> : null}
         </>
       ) : (
@@ -74,7 +86,12 @@ function VisibilitySection({ doc, caps }: { doc: DocumentSummary; caps: Document
           danger={false}
           onClose={() => setAsking(false)}
           onConfirm={async () => {
-            await documentsApi.update(doc.id, { visibility: target });
+            try {
+              await documentsApi.update(doc.id, { visibility: target });
+            } catch (error) {
+              if (errorCode(error) === 'sharing_review_required') setRefused(true);
+              throw error;
+            }
             await invalidate();
             toast.show(t(shared ? 'resources.meta.nowPersonal' : 'resources.meta.nowShared'));
           }}

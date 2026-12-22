@@ -5,6 +5,8 @@ export const resourcePaths = {
   tlp: '/risorse/politica-tlp',
   newDocument: '/risorse/nuovo',
   import: '/risorse/importa',
+  reviews: '/risorse/revisioni',
+  review: (id: string) => `/risorse/revisioni/${id}`,
   document: (id: string, tab?: string) => `/risorse/documenti/${id}${tab ? `?tab=${tab}` : ''}`,
   collection: (id: string) => `/risorse?c=${encodeURIComponent(id)}`,
 } as const;

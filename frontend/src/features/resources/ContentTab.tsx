@@ -1,14 +1,43 @@
+import { useEffect, useRef } from 'react';
 import { documentsApi } from '../../api/resources';
-import type { DocumentDetail } from '../../api/types';
-import { Markdown } from '../../components';
+import type { CommentAnchor, DocumentDetail } from '../../api/types';
+import { Button, ContextMenu, Markdown, useContextMenu, useToast } from '../../components';
+import { anchorFromSelection, passageElements } from '../comments/anchor';
 import { formatBytes } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Document.module.css';
 import prose from './Prose.module.css';
 
+interface Props {
+  doc: DocumentDetail;
+  /** Absent for who may not comment. */
+  onComment?: ((anchor: CommentAnchor) => void) | undefined;
+  /** A commented passage to bring into view. */
+  passage?: CommentAnchor | null | undefined;
+}
+
 /** The current text, rendered as untrusted Markdown, and the original file of an import. */
-export function ContentTab({ doc }: { doc: DocumentDetail }) {
+export function ContentTab({ doc, onComment, passage }: Props) {
   const imported = doc.kind === 'imported';
+  const toast = useToast();
+  const menu = useContextMenu<CommentAnchor>();
+  const text = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!passage || !text.current) return;
+    const found = passageElements(text.current, passage);
+    for (const node of found) node.setAttribute('data-passage', '');
+    found[0]?.scrollIntoView?.({ block: 'center' });
+    return () => {
+      for (const node of found) node.removeAttribute('data-passage');
+    };
+  }, [passage, doc.content]);
+
+  const comment = () => {
+    const anchor = anchorFromSelection(text.current);
+    if (anchor) onComment?.(anchor);
+    else toast.show(t('teamwork.comments.selectionMissing'));
+  };
   return (
     <div className="stack">
       {doc.deleted_at ? (
@@ -39,7 +68,47 @@ export function ContentTab({ doc }: { doc: DocumentDetail }) {
         </p>
       ) : null}
       {doc.content.trim() ? (
-        <Markdown className={prose.prose}>{doc.content}</Markdown>
+        <>
+          {onComment ? (
+            <div>
+              <Button
+                size="sm"
+                // Pressing it must not drop the selection it is about.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={comment}
+              >
+                {t('teamwork.comments.selection')}
+              </Button>
+            </div>
+          ) : null}
+          {/* The right click only adds a menu to a selection; the button does the same. */}
+          {/* eslint-disable-next-line jsx-a11y/no-static-element-interactions */}
+          <div
+            ref={text}
+            onContextMenu={(event) => {
+              const anchor = onComment ? anchorFromSelection(text.current) : null;
+              if (!anchor || event.shiftKey) return;
+              menu.bind(anchor).onContextMenu(event);
+            }}
+            onKeyDown={(event) => {
+              const anchor = onComment ? anchorFromSelection(text.current) : null;
+              if (anchor) menu.bind(anchor).onKeyDown(event);
+            }}
+          >
+            <Markdown className={prose.prose}>{doc.content}</Markdown>
+          </div>
+          <ContextMenu
+            menu={menu}
+            label={t('teamwork.comments.selectionMenu')}
+            items={(anchor) => [
+              {
+                id: 'comment',
+                label: t('teamwork.comments.selection'),
+                onSelect: () => onComment?.(anchor),
+              },
+            ]}
+          />
+        </>
       ) : (
         <p className={styles.muted}>{t('resources.content.empty')}</p>
       )}

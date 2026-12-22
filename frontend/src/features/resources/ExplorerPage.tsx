@@ -166,6 +166,18 @@ export function ExplorerPage() {
   }
   if (filters.tag) chip('tag', t('resources.filters.tag'), filters.tag);
   if (filters.title) chip('title', t('resources.filters.title'), filters.title);
+  const reviewOptions = [
+    { value: 'due', label: t('teamwork.review.filterDue') },
+    { value: 'overdue', label: t('teamwork.review.filterOverdue') },
+    { value: 'none', label: t('teamwork.review.filterNone') },
+  ];
+  if (filters.review) {
+    chip(
+      'review',
+      t('teamwork.review.filter'),
+      reviewOptions.find((o) => o.value === filters.review)?.label ?? filters.review,
+    );
+  }
 
   const filterFields = (
     <>
@@ -219,6 +231,13 @@ export function ExplorerPage() {
           { value: 'shared', label: t('resources.visibility.shared') },
         ]}
         onChange={(e) => params.setFilter('visibility', e.target.value)}
+      />
+      <Select
+        label={t('teamwork.review.filter')}
+        placeholder={t('resources.filters.any')}
+        value={filters.review ?? ''}
+        options={reviewOptions}
+        onChange={(e) => params.setFilter('review', e.target.value)}
       />
       <DebouncedField
         label={t('resources.filters.tag')}

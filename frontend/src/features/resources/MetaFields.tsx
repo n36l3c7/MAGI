@@ -36,6 +36,8 @@ interface MetaFieldsProps {
   onChange: (values: MetaValues) => void;
   collections: readonly Collection[];
   canShare: boolean;
+  /** The role may share, but only through a review: not while creating. */
+  reviewNeeded?: boolean;
   titleOptional?: boolean;
   titleHint?: string;
   /** Offers "as written in the file" among the TLP choices. */
@@ -50,6 +52,7 @@ export function MetaFields({
   onChange,
   collections,
   canShare,
+  reviewNeeded,
   titleOptional,
   titleHint,
   allowAsStated,
@@ -105,11 +108,19 @@ export function MetaFields({
           value={values.visibility}
           disabled={disabled}
           hint={t(
-            canShare ? 'resources.fields.visibilityHint' : 'resources.fields.visibilityNoShare',
+            !canShare
+              ? 'resources.fields.visibilityNoShare'
+              : reviewNeeded
+                ? 'resources.fields.visibilityNeedsReview'
+                : 'resources.fields.visibilityHint',
           )}
           options={[
             { value: 'personal', label: visibilityLabel('personal') },
-            { value: 'shared', label: visibilityLabel('shared'), disabled: !canShare },
+            {
+              value: 'shared',
+              label: visibilityLabel('shared'),
+              disabled: !canShare || reviewNeeded === true,
+            },
           ]}
           onChange={(e) => set('visibility', e.target.value as DocumentVisibility)}
         />

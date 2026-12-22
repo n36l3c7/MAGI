@@ -12,6 +12,9 @@ export const ROUTE_ACCESS: Readonly<Record<string, readonly string[]>> = {
   [paths.sessions]: [PERMISSIONS.sessionsUse],
   [paths.resources]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
   [paths.resourcesTlp]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
+  // The queue of sharing requests: who asks (`share_own`) and who decides.
+  [paths.resourcesReviews]: [PERMISSIONS.documentsShareOwn, PERMISSIONS.documentsReview],
+  [paths.sessionTemplates]: [PERMISSIONS.sessionsUse, PERMISSIONS.templatesManage],
   // Same visibility rule as the documents the entities come from.
   [paths.entities]: [PERMISSIONS.documentsReadShared, PERMISSIONS.documentsWriteOwn],
   // GET /providers needs `sessions.use`; `providers.manage` only adds the configuration.

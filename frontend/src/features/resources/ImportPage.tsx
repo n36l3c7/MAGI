@@ -1,3 +1,4 @@
+import { useSharingNeedsReview } from '../reviews/useSharingNeedsReview';
 import { useMutation } from '@tanstack/react-query';
 import { useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -73,6 +74,7 @@ export function ImportPage() {
   const { has } = usePermissions();
   const [params] = useSearchParams();
   const collections = useCollections();
+  const needsReview = useSharingNeedsReview();
   const invalidate = useInvalidateDocuments();
   const input = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState<MetaValues>({
@@ -275,6 +277,7 @@ export function ImportPage() {
             onChange={setValues}
             collections={collections.data ?? []}
             canShare={has(PERMISSIONS.documentsShareOwn)}
+            reviewNeeded={needsReview}
             titleOptional
             titleHint={t('resources.import.titleHint')}
             allowAsStated

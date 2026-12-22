@@ -393,10 +393,10 @@ describe('notifications page', () => {
     const { user } = render('/notifiche');
     const group = await screen.findByRole('group', { name: 'Eventi' });
     const switches = within(group).getAllByRole('switch');
-    expect(switches).toHaveLength(10);
+    expect(switches).toHaveLength(16);
     // Sessions opened to the whole team are opt-in; every kind starts on.
-    switches.slice(0, 9).forEach((s) => expect(s).toBeChecked());
-    expect(switches[9]).not.toBeChecked();
+    switches.slice(0, 15).forEach((s) => expect(s).toBeChecked());
+    expect(switches[15]).not.toBeChecked();
     const save = screen.getByRole('button', { name: 'Salva le preferenze' });
     expect(save).toBeDisabled();
     await user.click(within(group).getByRole('switch', { name: 'Provider non raggiungibili' }));
@@ -406,7 +406,7 @@ describe('notifications page', () => {
     const put = state.calls.find((c) => c.method === 'PUT')!;
     expect(put.path).toBe('/notifications/preferences');
     expect(put.body).toMatchObject({ 'provider.down': false, 'document.changed': true });
-    expect(Object.keys(put.body as object)).toHaveLength(10);
+    expect(Object.keys(put.body as object)).toHaveLength(16);
     expect(await screen.findByText('Preferenze salvate.')).toBeInTheDocument();
     expect(save).toBeDisabled();
   });
