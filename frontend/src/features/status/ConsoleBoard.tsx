@@ -89,6 +89,17 @@ function Hex({ module, bind }: { module: ModuleView; bind: Props['bindModule'] }
         >
           {module.word}
         </text>
+        {module.uptime ? (
+          <text
+            x={pos.x}
+            y={factsY + module.facts.length * 16}
+            className={styles.mo}
+            fontSize="11"
+            {...fit(module.uptime, 'mo', 11, 0, 130)}
+          >
+            {module.uptime}
+          </text>
+        ) : null}
         {module.facts.map((fact, i) => (
           <text
             key={fact}

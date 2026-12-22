@@ -242,19 +242,10 @@ export interface SessionEventsCallbacks {
 /** How a connection to `/events` ended without an error: the stream closed, or access is gone. */
 export type SessionEventsEnd = 'ended' | 'denied';
 
-/**
- * Follows the live channel of a session (`GET /sessions/{id}/events`). Resolves when the
- * stream ends (`ended`), when the server refuses it because access is gone (`denied`: 403 or
- * 404), or quietly on abort. Other failures (network, 5xx, 401) reject with an ApiError.
- */
-export async function streamSessionEvents(
-  sessionId: string,
-  callbacks: SessionEventsCallbacks,
-): Promise<SessionEventsEnd> {
-  const { signal, onOpen, onEvent } = callbacks;
-  let response: Response;
+/** Opens an event stream with GET and the session cookie; null when aborted first. */
+async function openEventStream(url: string, signal: AbortSignal): Promise<Response | null> {
   try {
-    response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/events`, {
+    return await fetch(url, {
       method: 'GET',
       headers: { Accept: 'text/event-stream' },
       credentials: 'same-origin',
@@ -262,19 +253,16 @@ export async function streamSessionEvents(
       signal,
     });
   } catch (cause) {
-    if (signal.aborted) return 'ended';
+    if (signal.aborted) return null;
     throw networkError(cause);
   }
-  if (!response.ok) {
-    const error = await failureFromResponse(response);
-    if (
-      (error.status === 403 || error.status === 404) &&
-      !SESSION_RESTRICTION_CODES.includes(error.code)
-    ) {
-      return 'denied';
-    }
-    throw error;
-  }
+}
+
+/** Reads an open event stream to its end. */
+async function followEvents(
+  response: Response,
+  { signal, onOpen, onEvent }: SessionEventsCallbacks,
+): Promise<'ended'> {
   if (
     !response.body ||
     !(response.headers.get('Content-Type') ?? '').includes('text/event-stream')
@@ -309,4 +297,42 @@ export async function streamSessionEvents(
     reader.releaseLock();
   }
   return 'ended';
+}
+
+/**
+ * Follows the live channel of a session (`GET /sessions/{id}/events`). Resolves when the
+ * stream ends (`ended`), when the server refuses it because access is gone (`denied`: 403 or
+ * 404), or quietly on abort. Other failures (network, 5xx, 401) reject with an ApiError.
+ */
+export async function streamSessionEvents(
+  sessionId: string,
+  callbacks: SessionEventsCallbacks,
+): Promise<SessionEventsEnd> {
+  const response = await openEventStream(
+    `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/events`,
+    callbacks.signal,
+  );
+  if (!response) return 'ended';
+  if (!response.ok) {
+    const error = await failureFromResponse(response);
+    if (
+      (error.status === 403 || error.status === 404) &&
+      !SESSION_RESTRICTION_CODES.includes(error.code)
+    ) {
+      return 'denied';
+    }
+    throw error;
+  }
+  return followEvents(response, callbacks);
+}
+
+/**
+ * Follows the caller's own notifications (`GET /notifications/stream`). Resolves when the
+ * stream ends or on abort; every refusal (401, 404, 429, 5xx) rejects with an ApiError.
+ */
+export async function streamNotificationEvents(callbacks: SessionEventsCallbacks): Promise<void> {
+  const response = await openEventStream(`${API_BASE}/notifications/stream`, callbacks.signal);
+  if (!response) return;
+  if (!response.ok) throw await failureFromResponse(response);
+  await followEvents(response, callbacks);
 }

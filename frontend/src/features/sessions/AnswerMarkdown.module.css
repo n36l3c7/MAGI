@@ -41,3 +41,16 @@
 .chip:hover {
   background: var(--tint-orange-strong);
 }
+
+/* An indicator of a cited document: the answer's own text, underlined as data. */
+.entity {
+  color: inherit;
+  text-decoration: underline dotted var(--color-orange);
+  text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
+}
+
+.entity:hover,
+.entity:focus-visible {
+  background: var(--tint-orange);
+}

@@ -316,6 +316,13 @@ export const resourcesStrings = {
     showUnchanged: 'Mostra anche le righe invariate',
     hiddenLines: '… {count} righe invariate …',
     identical: 'Le due versioni sono identiche.',
+    restore: 'Ripristina questa versione',
+    restoreNamed: 'Ripristina la versione {number}',
+    restoreTitle: 'Ripristinare la versione {number}?',
+    restoreBody:
+      'Il contenuto della versione {number} viene salvato come nuova versione. Le versioni esistenti restano e le citazioni non cambiano.',
+    restoreConfirm: 'Ripristina',
+    restored: 'Versione {number} ripristinata: creata la versione {created}.',
     kind: { same: 'Invariata', added: 'Aggiunta', removed: 'Rimossa' },
   },
   entities: {
@@ -386,6 +393,25 @@ export const resourcesStrings = {
       index: 'Indicizzazione',
     },
     warnings: 'Avvisi dell’importazione',
+    warning: {
+      lines_skipped: 'Righe non riconosciute come indicatori e lasciate fuori: {count}.',
+      patterns_not_converted:
+        'Pattern di indicatori troppo complessi da convertire, riportati come testo: {count}.',
+      tlp_raised:
+        'Il file è marcato TLP:{file}, più restrittivo del TLP:{requested} richiesto: è stato applicato il livello del file.',
+      tlp_marking_ignored:
+        'Nel testo compare la dicitura TLP:{file}, meno restrittiva del livello predefinito: non è stata applicata. Se è corretta, cambia la classificazione a mano.',
+      ocr_memory_limit:
+        'L’OCR ha esaurito i suoi {limit_mb} MB di memoria: pagine non lette {pages}.',
+    },
+    tlpAsStated: 'Come indicato nel file',
+    tlpApplied: 'Classificazione applicata: {tlp}.',
+    tlpSource: {
+      requested: 'È quella che hai scelto.',
+      file: 'È la marcatura scritta nel file.',
+      file_stricter: 'La marcatura del file è più restrittiva di quella scelta.',
+      default: 'Il file non ha una marcatura: è il livello predefinito.',
+    },
     title: 'Importa un file',
     formatsHelp:
       'Formati riconosciuti: PDF, testo, Markdown, STIX 2.1, MISP JSON, elenchi di indicatori CSV/TXT. I PDF scansionati vengono letti con OCR.',
@@ -459,6 +485,7 @@ export const resourcesStrings = {
     extractionTimeout: 'La lettura del PDF ha richiesto troppo tempo ed è stata interrotta.',
     noOriginal: 'Questo documento non ha un file originale.',
     originalMissing: 'Il file originale non è disponibile.',
+    alreadyCurrent: 'Il documento ha già il contenuto di questa versione.',
     versionNotFound: 'Versione non trovata.',
     searchUnavailable:
       'La ricerca non è disponibile: il modello di embedding configurato non corrisponde a quello dell’indice.',

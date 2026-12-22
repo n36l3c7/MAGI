@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { StatusLabel, type ContextMenuHandlers, type StatusLevel } from '../../components';
 import { t } from '../../i18n';
-import { formatDateTime, formatNumber } from '../../lib/format';
+import { formatBytes, formatDateTime, formatNumber } from '../../lib/format';
 import { providersFromDetails, type ProviderCell } from './board';
-import { readBalthasar, readCasper, readMelchior } from './details';
-import { formatAge } from './labels';
+import { readBalthasar, readCasper, readMelchior, readRuntime, readUptime } from './details';
+import { formatAge, uptimeText } from './labels';
 import styles from './StatusPage.module.css';
 
 export function Fact({
@@ -26,8 +26,33 @@ export function Fact({
 
 const dash = '—';
 
+/** Share of time not down, per period; unknown time is written, never counted as up. */
+export function UptimeDetails({ details }: { details: Record<string, unknown> | null }) {
+  const periods = readUptime(details);
+  if (periods.length === 0) return null;
+  return (
+    <div role="group" aria-label={t('status.uptime.title')}>
+      <p className={styles.sub}>{t('status.uptime.title')}</p>
+      <dl className={styles.facts}>
+        {periods.map((u) => (
+          <Fact key={u.period} label={t(`status.uptime.periods.${u.period}`)} data>
+            {uptimeText(u.percent)}
+            {u.percent !== null && u.unknownSeconds >= 60 ? (
+              <span className={styles.note}>
+                {' '}
+                ({t('status.uptime.gap', { time: formatAge(u.unknownSeconds) })})
+              </span>
+            ) : null}
+          </Fact>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 export function CasperDetails({ details }: { details: Record<string, unknown> | null }) {
   const d = readCasper(details);
+  const runtime = readRuntime(details);
   const migrations =
     d.upToDate === null
       ? t('status.details.casper.migrationsUnknown')
@@ -53,6 +78,21 @@ export function CasperDetails({ details }: { details: Record<string, unknown> | 
       <Fact label={t('status.details.casper.migrationsHead')} data>
         {d.head ?? dash}
       </Fact>
+      {runtime.answersInProgress !== null ? (
+        <Fact label={t('status.details.casper.answers')} data>
+          {formatNumber(runtime.answersInProgress)}
+        </Fact>
+      ) : null}
+      {details && 'disk' in details ? (
+        <Fact label={t('status.details.casper.disk')} data>
+          {runtime.disk
+            ? t('status.details.casper.diskValue', {
+                free: formatBytes(runtime.disk.free),
+                total: formatBytes(runtime.disk.total),
+              })
+            : dash}
+        </Fact>
+      ) : null}
     </dl>
   );
 }

@@ -1,7 +1,12 @@
 /** Italian strings of wave 13: usage and costs, instance settings, locality, prices, TLP policy. */
 export const governanceStrings = {
   tabs: { usage: 'Consumi', settings: 'Impostazioni' },
-  palette: { usage: 'Consumi', settings: 'Impostazioni', myUsage: 'I miei consumi', tlp: 'Politica TLP' },
+  palette: {
+    usage: 'Consumi',
+    settings: 'Impostazioni',
+    myUsage: 'I miei consumi',
+    tlp: 'Politica TLP',
+  },
   usage: {
     description: 'Risposte, token e costi per periodo, raggruppati come preferisci.',
     myTitle: 'I miei consumi',
@@ -29,7 +34,8 @@ export const governanceStrings = {
     invalidRange: 'La data iniziale è dopo quella finale.',
     bars: 'Token per giorno',
     barLabel: '{label}: {tokens} token',
-    barsNote: 'Token in ingresso e in uscita, giorno per giorno. I valori esatti sono nella tabella.',
+    barsNote:
+      'Token in ingresso e in uscita, giorno per giorno. I valori esatti sono nella tabella.',
     menu: { label: 'Azioni sulla riga dei consumi', copy: 'Copia i valori' },
     copyFailed: 'Non riesco a copiare negli appunti.',
     copied: 'Valori copiati.',
@@ -84,7 +90,11 @@ export const governanceStrings = {
       set: 'impostato',
       unset: 'non impostato',
     },
-    menu: { label: 'Azioni sull’impostazione', reset: 'Ripristina il predefinito', copyKey: 'Copia la chiave' },
+    menu: {
+      label: 'Azioni sull’impostazione',
+      reset: 'Ripristina il predefinito',
+      copyKey: 'Copia la chiave',
+    },
     copied: 'Chiave copiata.',
     copyFailed: 'Non riesco a copiare negli appunti.',
     empty: 'Nessuna impostazione disponibile.',
@@ -115,11 +125,13 @@ export const governanceStrings = {
       ocr_enabled: 'Riconoscimento del testo nelle immagini',
       ocr_max_pages: 'Pagine massime per l’OCR',
       ocr_timeout_seconds: 'Tempo massimo dell’OCR (secondi)',
+      ocr_memory_mb: 'Memoria massima dell’OCR (MB)',
       floor_idle_seconds: 'Secondi di inattività prima di perdere la parola',
       draft_min_interval_ms: 'Intervallo minimo tra le bozze (ms)',
       draft_max_chars: 'Lunghezza massima di una bozza (caratteri)',
       provider_health_interval_seconds: 'Intervallo del controllo dei provider (secondi)',
       status_cache_seconds: 'Durata della cache dello stato (secondi)',
+      status_history_days: 'Conservazione dello storico dello stato (giorni)',
       model_knowledge_default: 'Conoscenza del modello: valore predefinito',
       chat_max_tokens: 'Token massimi di una risposta',
       currency: 'Valuta dei costi',
@@ -130,7 +142,8 @@ export const governanceStrings = {
       context_safety_margin: 'Token lasciati liberi per non sforare il limite del modello.',
       context_retrieved_limit: 'Quanti passaggi trovati entrano al massimo nel contesto.',
       context_pinned_chunks: 'Quanti passaggi di ogni documento fissato entrano nel contesto.',
-      context_followup_words: 'Sotto questo numero di parole una domanda è un seguito della precedente.',
+      context_followup_words:
+        'Sotto questo numero di parole una domanda è un seguito della precedente.',
       session_max_pinned: 'Quanti documenti si possono fissare in una sessione.',
       chat_history_token_budget: 'Token della storia della sessione che restano nel contesto.',
       search_rrf_k: 'Costante usata per fondere i risultati dei rami di ricerca.',
@@ -143,12 +156,16 @@ export const governanceStrings = {
       ocr_enabled: 'Legge il testo delle pagine scansionate.',
       ocr_max_pages: 'Oltre queste pagine l’OCR non viene eseguito.',
       ocr_timeout_seconds: 'Dopo questo tempo l’OCR di un file viene interrotto.',
+      ocr_memory_mb:
+        'Memoria che ogni programma di OCR può usare; 0 toglie il limite. Non vale su Windows.',
       floor_idle_seconds: 'Dopo questa inattività chi ha la parola la perde.',
       draft_min_interval_ms: 'Tempo minimo tra due invii della bozza in tempo reale.',
       draft_max_chars: 'Oltre questa lunghezza la bozza non viene condivisa.',
       provider_health_interval_seconds: 'Ogni quanto si controlla se i provider rispondono.',
       status_cache_seconds: 'Per quanto tempo la pagina Stato riusa l’ultima misura.',
-      model_knowledge_default: 'Se le nuove sessioni possono usare le conoscenze del modello oltre ai documenti.',
+      status_history_days: 'Dopo quanti giorni i cambi di stato vengono cancellati.',
+      model_knowledge_default:
+        'Se le nuove sessioni possono usare le conoscenze del modello oltre ai documenti.',
       chat_max_tokens: 'Lunghezza massima di una risposta del modello.',
       currency: 'Codice della valuta dei prezzi: tre lettere maiuscole, per esempio EUR.',
       api_key_max_days: 'Dopo quanti giorni una chiave API scade al massimo.',
@@ -239,6 +256,7 @@ export const governanceStrings = {
     unknownSetting: 'Impostazione sconosciuta o non modificabile qui.',
     validation: 'Alcuni valori non sono validi.',
     invalidDate: 'Intervallo di date non valido (massimo cinque anni).',
-    localityNotLocal: 'Questo provider non ha un indirizzo locale: può essere solo fidato o esterno.',
+    localityNotLocal:
+      'Questo provider non ha un indirizzo locale: può essere solo fidato o esterno.',
   },
 } as const;

@@ -175,6 +175,10 @@ export interface ReadRow {
   id: string;
   label: string;
   value: string;
+  /** Compact forms, used in the drawing when the full row does not fit on one line. */
+  short?: { label?: string; value?: string };
+  /** Left out first when the block does not fit. */
+  optional?: boolean;
 }
 
 export interface ReadBlock {
@@ -204,30 +208,59 @@ export function cut(text: string, width: number, size: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 }
 
+/** The smallest space between a label and its value on one line. */
+const ROW_SPACE = 8;
+
 /**
- * Stacks the read-out blocks in `area`, in order. A block that does not fit is left out
- * whole; a list keeps the rows that fit. No row is ever drawn cut in half.
+ * Stacks the read-out blocks in `area`, in order. A row of a block that is not a list stays
+ * on one line, in its compact form if need be; a block that cannot do that, or does not fit,
+ * is left out whole (after giving up its optional rows). A list puts the label over the value
+ * and keeps the rows that fit. No row is ever drawn cut in half.
  */
 export function fitReadouts(area: Rect, blocks: readonly ReadBlock[], ts: number): PlacedBlock[] {
   const size = 11 * ts;
   const line = 16 * ts;
   const head = 24 * ts;
   const bottom = area.y + area.height;
+  const fits = (label: string, value: string) =>
+    (label.length + value.length) * size * ADVANCE + ROW_SPACE <= area.width;
+  const oneLine = (row: ReadRow): ReadRow | null => {
+    const value = row.short?.value ?? row.value;
+    const label = row.short?.label ?? row.label;
+    // The full row first, then the compact value, then both compact.
+    const forms: [string, string][] = [
+      [row.label, row.value],
+      [row.label, value],
+      [label, value],
+    ];
+    const found = forms.find((form) => fits(...form));
+    return found ? { ...row, label: found[0], value: found[1] } : null;
+  };
   const placed: PlacedBlock[] = [];
   let top = area.y;
   for (const block of blocks) {
+    let rows: PlacedRow[] = [];
     let y = top + head;
-    const rows: PlacedRow[] = [];
-    for (const row of block.rows) {
-      const stacked =
-        block.list === true ||
-        (row.label.length + row.value.length) * size * ADVANCE + GAP > area.width;
-      const next = y + line * (stacked ? 2 : 1) + (block.list ? 4 * ts : 0);
-      if (next > bottom) break;
-      rows.push({ ...row, y, stacked });
-      y = next;
+    if (block.list) {
+      for (const row of block.rows) {
+        const next = y + line * 2 + 4 * ts;
+        if (next > bottom) break;
+        rows.push({ ...row, y, stacked: true });
+        y = next;
+      }
+    } else {
+      let wanted = block.rows.map(oneLine);
+      if (wanted.includes(null) || y + line * wanted.length > bottom) {
+        wanted = block.rows.filter((row) => !row.optional).map(oneLine);
+      }
+      if (wanted.includes(null) || y + line * wanted.length > bottom) continue;
+      rows = (wanted as ReadRow[]).map((row) => {
+        const at = y;
+        y += line;
+        return { ...row, y: at, stacked: false };
+      });
     }
-    if (rows.length === 0 || (!block.list && rows.length < block.rows.length)) continue;
+    if (rows.length === 0) continue;
     placed.push({ id: block.id, title: block.title, y: top, height: y - top, rows });
     top = y + GAP;
   }

@@ -413,7 +413,8 @@ export interface DocumentImport {
   collection_id: Uuid;
   title?: string;
   doc_type?: DocType;
-  tlp?: Tlp;
+  /** `as_stated`: use the marking written in the file. */
+  tlp?: Tlp | 'as_stated';
   visibility?: DocumentVisibility;
   tags?: string[];
 }
@@ -929,8 +930,8 @@ export type StreamPhase = 'melchior' | 'at_field' | 'balthasar';
 
 export type PhaseEvent =
   | { phase: 'melchior'; warnings: string[]; personal_sources_disabled: boolean }
-  | { phase: 'at_field'; excluded: AtFieldExcluded[] }
-  | { phase: 'balthasar' };
+  | { phase: 'at_field'; excluded: AtFieldExcluded[]; retrieved_count?: number }
+  | { phase: 'balthasar'; retrieved_count?: number };
 
 export interface DoneCitation {
   label: string;
@@ -1026,5 +1027,55 @@ export interface SessionSearchItem {
 
 export interface SessionSearchPage {
   items: SessionSearchItem[];
+  total: number;
+}
+
+// --- import outcome ----------------------------------------------------------------------
+
+export interface ImportWarning {
+  /** `lines_skipped`, `patterns_not_converted`, `tlp_raised`, `ocr_memory_limit`, or newer. */
+  code: string;
+  params: Record<string, string | number>;
+  /** English sentence, shown for a code this client does not know. */
+  message: string;
+}
+
+/** Why the imported document has its TLP. */
+export type TlpSource = 'requested' | 'file' | 'file_stricter' | 'default';
+
+export type ImportResult = DocumentSummary & {
+  warnings?: ImportWarning[];
+  tlp_source?: TlpSource;
+};
+
+// --- entities of an answer (`GET /messages/{id}/entities`) --------------------------------
+
+export interface AnswerEntity {
+  id: Uuid;
+  type: string;
+  /** Normalised: the text may write it defanged or in another case. */
+  value: string;
+}
+
+export interface AnswerEntities {
+  message_id: Uuid;
+  items: AnswerEntity[];
+}
+
+// --- status history (`GET /status/history`) ----------------------------------------------
+
+export interface StatusEvent {
+  id: number;
+  at: IsoDateTime;
+  module: 'casper' | 'melchior' | 'balthasar';
+  /** `module`, or `provider:<id>`. */
+  check_name: string;
+  from_state: ModuleLevel | null;
+  to_state: ModuleLevel;
+  detail: string;
+}
+
+export interface StatusHistory {
+  items: StatusEvent[];
   total: number;
 }

@@ -15,6 +15,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { AnswerFeedback } from './AnswerFeedback';
+import { AnswerBody } from './AnswerBody';
 import { AnswerMarkdown, type CitationInfo } from './AnswerMarkdown';
 import { streamErrorText } from './errors';
 import { GroundingTag } from './GroundingTag';
@@ -416,13 +417,14 @@ function AssistantBubble({
         at={message.created_at}
       />
       {message.content ? (
-        <AnswerMarkdown
+        <AnswerBody
+          messageId={message.id}
           citations={citations}
           onOpenCitation={onOpenCitation}
           bindCitation={citationMenu.bind}
         >
           {message.content}
-        </AnswerMarkdown>
+        </AnswerBody>
       ) : null}
       {message.status === 'error' && message.error_kind === 'at_field' ? <Barrier /> : null}
       {status ? (
@@ -508,7 +510,13 @@ function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
   const tlpDocuments = live.excluded
     .filter(isTlpExclusion)
     .reduce((sum, c) => sum + (c.count ?? 0), 0);
-  const figures: { at_field?: string; balthasar?: string } = {};
+  const figures: { melchior?: string; at_field?: string; balthasar?: string } = {};
+  if (live.retrieved !== null) {
+    figures.melchior =
+      live.retrieved === 1
+        ? t('phases.passagesOne')
+        : t('phases.passagesMany', { count: live.retrieved });
+  }
   if (collections > 0) {
     figures.at_field =
       collections === 1

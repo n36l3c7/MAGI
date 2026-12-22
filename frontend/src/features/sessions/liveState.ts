@@ -17,6 +17,8 @@ export interface LiveAnswer {
   personalSourcesDisabled: boolean;
   excluded: AtFieldExcluded[];
   text: string;
+  /** Passages found by the search, as far as this reader may know; null when not told. */
+  retrieved: number | null;
   /** This reader may not see the answer: no text is ever shown. */
   withheld: boolean;
   /** An `answer.error` code, or null. */
@@ -85,6 +87,7 @@ function freshAnswer(messageId: Uuid, askerId: Uuid | null): LiveAnswer {
     personalSourcesDisabled: false,
     excluded: [],
     text: '',
+    retrieved: null,
     withheld: false,
     errorKind: null,
     finished: false,
@@ -128,6 +131,8 @@ function applyAnswerEvent(
       };
     case 'answer.phase': {
       const event = data as unknown as PhaseEvent;
+      const count = data['retrieved_count'];
+      const retrieved = typeof count === 'number' ? count : current.retrieved;
       if (event.phase === 'melchior') {
         return {
           ...state,
@@ -142,11 +147,11 @@ function applyAnswerEvent(
       if (event.phase === 'at_field') {
         return {
           ...state,
-          live: { ...current, phase: 'at_field', excluded: event.excluded ?? [] },
+          live: { ...current, phase: 'at_field', excluded: event.excluded ?? [], retrieved },
         };
       }
       if (event.phase === 'balthasar') {
-        return { ...state, live: { ...current, phase: 'balthasar' } };
+        return { ...state, live: { ...current, phase: 'balthasar', retrieved } };
       }
       return state;
     }

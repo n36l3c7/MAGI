@@ -4,8 +4,8 @@ import { statusText, type StatusLevel } from '../../components';
 import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { MODULE_IDS, type ModuleId } from '../shell/useSystemStatus';
-import { readBalthasar, readCasper, readMelchior } from './details';
-import { reasonText } from './labels';
+import { readBalthasar, readCasper, readMelchior, readUptime } from './details';
+import { reasonText, uptimeText } from './labels';
 
 export type QueryState = 'pending' | 'error' | 'success';
 
@@ -135,6 +135,8 @@ export interface ModuleView {
   reason: string | null;
   /** Up to two short facts that come from the payload. */
   facts: string[];
+  /** "24h 99,9%", when the payload has the uptime. */
+  uptime: string | null;
 }
 
 function casperFacts(details: Record<string, unknown> | null): string[] {
@@ -197,6 +199,7 @@ export function buildModules(data: SystemStatusResponse | undefined): ModuleView
         : id === 'melchior'
           ? melchiorFacts(details)
           : balthasarFacts(details);
+    const day = readUptime(details).find((u) => u.period === '24h');
     return {
       id,
       name: t(`modules.${id}`),
@@ -205,6 +208,7 @@ export function buildModules(data: SystemStatusResponse | undefined): ModuleView
       word: levelWord(level),
       reason: module ? reasonText(module.label, module.status) : null,
       facts,
+      uptime: day ? t('status.uptime.line', { value: uptimeText(day.percent) }) : null,
     };
   });
 }

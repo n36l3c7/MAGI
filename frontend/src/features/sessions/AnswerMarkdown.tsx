@@ -1,7 +1,10 @@
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import type { AnswerEntity } from '../../api/types';
 import type { ContextMenuHandlers } from '../../components';
 import { Markdown, Tooltip } from '../../components';
 import { t } from '../../i18n';
+import { entityPaths } from '../entities/paths';
 import styles from './AnswerMarkdown.module.css';
 
 /** A source cited by an answer, as the thread knows it. */
@@ -21,6 +24,9 @@ interface AnswerMarkdownProps {
   onOpenCitation?: (citation: CitationInfo) => void;
   /** Context-menu handlers for a chip (right click, Shift+F10). */
   bindCitation?: (citation: CitationInfo) => ContextMenuHandlers;
+  /** Indicators of the cited documents: where the text writes one, it links to its page. */
+  entities?: readonly AnswerEntity[] | undefined;
+  bindEntity?: (entity: { type: string; value: string }) => ContextMenuHandlers;
 }
 
 /**
@@ -33,6 +39,8 @@ export function AnswerMarkdown({
   citations = [],
   onOpenCitation,
   bindCitation,
+  entities,
+  bindEntity,
 }: AnswerMarkdownProps) {
   const byLabel = useMemo(() => new Map(citations.map((c) => [c.label, c])), [citations]);
   const labels = useMemo(() => [...byLabel.keys()], [byLabel]);
@@ -60,5 +68,27 @@ export function AnswerMarkdown({
     },
     [byLabel, onOpenCitation, bindCitation],
   );
-  return <Markdown citations={{ labels, render }}>{children}</Markdown>;
+  const marks = useMemo(
+    () =>
+      entities && entities.length > 0
+        ? {
+            items: entities,
+            render: (entity: { type: string; value: string }, content: ReactNode) => (
+              <Link
+                to={entityPaths.entity(entity.type, entity.value)}
+                className={styles.entity}
+                {...bindEntity?.(entity)}
+              >
+                {content}
+              </Link>
+            ),
+          }
+        : null,
+    [entities, bindEntity],
+  );
+  return (
+    <Markdown citations={{ labels, render }} {...(marks ? { entities: marks } : {})}>
+      {children}
+    </Markdown>
+  );
 }

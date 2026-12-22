@@ -3,7 +3,7 @@ import { useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { documentsApi } from '../../api/resources';
-import { PERMISSIONS, type DocumentSummary } from '../../api/types';
+import { PERMISSIONS, type ImportResult, type ImportWarning } from '../../api/types';
 import {
   Button,
   EmptyState,
@@ -15,10 +15,11 @@ import {
   LinkButton,
 } from '../../components';
 import { formatBytes } from '../../lib/format';
-import { t } from '../../i18n';
+import { it, t } from '../../i18n';
 import styles from './Import.module.css';
 import doc from './Document.module.css';
 import { useCollections, useInvalidateDocuments } from './hooks';
+import { tlpLabel } from './labels';
 import { DEFAULT_META, MetaFields, type MetaValues } from './MetaFields';
 import { resourceErrorMessage } from './messages';
 import { resourcePaths } from './paths';
@@ -56,6 +57,18 @@ export function checkFile(file: File): string | null {
   return null;
 }
 
+const IMPORT_META: MetaValues = { ...DEFAULT_META, tlp: 'as_stated' };
+
+/** The Italian sentence of a known warning; the server's own for a code we do not know. */
+function warningText(warning: ImportWarning): string {
+  const known: Record<string, string> = it.resources.import.warning;
+  const template = Object.hasOwn(known, warning.code) ? known[warning.code] : undefined;
+  if (!template) return warning.message;
+  return template.replace(/\{(\w+)\}/g, (match, key: string) =>
+    String(warning.params?.[key] ?? match),
+  );
+}
+
 export function ImportPage() {
   const { has } = usePermissions();
   const [params] = useSearchParams();
@@ -63,16 +76,14 @@ export function ImportPage() {
   const invalidate = useInvalidateDocuments();
   const input = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState<MetaValues>({
-    ...DEFAULT_META,
+    ...IMPORT_META,
     collectionId: params.get('c') ?? '',
   });
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [errors, setErrors] = useState<{ collection?: string }>({});
   const [dragging, setDragging] = useState(false);
-  const [imported, setImported] = useState<(DocumentSummary & { warnings?: string[] }) | null>(
-    null,
-  );
+  const [imported, setImported] = useState<ImportResult | null>(null);
 
   const send = useMutation({
     mutationFn: (selected: File) =>
@@ -163,12 +174,18 @@ export function ImportPage() {
           ) : (
             <p className={doc.muted}>{t('resources.import.indexing')}</p>
           )}
+          {imported.tlp_source ? (
+            <p data-testid="import-tlp">
+              {t('resources.import.tlpApplied', { tlp: tlpLabel(imported.tlp) })}{' '}
+              {t(`resources.import.tlpSource.${imported.tlp_source}`)}
+            </p>
+          ) : null}
           {imported.warnings && imported.warnings.length > 0 ? (
             <div role="note" className={doc.notice}>
               <strong>{t('resources.import.warnings')}</strong>
               <ul className={styles.warnings}>
-                {imported.warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                {imported.warnings.map((warning, index) => (
+                  <li key={`${warning.code}-${index}`}>{warningText(warning)}</li>
                 ))}
               </ul>
             </div>
@@ -181,7 +198,7 @@ export function ImportPage() {
               onClick={() => {
                 setImported(null);
                 setFile(null);
-                setValues({ ...DEFAULT_META, collectionId: values.collectionId });
+                setValues({ ...IMPORT_META, collectionId: values.collectionId });
                 send.reset();
               }}
             >
@@ -260,6 +277,7 @@ export function ImportPage() {
             canShare={has(PERMISSIONS.documentsShareOwn)}
             titleOptional
             titleHint={t('resources.import.titleHint')}
+            allowAsStated
             errors={errors}
             disabled={send.isPending}
           />

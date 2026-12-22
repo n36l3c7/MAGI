@@ -220,6 +220,7 @@ export const teamStrings = {
       'document.created': 'Documento creato',
       'document.imported': 'Documento importato',
       'document.content_updated': 'Contenuto del documento modificato',
+      'document.version_restored': 'Versione ripristinata',
       'document.metadata_updated': 'Metadati del documento modificati',
       'document.visibility_changed': 'Visibilità del documento cambiata',
       'document.deleted': 'Documento eliminato',

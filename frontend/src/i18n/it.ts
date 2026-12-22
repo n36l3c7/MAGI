@@ -84,6 +84,8 @@ export const it = {
   phases: {
     label: 'Fasi della risposta',
     melchior: 'Melchior',
+    passagesOne: '1 passaggio',
+    passagesMany: '{count} passaggi',
     at_field: 'AT Field',
     balthasar: 'Balthasar',
     idle: 'in attesa',

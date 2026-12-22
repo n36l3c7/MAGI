@@ -8,19 +8,23 @@ import {
   Badge,
   Button,
   Checkbox,
+  ConfirmDialog,
   ContextMenu,
   DataTable,
   Markdown,
   Pagination,
   Skeleton,
   useContextMenu,
+  useToast,
   type Column,
 } from '../../components';
 import { useDocumentExport } from '../export/useDocumentExport';
 import { formatBytes, formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
+import { documentCapabilities } from './capabilities';
 import { DiffView } from './DiffView';
 import styles from './Document.module.css';
+import { useInvalidateDocuments } from './hooks';
 import { resourceErrorMessage } from './messages';
 import prose from './Prose.module.css';
 
@@ -121,7 +125,10 @@ function Compare({
 }
 
 export function VersionsTab({ doc }: { doc: DocumentDetail }) {
-  const { me } = usePermissions();
+  const { me, has } = usePermissions();
+  const toast = useToast();
+  const invalidate = useInvalidateDocuments();
+  const [restoring, setRestoring] = useState<number | null>(null);
   const [offset, setOffset] = useState(0);
   const [viewing, setViewing] = useState<number | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
@@ -138,6 +145,20 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
     queryFn: ({ signal }) => documentsApi.versions(doc.id, { limit: LIMIT, offset }, { signal }),
     retry: false,
   });
+
+  // Shown to whoever may edit; the server checks again.
+  const canEdit = documentCapabilities(has, doc).edit;
+  const restorable = (v: DocumentVersion) => canEdit && v.id !== doc.current_version_id;
+
+  const restore = async (number: number) => {
+    const saved = await documentsApi.restoreVersion(doc.id, number);
+    await invalidate();
+    setViewing(null);
+    setComparing(null);
+    setPicked([]);
+    setOffset(0);
+    toast.show(t('resources.versions.restored', { number, created: saved.version_number }));
+  };
 
   const author = (version: DocumentVersion): string => {
     if (version.created_by === null) return t('resources.versions.unknownAuthor');
@@ -207,12 +228,22 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
       header: <span className="sr-only">{t('resources.trash.actions')}</span>,
       headerText: t('resources.trash.actions'),
       render: (v) => (
-        <Button
-          aria-label={t('resources.versions.viewNamed', { number: v.number })}
-          onClick={() => view(v.number)}
-        >
-          {t('resources.versions.view')}
-        </Button>
+        <span className={styles.actionsRow}>
+          <Button
+            aria-label={t('resources.versions.viewNamed', { number: v.number })}
+            onClick={() => view(v.number)}
+          >
+            {t('resources.versions.view')}
+          </Button>
+          {restorable(v) ? (
+            <Button
+              aria-label={t('resources.versions.restoreNamed', { number: v.number })}
+              onClick={() => setRestoring(v.number)}
+            >
+              {t('resources.versions.restore')}
+            </Button>
+          ) : null}
+        </span>
       ),
     },
   ];
@@ -301,8 +332,30 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
                 },
               ]
             : []),
+          ...(restorable(v)
+            ? [
+                {
+                  id: 'restore',
+                  label: t('resources.versions.restore'),
+                  separated: true,
+                  onSelect: () => setRestoring(v.number),
+                },
+              ]
+            : []),
         ]}
       />
+      {restoring !== null ? (
+        <ConfirmDialog
+          title={t('resources.versions.restoreTitle', { number: restoring })}
+          objectName={`${doc.title} · ${t('resources.versions.label', { number: restoring })}`}
+          confirmLabel={t('resources.versions.restoreConfirm')}
+          errorMessage={resourceErrorMessage}
+          onConfirm={() => restore(restoring)}
+          onClose={() => setRestoring(null)}
+        >
+          <p>{t('resources.versions.restoreBody', { number: restoring })}</p>
+        </ConfirmDialog>
+      ) : null}
       {viewing !== null ? (
         <VersionView doc={doc} number={viewing} onClose={() => setViewing(null)} />
       ) : null}

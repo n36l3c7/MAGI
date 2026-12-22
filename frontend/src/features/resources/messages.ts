@@ -30,6 +30,7 @@ const CODE_MESSAGES: Record<string, StringKey> = {
   no_original: 'resources.errors.noOriginal',
   original_missing: 'resources.errors.originalMissing',
   version_not_found: 'resources.errors.versionNotFound',
+  already_current: 'resources.errors.alreadyCurrent',
   embedding_model_mismatch: 'resources.errors.searchUnavailable',
   [ErrorCode.permissionDenied]: 'resources.errors.forbidden',
   [ErrorCode.network]: 'common.networkError',
