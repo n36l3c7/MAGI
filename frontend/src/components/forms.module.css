@@ -37,7 +37,7 @@
   width: 100%;
   min-height: var(--target);
   padding: var(--space-2) var(--space-3);
-  background: #0d0d0d;
+  background: var(--color-sidebar);
   border: 1px solid var(--color-control);
   border-bottom-width: 2px;
   border-radius: var(--radius);
@@ -100,7 +100,7 @@ textarea.control {
   height: 1.25rem;
   margin: 0;
   flex: none;
-  background: #0d0d0d;
+  background: var(--color-sidebar);
   border: 1px solid var(--color-control);
   border-radius: var(--radius);
   cursor: pointer;
@@ -125,7 +125,7 @@ textarea.control {
 
 .choice input[type='checkbox']:indeterminate {
   background: linear-gradient(var(--color-orange), var(--color-orange)) center / 60% 2px no-repeat
-    #0d0d0d;
+    var(--color-sidebar);
 }
 
 .choice input:disabled {
@@ -156,7 +156,7 @@ textarea.control {
   left: 3px;
   width: 0.9rem;
   height: 0.9rem;
-  background: #bbb;
+  background: var(--color-text-muted);
   border: 0;
   transform: none;
   transition: transform 120ms;

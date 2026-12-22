@@ -293,3 +293,21 @@ describe('navigation and palette', () => {
     expect(router.state.location.search).toBe('?v=evil.example.com');
   });
 });
+
+describe('entity page session rows', () => {
+  it('offers the actions of the row from its context menu, by keyboard too', async () => {
+    const { user, router } = renderResources(
+      `/entita/ip?v=${encodeURIComponent(IP)}`,
+      undefined,
+      () => mockEntities(),
+    );
+    const list = await screen.findByRole('list', { name: /Sessioni/ });
+    const row = within(list).getByRole('listitem');
+    row.focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    const menu = await screen.findByRole('menu');
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(3);
+    await user.click(within(menu).getAllByRole('menuitem')[0]!);
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sessioni/s1'));
+  });
+});

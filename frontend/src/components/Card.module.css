@@ -33,6 +33,11 @@
   border-top: 2px solid var(--color-orange);
 }
 
+.stripe {
+  --cut-line: var(--color-orange);
+  border-top: 2px solid var(--color-orange);
+}
+
 .head {
   display: flex;
   align-items: center;

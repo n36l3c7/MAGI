@@ -15,7 +15,7 @@ function serve(body: SystemStatusResponse, permissions: string[] = MEMBER) {
   server.use(http.get('/api/v1/status', () => HttpResponse.json(body)));
 }
 
-const board = () => document.querySelector('svg[role="img"]') as SVGSVGElement;
+const board = () => document.querySelector('svg[aria-label]') as SVGSVGElement;
 const inBoard = () => within(board() as unknown as HTMLElement);
 
 const indicators = () => document.querySelectorAll('[data-indicator]');
@@ -120,7 +120,7 @@ describe('Console view: layout and data', () => {
     await screen.findByRole('heading', { name: 'Vista console' });
     await waitFor(() => expect(indicators()).toHaveLength(8));
     expect(inBoard().getByText('01')).toBeInTheDocument();
-    expect(inBoard().getByText('Database')).toBeInTheDocument();
+    expect(inBoard().getAllByText('Database').length).toBeGreaterThan(0);
     expect(inBoard().getAllByText('Fermo').length).toBeGreaterThan(0);
     for (const title of ['STATO', 'VERDETTO']) {
       expect(inBoard().getByText(new RegExp(`^${title}$`, 'i'))).toBeInTheDocument();
@@ -328,6 +328,21 @@ describe('Console view: auto-refresh', () => {
 });
 
 describe('Console view: context menu', () => {
+  it('reaches the hexagons of the drawing by keyboard', async () => {
+    serve(makeStatus());
+    const { user } = renderApp('/stato/console');
+    await screen.findByRole('heading', { name: 'Vista console' });
+    const hexagon = await screen.findByRole('group', { name: /^Melchior: Operativo/ });
+    expect(hexagon).toHaveAttribute('tabindex', '0');
+    (hexagon as HTMLElement).focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(hexagon).toHaveFocus();
+    fireEvent.keyDown(hexagon, { key: 'ContextMenu' });
+    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
+  });
+
   it('opens on a module hexagon', async () => {
     serve(makeStatus());
     renderApp('/stato/console');

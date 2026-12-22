@@ -60,6 +60,8 @@ export function CollectionsSlot() {
   const onExplorer = location.pathname === resourcePaths.root;
   const inTrash = location.pathname === resourcePaths.trash;
   const selected = onExplorer ? params.get('c') : null;
+  // A review list has its own entry: "all documents" is not the current page there.
+  const onAll = onExplorer && !selected && !params.get('review');
   const list = collections.data ?? [];
   const active = list.filter((c) => c.archived_at === null);
   const archived = list.filter((c) => c.archived_at !== null);
@@ -72,8 +74,8 @@ export function CollectionsSlot() {
           <li>
             <Link
               to={resourcePaths.root}
-              className={cx(styles.link, onExplorer && !selected && styles.active)}
-              aria-current={onExplorer && !selected ? 'page' : undefined}
+              className={cx(styles.link, onAll && styles.active)}
+              aria-current={onAll ? 'page' : undefined}
             >
               <span className={styles.name}>{t('resources.collections.all')}</span>
               {collections.data ? (

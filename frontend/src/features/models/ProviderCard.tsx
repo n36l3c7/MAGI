@@ -15,7 +15,7 @@ import {
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
-import { formatDateTime } from '../../lib/format';
+import { formatDateTime, formatNumber } from '../../lib/format';
 import { resourcePaths } from '../resources/paths';
 import { modelsErrorMessage } from './messages';
 import { localityLabel } from './GovernanceSections';
@@ -43,7 +43,14 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
   const state = providerState(provider);
   const allowing = collections?.filter((c) => c.allowed_providers.includes(provider.id)) ?? [];
   const [open, setOpen] = useState(false);
-  const models = useProviderModels(provider, open);
+  // Asked for every enabled provider, so that the card can say how many there are.
+  const models = useProviderModels(provider, open || provider.enabled);
+  const modelCount =
+    !provider.enabled || models.isError
+      ? '—'
+      : models.data
+        ? formatNumber(models.data.length)
+        : '…';
   const toggle = useEnableToggle(provider);
   const test = useProviderTest(provider);
   const menu = useContextMenu<Provider>();
@@ -71,17 +78,13 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
   return (
     <Card
       role="article"
-      aria-labelledby={titleId}
+      headingId={titleId}
       headingLevel={2}
       className={cx(styles.card, !provider.enabled && styles.disabled)}
       data-enabled={provider.enabled}
       tabIndex={0}
       {...menu.bind(provider)}
-      title={
-        <span id={titleId} className={styles.identity}>
-          {provider.display_name}
-        </span>
-      }
+      title={<span className={styles.identity}>{provider.display_name}</span>}
       actions={<Badge mono>{kindLabel(provider.kind)}</Badge>}
       footer={
         <>
@@ -142,7 +145,7 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
             : []),
           {
             label: t('models.facts.models'),
-            value: models.data ? String(models.data.length) : '—',
+            value: modelCount,
           },
           {
             label: t('models.collections.title'),
@@ -152,9 +155,6 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
       />
 
       <div className={styles.allowed}>
-        <p className={styles.allowedTitle} aria-hidden="true">
-          {t('models.collections.title')}
-        </p>
         {collections === null ? (
           <p className={styles.muted}>{t('models.collections.unavailable')}</p>
         ) : allowing.length === 0 ? (

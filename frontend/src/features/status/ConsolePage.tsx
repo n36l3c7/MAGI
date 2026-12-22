@@ -48,7 +48,7 @@ const RING = 2 * Math.PI * 9;
 /** Full-screen console view of the status: one drawn board that fills the whole screen. */
 export function ConsolePage() {
   const { query, model } = useBoard({ providerFallback: true, poll: false });
-  const data = useConsoleData();
+  const data = useConsoleData(query.data?.detailed === true);
   const queryClient = useQueryClient();
   const refresh = useCallback(() => {
     for (const queryKey of REFRESHED) void queryClient.invalidateQueries({ queryKey });
@@ -153,14 +153,17 @@ export function ConsolePage() {
           <ConsoleStack
             model={model}
             collections={collections}
-            blocks={[...readouts.left, ...readouts.right]}
+            blocks={readouts}
             bindModule={(id) => moduleMenu.bind(id)}
             bindProvider={(cell) => providerMenu.bind(cell)}
           />
         ) : (
           <ConsoleBoard
             model={model}
-            layout={computeLayout(size.width, size.height)}
+            layout={computeLayout(size.width, size.height, {
+              checks: model.indicators.length,
+              cells: model.providers.length + collections.length,
+            })}
             collections={collections}
             readouts={readouts}
             bindModule={(id) => moduleMenu.bind(id)}

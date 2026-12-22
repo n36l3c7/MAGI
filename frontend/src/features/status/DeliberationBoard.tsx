@@ -14,9 +14,6 @@ interface Props {
 
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
-const asSvg = (handlers: ContextMenuHandlers | undefined) =>
-  (handlers ?? {}) as unknown as SVGProps<SVGGElement>;
-
 /** Rough advance of one upper-case glyph, in em, for each of the three faces. */
 const ADVANCE = { se: 0.78, sa: 0.7, mo: 0.62 } as const;
 
@@ -96,12 +93,20 @@ function Panel({
   const y = place.top;
   const number = String(MODULE_IDS.indexOf(module.id) + 1).padStart(2, '0');
   return (
-    <g className={styles.target} data-module={module.id} {...asSvg(bind?.(module.id))}>
+    <g
+      className={cx(styles.target, styles.hex)}
+      data-module={module.id}
+      {...(bind
+        ? { tabIndex: 0, role: 'group', 'aria-label': `${module.name}: ${module.word}` }
+        : {})}
+      {...bind?.(module.id)}
+    >
       <clipPath id={clipId}>
         <path d={PANEL_PATH[module.id]} />
       </clipPath>
       <path
         d={PANEL_PATH[module.id]}
+        data-shape=""
         className={cx(styles[klass], module.level === 'down' && styles.alarm)}
       />
       {/* A dark line just inside the edge: the panel reads as a plate with a rim. */}
@@ -111,7 +116,7 @@ function Panel({
           <path d={PANEL_PATH[module.id]} className={styles[`${klass}Stroke`]} strokeWidth={10} />
         </g>
       )}
-      <path d={PANEL_PATH[module.id]} className={styles.themeStroke} strokeWidth={2} />
+      <path d={PANEL_PATH[module.id]} data-rim="" className={styles.themeStroke} strokeWidth={2} />
       <g className={unknown ? styles.onPanelUnknown : styles.onPanel}>
         <text
           x={place.index.x}
@@ -215,7 +220,13 @@ export function DeliberationBoard({ model, bindModule }: Props) {
 
   return (
     <figure className={styles.figure}>
-      <svg viewBox="0 0 1000 640" role="img" aria-label={label} className={styles.svg}>
+      <svg
+        viewBox="0 0 1000 640"
+        // With menus on its panels the drawing is a group: an image would hide them.
+        role={bindModule ? 'group' : 'img'}
+        aria-label={label}
+        className={styles.svg}
+      >
         <defs>
           <pattern
             id={`${uid}-hz`}

@@ -17,6 +17,10 @@ interface CardProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
   level?: 'plain' | 'framed' | 'signal';
   /** Real position in the page, shown as `01 ──` before the title (decorative). */
   index?: number;
+  /** Id of the title: the section is then named by it (`aria-labelledby`). */
+  headingId?: string;
+  /** An orange rule along the top edge, without the rest of the `signal` look. */
+  stripe?: boolean;
 }
 
 /** Surface with an optional header strip and footer. */
@@ -27,13 +31,20 @@ export function Card({
   headingLevel = 3,
   level = 'framed',
   index,
+  headingId,
+  stripe = false,
   className,
   children,
   ...rest
 }: CardProps) {
   const Heading = `h${headingLevel}` as 'h2' | 'h3' | 'h4';
   return (
-    <section className={cx(styles.card, styles[level], className)} data-level={level} {...rest}>
+    <section
+      className={cx(styles.card, styles[level], stripe && styles.stripe, className)}
+      data-level={level}
+      aria-labelledby={title ? headingId : undefined}
+      {...rest}
+    >
       {title || actions ? (
         <div className={styles.head}>
           {index !== undefined ? (
@@ -41,7 +52,13 @@ export function Card({
               {String(index).padStart(2, '0')} ──
             </span>
           ) : null}
-          {title ? <Heading className={styles.title}>{title}</Heading> : <span />}
+          {title ? (
+            <Heading id={headingId} className={styles.title}>
+              {title}
+            </Heading>
+          ) : (
+            <span />
+          )}
           {actions ? <div className={styles.actions}>{actions}</div> : null}
         </div>
       ) : null}

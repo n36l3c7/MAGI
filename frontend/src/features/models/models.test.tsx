@@ -200,14 +200,27 @@ describe('Modelli: member view', () => {
     expect(screen.queryByRole('button', { name: /Configura/ })).toBeNull();
   });
 
-  it('asks for the models only when the section is opened', async () => {
+  it('shows the number of models on each enabled card without opening the list', async () => {
     const { user } = renderApp('/modelli');
     await screen.findByRole('heading', { name: 'Claude' });
-    expect(setup.calls.filter((c) => c.path.endsWith('/models'))).toHaveLength(0);
+    const asked = () => setup.calls.filter((c) => c.path === '/providers/claude/models');
+    await waitFor(() => expect(asked()).toHaveLength(1));
+    const count = () => card('Claude').getByText('Modelli').nextElementSibling;
+    await waitFor(() => expect(count()).toHaveTextContent(/^\d+$/));
+    expect(screen.queryByText('claude-test-1')).toBeNull();
     await user.click(card('Claude').getByRole('button', { name: 'Mostra i modelli' }));
     expect(await screen.findByText('claude-test-1')).toBeInTheDocument();
     expect(screen.getByText(/contesto 200\.000 token/)).toBeInTheDocument();
-    expect(setup.calls.filter((c) => c.path.endsWith('/models'))).toHaveLength(1);
+    expect(asked()).toHaveLength(1);
+  });
+
+  it('writes a dash for the count when the request fails', async () => {
+    setup.modelsStatus = 502;
+    renderApp('/modelli');
+    await screen.findByRole('heading', { name: 'Claude' });
+    await waitFor(() =>
+      expect(card('Claude').getByText('Modelli').nextElementSibling).toHaveTextContent('—'),
+    );
   });
 
   it('says so when the provider cannot be reached', async () => {

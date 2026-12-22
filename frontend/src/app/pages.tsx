@@ -1,11 +1,11 @@
 import { Link } from 'react-router-dom';
-import { EmptyState, PageHeader } from '../components';
+import { EmptyState, PageLayout, PageHeader } from '../components';
 import { t } from '../i18n';
 import { paths } from './paths';
 
 export function ForbiddenPage() {
   return (
-    <>
+    <PageLayout>
       <PageHeader title={t('pages.forbiddenTitle')} />
       <EmptyState
         code="HTTP 403"
@@ -14,13 +14,13 @@ export function ForbiddenPage() {
       >
         {t('pages.forbiddenBody')}
       </EmptyState>
-    </>
+    </PageLayout>
   );
 }
 
 export function NotFoundPage() {
   return (
-    <>
+    <PageLayout>
       <PageHeader title={t('pages.notFoundTitle')} />
       <EmptyState
         code="HTTP 404"
@@ -29,7 +29,7 @@ export function NotFoundPage() {
       >
         {t('pages.notFoundBody')}
       </EmptyState>
-    </>
+    </PageLayout>
   );
 }
 
