@@ -4,10 +4,12 @@
   flex: none;
   width: 28px;
   height: 28px;
-  border-radius: 50%;
+  border-radius: var(--radius);
+  border-bottom: 2px solid var(--color-orange);
   background: var(--color-surface-2);
   color: var(--color-text);
-  font-size: 0.6875rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
   font-weight: 600;
   line-height: 1;
   user-select: none;

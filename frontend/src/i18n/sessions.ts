@@ -193,6 +193,8 @@ export const sessionsStrings = {
     cancelledNotice: 'Hai interrotto la risposta. Il testo ricevuto fin qui è stato conservato.',
     waiting: 'In attesa della risposta…',
     atFieldExcluded: 'Collezioni escluse per questo provider: {names}',
+    atFieldCountOne: '· 1 collezione esclusa',
+    atFieldCountMany: '· {count} collezioni escluse',
     personalDisabled:
       'Sessione condivisa: i tuoi documenti personali non vengono usati nelle risposte.',
     warnings: 'Avvisi della ricerca',

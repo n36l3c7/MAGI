@@ -1,17 +1,23 @@
 import type { ReactNode } from 'react';
 import { t } from '../i18n';
+import { AtFieldEmblem, type AtFieldState } from './AtFieldEmblem';
 import styles from './AtFieldMark.module.css';
+import { cx } from './cx';
 
 interface AtFieldMarkProps {
   className?: string;
-  /** What was excluded, for example a collection name: shown next to the mark. */
+  /** What was excluded, for example a collection name: shown next to the caption. */
   children?: ReactNode;
+  rings?: number;
+  size?: 16 | 24 | 48 | 96;
+  state?: AtFieldState;
 }
 
-/** Text mark shown where a collection was excluded by the AT Field. */
-export function AtFieldMark({ className, children }: AtFieldMarkProps) {
+/** The AT Field emblem with its mono caption, shown where something was excluded. */
+export function AtFieldMark({ className, children, rings, size = 16, state }: AtFieldMarkProps) {
   return (
-    <span className={className}>
+    <span className={cx(styles.wrap, state === 'blocked' && styles.blocked, className)}>
+      <AtFieldEmblem size={size} {...(rings ? { rings } : {})} {...(state ? { state } : {})} />
       <span className={styles.mark} title={t('atField.description')}>
         {t('atField.mark')}
       </span>

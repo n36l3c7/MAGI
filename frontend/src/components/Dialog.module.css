@@ -24,10 +24,48 @@
   flex-direction: column;
   width: min(100%, 34rem);
   max-height: 100%;
+  position: relative;
+  --cut-behind: rgb(0 0 0 / 0.85);
+  --cut-line: var(--color-line-strong);
   background: var(--color-surface);
   border: 1px solid var(--color-line-strong);
-  border-radius: var(--radius-lg);
+  border-top: 2px solid var(--color-orange);
+  border-radius: var(--radius);
   box-shadow: var(--shadow-overlay);
+}
+
+/* Cut corners, top-right and bottom-left. */
+.dialog:not(.side)::before,
+.dialog:not(.side)::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  width: var(--cut);
+  height: var(--cut);
+  pointer-events: none;
+}
+
+.dialog:not(.side)::before {
+  bottom: -1px;
+  left: -1px;
+  background: var(--corner-bl);
+}
+
+.dialog:not(.side)::after {
+  top: -2px;
+  right: -1px;
+  background: var(--corner-tr);
+}
+
+/* Destructive confirmation: a hazard stripe band under the top rule. */
+.hazard {
+  flex: none;
+  height: 10px;
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-status-down) 0 8px,
+    var(--color-black) 8px 16px
+  );
 }
 
 .wide {
@@ -36,8 +74,8 @@
 
 .side {
   width: min(100%, 30rem);
-  border-radius: 0;
-  border-width: 0 0 0 1px;
+  border-width: 0 0 0 2px;
+  border-left-color: var(--color-orange);
 }
 
 .dialog:focus {
@@ -50,7 +88,7 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-line);
+  border-bottom: 3px double var(--line-teal);
 }
 
 .title {

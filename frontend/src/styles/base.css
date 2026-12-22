@@ -116,6 +116,19 @@ textarea {
   }
 }
 
+.skip-link:focus-visible {
+  outline-color: var(--color-text);
+}
+
+/* Mono uppercase label: data names, kickers, strips. */
+.label {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
 .stack {
   display: flex;
   flex-direction: column;

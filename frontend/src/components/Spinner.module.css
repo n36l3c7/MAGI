@@ -3,57 +3,35 @@
   align-items: center;
 }
 
-.spinner {
-  animation: spin 800ms linear infinite;
-}
-
 .track {
-  stroke: var(--color-line);
+  stroke: var(--color-line-strong);
 }
 
+/* Orange segments marching round a hexagon. */
 .arc {
-  stroke: var(--color-text);
+  stroke: var(--color-orange);
+  stroke-dasharray: 8 46;
+  animation: march 900ms linear infinite;
 }
 
-@keyframes spin {
+@keyframes march {
   to {
-    transform: rotate(360deg);
+    stroke-dashoffset: -54;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  /* No rotation: the arc stays static and the written label carries the meaning. */
-  .spinner {
-    animation: none;
-  }
-}
-
+/* Hatched placeholder: no pulse, no grey block. */
 .skeleton {
   display: block;
   height: 1em;
+  background: var(--texture-hatch);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius);
-  background: linear-gradient(
-    90deg,
-    var(--color-surface),
-    var(--color-surface-hover),
-    var(--color-surface)
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s ease-in-out infinite;
-}
-
-@keyframes shimmer {
-  from {
-    background-position: 200% 0;
-  }
-  to {
-    background-position: -200% 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .skeleton {
+  /* The segment stays still and the written label carries the meaning. */
+  .arc {
     animation: none;
-    background: var(--color-surface-hover);
   }
 }

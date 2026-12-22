@@ -1,18 +1,58 @@
 .card {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
   padding: var(--space-4);
   background: var(--color-surface);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
+}
+
+.framed,
+.signal {
+  background: linear-gradient(180deg, var(--color-surface), var(--color-surface-deep));
+}
+
+/* Cut top-right corner: painted on top, so nothing inside the card is ever clipped. */
+.framed::after,
+.signal::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: var(--cut);
+  height: var(--cut);
+  background: var(--corner-tr);
+  pointer-events: none;
+}
+
+.signal {
+  --cut-line: var(--color-orange);
+  border-color: var(--line-orange);
+  border-top: 2px solid var(--color-orange);
 }
 
 .head {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-bottom: var(--space-3);
+  padding-bottom: var(--space-2);
+  /* The teal double rule of the header strip. */
+  border-bottom: 3px double var(--line-teal);
+}
+
+.plain .head {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.index {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-orange);
 }
 
 .title {
@@ -20,15 +60,19 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  font-size: var(--text-sm);
-  font-weight: 600;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
 }
 
 .actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  margin-left: auto;
 }
 
 .footer {

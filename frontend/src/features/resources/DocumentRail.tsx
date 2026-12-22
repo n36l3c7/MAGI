@@ -2,7 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { queryKeys } from '../../api/keys';
 import { entitiesApi } from '../../api/resources';
 import type { DocumentDetail } from '../../api/types';
-import { AtFieldMark, Card, KeyValue, StatusLabel, TlpBadge } from '../../components';
+import {
+  AtFieldEmblem,
+  AtFieldMark,
+  Card,
+  KeyValue,
+  StatusLabel,
+  TlpBadge,
+} from '../../components';
 import { formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
 import styles from './Document.module.css';
@@ -38,6 +45,14 @@ export function DocumentRail({
   const known = providers?.map((p) => p.id) ?? allowed;
   const providerIds = [...new Set([...known, ...allowed])];
 
+  const tlpExcluded = (id: string): boolean => {
+    const entry = reach?.find((r) => r.provider_id === id);
+    if (entry) return entry.tlp_excluded;
+    const locality = providers?.find((p) => p.id === id)?.locality;
+    return allowed.includes(id) && !tlpAllows(tlpPolicy.data, doc.tlp, locality);
+  };
+  const excludedCount = providerIds.filter((id) => tlpExcluded(id) || !allowed.includes(id)).length;
+
   const counts = new Map<string, number>();
   for (const entity of entities.data?.items ?? []) {
     counts.set(entity.type, (counts.get(entity.type) ?? 0) + 1);
@@ -67,26 +82,29 @@ export function DocumentRail({
           ]}
         />
       </Card>
-      <Card title={<AtFieldMark />} aria-label={t('resources.rail.atField')}>
+      <Card
+        title={<AtFieldMark size={24} rings={excludedCount} />}
+        aria-label={t('resources.rail.atField')}
+      >
         {providerIds.length === 0 ? (
           <p className={styles.muted}>{t('resources.providers.none')}</p>
         ) : (
           <KeyValue
             plain
             items={providerIds.map((id) => {
-              const locality = providers?.find((p) => p.id === id)?.locality;
-              const entry = reach?.find((r) => r.provider_id === id);
-              const byTlp = entry
-                ? entry.tlp_excluded
-                : allowed.includes(id) && !tlpAllows(tlpPolicy.data, doc.tlp, locality);
+              const byTlp = tlpExcluded(id);
               return {
                 label: providerName(id),
                 value: byTlp ? (
-                  <span className={styles.excluded}>{t('governance.tlp.excludedRail')}</span>
+                  <span className={styles.excluded}>
+                    <AtFieldEmblem size={16} /> {t('governance.tlp.excludedRail')}
+                  </span>
                 ) : allowed.includes(id) ? (
                   t('resources.rail.allowed')
                 ) : (
-                  <span className={styles.excluded}>{t('resources.rail.excluded')}</span>
+                  <span className={styles.excluded}>
+                    <AtFieldEmblem size={16} /> {t('resources.rail.excluded')}
+                  </span>
                 ),
               };
             })}

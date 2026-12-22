@@ -20,14 +20,14 @@
 }
 
 .primary {
-  background: var(--color-orange);
-  border-color: var(--color-orange);
+  /* The cut corner is part of the fill, so the focus ring is never clipped. */
+  --fill: var(--color-orange);
+  background: linear-gradient(225deg, transparent 0 6px, var(--fill) 6px) border-box;
   color: var(--color-on-accent);
   font-weight: 600;
 }
 .primary:hover:not(:disabled):not([aria-disabled='true']) {
-  background: #ff9c42;
-  border-color: #ff9c42;
+  --fill: #ff9c42;
 }
 
 .secondary {
@@ -36,8 +36,8 @@
   color: var(--color-text);
 }
 .secondary:hover:not(:disabled):not([aria-disabled='true']) {
-  background: var(--color-surface);
-  border-color: var(--color-control);
+  background: var(--tint-orange);
+  border-color: var(--color-orange);
 }
 
 .ghost {
@@ -45,15 +45,14 @@
   color: var(--color-text-muted);
 }
 .ghost:hover:not(:disabled):not([aria-disabled='true']) {
-  background: var(--color-surface);
+  background: var(--tint-orange);
   color: var(--color-text);
 }
 
-/* Destructive actions: the written label does the work; a double border and the soft red
-   text mark them without turning the interface red. */
+/* Destructive: a hairline and a red written label. The hazard stripe lives in the dialog. */
 .danger {
   background: transparent;
-  border: 3px double var(--color-danger-text);
+  border-color: var(--color-danger-text);
   color: var(--color-danger-text);
 }
 .danger:hover:not(:disabled):not([aria-disabled='true']) {
@@ -70,7 +69,7 @@
   height: var(--control-sm);
   min-width: var(--control-sm);
   padding: 0 var(--space-3);
-  font-size: 0.78rem;
+  font-size: var(--text-xs);
 }
 
 .block {

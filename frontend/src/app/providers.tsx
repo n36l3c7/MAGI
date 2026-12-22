@@ -6,6 +6,7 @@ import { ErrorCode, isApiError } from '../api/errors';
 import { queryKeys } from '../api/keys';
 import type { SessionStatus } from '../api/types';
 import { ToastProvider } from '../components';
+import { BootEnabledContext } from './bootContext';
 
 export function createQueryClient(): QueryClient {
   return new QueryClient({
@@ -46,12 +47,23 @@ function ApiEventBridge() {
   return null;
 }
 
-export function AppProviders({ children, client }: { children: ReactNode; client?: QueryClient }) {
+export function AppProviders({
+  children,
+  client,
+  boot = true,
+}: {
+  children: ReactNode;
+  client?: QueryClient;
+  /** Show the start sequence after sign-in. */
+  boot?: boolean;
+}) {
   const [queryClient] = useState(() => client ?? createQueryClient());
   return (
     <QueryClientProvider client={queryClient}>
       <ApiEventBridge />
-      <ToastProvider>{children}</ToastProvider>
+      <BootEnabledContext.Provider value={boot}>
+        <ToastProvider>{children}</ToastProvider>
+      </BootEnabledContext.Provider>
     </QueryClientProvider>
   );
 }

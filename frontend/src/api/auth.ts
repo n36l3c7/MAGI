@@ -16,16 +16,23 @@ import type {
 
 export const ANONYMOUS: SessionStatus = { kind: 'anonymous' };
 
+let lastCheckMs: number | null = null;
+
+/** How long the last successful session check took, for the start screen. */
+export const sessionCheckDuration = (): number | null => lastCheckMs;
+
 /**
  * Reads `/auth/me` and folds the outcomes into a SessionStatus: 401 means anonymous, a
  * 403 `mfa_verification_required` means the second factor is still due.
  */
 export async function fetchSessionStatus(signal?: AbortSignal): Promise<SessionStatus> {
+  const start = performance.now();
   try {
     const me = await api.get<Me>('/auth/me', undefined, {
       silent: true,
       ...(signal ? { signal } : {}),
     });
+    lastCheckMs = Math.round(performance.now() - start);
     return { kind: 'authenticated', me };
   } catch (error) {
     if (isApiError(error)) {

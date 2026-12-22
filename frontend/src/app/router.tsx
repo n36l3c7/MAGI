@@ -6,8 +6,9 @@ import { ForcedPasswordPage } from '../features/auth/ForcedPasswordPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { MfaPage } from '../features/auth/MfaPage';
 import { AppShell } from '../features/shell/AppShell';
-import { Spinner } from '../components';
+import { RouteProgress } from '../components';
 import { t } from '../i18n';
+import { RouteErrorPage } from './RouteErrorPage';
 import { AreaGuard, HomeRedirect, RequireRoute } from './guards';
 import { NotFoundPage } from './pages';
 import { paths } from './paths';
@@ -49,15 +50,15 @@ const DocumentPrintPage = lazy(() =>
 const TeamPage = lazy(() => import('../features/team').then((m) => ({ default: m.TeamPage })));
 
 /** Waits for a section's chunk inside the shell, which stays on screen. */
-function Lazy({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<Spinner label={t('app.loading')} />}>{children}</Suspense>;
+function Lazy({ children, section }: { children: ReactNode; section?: string }) {
+  return <Suspense fallback={<RouteProgress section={section} />}>{children}</Suspense>;
 }
 
 /**
  * Feature routes use a trailing splat (`sessioni/*`) so a feature can add nested routes
  * without touching this file.
  */
-export const routes: RouteObject[] = [
+const pageRoutes: RouteObject[] = [
   {
     element: <AreaGuard area="login" />,
     children: [{ path: paths.login, element: <LoginPage /> }],
@@ -82,7 +83,7 @@ export const routes: RouteObject[] = [
         path: paths.statusConsole.slice(1),
         element: (
           <RequireRoute path={paths.status}>
-            <Lazy>
+            <Lazy section={t('status.console.title')}>
               <ConsolePage />
             </Lazy>
           </RequireRoute>
@@ -117,7 +118,7 @@ export const routes: RouteObject[] = [
             path: `${paths.sessions.slice(1)}/*`,
             element: (
               <RequireRoute path={paths.sessions}>
-                <Lazy>
+                <Lazy section={t('nav.sessions')}>
                   <SessionsPage />
                 </Lazy>
               </RequireRoute>
@@ -127,7 +128,7 @@ export const routes: RouteObject[] = [
             path: `${paths.resources.slice(1)}/*`,
             element: (
               <RequireRoute path={paths.resources}>
-                <Lazy>
+                <Lazy section={t('nav.resources')}>
                   <ResourcesPage />
                 </Lazy>
               </RequireRoute>
@@ -137,7 +138,7 @@ export const routes: RouteObject[] = [
             path: `${paths.entities.slice(1)}/*`,
             element: (
               <RequireRoute path={paths.entities}>
-                <Lazy>
+                <Lazy section={t('nav.entities')}>
                   <EntitiesPage />
                 </Lazy>
               </RequireRoute>
@@ -147,7 +148,7 @@ export const routes: RouteObject[] = [
             path: `${paths.models.slice(1)}/*`,
             element: (
               <RequireRoute path={paths.models}>
-                <Lazy>
+                <Lazy section={t('nav.models')}>
                   <ModelsPage />
                 </Lazy>
               </RequireRoute>
@@ -157,7 +158,7 @@ export const routes: RouteObject[] = [
             path: `${paths.team.slice(1)}/*`,
             element: (
               <RequireRoute path={paths.team}>
-                <Lazy>
+                <Lazy section={t('nav.team')}>
                   <TeamPage />
                 </Lazy>
               </RequireRoute>
@@ -167,7 +168,7 @@ export const routes: RouteObject[] = [
             path: `${paths.status.slice(1)}/*`,
             element: (
               <RequireRoute path={paths.status}>
-                <Lazy>
+                <Lazy section={t('nav.status')}>
                   <StatusPage />
                 </Lazy>
               </RequireRoute>
@@ -176,7 +177,7 @@ export const routes: RouteObject[] = [
           {
             path: paths.notifications.slice(1),
             element: (
-              <Lazy>
+              <Lazy section={t('common.notifications')}>
                 <NotificationsPage />
               </Lazy>
             ),
@@ -185,7 +186,7 @@ export const routes: RouteObject[] = [
             path: paths.profileUsage.slice(1),
             element: (
               <RequireRoute path={paths.profileUsage}>
-                <Lazy>
+                <Lazy section={t('userMenu.myUsage')}>
                   <MyUsagePage />
                 </Lazy>
               </RequireRoute>
@@ -195,7 +196,7 @@ export const routes: RouteObject[] = [
             path: paths.profileKeys.slice(1),
             element: (
               <RequireRoute path={paths.profileKeys}>
-                <Lazy>
+                <Lazy section={t('userMenu.myKeys')}>
                   <ApiKeysPage />
                 </Lazy>
               </RequireRoute>
@@ -209,5 +210,8 @@ export const routes: RouteObject[] = [
   },
   { path: '*', element: <Navigate to={paths.home} replace /> },
 ];
+
+/** One pathless root: any page that fails to load or render gets the themed error screen. */
+export const routes: RouteObject[] = [{ errorElement: <RouteErrorPage />, children: pageRoutes }];
 
 export const createAppRouter = () => createBrowserRouter(routes);

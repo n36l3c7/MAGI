@@ -1,15 +1,28 @@
-/* Double-bordered stamp: a border and an outline inside it, both orange. */
+.wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .mark {
-  display: inline-block;
-  padding: 2px 8px;
-  border: 1.5px solid var(--color-orange);
-  outline: 1px solid var(--color-orange);
-  outline-offset: -4px;
-  font-family: var(--font-display);
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  line-height: 1.4;
-  color: var(--color-orange);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
   white-space: nowrap;
+  color: var(--color-orange);
+}
+
+/* Second barrier: the hazard stripe under the caption. */
+.blocked {
+  padding-bottom: var(--space-2);
+  border-bottom: 4px solid;
+  border-image: repeating-linear-gradient(
+      135deg,
+      var(--color-status-down) 0 6px,
+      var(--color-black) 6px 12px
+    )
+    4;
 }

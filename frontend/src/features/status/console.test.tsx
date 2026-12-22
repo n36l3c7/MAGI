@@ -1,6 +1,8 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { http, HttpResponse } from 'msw';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SystemStatusResponse } from '../../api/types';
 import { mockAuthServer } from '../../test/authServer';
 import { makeMe, makeProvider, makeStatus } from '../../test/fixtures';
@@ -18,7 +20,21 @@ function serve(body: SystemStatusResponse, permissions: string[] = MEMBER) {
 const board = () => document.querySelector('svg[role="img"]') as SVGSVGElement;
 const inBoard = () => within(board() as unknown as HTMLElement);
 
+const indicators = () => document.querySelectorAll('[data-indicator]');
+const providerCells = () => document.querySelectorAll('[data-provider]');
+const provider = (id: string) => document.querySelector(`[data-provider="${id}"]`) as Element;
+
+const TLP = { clear: 'any', green: 'any', amber: 'trusted', amber_strict: 'local', red: 'local' };
+
+beforeEach(() => {
+  server.use(
+    http.get('/api/v1/collections', () => HttpResponse.json([])),
+    http.get('/api/v1/tlp-policy', () => HttpResponse.json(TLP)),
+  );
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -92,54 +108,106 @@ describe('Console view: navigation', () => {
   });
 });
 
-describe('Console view: drawing', () => {
-  it('draws one numbered indicator per real check, the triad and the provider cells', async () => {
+describe('Console view: layout and data', () => {
+  it('lists one numbered check per real check, the triad and the provider cells', async () => {
     serve(detailedStatus({ critical: false }), [...MEMBER, 'providers.manage']);
     renderApp('/stato/console');
     await screen.findByRole('heading', { name: 'Vista console' });
-    await waitFor(() => expect(board().querySelectorAll('[data-indicator]')).toHaveLength(8));
-    expect(inBoard().getByText('01')).toBeInTheDocument();
-    expect(inBoard().getByText('Database')).toBeInTheDocument();
+    await waitFor(() => expect(indicators()).toHaveLength(8));
+    const checks = screen.getByRole('list', { name: 'Controlli' });
+    expect(within(checks).getByText('01')).toBeInTheDocument();
+    expect(within(checks).getByText('Database')).toBeInTheDocument();
+    expect(within(checks).getAllByText('Fermo').length).toBeGreaterThan(0);
     expect(board().querySelectorAll('[data-module]')).toHaveLength(3);
-    expect(board().querySelectorAll('[data-provider]')).toHaveLength(2);
-    expect(inBoard().getAllByText('Fermo').length).toBeGreaterThan(0);
-    // The text alternative lists the same checks.
-    expect(screen.getByRole('list', { name: 'Controlli' })).toBeInTheDocument();
+    expect(providerCells()).toHaveLength(2);
+    expect(screen.getByText('0.10.0')).toBeInTheDocument();
+    expect(screen.getByText('118 su 120')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Politica TLP' })).toBeInTheDocument();
+    // Neither permission: no usage block and no events block.
+    expect(screen.queryByRole('heading', { name: 'Consumi del mese' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Ultimi eventi' })).toBeNull();
   });
 
-  it('shows the real failure reason in an alert box, and hazard stripes only when critical', async () => {
-    serve(
-      makeStatus({
-        balthasar: { status: 'down', label: 'No model provider is usable' },
-      }),
-    );
-    const first = renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
-    await waitFor(() => expect(board().querySelector('[data-alert]')).not.toBeNull());
-    expect(inBoard().getByText('Nessun provider di modelli è utilizzabile.')).toBeInTheDocument();
-    expect(board().querySelector('pattern')).not.toBeNull();
-    expect(board().querySelectorAll('rect[fill="url(#console-hazard)"]')).toHaveLength(0);
-    first.unmount();
-
-    serve(
-      makeStatus({
-        critical: true,
-        balthasar: { status: 'down', label: 'No model provider is usable' },
-      }),
+  it('shows collections, month usage and the last events to whoever may read them', async () => {
+    serve(makeStatus(), [...MEMBER, 'usage.read', 'audit.read']);
+    server.use(
+      http.get('/api/v1/collections', () =>
+        HttpResponse.json([
+          {
+            id: 'c1',
+            name: 'Runbook',
+            allowed_providers: [],
+            document_count: 7,
+            archived_at: null,
+          },
+        ]),
+      ),
+      http.get('/api/v1/usage', () =>
+        HttpResponse.json({
+          items: [],
+          totals: { answers: 42, input_tokens: 10, output_tokens: 20, cost: null },
+          currency: 'EUR',
+        }),
+      ),
+      http.get('/api/v1/audit', () =>
+        HttpResponse.json({
+          items: [
+            {
+              id: 'a1',
+              at: '2026-12-22T09:00:00Z',
+              actor_id: 'u1',
+              actor_username: 'mrossi',
+              action: 'document.update',
+              target_type: 'document',
+              target_id: 'd1',
+              details: {},
+            },
+          ],
+          total: 1,
+        }),
+      ),
     );
     renderApp('/stato/console');
-    await waitFor(() =>
-      expect(board().querySelectorAll('rect[fill="url(#console-hazard)"]').length).toBe(2),
-    );
+    expect(await screen.findByText('Runbook')).toBeInTheDocument();
+    expect(screen.getByText('7 doc.')).toBeInTheDocument();
+    expect(await screen.findByText('42')).toBeInTheDocument();
+    expect(await screen.findByText('document.update')).toBeInTheDocument();
   });
 
-  it('has neither alert box nor stripes when everything works', async () => {
+  it('fills the screen with a grid, with no fixed aspect ratio around it', async () => {
     serve(makeStatus());
     renderApp('/stato/console');
     await screen.findByRole('heading', { name: 'Vista console' });
-    await waitFor(() => expect(inBoard().getAllByText('Operativo').length).toBeGreaterThan(0));
-    expect(board().querySelector('[data-alert]')).toBeNull();
-    expect(board().querySelectorAll('rect[fill="url(#console-hazard)"]')).toHaveLength(0);
+    expect(board()).toHaveAttribute('preserveAspectRatio', 'xMidYMid meet');
+    const css = readFileSync(join(__dirname, 'ConsolePage.module.css'), 'utf8');
+    expect(css).toMatch(/height:\s*100dvh/);
+    expect(css).toMatch(
+      /grid-template-columns:\s*minmax\(18rem, 1fr\) minmax\(0, 2\.2fr\) minmax\(18rem, 1fr\)/,
+    );
+    expect(css).not.toMatch(/aspect-ratio|\*\s*1000\s*\/\s*600/);
+  });
+
+  it('shows the real failure reason, with the hazard stripes only when critical', async () => {
+    const down = { status: 'down' as const, label: 'No model provider is usable' };
+    serve(makeStatus({ balthasar: down }));
+    const first = renderApp('/stato/console');
+    await waitFor(() => expect(document.querySelector('[data-alert]')).not.toBeNull());
+    expect(
+      screen.getByText('Nessun provider di modelli è utilizzabile.', { exact: false }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    first.unmount();
+
+    serve(makeStatus({ critical: true, balthasar: down }));
+    renderApp('/stato/console');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Balthasar');
+  });
+
+  it('says there is no alert when everything works', async () => {
+    serve(makeStatus());
+    renderApp('/stato/console');
+    expect(await screen.findByText('Nessun avviso attivo')).toBeInTheDocument();
+    expect(document.querySelector('[data-alert]')).toBeNull();
   });
 
   it('draws neutral shapes with a written message when the call fails', async () => {
@@ -169,8 +237,74 @@ describe('Console view: drawing', () => {
       ),
     );
     renderApp('/stato/console');
-    await waitFor(() => expect(board().querySelectorAll('[data-provider]')).toHaveLength(2));
-    expect(board().querySelector('[data-provider="local"]')).toHaveTextContent('Locale');
+    await waitFor(() => expect(providerCells()).toHaveLength(2));
+    expect(provider('local')).toHaveTextContent('Locale');
+  });
+});
+
+describe('Console view: auto-refresh', () => {
+  let calls = 0;
+  const countdown = () => screen.getByTestId('countdown');
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  async function open() {
+    calls = 0;
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    mockAuthServer(makeMe({ permissions: MEMBER }));
+    server.use(
+      http.get('/api/v1/status', () => {
+        calls += 1;
+        return HttpResponse.json(makeStatus());
+      }),
+    );
+    renderApp('/stato/console');
+    await screen.findByText('Nessun avviso attivo');
+  }
+
+  it('counts down and refetches every 30 seconds, showing the last update', async () => {
+    await open();
+    expect(calls).toBe(1);
+    expect(screen.getByText(/ultimo aggiornamento \d\d:\d\d:\d\d/)).toBeInTheDocument();
+    await advance(10_000);
+    expect(countdown()).toHaveTextContent(/tra (19|20) s/);
+    await advance(21_000);
+    await waitFor(() => expect(calls).toBe(2));
+  });
+
+  it('stops while paused, by button or `p`, and starts again', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Pausa' }));
+    expect(countdown()).toHaveTextContent('in pausa');
+    await advance(90_000);
+    expect(calls).toBe(1);
+    fireEvent.keyDown(document.body, { key: 'p' });
+    expect(screen.getByRole('button', { name: 'Pausa' })).toBeInTheDocument();
+    await advance(31_000);
+    await waitFor(() => expect(calls).toBe(2));
+  });
+
+  it('does not refresh while the tab is hidden', async () => {
+    await open();
+    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await advance(90_000);
+    expect(calls).toBe(1);
+    state.mockReturnValue('visible');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await advance(31_000);
+    await waitFor(() => expect(calls).toBe(2));
+  });
+
+  it('refreshes at once from the button and starts the count again', async () => {
+    await open();
+    await advance(10_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Aggiorna ora' }));
+    await waitFor(() => expect(calls).toBe(2));
+    expect(countdown()).toHaveTextContent('tra 30 s');
   });
 });
 
@@ -194,8 +328,8 @@ describe('Console view: context menu', () => {
       }),
     );
     const { user } = renderApp('/stato/console');
-    await waitFor(() => expect(board().querySelectorAll('[data-provider]')).toHaveLength(2));
-    fireEvent.contextMenu(board().querySelector('[data-provider="local"]') as Element);
+    await waitFor(() => expect(providerCells()).toHaveLength(2));
+    fireEvent.contextMenu(provider('local'));
     await user.click(await screen.findByRole('menuitem', { name: 'Prova il provider' }));
     await waitFor(() => expect(tested).toBe('local'));
     expect(await screen.findByText('Prova di Locale: Operativo')).toBeInTheDocument();
@@ -204,8 +338,8 @@ describe('Console view: context menu', () => {
   it('offers only the link to Modelli to a member who cannot manage providers', async () => {
     serve(detailedStatus({ detailed: true }), [...MEMBER, 'settings.manage']);
     renderApp('/stato/console');
-    await waitFor(() => expect(board().querySelectorAll('[data-provider]')).toHaveLength(2));
-    fireEvent.contextMenu(board().querySelector('[data-provider="claude"]') as Element);
+    await waitFor(() => expect(providerCells()).toHaveLength(2));
+    fireEvent.contextMenu(provider('claude'));
     expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Prova il provider' })).toBeNull();
   });

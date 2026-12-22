@@ -9,6 +9,10 @@
 
 .list dt {
   min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
 }
 
 .list dd {

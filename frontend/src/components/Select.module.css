@@ -8,6 +8,7 @@
   padding: 0 var(--space-3);
   background: #0d0d0d;
   border: 1px solid var(--color-control);
+  border-bottom-width: 2px;
   border-radius: var(--radius);
   color: var(--color-text);
   font: inherit;
@@ -17,6 +18,12 @@
 
 .trigger:hover:not(:disabled) {
   border-color: var(--color-text-muted);
+}
+
+.trigger:focus-visible,
+.open .trigger,
+.trigger[aria-expanded='true'] {
+  border-bottom-color: var(--color-orange);
 }
 
 .trigger:disabled {
@@ -75,7 +82,7 @@
 }
 
 .active {
-  background: var(--color-surface-2);
+  background: var(--tint-orange);
   box-shadow: inset 2px 0 var(--color-orange);
 }
 

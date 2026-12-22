@@ -1,70 +1,140 @@
-/* Three chevrons: done = orange, current = raised surface with orange text. */
+/* Three hexagon nodes joined by a line: done = orange rim and tick, current = pulsing rim,
+   pending = hairline. */
+.wrap {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
 .list {
   display: flex;
-  flex-wrap: wrap;
   margin: 0;
   padding: 0;
   list-style: none;
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .step {
-  display: inline-flex;
+  position: relative;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-2);
-  height: 24px;
-  margin-left: -8px;
-  padding: 0 18px 0 22px;
-  background: var(--color-surface);
+  width: 7rem;
+  text-align: center;
   color: var(--color-text-faint);
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%);
 }
 
-.step:first-child {
-  margin-left: 0;
-  padding-left: 12px;
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+/* The link to the previous node. */
+.step + .step::before {
+  content: '';
+  position: absolute;
+  top: 21px;
+  right: calc(50% + 24px);
+  width: calc(100% - 48px);
+  border-top: 1px solid var(--color-line-strong);
 }
 
-.marker {
-  display: none;
+.done::before,
+.active::before {
+  border-top-color: var(--color-orange) !important;
+}
+
+.node {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+
+.emblem {
+  position: absolute;
+}
+
+.rim {
+  fill: none;
+  stroke: var(--color-line-strong);
+  stroke-width: 1;
+}
+
+.tick {
+  fill: none;
+  stroke: var(--color-orange);
+  stroke-width: 3;
+}
+
+.cross {
+  stroke: var(--color-danger-text);
+  stroke-width: 2.5;
+}
+
+.done .rim {
+  fill: var(--tint-orange-strong);
+  stroke: var(--color-orange);
+  stroke-width: 2;
+}
+
+.active .rim {
+  fill: var(--tint-orange);
+  stroke: var(--color-orange);
+  stroke-width: 3;
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.error .rim,
+.stopped .rim {
+  stroke: var(--color-danger-text);
+  stroke-width: 2;
 }
 
 .name {
-  font-weight: 700;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.done .name,
+.active .name {
+  color: var(--color-orange);
 }
 
 /* The written state is part of each step, for assistive technology and for colour-blind users. */
 .state {
-  font-size: 0.62rem;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: none;
+  font-size: var(--text-2xs);
 }
 
-.active {
-  background: var(--color-surface-2);
-  color: var(--color-orange);
-  animation: pulse 1.2s ease-in-out infinite;
+.figure {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-text);
 }
 
-.done {
-  background: var(--color-orange);
-  color: var(--color-on-accent);
+.elapsed {
+  padding-top: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
 }
 
 @keyframes pulse {
   50% {
-    opacity: 0.6;
+    stroke-opacity: 0.35;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .active {
+  .active .rim {
     animation: none;
+  }
+}
+
+@media (max-width: 420px) {
+  .step {
+    width: 5.5rem;
   }
 }

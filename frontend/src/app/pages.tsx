@@ -8,6 +8,7 @@ export function ForbiddenPage() {
     <>
       <PageHeader title={t('pages.forbiddenTitle')} />
       <EmptyState
+        code="HTTP 403"
         title={t('pages.forbiddenTitle')}
         action={<Link to={paths.home}>{t('pages.backHome')}</Link>}
       >
@@ -22,6 +23,7 @@ export function NotFoundPage() {
     <>
       <PageHeader title={t('pages.notFoundTitle')} />
       <EmptyState
+        code="HTTP 404"
         title={t('pages.notFoundTitle')}
         action={<Link to={paths.home}>{t('pages.backHome')}</Link>}
       >

@@ -15,11 +15,12 @@ import styles from './Toast.module.css';
 interface ToastItem {
   id: number;
   message: string;
+  title?: string | undefined;
 }
 
 interface ToastApi {
   /** Shows a message in the live region. Errors should be written, never colour only. */
-  show: (message: string, options?: { durationMs?: number }) => void;
+  show: (message: string, options?: { durationMs?: number; title?: string }) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -38,7 +39,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     () => ({
       show(message, options) {
         const id = ++counter.current;
-        setItems((current) => [...current, { id, message }]);
+        setItems((current) => [...current, { id, message, title: options?.title }]);
         window.setTimeout(() => dismiss(id), options?.durationMs ?? DEFAULT_DURATION_MS);
       },
     }),
@@ -57,7 +58,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         >
           {items.map((item) => (
             <div key={item.id} className={styles.toast}>
-              <p className={styles.message}>{item.message}</p>
+              <div className={styles.body}>
+                {item.title ? <span className={styles.title}>{item.title}</span> : null}
+                <p>{item.message}</p>
+              </div>
               <IconButton
                 icon="close"
                 label={t('common.dismiss')}

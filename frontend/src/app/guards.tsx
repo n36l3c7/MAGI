@@ -3,7 +3,9 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { dropPrivateQueries, useMe, useSessionStatus } from '../api/auth';
 import { queryKeys } from '../api/keys';
+import { isApiError } from '../api/errors';
 import { Button, FullBleedPage, LoadingScreen } from '../components';
+import { BootGate, resetBoot } from '../features/shell/BootGate';
 import { t } from '../i18n';
 import { resolveRedirect, type Area } from './access';
 import { canAccessRoute, homePath } from './navigation';
@@ -13,18 +15,28 @@ import { ForbiddenPage, NoAccessPage } from './pages';
 export function AreaGuard({ area }: { area: Area }) {
   const location = useLocation();
   const queryClient = useQueryClient();
-  const { data, isPending, isError } = useSessionStatus();
+  const { data, isPending, isError, error } = useSessionStatus();
   const anonymous = data?.kind === 'anonymous';
 
   // Runs after the signed-in pages have left the screen, so nothing can cache data again.
   useEffect(() => {
-    if (anonymous) dropPrivateQueries(queryClient);
+    if (anonymous) {
+      dropPrivateQueries(queryClient);
+      resetBoot(queryClient);
+    }
   }, [anonymous, queryClient]);
 
   if (isPending) return <LoadingScreen />;
   if (isError || !data) {
     return (
-      <FullBleedPage title={t('auth.login.unavailable')}>
+      <FullBleedPage
+        title={t('auth.login.unavailable')}
+        code={
+          isApiError(error) && error.status > 0
+            ? `HTTP ${error.status} · ${error.code}`
+            : error?.message
+        }
+      >
         <Button
           variant="primary"
           onClick={() => void queryClient.invalidateQueries({ queryKey: queryKeys.session })}
@@ -36,7 +48,12 @@ export function AreaGuard({ area }: { area: Area }) {
   }
   const target = resolveRedirect(data, area, location);
   if (target) return <Navigate to={target} replace />;
-  return <Outlet />;
+  if (area !== 'app') return <Outlet />;
+  return (
+    <BootGate>
+      <Outlet />
+    </BootGate>
+  );
 }
 
 /** Shows the page only when the user holds one of the route's permissions. */

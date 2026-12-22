@@ -8,13 +8,16 @@ interface EmptyStateProps {
   action?: ReactNode;
   /** Heading level of the title. Default 2. */
   headingLevel?: 2 | 3;
+  /** One mono line with the real cause or status code, e.g. `HTTP 404`. */
+  code?: string | undefined;
 }
 
 /** Empty state on pure black with a large serif title. */
-export function EmptyState({ title, children, action, headingLevel = 2 }: EmptyStateProps) {
+export function EmptyState({ title, children, action, headingLevel = 2, code }: EmptyStateProps) {
   const Heading = headingLevel === 2 ? 'h2' : 'h3';
   return (
     <section className={styles.empty}>
+      {code ? <p className={styles.code}>{code}</p> : null}
       <Heading className={styles.title}>{title}</Heading>
       {children ? <p className={styles.body}>{children}</p> : null}
       {action}

@@ -14,7 +14,22 @@ import { teamStrings } from './team';
 
 /** All user-visible strings, Italian. Technical names (MAGI, Casper, ...) stay as they are. */
 export const it = {
-  app: { name: 'MAGI', loading: 'Caricamento…', skipToContent: 'Vai al contenuto' },
+  app: {
+    name: 'MAGI',
+    loading: 'Caricamento…',
+    loadingSection: 'Caricamento · {section}',
+    skipToContent: 'Vai al contenuto',
+  },
+  boot: {
+    label: 'Avvio di MAGI',
+    session: 'Controllo della sessione',
+    status: 'Stato del sistema',
+    providers: 'Provider di modelli',
+    running: 'in corso',
+    done: 'pronto',
+    ms: '{ms} ms',
+  },
+  progress: { pending: 'in attesa', active: 'in corso', done: 'completata', error: 'non riuscita' },
   common: {
     save: 'Salva',
     cancel: 'Annulla',
@@ -74,6 +89,12 @@ export const it = {
     idle: 'in attesa',
     active: 'in corso',
     done: 'completata',
+    error: 'errore',
+    stopped: 'interrotta',
+    elapsed: '{seconds} s',
+    excludedOne: '1 esclusa',
+    excludedMany: '{count} escluse',
+    tlpDocuments: '{count} doc. TLP',
   },
   atField: { mark: 'AT FIELD', description: 'Collezione esclusa dal provider scelto' },
   nav: {

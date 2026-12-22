@@ -3,12 +3,15 @@ import { t } from '../i18n';
 import { Button } from './Button';
 import { Dialog } from './Dialog';
 import { FormError } from './forms';
+import styles from './ConfirmDialog.module.css';
 
 interface ConfirmDialogProps {
   title: string;
   children: ReactNode;
   confirmLabel: string;
   danger?: boolean;
+  /** Name of the object the action applies to, shown in the data font. */
+  objectName?: string;
   /** Runs the action; throw to keep the dialog open and show the error. */
   onConfirm: () => Promise<void>;
   onClose: () => void;
@@ -22,6 +25,7 @@ export function ConfirmDialog({
   children,
   confirmLabel,
   danger,
+  objectName,
   onConfirm,
   onClose,
   errorMessage,
@@ -47,6 +51,7 @@ export function ConfirmDialog({
       open
       onClose={onClose}
       title={title}
+      hazard={danger ?? false}
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
@@ -62,6 +67,7 @@ export function ConfirmDialog({
     >
       <div className="stack">
         <FormError>{error ? errorMessage(error) : null}</FormError>
+        {objectName ? <p className={styles.object}>{objectName}</p> : null}
         {children}
       </div>
     </Dialog>
