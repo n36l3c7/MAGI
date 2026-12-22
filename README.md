@@ -64,6 +64,57 @@ uv run python -m magi.cli reset-password --username alice
 The HTTP API lives under `/api/v1`. Interactive documentation is served at
 `/docs` (OpenAPI schema at `/openapi.json`).
 
+## Personal API keys
+
+A personal API key lets a script or a tool call the API as you. Keys are managed in the
+web application (user menu, **Chiavi API**) or under `/api/v1/api-keys`, with a login
+session. Creating a key needs the `api_keys.use` permission (held by the predefined
+roles); listing and revoking your own keys does not. Send the key in
+the `Authorization` header; the value below is a placeholder:
+
+```sh
+curl -H "Authorization: Bearer magi_<id>_<secret>" http://127.0.0.1:8000/api/v1/sessions
+```
+
+The whole key is shown once, when it is created; only a hash of the secret is stored.
+`magi_<id>` stays visible and identifies the key in the list and in the audit log.
+
+**What a key can do.** The scopes of a key are fixed when it is created: the ones you
+choose, or all the permissions you hold then that a key may carry. A permission you gain
+later is never added to an existing key. A request made with a key has those scopes,
+narrowed to what its owner still holds at that moment. It never carries `users.manage`, `roles.manage`, `providers.manage`,
+`settings.manage`, `collections.manage` or `audit.read`.
+
+**What a key cannot call**, whatever its scopes (`403 not_allowed_with_api_key`):
+everything under `/auth` (login, passwords, MFA), `/api-keys`, another user's keys,
+password reset and MFA reset under `/users`, and the draft and floor of a collaborative
+session. Asking questions and reading the live stream of a session are allowed.
+
+**Lifetime.**
+
+- Every key expires: you choose the days, up to `api_key_max_days`
+  (`MAGI_API_KEY_MAX_DAYS`, default 90, also editable in the web app). The owner is
+  notified before a key expires.
+- A user can have at most 10 active keys.
+- Creating a key asks you to confirm who you are: a fresh code of the authenticator app
+  when MFA applies to you (enabled, or required for your role; recovery codes are not
+  accepted), your current password otherwise. Repeated wrong attempts lock the account.
+- The owner can revoke a key, and so can an administrator with `users.manage` who holds
+  every permission of the owner's role (otherwise `403 insufficient_privilege`).
+  Revocation is immediate.
+- **Changing or resetting the password, resetting MFA and deactivating the account revoke
+  all of the user's keys permanently:** they have to be created again.
+- A key stops working while the owner's role lacks `api_keys.use`. It is also refused
+  while the owner has a password to change or MFA to enrol.
+
+**Failed attempts.** After 20 failed attempts in a minute from one address, further
+failing key authentications from that address answer `429 too_many_requests` with
+`Retry-After`; requests with a valid key are not affected. The count is kept in memory,
+per API process. Behind a reverse proxy set the trusted proxies
+(see [Behind a reverse proxy](#behind-a-reverse-proxy); `MAGI_TRUSTED_PROXIES` for a proxy
+that reaches the API directly), otherwise all clients share the proxy's address and one
+limit.
+
 ## Web application
 
 `docker compose up` also starts the web application at <http://127.0.0.1:8080>
@@ -713,6 +764,123 @@ draft timings, `MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS` (switching the checks on 
 key, provider keys, proxies, paths, embedding model, indexer, extraction limits) is
 environment-only: the settings list says only whether it is set, never its value.
 
+## Operations: backup and restore
+
+```sh
+python -m magi.cli backup OUT [--passphrase-file FILE] [--force] [--pg-dump PATH]
+python -m magi.cli backup-verify IN [--passphrase-file FILE]
+python -m magi.cli restore IN [--passphrase-file FILE] [--force] [--pg-restore PATH]
+```
+
+`backup` and `restore` need the PostgreSQL client programs `pg_dump` and `pg_restore`,
+of the server's major version (17) or newer. The backend image includes them.
+
+**In the archive:** a custom-format dump of the database, the original uploaded files
+(`<MAGI_DATA_DIR>/originals`) and a manifest with the size and SHA-256 of each. It holds
+every document, personal ones included, and the password hashes: protect it like the
+database itself.
+
+**Not in the archive:** `MAGI_SECRET_KEY`, `.env`, any other environment variable, and
+the downloaded embedding model (fetched again when needed). Without the same
+`MAGI_SECRET_KEY` the stored provider keys and MFA secrets of a restored instance cannot
+be decrypted. Keep the key in a password manager or secret vault, **separately** from
+the archives, and keep the passphrase there too: a lost passphrase cannot be recovered.
+
+With `--passphrase-file` (a file holding the passphrase; a final line break is ignored)
+the whole archive is encrypted with AES-256-GCM, with a key derived by scrypt. Without
+it the archive is a plain tar. `OUT` is never overwritten without `--force`. The
+passphrase must be at least 12 characters.
+
+**Restore only archives you trust:** a plain archive is not authenticated and its SQL
+runs with the database user's rights. Encrypt anything that leaves the host.
+
+Keep archives and the passphrase file outside the project directory, in separate places.
+
+### Plain install
+
+From `backend/`:
+
+```sh
+uv run python -m magi.cli backup /var/backups/magi/magi-$(date +%F).magibak --passphrase-file /etc/magi/backup.pass
+uv run python -m magi.cli backup-verify /var/backups/magi/magi-2026-12-22.magibak --passphrase-file /etc/magi/backup.pass
+```
+
+The dump is first written unencrypted to the system temporary directory (`TMPDIR`) and
+removed when the command ends.
+
+### Docker Compose
+
+Mount a host directory for the archives and, separately and read-only, the passphrase
+file; both must be accessible to user id 1000, the user of the image:
+
+```sh
+sudo install -d -o 1000 -m 700 /var/backups/magi
+sudo chown 1000 /etc/magi/backup.pass && sudo chmod 400 /etc/magi/backup.pass
+docker compose run --rm --no-deps -v /var/backups/magi:/backups \
+  -v /etc/magi/backup.pass:/run/backup.pass:ro api \
+  python -m magi.cli backup /backups/magi-$(date +%F).magibak --passphrase-file /run/backup.pass
+```
+
+Rebuild the image once after upgrading (`docker compose build`). For real protection,
+copy the archives to another machine, without the passphrase.
+
+A nightly host cron line (`%` must be escaped in crontab):
+
+```
+30 2 * * * cd /srv/magi && docker compose run --rm -T --no-deps -v /var/backups/magi:/backups -v /etc/magi/backup.pass:/run/backup.pass:ro api python -m magi.cli backup /backups/magi-$(date +\%F).magibak --passphrase-file /run/backup.pass >> /var/log/magi-backup.log 2>&1
+```
+
+Old archives are not removed: add your own retention.
+
+### Restore
+
+`restore` checks the whole archive before changing anything, puts the original files in
+place and then restores the database in one transaction; if that fails, the previous
+files are put back. It refuses a non-empty database or originals directory unless
+`--force`, and an archive made by a newer version of MAGI.
+
+Accounts, passwords, roles and MFA return to their state at the archive date: every
+login session and API key is revoked, so everybody must sign in again, and accounts
+disabled since then must be disabled again. Backups and restores are recorded in the
+audit log. If a restore is killed midway it leaves `restore-in-progress.json` in the
+data directory; the next run explains what to check before deleting it.
+
+Stop the application first:
+
+```sh
+docker compose stop web api
+docker compose up -d --wait db
+docker compose run --rm --no-deps -v /var/backups/magi:/backups \
+  -v /etc/magi/backup.pass:/run/backup.pass:ro api \
+  python -m magi.cli restore /backups/magi-2026-12-22.magibak --passphrase-file /run/backup.pass --force
+docker compose up -d --wait      # runs `alembic upgrade head` before the API starts
+```
+
+On a plain install, run `alembic upgrade head` when the command asks for it (the archive
+is older than the code).
+
+With `--force`, a database already migrated **past** the archive's revision is refused
+(for example when rolling back an upgrade). Drop and recreate it, then restore without
+`--force` into the empty database (add `--force` only if original files are present):
+
+```sh
+docker compose exec db sh -c 'dropdb --force -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+```
+
+### Restore drill
+
+Run it after setting up backups and then regularly; an untested backup is not a backup.
+
+1. `backup-verify` the latest archive.
+2. On another machine (or a copy of the project with its own Compose project name,
+   ports and subnet), set the **same** `MAGI_SECRET_KEY` in `.env` and start only the
+   database: `docker compose up -d --wait db`.
+3. Restore the archive into the empty database (the command above, without `--force`).
+4. `docker compose up -d --wait`, then log in (with MFA if enabled), open an imported
+   document and download its original, run a search, and check that the providers
+   still pass their health test.
+5. Remove the drill instance and its volumes: it holds a full copy of the data.
+
 ## Security model
 
 These rules are enforced by the backend; the interface only shows their effect.
@@ -804,6 +972,11 @@ link-local address, `localhost`, a single-label name such as a Compose service, 
 `PATCH /api/v1/providers/{id}`): a provider left
 `external` no longer reads RED, AMBER+STRICT or AMBER documents under the default
 policy. It also fills the usage ledger from the answers already saved.
+
+Upgrading to 0.15.0 (migration 0014) adds personal API keys and the `api_keys.use`
+permission. The migration grants it to the default roles (`reader`, `editor`, `admin`)
+and to every role that holds `users.manage`, so that those roles can still manage the
+users who have it. Grant it to other custom roles if their members need API keys.
 
 ## Layout
 
