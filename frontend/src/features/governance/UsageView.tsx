@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { usePermissions } from '../../api/auth';
 import {
   usageApi,
   type UsageGroup,
@@ -8,7 +7,6 @@ import {
   type UsageReport,
 } from '../../api/governance';
 import { queryKeys } from '../../api/keys';
-import { PERMISSIONS } from '../../api/types';
 import {
   Button,
   Card,
@@ -30,6 +28,7 @@ import {
   formatCost,
   GROUP_LABEL,
   hasMissingPrice,
+  itemLabel,
   rowText,
 } from './usageFormat';
 
@@ -106,7 +105,6 @@ function Totals({ report }: { report: UsageReport }) {
  * grouping, totals, a table and, for days, a bar strip. Costs show "—" without a price.
  */
 export function UsageView({ mode }: { mode: 'all' | 'me' }) {
-  const { has } = usePermissions();
   const toast = useToast();
   const month = currentMonth();
   const [from, setFrom] = useState(month.from);
@@ -129,7 +127,7 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
     {
       key: 'label',
       header: GROUP_LABEL[group](),
-      render: (item) => item.label || item.key,
+      render: (item) => itemLabel(item, group),
     },
     {
       key: 'answers',
@@ -163,7 +161,7 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
 
   const copy = async (item: UsageItem) =>
     toast.show(
-      (await copyText(rowText(item, currency)))
+      (await copyText(rowText(item, currency, group)))
         ? t('governance.usage.copied')
         : t('governance.usage.copyFailed'),
     );
@@ -230,7 +228,7 @@ export function UsageView({ mode }: { mode: 'all' | 'me' }) {
         </>
       ) : null}
 
-      {mode === 'all' && has(PERMISSIONS.providersManage) ? <BudgetsCard /> : null}
+      {mode === 'all' ? <BudgetsCard /> : null}
 
       <ContextMenu
         menu={menu}

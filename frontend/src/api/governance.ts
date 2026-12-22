@@ -19,8 +19,8 @@ export interface UsageTotals {
   answers: number;
   input_tokens: number;
   output_tokens: number;
-  /** Null when no price is known for the answers counted. */
-  cost: number | null;
+  /** A decimal string (money is never a float on the wire); null when a price is missing. */
+  cost: string | null;
 }
 
 export interface UsageItem extends UsageTotals {
@@ -37,15 +37,30 @@ export interface UsageReport {
 export interface ModelPrice {
   provider_id: string;
   model: string;
-  input_per_million: number;
-  output_per_million: number;
+  /** Decimal strings from the server; numbers are accepted too. */
+  input_per_million: number | string;
+  output_per_million: number | string;
+  /** Read only: when the price came into force. */
+  valid_from?: string;
+}
+
+export interface PriceList {
+  items: ModelPrice[];
+  currency: string;
 }
 
 export interface ProviderBudget {
   provider_id: string;
-  monthly_limit: number;
+  monthly_limit: number | string;
   warn_at_percent: number;
   hard_stop: boolean;
+  /** Read only: the cost of the month so far. */
+  month_to_date?: number | string;
+}
+
+export interface BudgetList {
+  items: ProviderBudget[];
+  currency: string;
 }
 
 export const usageApi = {
@@ -53,33 +68,29 @@ export const usageApi = {
     api.get<UsageReport>('/usage', { ...params }, withSignal(o)),
   mine: (params: UsageParams, o?: Signal) =>
     api.get<UsageReport>('/usage/me', { ...params }, withSignal(o)),
-  prices: (o?: Signal) => api.get<unknown>('/usage/prices', undefined, withSignal(o)),
-  /** Replaces the whole list. */
-  putPrices: (body: ModelPrice[]) => api.put<unknown>('/usage/prices', body),
-  budgets: (o?: Signal) => api.get<ProviderBudget[]>('/usage/budgets', undefined, withSignal(o)),
-  /** Replaces the whole list. */
-  putBudgets: (body: ProviderBudget[]) => api.put<ProviderBudget[]>('/usage/budgets', body),
+  prices: (o?: Signal) => api.get<PriceList>('/usage/prices', undefined, withSignal(o)),
+  /** A bare list that replaces the whole price list; answers with the new list. */
+  putPrices: (body: Pick<ModelPrice, 'provider_id' | 'model' | 'input_per_million' | 'output_per_million'>[]) =>
+    api.put<PriceList>('/usage/prices', body),
+  budgets: (o?: Signal) => api.get<BudgetList>('/usage/budgets', undefined, withSignal(o)),
+  /** A bare list that replaces all budgets; answers with the new list. */
+  putBudgets: (
+    body: Pick<ProviderBudget, 'provider_id' | 'monthly_limit' | 'warn_at_percent' | 'hard_stop'>[],
+  ) => api.put<BudgetList>('/usage/budgets', body),
 };
-
-/** The price list as a plain array, whether the server wraps it with a currency or not. */
-export function readPrices(raw: unknown): { items: ModelPrice[]; currency: string | null } {
-  if (Array.isArray(raw)) return { items: raw as ModelPrice[], currency: null };
-  const wrapped = raw as { items?: ModelPrice[]; currency?: string } | null;
-  return { items: wrapped?.items ?? [], currency: wrapped?.currency ?? null };
-}
 
 // --- instance settings ------------------------------------------------------------------
 
 export interface EditableSetting {
   key: string;
   group: string;
-  /** `int`, `float`, `bool`, `enum` or `string`; the form tolerates the long names too. */
+  /** `int`, `float`, `bool` or `string`. */
   type: string;
   value: string | number | boolean | null;
   default: string | number | boolean | null;
   min?: number | null;
   max?: number | null;
-  /** Allowed values of an enumeration. */
+  /** Allowed values of an enumeration (always null for now). */
   choices?: string[] | null;
   source: 'database' | 'environment';
 }
@@ -100,7 +111,8 @@ export type SettingValue = string | number | boolean;
 
 export const instanceSettingsApi = {
   get: (o?: Signal) => api.get<InstanceSettings>('/settings', undefined, withSignal(o)),
-  put: (body: Record<string, SettingValue>) => api.put<unknown>('/settings', body),
+  /** Answers with the same body as `get`. */
+  put: (body: Record<string, SettingValue>) => api.put<InstanceSettings>('/settings', body),
   reset: (key: string) => api.delete(`/settings/${encodeURIComponent(key)}`),
 };
 

@@ -10,7 +10,7 @@ import { server } from '../../test/server';
 import { pollConfig } from './runs';
 
 const MEMBER = ['sessions.use'];
-const REVIEWER = [...MEMBER, 'feedback.read', 'evaluation.read'];
+const REVIEWER = [...MEMBER, 'documents.read_shared', 'feedback.read', 'evaluation.read'];
 const MANAGER = [...REVIEWER, 'evaluation.manage'];
 
 const item = (overrides: Partial<FeedbackItem> = {}): FeedbackItem => ({
@@ -244,6 +244,14 @@ describe('Stato tabs', () => {
       'Valutazione',
     ]);
     expect(screen.getByRole('link', { name: 'Vista console' })).toBeInTheDocument();
+  });
+
+  it('hides Valutazione without documents.read_shared, which the server also requires', async () => {
+    open('/stato', ['sessions.use', 'feedback.read', 'evaluation.read']);
+    expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
+      'Stato',
+      'Riscontri',
+    ]);
   });
 
   it('moves between tabs through the routes', async () => {

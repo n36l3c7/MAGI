@@ -1,11 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import {
-  readPrices,
-  usageApi,
-  type ModelPrice,
-  type ProviderBudget,
-} from '../../api/governance';
+import { usageApi, type ModelPrice, type ProviderBudget } from '../../api/governance';
+import { isApiError } from '../../api/errors';
 import { queryKeys } from '../../api/keys';
 import { providersApi } from '../../api/resources';
 import type { Provider, ProviderLocality } from '../../api/types';
@@ -56,7 +52,13 @@ export function LocalitySection({ provider }: { provider: Provider }) {
         options={LOCALITIES.map((l) => ({ value: l, label: localityLabel(l) }))}
         onValueChange={(value) => void change.run(value as ProviderLocality)}
       />
-      <FormError>{change.error ? governanceErrorText(change.error) : null}</FormError>
+      <FormError>
+        {change.error
+          ? isApiError(change.error) && change.error.status === 403
+            ? t('governance.locality.needsCollections')
+            : governanceErrorText(change.error)
+          : null}
+      </FormError>
     </Panel>
   );
 }
@@ -69,7 +71,7 @@ interface Draft {
 }
 type Drafts = Record<string, Draft>;
 
-const asText = (n: number | undefined) => (n === undefined ? '' : String(n));
+const asText = (n: number | string | undefined) => (n === undefined ? '' : String(Number(n)));
 const parsePrice = (text: string): number | null => {
   if (text.trim() === '') return null;
   const value = Number(text);
@@ -130,8 +132,17 @@ function PriceTable({
       });
     }
     // The server takes the whole list: keep the prices of the other providers as they are.
-    await usageApi.putPrices([...all.filter((p) => p.provider_id !== provider.id), ...mine]);
-    await client.invalidateQueries({ queryKey: queryKeys.usagePrices });
+    const strip = (p: ModelPrice) => ({
+      provider_id: p.provider_id,
+      model: p.model,
+      input_per_million: Number(p.input_per_million),
+      output_per_million: Number(p.output_per_million),
+    });
+    const saved = await usageApi.putPrices([
+      ...all.filter((p) => p.provider_id !== provider.id).map(strip),
+      ...mine,
+    ]);
+    client.setQueryData(queryKeys.usagePrices, saved);
     toast.show(t('governance.prices.saved'));
   });
 
@@ -229,7 +240,7 @@ export function PricesSection({ provider }: { provider: Provider }) {
     staleTime: 60_000,
   });
   const settled = !prices.isPending && !models.isPending;
-  const read = prices.data !== undefined ? readPrices(prices.data) : null;
+  const read = prices.data ?? null;
   return (
     <Panel title={t('governance.prices.title')} headingLevel={3}>
       <p className={styles.muted}>{t('governance.prices.description')}</p>
@@ -275,8 +286,15 @@ function BudgetForm({
 
   const others = all.filter((b) => b.provider_id !== provider.id);
   const put = async (next: ProviderBudget[], message: string) => {
-    const saved = await usageApi.putBudgets(next);
-    client.setQueryData(queryKeys.usageBudgets, Array.isArray(saved) ? saved : next);
+    const saved = await usageApi.putBudgets(
+      next.map(({ provider_id, monthly_limit, warn_at_percent, hard_stop }) => ({
+        provider_id,
+        monthly_limit: Number(monthly_limit),
+        warn_at_percent,
+        hard_stop,
+      })),
+    );
+    client.setQueryData(queryKeys.usageBudgets, saved);
     toast.show(message);
   };
 
@@ -387,9 +405,9 @@ export function BudgetSection({ provider }: { provider: Provider }) {
         </div>
       ) : (
         <BudgetForm
-          key={`${provider.id}-${JSON.stringify(budgets.data)}`}
+          key={`${provider.id}-${JSON.stringify(budgets.data.items)}`}
           provider={provider}
-          all={budgets.data}
+          all={budgets.data.items}
         />
       )}
     </Panel>

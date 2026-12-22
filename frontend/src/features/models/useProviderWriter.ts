@@ -1,5 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
+import { useToast } from '../../components';
+import { t } from '../../i18n';
 import { queryKeys } from '../../api/keys';
 import { providersApi } from '../../api/resources';
 import type { Provider, ProviderPatch } from '../../api/types';
@@ -11,9 +13,17 @@ import type { Provider, ProviderPatch } from '../../api/types';
  */
 export function useProviderWriter(providerId: string) {
   const client = useQueryClient();
+  const toast = useToast();
   return useCallback(
     async (patch: ProviderPatch): Promise<Provider> => {
+      const before = client
+        .getQueryData<Provider[]>(queryKeys.providers)
+        ?.find((p) => p.id === providerId)?.locality;
       const updated = await providersApi.update(providerId, patch);
+      // The server may move the locality by itself (a new address): say so.
+      if (patch.locality === undefined && before && updated.locality && updated.locality !== before) {
+        toast.show(t('governance.locality.resetNotice'));
+      }
       client.setQueryData<Provider[]>(queryKeys.providers, (list) =>
         list?.map((p) => (p.id === updated.id ? updated : p)),
       );
@@ -21,6 +31,6 @@ export function useProviderWriter(providerId: string) {
       void client.invalidateQueries({ queryKey: queryKeys.providerModels(providerId) });
       return updated;
     },
-    [client, providerId],
+    [client, providerId, toast],
   );
 }

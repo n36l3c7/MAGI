@@ -60,6 +60,7 @@ export const queryKeys = {
   notificationPreferences: ['notifications', 'preferences'] as const,
   usage: (params: unknown) => ['usage', 'all', params] as const,
   usageMe: (params: unknown) => ['usage', 'me', params] as const,
+  sessionExportMeta: (id: Uuid) => ['sessions', 'detail', id, 'export-meta'] as const,
   usagePrices: ['usage', 'prices'] as const,
   usageBudgets: ['usage', 'budgets'] as const,
   instanceSettings: ['settings', 'instance'] as const,

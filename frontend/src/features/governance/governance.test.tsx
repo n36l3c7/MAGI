@@ -47,7 +47,7 @@ const report = (overrides: Partial<UsageReport> = {}): UsageReport => ({
       answers: 3,
       input_tokens: 1000,
       output_tokens: 500,
-      cost: 0.5,
+      cost: '0.5',
     },
     {
       key: '2026-12-02',
@@ -58,7 +58,7 @@ const report = (overrides: Partial<UsageReport> = {}): UsageReport => ({
       cost: null,
     },
   ],
-  totals: { answers: 4, input_tokens: 5000, output_tokens: 2500, cost: 0.5 },
+  totals: { answers: 4, input_tokens: 5000, output_tokens: 2500, cost: '0.5' },
   currency: 'EUR',
   ...overrides,
 });
@@ -88,7 +88,7 @@ const SETTINGS: InstanceSettings = {
     }),
     setting({
       key: 'ocr_enabled',
-      group: 'upload',
+      group: 'uploads',
       type: 'bool',
       value: true,
       default: true,
@@ -97,8 +97,28 @@ const SETTINGS: InstanceSettings = {
       source: 'environment',
     }),
     setting({
+      key: 'ocr_timeout_seconds',
+      group: 'uploads',
+      type: 'float',
+      value: 30,
+      default: 30,
+      min: 0,
+      max: 600,
+      source: 'environment',
+    }),
+    setting({
+      key: 'currency',
+      group: 'governance',
+      type: 'string',
+      value: 'EUR',
+      default: 'EUR',
+      min: null,
+      max: null,
+      source: 'environment',
+    }),
+    setting({
       key: 'mystery_knob',
-      group: 'upload',
+      group: 'uploads',
       type: 'float',
       value: 0.5,
       default: 0.5,
@@ -161,19 +181,19 @@ function governanceHandlers() {
     }),
     http.get('/api/v1/usage/prices', async ({ request }) => {
       await record(request);
-      return HttpResponse.json(state.prices);
+      return HttpResponse.json({ items: state.prices, currency: 'EUR' });
     }),
     http.put('/api/v1/usage/prices', async ({ request }) => {
       state.prices = (await record(request)) as ModelPrice[];
-      return HttpResponse.json(state.prices);
+      return HttpResponse.json({ items: state.prices, currency: 'EUR' });
     }),
     http.get('/api/v1/usage/budgets', async ({ request }) => {
       await record(request);
-      return HttpResponse.json(state.budgets);
+      return HttpResponse.json({ items: state.budgets, currency: 'EUR' });
     }),
     http.put('/api/v1/usage/budgets', async ({ request }) => {
       state.budgets = (await record(request)) as ProviderBudget[];
-      return HttpResponse.json(state.budgets);
+      return HttpResponse.json({ items: state.budgets, currency: 'EUR' });
     }),
     http.get('/api/v1/usage', async ({ request }) => {
       await record(request);
@@ -190,7 +210,7 @@ function governanceHandlers() {
         const found = state.settings.editable.find((s) => s.key === key);
         if (found) Object.assign(found, { value, source: 'database' });
       }
-      return HttpResponse.json({});
+      return HttpResponse.json(state.settings);
     }),
     http.delete('/api/v1/settings/:key', async ({ request, params }) => {
       await record(request);
@@ -219,9 +239,9 @@ function newState() {
       { provider_id: 'local', model: 'llama', input_per_million: 0, output_per_million: 0 },
     ],
     budgets: [
-      { provider_id: 'claude', monthly_limit: 100, warn_at_percent: 80, hard_stop: true },
-      { provider_id: 'openai', monthly_limit: 100, warn_at_percent: 80, hard_stop: false },
-      { provider_id: 'local', monthly_limit: 50, warn_at_percent: 80, hard_stop: false },
+      { provider_id: 'claude', monthly_limit: 100, warn_at_percent: 80, hard_stop: true, month_to_date: 100 },
+      { provider_id: 'openai', monthly_limit: 100, warn_at_percent: 80, hard_stop: false, month_to_date: 85 },
+      { provider_id: 'local', monthly_limit: 50, warn_at_percent: 80, hard_stop: false, month_to_date: 10 },
     ],
     policy: { ...POLICY },
     providers: [
@@ -379,9 +399,9 @@ describe('Consumi', () => {
     state.usage = () =>
       report({
         items: [
-          { key: 'a', label: 'Claude', answers: 1, input_tokens: 1, output_tokens: 1, cost: 1.5 },
+          { key: 'a', label: 'Claude', answers: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
         ],
-        totals: { answers: 1, input_tokens: 1, output_tokens: 1, cost: 1.5 },
+        totals: { answers: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
       });
     renderApp('/stato/consumi');
     const totals = await screen.findByRole('list', { name: 'Totali del periodo' });
@@ -401,26 +421,8 @@ describe('Consumi', () => {
     );
   });
 
-  it('writes the state of each budget in words', async () => {
-    install(ADMIN);
-    const item = (key: string, label: string, cost: number) => ({
-      key,
-      label,
-      answers: 9,
-      input_tokens: 1,
-      output_tokens: 1,
-      cost,
-    });
-    state.usage = (group) =>
-      group === 'provider'
-        ? report({
-            items: [
-              item('claude', 'Claude', 100),
-              item('openai', 'OpenAI', 85),
-              item('local', 'Locale', 10),
-            ],
-          })
-        : report();
+  it('writes the state of each budget in words, from month_to_date', async () => {
+    install(READER);
     renderApp('/stato/consumi');
     const table = await screen.findByRole('table', { name: 'Budget del mese in corso' });
     const row = (name: string) => within(table).getByRole('row', { name: new RegExp(name) });
@@ -431,12 +433,12 @@ describe('Consumi', () => {
     expect(within(row('Locale')).getByText('entro il limite')).toBeInTheDocument();
   });
 
-  it('does not offer the budgets card without providers.manage', async () => {
+  it('takes the month-to-date cost from the budgets list, not from a second usage call', async () => {
     install(READER);
     renderApp('/stato/consumi');
-    await screen.findByRole('table', { name: 'Consumi del periodo' });
-    expect(screen.queryByRole('heading', { name: 'Budget mensili' })).toBeNull();
-    expect(callsTo('GET', '/usage/budgets')).toHaveLength(0);
+    await screen.findByRole('table', { name: 'Budget del mese in corso' });
+    expect(callsTo('GET', '/usage')).toHaveLength(1);
+    expect(callsTo('GET', '/usage/budgets')).toHaveLength(1);
   });
 
   it('copies the values of a row from its context menu', async () => {
@@ -498,13 +500,13 @@ describe('own usage', () => {
 describe('Impostazioni', () => {
   const field = (name: string | RegExp) => screen.findByRole('spinbutton', { name });
   const saveContext = () =>
-    screen.getByRole('button', { name: 'Salva le modifiche del gruppo Contesto e risposte' });
+    screen.getByRole('button', { name: 'Salva le modifiche del gruppo Contesto' });
 
   it('groups the settings, shows defaults, and offers Ripristina only for database values', async () => {
     install(ADMIN);
     renderApp('/stato/impostazioni');
-    expect(await screen.findByRole('heading', { name: 'Contesto e risposte' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Caricamento e OCR' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Contesto' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Caricamenti e OCR' })).toBeInTheDocument();
     expect(await field('Budget di token del contesto')).toHaveValue(12000);
     expect(screen.getByText('predefinito: 8000')).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /^Ripristina il predefinito di/ })).toHaveLength(
@@ -843,8 +845,8 @@ describe('AT FIELD exclusion reasons', () => {
             frame('phase', {
               phase: 'at_field',
               excluded: [
-                { id: 'c2', name: 'Incidenti riservati' },
-                { id: 'd9', name: 'Piano di crisi', reason: 'tlp' },
+                { id: 'c2', name: 'Incidenti riservati', reason: 'collection' },
+                { id: 'tlp:red', name: 'TLP:RED', reason: 'tlp', tlp: 'red', count: 3 },
               ],
             }),
           ],
@@ -857,7 +859,7 @@ describe('AT FIELD exclusion reasons', () => {
     expect(
       await screen.findByText(/Collezioni escluse per questo provider: Incidenti riservati$/),
     ).toBeInTheDocument();
-    expect(screen.getByText('Piano di crisi: escluso per classificazione TLP')).toBeInTheDocument();
+    expect(screen.getByText('TLP:RED · 3 documenti esclusi per classificazione')).toBeInTheDocument();
   });
 
   it('writes the reason in the context of an answer', async () => {
@@ -873,8 +875,8 @@ describe('AT FIELD exclusion reasons', () => {
         contexts: {
           m2: makeContext({
             at_field_excluded: [
-              { id: 'c2', name: 'Incidenti riservati' },
-              { id: 'd9', name: 'Piano di crisi', reason: 'tlp' },
+              { id: 'c2', name: 'Incidenti riservati', reason: 'collection' },
+              { id: 'tlp:red', name: 'TLP:RED', reason: 'tlp', tlp: 'red', count: 3 },
             ],
           }),
         },
@@ -884,7 +886,7 @@ describe('AT FIELD exclusion reasons', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Contesto della risposta' });
     expect(await within(dialog).findByText('Incidenti riservati')).toBeInTheDocument();
     expect(
-      within(dialog).getByText('Piano di crisi: escluso per classificazione TLP'),
+      within(dialog).getByText('TLP:RED · 3 documenti esclusi per classificazione'),
     ).toBeInTheDocument();
   });
 });
@@ -948,5 +950,269 @@ describe('palette', () => {
     const labels = (await within(dialog).findAllByRole('option')).map((o) => o.textContent ?? '');
     expect(labels.some((l) => l.startsWith('I miei consumi'))).toBe(true);
     expect(labels.some((l) => /^Consumi/.test(l))).toBe(false);
+  });
+});
+
+describe('wave 13 server shapes', () => {
+  it('uses a singular for one excluded document', async () => {
+    const { user } = renderSessions('/sessioni/s1', {
+      backend: {
+        sessions: [makeSession()],
+        messages: {
+          s1: [
+            makeMessage({ id: 'u1', seq: 1 }),
+            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta' }),
+          ],
+        },
+        contexts: {
+          m2: makeContext({
+            at_field_excluded: [
+              { id: 'tlp:amber', name: 'TLP:AMBER', reason: 'tlp', tlp: 'amber', count: 1 },
+            ],
+          }),
+        },
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Contesto' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Contesto della risposta' });
+    expect(
+      await within(dialog).findByText('TLP:AMBER · 1 documento escluso per classificazione'),
+    ).toBeInTheDocument();
+  });
+
+  it('prefers the providers of the document over its own computation', async () => {
+    renderResources(`/risorse/documenti/${D_RUNBOOK}`, undefined, (backend) => {
+      newState();
+      // The policy would allow everyone, but the server says Claude is held back.
+      state.policy.amber = 'any';
+      const doc = backend.state.documents.find((d) => d.id === D_RUNBOOK)!;
+      Object.assign(doc, {
+        providers: [
+          { provider_id: 'claude', tlp_excluded: true },
+          { provider_id: 'local', tlp_excluded: false },
+        ],
+      });
+      server.use(
+        ...governanceHandlers(),
+        http.get('/api/v1/providers', () => HttpResponse.json(state.providers)),
+      );
+    });
+    const atField = await screen.findByRole('region', { name: 'AT FIELD' });
+    await waitFor(() => expect(within(atField).getByText('escluso · TLP')).toBeInTheDocument());
+    expect(within(atField).getAllByText('ammesso')).toHaveLength(1);
+  });
+
+  it('explains a refused locality change in Italian', async () => {
+    install(ADMIN);
+    server.use(
+      http.patch('/api/v1/providers/:id', () =>
+        HttpResponse.json(errorBody('permission_denied'), { status: 403 }),
+      ),
+    );
+    const { user } = renderApp('/modelli');
+    await screen.findByRole('heading', { name: 'Claude' });
+    await user.click(screen.getByRole('button', { name: 'Configura Claude' }));
+    const drawer = within(await screen.findByRole('dialog'));
+    await chooseOption(user, drawer.getByRole('combobox', { name: 'Località' }), 'local');
+    expect(
+      await drawer.findByText(
+        'Serve anche il permesso di gestire le collezioni per rendere questo provider più fidato.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('treats the lower bound of the OCR timeout as exclusive', async () => {
+    install(ADMIN);
+    const { user } = renderApp('/stato/impostazioni');
+    const input = await screen.findByRole('spinbutton', {
+      name: 'Tempo massimo dell’OCR (secondi)',
+    });
+    await user.clear(input);
+    await user.type(input, '0');
+    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Caricamenti/ }));
+    expect(await screen.findByText('Valore non valido: deve essere maggiore di 0.')).toBeInTheDocument();
+    expect(callsTo('PUT', '/settings')).toHaveLength(0);
+  });
+
+  it('wants three capital letters for the currency', async () => {
+    install(ADMIN);
+    const { user } = renderApp('/stato/impostazioni');
+    const input = await screen.findByRole('textbox', { name: 'Valuta dei costi' });
+    await user.clear(input);
+    await user.type(input, 'eur');
+    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Governo/ }));
+    expect(await screen.findByText('Usa tre lettere maiuscole, per esempio EUR.')).toBeInTheDocument();
+    await user.clear(input);
+    await user.type(input, 'USD');
+    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Governo/ }));
+    await screen.findByText('Impostazioni salvate.');
+    expect(callsTo('PUT', '/settings')[0]!.body).toEqual({ currency: 'USD' });
+  });
+
+  it('refreshes from the PUT answer without asking again, and explains unknown_setting', async () => {
+    install(ADMIN);
+    const { user } = renderApp('/stato/impostazioni');
+    const input = await screen.findByRole('spinbutton', { name: 'Budget di token del contesto' });
+    await user.clear(input);
+    await user.type(input, '20000');
+    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }));
+    await screen.findByText('Impostazioni salvate.');
+    expect(callsTo('GET', '/settings')).toHaveLength(1);
+
+    state.putSettings = () =>
+      HttpResponse.json(errorBody('unknown_setting'), { status: 422 });
+    await user.clear(input);
+    await user.type(input, '21000');
+    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }));
+    expect(
+      await screen.findByText('Impostazione sconosciuta o non modificabile qui.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the duplicate_entry error of the price list in Italian', async () => {
+    install(ADMIN);
+    server.use(
+      http.put('/api/v1/usage/prices', () =>
+        HttpResponse.json(errorBody('duplicate_entry'), { status: 422 }),
+      ),
+    );
+    const { user } = renderApp('/modelli');
+    await screen.findByRole('heading', { name: 'Claude' });
+    await user.click(screen.getByRole('button', { name: 'Configura Claude' }));
+    const drawer = within(await screen.findByRole('dialog'));
+    await drawer.findByLabelText('Prezzo in ingresso per milione di token di claude-test');
+    await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
+    expect(await drawer.findByText('Un modello compare due volte nella lista.')).toBeInTheDocument();
+  });
+});
+
+describe('security review follow-ups', () => {
+  it('reads prices, limits and month-to-date as decimal strings', async () => {
+    install(ADMIN);
+    state.prices = [
+      {
+        provider_id: 'claude',
+        model: 'claude-test',
+        input_per_million: '3.0000',
+        output_per_million: '15.5000',
+      },
+    ];
+    state.budgets = [
+      {
+        provider_id: 'claude',
+        monthly_limit: '100.00',
+        warn_at_percent: 80,
+        hard_stop: true,
+        month_to_date: '85.50',
+      },
+    ];
+    renderApp('/stato/consumi');
+    const table = await screen.findByRole('table', { name: 'Budget del mese in corso' });
+    await waitFor(() =>
+      expect(within(table).getByText('oltre la soglia di avviso')).toBeInTheDocument(),
+    );
+    expect(within(table).getByText(/85,50/)).toBeInTheDocument();
+  });
+
+  it('shows string prices in the price table and sends numbers back', async () => {
+    install(ADMIN);
+    state.prices = [
+      {
+        provider_id: 'claude',
+        model: 'claude-test',
+        input_per_million: '3.0000',
+        output_per_million: '15.5000',
+      },
+    ];
+    const { user } = renderApp('/modelli');
+    const drawer = await openProvider(user);
+    expect(
+      await drawer.findByLabelText('Prezzo in ingresso per milione di token di claude-test'),
+    ).toHaveValue(3);
+    await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
+    await screen.findByText('Prezzi salvati.');
+    expect(callsTo('PUT', '/usage/prices')[0]!.body).toEqual([
+      { provider_id: 'claude', model: 'claude-test', input_per_million: 3, output_per_million: 15.5 },
+    ]);
+  });
+
+  it('writes a user that was deleted as "Utente eliminato"', async () => {
+    install(READER);
+    state.usage = () =>
+      report({
+        items: [
+          { key: 'unknown', label: '', answers: 2, input_tokens: 1, output_tokens: 1, cost: '0.1' },
+          { key: 'u1', label: 'Bruno Verdi', answers: 1, input_tokens: 1, output_tokens: 1, cost: '0.1' },
+        ],
+      });
+    const { user } = renderApp('/stato/consumi');
+    await screen.findByRole('table', { name: 'Consumi del periodo' });
+    await user.click(screen.getByRole('button', { name: 'Utente' }));
+    const table = await screen.findByRole('table', { name: 'Consumi del periodo' });
+    await waitFor(() => expect(within(table).getByText('Utente eliminato')).toBeInTheDocument());
+    expect(within(table).getByText('Bruno Verdi')).toBeInTheDocument();
+  });
+
+  it('explains an invalid or too long date range', async () => {
+    install(READER);
+    server.use(
+      http.get('/api/v1/usage', () =>
+        HttpResponse.json(errorBody('invalid_date'), { status: 422 }),
+      ),
+    );
+    renderApp('/stato/consumi');
+    expect(
+      await screen.findByText('Intervallo di date non valido (massimo cinque anni).'),
+    ).toBeInTheDocument();
+  });
+
+  async function openProvider(user: ReturnType<typeof renderApp>['user']) {
+    await screen.findByRole('heading', { name: 'Claude' });
+    await user.click(screen.getByRole('button', { name: 'Configura Claude' }));
+    return within(await screen.findByRole('dialog'));
+  }
+
+  it('explains locality_not_local for a provider with a remote address', async () => {
+    install(ADMIN);
+    server.use(
+      http.patch('/api/v1/providers/:id', () =>
+        HttpResponse.json(errorBody('locality_not_local'), { status: 422 }),
+      ),
+    );
+    const { user } = renderApp('/modelli');
+    const drawer = await openProvider(user);
+    await chooseOption(user, drawer.getByRole('combobox', { name: 'Località' }), 'local');
+    expect(
+      await drawer.findByText(
+        'Questo provider non ha un indirizzo locale: può essere solo fidato o esterno.',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('says so when a new address moved the locality back to external, and shows the answer', async () => {
+    install(ADMIN);
+    state.providers[0] = makeProvider({
+      id: 'claude',
+      display_name: 'Claude',
+      locality: 'trusted',
+      allows_custom_base_url: true,
+      base_url: null,
+    });
+    server.use(
+      http.patch('/api/v1/providers/:id', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        Object.assign(state.providers[0]!, body, { locality: 'external' });
+        return HttpResponse.json(state.providers[0]);
+      }),
+    );
+    const { user } = renderApp('/modelli');
+    const drawer = await openProvider(user);
+    expect(drawer.getByRole('combobox', { name: 'Località' })).toHaveTextContent('Fidato');
+    await user.type(drawer.getByLabelText('Indirizzo base'), 'https://example.test/v1');
+    await user.click(drawer.getByRole('button', { name: 'Salva l’indirizzo' }));
+    expect(
+      await screen.findByText('La località è stata riportata a «esterno» perché l’indirizzo è cambiato.'),
+    ).toBeInTheDocument();
+    expect(drawer.getByRole('combobox', { name: 'Località' })).toHaveTextContent('Esterno');
   });
 });

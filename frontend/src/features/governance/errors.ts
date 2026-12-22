@@ -7,6 +7,9 @@ const CODES: Record<string, StringKey> = {
   [ErrorCode.network]: 'common.networkError',
   invalid_date: 'governance.errors.invalidDate',
   unknown_provider: 'governance.errors.unknownProvider',
+  locality_not_local: 'governance.errors.localityNotLocal',
+  duplicate_entry: 'governance.errors.duplicate',
+  unknown_setting: 'governance.errors.unknownSetting',
 };
 
 /** Italian text for a failure of the usage, settings, prices and TLP routes. */
