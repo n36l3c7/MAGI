@@ -643,6 +643,76 @@ Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
   the sessions you may read: words in Italian and English, and IP addresses, hashes and
   CVE ids matched exactly. Answers withheld from you are never found nor counted.
 
+## Governance
+
+**Usage and costs.** `GET /api/v1/usage/me` shows your own usage (answers to the
+questions you asked); `GET /api/v1/usage?group=day|provider|model|user` shows the whole
+instance and needs `usage.read`. Both take `from` and `to` (a day or a date-time, UTC;
+the current month when neither is given) and return counts, tokens and a cost per
+group, plus totals and the currency. They are numbers only: no title, text or session id,
+and sessions the caller cannot read still count in the totals. A cost is the tokens times
+the price valid when the answer was made; an answer without a known price makes the
+cost of its group and of the totals `null`.
+
+**Prices and budgets.** Prices are entered by an administrator (`providers.manage`) per
+provider and model, per million input and output tokens, in the instance currency
+(nothing is converted). `PUT /api/v1/usage/prices` takes the whole list: a changed price
+is stored as a new row valid from now, so the cost of past answers never changes; a
+provider and model left out of the list ends its price. `PUT /api/v1/usage/budgets`
+takes the whole list of monthly budgets (`monthly_limit`, `warn_at_percent`, default 80,
+and `hard_stop`): at the warning threshold the holders of `providers.manage` get one
+notification per month; with `hard_stop` a turn on a provider whose month-to-date cost
+reached the limit is refused with `409 budget_exceeded` before anything is searched or
+sent. The hard stop also counts the worst case of the answers still streaming on that
+provider (`MAGI_CHAT_MAX_TOKENS` output tokens each at the current price), so a month
+can end above the limit by little more than their input tokens. Usage, costs and
+month-to-date totals come from a usage ledger: deleting a session or a user never
+lowers them (a deleted user's usage is shown as `unknown`). Prices, limits and costs are
+returned as decimal strings; `PUT` accepts numbers or strings. A report covers at most
+five years (`422 invalid_date` otherwise). Months are calendar months in UTC. Both lists can be read with `usage.read` or
+`providers.manage`, and every change is audited with before and after.
+
+**TLP policy and provider locality.** Every provider has a locality: `local` (runs on
+your own infrastructure, the default for Ollama), `trusted` (an agreement you vetted) or
+`external` (the default for Claude, Gemini and OpenAI), changed with `providers.manage`.
+Moving a provider towards `local` also needs `collections.manage`; `local` is refused
+(`422 locality_not_local`) unless the provider's base URL points at a local host
+(loopback, a private or link-local address, `localhost`, a single-label name such as a
+Compose service, or exactly `host.docker.internal`, `gateway.docker.internal` or
+`host.containers.internal` for a model server on the machine running the containers), and a
+change of base URL, project or location to a host that is not local resets the
+locality to `external` unless the same request sets it.
+The TLP policy says which localities may read documents of each TLP level; it is one
+row for the instance (`GET /api/v1/tlp-policy` for everybody, `PUT` with
+`collections.manage`). A document reaches a provider only if its collection allows it,
+its own provider list (if any) allows it and the policy allows the provider's locality
+for its TLP, in every search branch, for pinned documents and again right before the
+request is sent. A document kept out by the policy is counted as an AT Field exclusion
+with reason `tlp`. Default policy:
+
+| TLP | local | trusted | external |
+|---|---|---|---|
+| RED | yes | no | no |
+| AMBER+STRICT | yes | yes | no |
+| AMBER | yes | yes | no |
+| GREEN | yes | yes | yes |
+| CLEAR | yes | yes | yes |
+
+**Settings editable in the web app.** `GET /api/v1/settings` (`settings.manage`) lists
+the settings an administrator can change at run time, each with its bounds, its
+default and where the value comes from; `PUT /api/v1/settings` changes several at once
+(all or none), `DELETE /api/v1/settings/{key}` goes back to the environment value. They
+are stored in the database, audited with before and after, and take effect within a few
+seconds on every worker. Editable: context budgets and limits (`MAGI_CONTEXT_*`,
+`MAGI_SESSION_MAX_PINNED`, `MAGI_CHAT_HISTORY_TOKEN_BUDGET`), search weights, thresholds
+and branch limit (`MAGI_SEARCH_*`), `MAGI_MAX_UPLOAD_MB`, OCR (`MAGI_OCR_*`), floor and
+draft timings, `MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS` (switching the checks on from
+`0` needs a restart), `MAGI_STATUS_CACHE_SECONDS`, `MAGI_MODEL_KNOWLEDGE_DEFAULT`,
+`MAGI_CHAT_MAX_TOKENS`, `MAGI_CURRENCY` (ISO 4217, default `EUR`) and
+`MAGI_API_KEY_MAX_DAYS` (1 to 365, default 90). Everything else (database URL, secret
+key, provider keys, proxies, paths, embedding model, indexer, extraction limits) is
+environment-only: the settings list says only whether it is set, never its value.
+
 ## Security model
 
 These rules are enforced by the backend; the interface only shows their effect.
@@ -724,6 +794,16 @@ uv run alembic revision -m "describe the change"
 
 Upgrading to 0.13.0 (migration 0012) rewrites every row of the messages table to index
 it for search: run it at a quiet moment.
+
+Upgrading to 0.14.0 (migration 0013) classifies every provider for the TLP policy and
+fails closed: only an OpenAI-compatible provider whose base URL (stored, else
+`OLLAMA_BASE_URL` for `local`) points at a local host (loopback, a private or
+link-local address, `localhost`, a single-label name such as a Compose service, or
+`host.docker.internal` and its equivalents) becomes `local`; every other provider is
+`external`. **Review the provider localities after upgrading** (Modelli page or
+`PATCH /api/v1/providers/{id}`): a provider left
+`external` no longer reads RED, AMBER+STRICT or AMBER documents under the default
+policy. It also fills the usage ledger from the answers already saved.
 
 ## Layout
 
