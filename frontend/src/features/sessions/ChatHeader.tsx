@@ -8,6 +8,8 @@ import type { ChatSession, Participant } from '../../api/types';
 import { Avatar, Badge, Button, Dialog, Icon, Menu, type MenuItem } from '../../components';
 import { t } from '../../i18n';
 import { useMediaQuery } from '../shell/useMediaQuery';
+import { formatDate } from '../../lib/format';
+import { personName } from '../../lib/person';
 import { apiErrorText } from './errors';
 import { ProviderModelPicker } from './ProviderModelPicker';
 import { useSources } from './queries';
@@ -116,7 +118,11 @@ export function ChatHeader({
           </span>
           {!owner ? (
             <>
-              <span>{t('sessions.chat.sharedBy', { owner: session.owner_display_name })}</span>
+              <span>
+                {t('sessions.chat.sharedBy', {
+                  owner: personName(session.owner_display_name, session.owner_deleted),
+                })}
+              </span>
               <span>
                 {t('sessions.chat.myLevel', {
                   level: t(`sessions.chat.levels.${session.my_level}`),
@@ -129,6 +135,13 @@ export function ChatHeader({
               <span>{t('sessions.chat.myLevel', { level: t('sessions.chat.levels.owner') })}</span>
             </>
           )}
+          {session.owner_transferred_at ? (
+            <span>
+              {t('sessions.chat.ownerTransferred', {
+                date: formatDate(session.owner_transferred_at),
+              })}
+            </span>
+          ) : null}
           {/* Only where the composer has no switch of its own to show it. */}
           {session.my_level === 'read' || session.archived_at ? (
             <span className={styles.tag}>

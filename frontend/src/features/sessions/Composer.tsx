@@ -6,6 +6,7 @@ import type { ChatSession } from '../../api/types';
 import { Avatar, Button, Kbd } from '../../components';
 import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
+import { personName } from '../../lib/person';
 import {
   Chip,
   ComposerRow,
@@ -126,7 +127,9 @@ export function Composer({
         <p className={styles.readOnly}>
           <span className={styles.readOnlyLabel}>{t('sessions.composer.readOnly')}</span>{' '}
           <span className={styles.muted}>
-            {t('sessions.composer.readOnlyHint', { owner: session.owner_display_name })}
+            {t('sessions.composer.readOnlyHint', {
+              owner: personName(session.owner_display_name, session.owner_deleted),
+            })}
           </span>
         </p>
         <WriterStatus text={writer ? t('sessions.composer.writing', { name: writer.name }) : ''} />

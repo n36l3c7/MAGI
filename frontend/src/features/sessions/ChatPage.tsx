@@ -232,7 +232,9 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const canStop = streaming && live !== null && (isOwner || live.askerId === meId);
   const outcome = events.outcome && events.outcome.askerId === meId ? events.outcome : null;
 
-  if (events.status === 'revoked') {
+  // Access taken away: the channel closed, or the question asked was refused for it.
+  const askRefused = outcome?.errorKind === 'access_revoked';
+  if (events.status === 'revoked' || askRefused) {
     return (
       <PageLayout>
         <PageHeader title={t('sessions.chat.revokedTitle')} />
@@ -240,7 +242,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
           title={t('sessions.chat.revokedTitle')}
           action={<LinkButton to={paths.sessions}>{t('sessions.chat.backToList')}</LinkButton>}
         >
-          {t('sessions.chat.revokedBody')}
+          {t(askRefused ? 'sessions.chat.askRevokedBody' : 'sessions.chat.revokedBody')}
         </EmptyState>
       </PageLayout>
     );
@@ -280,7 +282,6 @@ function ChatView({ sessionId }: { sessionId: string }) {
             messages={messages.data}
             live={live}
             meId={meId}
-            participantCount={events.participants.length}
             waiting={stream.sending && live === null}
             canStop={canStop}
             onStop={stop}

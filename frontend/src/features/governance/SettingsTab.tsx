@@ -34,6 +34,7 @@ import {
   groupLabel,
   initialDraft,
   isChanged,
+  offHint,
   parseDraft,
   settingDescription,
   settingKind,
@@ -138,7 +139,8 @@ function SettingField({
 }) {
   const kind = settingKind(setting);
   const label = settingLabel(setting.key) ?? <span className={styles.mono}>{setting.key}</span>;
-  const hint = settingDescription(setting.key);
+  const hint =
+    [settingDescription(setting.key), offHint(setting)].filter(Boolean).join(' ') || undefined;
   const name = settingLabel(setting.key) ?? setting.key;
   return (
     <>
@@ -175,7 +177,9 @@ function SettingField({
           mono
           inputMode="decimal"
           step={setting.type === 'float' || setting.type === 'number' ? 'any' : 1}
-          {...(setting.min != null ? { min: setting.min } : {})}
+          {...(setting.min != null
+            ? { min: Math.min(setting.min, setting.off_value ?? setting.min) }
+            : {})}
           {...(setting.max != null ? { max: setting.max } : {})}
           value={String(draft)}
           onChange={(e) => onChange(e.target.value)}

@@ -5,16 +5,6 @@ import type { Uuid } from './types';
 type Signal = { signal?: AbortSignal };
 const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
 
-/** Permissions a key can never carry, whatever the owner holds. */
-export const KEY_FORBIDDEN_SCOPES: readonly string[] = [
-  'users.manage',
-  'roles.manage',
-  'providers.manage',
-  'settings.manage',
-  'collections.manage',
-  'audit.read',
-];
-
 export interface ApiKey {
   id: Uuid;
   name: string;
@@ -31,6 +21,8 @@ export interface ApiKey {
 
 export interface ApiKeyList {
   items: ApiKey[];
+  /** Permissions no key can carry, whatever its owner holds; sorted. */
+  forbidden_scopes: string[];
   /** Instance maximum of `expires_in_days` (setting `api_key_max_days`). */
   max_days: number;
   /** Most active keys per user. */

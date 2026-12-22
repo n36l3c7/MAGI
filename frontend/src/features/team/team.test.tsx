@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { AuditEvent, Role, User } from '../../api/types';
+import type { AuditEvent, DeletionPreview, Role, User } from '../../api/types';
 import { mockAuthServer } from '../../test/authServer';
 import { ALL_PERMISSIONS, errorBody, makeMe, makeRole, makeUser, page } from '../../test/fixtures';
 import { renderApp } from '../../test/render';
@@ -863,5 +863,164 @@ describe('Team: team work permissions', () => {
     expect(screen.getByRole('group', { name: 'Modelli di sessione' })).toBeInTheDocument();
     expect(screen.getAllByRole('checkbox')).toHaveLength(4);
     expect(screen.queryByText('english')).not.toBeInTheDocument();
+  });
+});
+
+describe('Team: deleting a user', () => {
+  const WITH_DELETE = [...ALL_PERMISSIONS, 'users.delete'];
+  let deletions: unknown[] = [];
+
+  function serveDeletion(
+    extra: Partial<DeletionPreview> = {},
+    failure: { status: number; code: string } | null = null,
+  ) {
+    deletions = [];
+    server.use(
+      http.get('/api/v1/users/:id/deletion-preview', ({ params }) =>
+        HttpResponse.json({
+          user_id: String(params['id']),
+          username: 'bruno',
+          display_name: 'Bruno Verdi',
+          shared_documents: 4,
+          shared_sessions: 2,
+          shared_templates: 1,
+          comments: 7,
+          active_logins: 3,
+          active_keys: 5,
+          mfa_required: false,
+          password_required: true,
+          ...extra,
+        } satisfies DeletionPreview),
+      ),
+      http.delete('/api/v1/users/:id', async ({ request, params }) => {
+        deletions.push(await request.json());
+        if (failure) {
+          return HttpResponse.json(errorBody(failure.code), { status: failure.status });
+        }
+        world.users = world.users.filter((u) => u.id !== params['id']);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+  }
+
+  const openDialog = async (user: User_) => {
+    await openMenu(user, 'Azioni per Bruno Verdi', 'Elimina utente');
+    return within(await screen.findByRole('dialog', { name: 'Eliminare Bruno Verdi?' }));
+  };
+
+  it('is not offered without users.delete', async () => {
+    install(ALL_PERMISSIONS);
+    const { user } = renderApp('/team');
+    await user.click(await screen.findByRole('button', { name: 'Azioni per Bruno Verdi' }));
+    expect(screen.queryByRole('menuitem', { name: 'Elimina utente' })).toBeNull();
+  });
+
+  it('is on the right-click menu and in the detail, never for oneself', async () => {
+    install(WITH_DELETE);
+    serveDeletion();
+    const { user } = renderApp('/team');
+    const table = await screen.findByRole('table', { name: 'Elenco dei membri' });
+    fireEvent.contextMenu(within(table).getByText('Bruno Verdi'));
+    expect(screen.getByRole('menuitem', { name: 'Elimina utente' })).toBeEnabled();
+    await user.keyboard('{Escape}');
+
+    await user.click(within(table).getByText('Bruno Verdi'));
+    const detail = screen.getByRole('region', { name: 'Dettaglio del membro' });
+    expect(within(detail).getByRole('button', { name: 'Elimina utente' })).toBeEnabled();
+
+    await user.click(within(table).getByText('alice'));
+    expect(screen.getByRole('button', { name: 'Elimina utente' })).toBeDisabled();
+  });
+
+  it('shows what stays with counts, states what is destroyed without any, and deletes', async () => {
+    install(WITH_DELETE);
+    serveDeletion();
+    const { user } = renderApp('/team');
+    const dialog = await openDialog(user);
+    await dialog.findByText('Documenti condivisi');
+    const node = screen.getByRole('dialog');
+    expect(node).toHaveTextContent('con il nome «Utente eliminato»');
+    expect(node).toHaveTextContent(/Documenti condivisi\s*4/);
+    expect(node).toHaveTextContent(/Sessioni condivise\s*2/);
+    expect(node).toHaveTextContent(/Modelli di sessione condivisi\s*1/);
+    expect(node).toHaveTextContent(/Commenti\s*7/);
+    const destroyed = dialog.getByText(/I documenti personali, le sessioni private/);
+    expect(destroyed).toHaveTextContent('per sempre e non si possono recuperare');
+    expect(destroyed.textContent).not.toMatch(/\d/);
+
+    const confirm = dialog.getByRole('button', { name: 'Elimina per sempre' });
+    expect(confirm).toBeDisabled();
+    await user.type(dialog.getByLabelText('La tua password attuale'), 'pw-di-prova');
+    await user.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(deletions).toEqual([{ current_password: 'pw-di-prova' }]);
+    await waitFor(() => expect(screen.queryByText('Bruno Verdi')).toBeNull());
+  });
+
+  it('asks for a code when the preview says so, and explains a 409 that can be repeated', async () => {
+    install(WITH_DELETE);
+    serveDeletion(
+      { mfa_required: true, password_required: false },
+      { status: 409, code: 'answer_in_progress' },
+    );
+    const { user } = renderApp('/team');
+    const dialog = await openDialog(user);
+    const code = await dialog.findByLabelText('Il tuo codice di verifica');
+    expect(dialog.queryByLabelText('La tua password attuale')).toBeNull();
+    await user.type(code, '123 456');
+    await user.click(dialog.getByRole('button', { name: 'Elimina per sempre' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'L’account è già stato chiuso, ma una sua risposta è ancora in corso: ripeti l’eliminazione tra qualche istante.',
+    );
+    expect(deletions).toEqual([{ mfa_code: '123456' }]);
+    // A used code is not sent again: a new one is typed before repeating.
+    expect(code).toHaveValue('');
+    await user.type(code, '654321');
+    expect(dialog.getByRole('button', { name: 'Elimina per sempre' })).toBeEnabled();
+  });
+
+  it('names the permission in the role matrix', () => {
+    render(
+      <PermissionMatrix
+        catalogue={[{ name: 'users.delete', description: 'Delete users' }]}
+        selected={[]}
+        held={[]}
+        readOnly={false}
+        onChange={() => undefined}
+      />,
+    );
+    expect(
+      screen.getByRole('checkbox', { name: /Eliminare definitivamente gli utenti/ }),
+    ).toHaveAccessibleDescription(/richiede anche users\.manage/);
+  });
+});
+
+describe('Team: users.delete needs users.manage', () => {
+  it('explains the refusal of the server when the role is saved', async () => {
+    install(ALL_PERMISSIONS);
+    server.use(
+      http.post('/api/v1/roles', () =>
+        HttpResponse.json(
+          {
+            detail: {
+              code: 'delete_requires_manage',
+              message: 'A role with users.delete also needs users.manage',
+            },
+          },
+          { status: 422 },
+        ),
+      ),
+    );
+    const { user } = renderApp('/team');
+    await user.click(await screen.findByRole('tab', { name: 'Ruoli' }));
+    await screen.findByRole('table', { name: 'Elenco dei ruoli' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Nuovo ruolo' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Nuovo ruolo' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText('Nome'), 'pulizia');
+    await user.click(dialog.getByRole('button', { name: 'Crea il ruolo' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'Per eliminare gli utenti il ruolo deve anche poterli gestire',
+    );
   });
 });

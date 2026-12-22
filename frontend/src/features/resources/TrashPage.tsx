@@ -20,6 +20,7 @@ import {
 } from '../../components';
 import { formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
+import { personName } from '../../lib/person';
 import { documentCapabilities } from './capabilities';
 import styles from './Explorer.module.css';
 import { PAGE_SIZE, useExplorerDocuments, EMPTY_FILTERS, DEFAULT_SORT } from './explorerQuery';
@@ -77,7 +78,11 @@ export function TrashPage() {
       header: t('resources.table.visibility'),
       render: (d) => visibilityLabel(d.visibility),
     },
-    { key: 'author', header: t('resources.table.author'), render: (d) => d.author_display_name },
+    {
+      key: 'author',
+      header: t('resources.table.author'),
+      render: (d) => personName(d.author_display_name, d.author_deleted),
+    },
     {
       key: 'deleted_at',
       header: t('resources.trash.deletedAt'),

@@ -30,6 +30,7 @@ export const PERMISSIONS = {
   collectionsManage: 'collections.manage',
   providersManage: 'providers.manage',
   usersManage: 'users.manage',
+  usersDelete: 'users.delete',
   rolesManage: 'roles.manage',
   auditRead: 'audit.read',
   settingsManage: 'settings.manage',
@@ -80,10 +81,21 @@ export interface SessionInfo {
   expires_at: IsoDateTime;
 }
 
+/** The sections that depend on more than one permission: the server decides them. */
+export interface Capabilities {
+  evaluation: boolean;
+  resources: boolean;
+  entities: boolean;
+  reviews: boolean;
+  session_templates: boolean;
+  team: boolean;
+}
+
 export interface Me {
   user: User;
   role: RoleRef;
   permissions: string[];
+  capabilities: Capabilities;
   mfa_required: boolean;
   session: SessionInfo;
   /** The instance default of the model-knowledge switch for a new session. */
@@ -332,6 +344,7 @@ export interface DocumentSummary {
   collection_id: Uuid;
   author_id: Uuid;
   author_display_name: string;
+  author_deleted: boolean;
   owned: boolean;
   title: string;
   kind: DocumentKind | string;
@@ -370,6 +383,7 @@ export interface DocumentSummary {
   review_owner_name?: string | null;
   last_reviewed_at?: IsoDateTime | null;
   last_reviewed_by_name?: string | null;
+  last_reviewed_by_deleted?: boolean;
   /** The author's request to share it that waits for a decision. */
   pending_share_request_id?: Uuid | null;
 }
@@ -384,8 +398,20 @@ export interface OcrInfo {
   mean_confidence: number;
 }
 
+/** A section of a document: the server computes its id from the heading path. */
+export interface DocumentHeading {
+  id: string;
+  level: number;
+  title: string;
+  path: string;
+  /** 1-based line of the content. */
+  line: number;
+}
+
 export interface DocumentDetail extends DocumentSummary {
   content: string;
+  /** Absent on an older server. */
+  headings?: DocumentHeading[];
 }
 
 export interface DocumentVersion {
@@ -607,6 +633,8 @@ export interface SearchHit {
   collection_id: Uuid;
   collection_name: string;
   heading_path: string;
+  /** The section of the passage, as `headings` of the document names it; empty above the first. */
+  heading_id?: string;
   snippet: string;
   reasons: (MatchReason | string)[];
   scores: Record<string, number>;
@@ -638,6 +666,10 @@ export interface ChatSession {
   id: Uuid;
   owner_id: Uuid;
   owner_display_name: string;
+  /** The owner's account was deleted and nobody could take the session over. */
+  owner_deleted: boolean;
+  /** When the session passed to its present owner, because the one before was deleted. */
+  owner_transferred_at: IsoDateTime | null;
   owned: boolean;
   title: string;
   provider: string;
@@ -661,6 +693,7 @@ export interface ChatSession {
 export interface SessionMember {
   user_id: Uuid;
   display_name: string;
+  deleted: boolean;
   level: MemberLevel;
   added_at: IsoDateTime;
 }
@@ -704,6 +737,8 @@ export interface ChatSessionUpdate {
 export interface SessionListParams extends PageParams {
   scope?: 'mine' | 'shared' | 'all';
   include_archived?: boolean;
+  /** Matches the title, or a question or answer the caller may read. */
+  q?: string;
 }
 
 export interface Citation {
@@ -719,6 +754,35 @@ export interface Citation {
 
 export type MessageStatus = 'complete' | 'streaming' | 'error' | 'cancelled';
 
+/** Who asked a question; known to every reader of the session. */
+export interface AskedBy {
+  id: Uuid;
+  display_name: string;
+  /** The account was deleted: the name is only a placeholder. */
+  deleted: boolean;
+}
+
+/** `GET /users/{id}/deletion-preview`: what stays, what ends, and what `DELETE` asks for. */
+export interface DeletionPreview {
+  user_id: Uuid;
+  username: string;
+  display_name: string;
+  shared_documents: number;
+  shared_sessions: number;
+  shared_templates: number;
+  comments: number;
+  active_logins: number;
+  active_keys: number;
+  mfa_required: boolean;
+  password_required: boolean;
+}
+
+/** The caller proves who they are: a TOTP code or their current password. */
+export interface IdentityConfirmation {
+  mfa_code?: string;
+  current_password?: string;
+}
+
 export interface Message {
   id: Uuid;
   seq: number;
@@ -726,6 +790,9 @@ export interface Message {
   /** Who asked (user messages); null for answers. */
   author_id?: Uuid | null;
   author_display_name?: string | null;
+  author_deleted: boolean;
+  /** Who asked: the author of a question, and for an answer whoever asked it. */
+  asked_by?: AskedBy | null;
   content: string;
   status: MessageStatus;
   provider: string | null;
@@ -799,6 +866,7 @@ export interface FeedbackListParams {
   provider?: string;
   from?: string;
   to?: string;
+  q?: string;
   limit?: number;
   offset?: number;
 }
@@ -907,6 +975,7 @@ export interface EvalRun {
   finished_at: IsoDateTime | null;
   /** Display name. */
   started_by?: string | null;
+  started_by_deleted?: boolean;
   error?: string | null;
   settings?: Record<string, unknown> | null;
   metrics?: {
@@ -915,6 +984,15 @@ export interface EvalRun {
     answer?: EvalAnswerMetrics | null;
   } | null;
   results?: EvalResult[] | null;
+  /** Empty for runs made before steps were counted. */
+  steps?: EvalStep[];
+}
+
+export interface EvalStep {
+  key: 'search' | 'answer' | 'judge' | 'save';
+  status: 'pending' | 'running' | 'done' | 'failed' | 'stopped';
+  done: number;
+  total: number;
 }
 
 export interface EvalRunCreate {
@@ -1054,7 +1132,11 @@ export interface SaveAsDocumentBody {
 export type StreamPhase = 'melchior' | 'at_field' | 'balthasar';
 
 export type PhaseEvent =
-  | { phase: 'melchior'; warnings: string[]; personal_sources_disabled: boolean }
+  | {
+      phase: 'melchior';
+      warnings: (string | { code: string; message?: string })[];
+      personal_sources_disabled: boolean;
+    }
   | { phase: 'at_field'; excluded: AtFieldExcluded[]; retrieved_count?: number }
   | { phase: 'balthasar'; retrieved_count?: number };
 
@@ -1108,6 +1190,10 @@ export interface SystemStatusResponse {
   critical: boolean;
   checked_at: IsoDateTime;
   detailed: boolean;
+  /** The process that answered, the API processes and their live streams; with the details. */
+  instance_id?: Uuid | null;
+  processes?: number | null;
+  live_connections?: number | null;
   casper: ModuleStatusOut;
   melchior: ModuleStatusOut;
   balthasar: ModuleStatusOut;
@@ -1216,6 +1302,7 @@ export interface CommentAnchor {
 export interface Mention {
   user_id: Uuid;
   display_name: string;
+  deleted: boolean;
 }
 
 export type MentionCandidate = Mention;
@@ -1230,6 +1317,7 @@ export interface Comment {
   deleted: boolean;
   author_id: Uuid | null;
   author_display_name: string | null;
+  author_deleted: boolean;
   own: boolean;
   /** Untrusted text written by a person. */
   body: string;
@@ -1239,6 +1327,7 @@ export interface Comment {
   edited_at: IsoDateTime | null;
   resolved_at: IsoDateTime | null;
   resolved_by_name: string | null;
+  resolved_by_deleted: boolean;
   can_edit: boolean;
   can_delete: boolean;
   can_resolve: boolean;
@@ -1274,11 +1363,13 @@ export interface ShareRequest {
   metadata_changed: boolean;
   requested_by: Uuid;
   requested_by_name: string;
+  requested_by_deleted: boolean;
   own: boolean;
   can_decide: boolean;
   note: string;
   created_at: IsoDateTime;
   decided_by_name: string | null;
+  decided_by_deleted: boolean;
   decided_at: IsoDateTime | null;
   decision_note: string;
   document_id: Uuid | null;
@@ -1335,6 +1426,7 @@ export interface SessionTemplate extends Omit<SessionTemplateBody, 'pinned_docum
   id: Uuid;
   owner_id: Uuid;
   owner_display_name: string;
+  owner_deleted: boolean;
   owned: boolean;
   can_edit: boolean;
   pinned_documents: { document_id: Uuid; title: string }[];

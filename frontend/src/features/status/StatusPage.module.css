@@ -165,3 +165,25 @@
 .event:hover {
   background: var(--tint-orange);
 }
+
+/* First line of a Stato tab: what it shows and its actions, under an unchanging header. */
+.tabHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.tabIntro {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.tabActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

@@ -1,4 +1,4 @@
-import type { PermissionOut } from '../../api/types';
+import { PERMISSIONS, type PermissionOut } from '../../api/types';
 import { Checkbox } from '../../components';
 import { it, t } from '../../i18n';
 import styles from './Team.module.css';
@@ -57,6 +57,9 @@ export function PermissionMatrix({
                 hint={
                   <>
                     <span className={styles.mono}>{permission.name}</span>
+                    {permission.name === PERMISSIONS.usersDelete
+                      ? ` — ${t('team.roles.dialog.deleteNeedsManage')}`
+                      : null}
                     {holds ? null : ` — ${t('team.roles.dialog.notHeld')}`}
                   </>
                 }

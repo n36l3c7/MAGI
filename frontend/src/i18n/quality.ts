@@ -49,7 +49,7 @@ export const qualityStrings = {
     down: 'Non utili',
     tableCaption: 'Riscontri sulle risposte',
     empty: 'Nessun riscontro corrisponde ai filtri.',
-    searchLabel: 'Cerca nei riscontri mostrati',
+    searchLabel: 'Cerca nei riscontri',
     searchPlaceholder: 'Domanda, sessione, autore o nota',
     columns: {
       date: 'Data',
@@ -255,6 +255,14 @@ export const qualityStrings = {
       pick: 'Confronto',
     },
     unnamed: 'Senza etichetta',
+    inProgress: 'Apri l’esecuzione in corso: {name}',
+    steps: {
+      label: 'Avanzamento dell’esecuzione',
+      search: 'Ricerca',
+      answer: 'Risposta',
+      judge: 'Giudizio',
+      save: 'Salvataggio',
+    },
     status: {
       running: 'In corso',
       done: 'Completata',

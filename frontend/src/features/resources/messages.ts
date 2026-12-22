@@ -3,7 +3,7 @@ import { type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
 /** Backend error codes of this section and the Italian message that explains each one. */
-const CODE_MESSAGES: Record<string, StringKey> = {
+export const RESOURCE_ERROR_CODES: Record<string, StringKey> = {
   document_not_found: 'resources.errors.notFound',
   collection_not_found: 'resources.errors.collectionNotFound',
   collection_archived: 'resources.errors.collectionArchived',
@@ -45,6 +45,11 @@ const CODE_MESSAGES: Record<string, StringKey> = {
   metadata_changed: 'resources.errors.metadataChanged',
   review_owner_not_allowed: 'resources.errors.reviewOwnerNotAllowed',
   already_current: 'resources.errors.alreadyCurrent',
+  entity_not_found: 'resources.errors.entityNotFound',
+  structured_too_deep: 'resources.errors.structuredTooDeep',
+  structured_too_large: 'resources.errors.structuredTooLarge',
+  export_too_large: 'resources.errors.exportTooLarge',
+  unsupported_format: 'sessions.errors.unsupportedFormat',
   embedding_model_mismatch: 'resources.errors.searchUnavailable',
   [ErrorCode.permissionDenied]: 'resources.errors.forbidden',
   [ErrorCode.network]: 'common.networkError',
@@ -53,7 +58,7 @@ const CODE_MESSAGES: Record<string, StringKey> = {
 /** A message in Italian for any failure; never shows the backend's English text. */
 export function resourceErrorMessage(error: unknown): string {
   return apiErrorMessage(error, {
-    codes: CODE_MESSAGES,
+    codes: RESOURCE_ERROR_CODES,
     notFound: 'resources.errors.notFound',
     forbidden: 'resources.errors.forbidden',
     extra: (e) => {

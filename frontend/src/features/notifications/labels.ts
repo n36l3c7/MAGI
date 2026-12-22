@@ -15,7 +15,9 @@ export function notificationText(item: NotificationItem): string {
   const p = item.params ?? {};
   if (Object.values(p).every((value) => !value)) return t('notifications.unavailable');
 
-  const actor = p.actor_name || t('notifications.sentences.someone');
+  const actor = item.actor_deleted
+    ? t('common.deletedUser')
+    : p.actor_name || t('notifications.sentences.someone');
   const title = p.session_title ?? '';
   const toSession = title
     ? t('notifications.sentences.toSession', { title })
@@ -52,6 +54,8 @@ export function notificationText(item: NotificationItem): string {
         ? t('notifications.sentences.levelChanged', { session: inSession, level })
         : t('notifications.sentences.levelChangedPlain', { session: inSession });
     }
+    case 'session.owner_changed':
+      return t('notifications.sentences.ownerChanged', { session: title ? `«${title}»` : '' });
     case 'document.changed':
       return t('notifications.sentences.documentChanged', { document: theDocument });
     case 'document.index_failed':
@@ -120,7 +124,13 @@ export function notificationText(item: NotificationItem): string {
 /** The outcome of an evaluation run: how it ended and the figures that were measured. */
 function runText(p: NotificationItem['params']): string {
   const label = p.run_label;
-  if (p.status === 'failed') {
+  const outcome = p.outcome ?? p.status;
+  if (outcome === 'stopped_budget') {
+    return label
+      ? t('notifications.sentences.runStopped', { label })
+      : t('notifications.sentences.runStoppedPlain');
+  }
+  if (outcome === 'failed') {
     return label
       ? t('notifications.sentences.runFailed', { label })
       : t('notifications.sentences.runFailedPlain');

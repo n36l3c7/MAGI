@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { usersApi } from '../../api/resources';
-import type { User } from '../../api/types';
+import { PERMISSIONS, type User } from '../../api/types';
 import {
   Badge,
   Button,
@@ -23,6 +23,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
+import { DeleteUserDialog } from './DeleteUserDialog';
 import { ChangeRoleDialog, CreateMemberDialog, type PasswordReveal } from './MemberDialogs';
 import { permissionsOf, useRoleList } from './hooks';
 import { UserKeysCard } from '../apikeys';
@@ -34,11 +35,14 @@ import { generateTemporaryPassword } from './temporaryPassword';
 const PAGE_SIZE = 25;
 
 type Action =
-  | { kind: 'role' | 'deactivate' | 'reactivate' | 'resetPassword' | 'resetMfa'; user: User }
+  | {
+      kind: 'role' | 'deactivate' | 'reactivate' | 'resetPassword' | 'resetMfa' | 'delete';
+      user: User;
+    }
   | { kind: 'create' };
 
 export function MembersTab() {
-  const { me } = usePermissions();
+  const { me, has } = usePermissions();
   const client = useQueryClient();
   const toast = useToast();
   const [offset, setOffset] = useState(0);
@@ -98,6 +102,18 @@ export function MembersTab() {
         label: t('team.members.resetMfa'),
         onSelect: () => setAction({ kind: 'resetMfa', user: u }),
       },
+      ...(has(PERMISSIONS.usersDelete)
+        ? [
+            {
+              id: 'delete',
+              label: t('team.members.remove.action'),
+              separated: true,
+              danger: true,
+              disabled: self,
+              onSelect: () => setAction({ kind: 'delete', user: u }),
+            },
+          ]
+        : []),
     ];
   };
 
@@ -235,7 +251,7 @@ export function MembersTab() {
                           key={item.id}
                           size="sm"
                           disabled={item.disabled}
-                          variant={item.id === 'deactivate' ? 'danger' : 'secondary'}
+                          variant={item.id === 'deactivate' || item.danger ? 'danger' : 'secondary'}
                           onClick={item.onSelect}
                         >
                           {item.label}
@@ -376,6 +392,14 @@ export function MembersTab() {
         >
           <p>{t('team.members.resetMfaBody')}</p>
         </ConfirmDialog>
+      ) : null}
+
+      {action?.kind === 'delete' ? (
+        <DeleteUserDialog
+          user={action.user}
+          onClose={close}
+          onDeleted={() => setSelectedId(null)}
+        />
       ) : null}
 
       {reveal ? (

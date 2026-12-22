@@ -10,6 +10,8 @@ interface ConfirmDialogProps {
   children: ReactNode;
   confirmLabel: string;
   danger?: boolean;
+  /** The confirm button waits for something (data, a required field). */
+  confirmDisabled?: boolean;
   /** Name of the object the action applies to, shown in the data font. */
   objectName?: string;
   /** Runs the action; throw to keep the dialog open and show the error. */
@@ -25,6 +27,7 @@ export function ConfirmDialog({
   children,
   confirmLabel,
   danger,
+  confirmDisabled,
   objectName,
   onConfirm,
   onClose,
@@ -58,6 +61,7 @@ export function ConfirmDialog({
           <Button
             variant={danger ? 'danger' : 'primary'}
             loading={pending}
+            disabled={confirmDisabled ?? false}
             onClick={() => void confirm()}
           >
             {confirmLabel}

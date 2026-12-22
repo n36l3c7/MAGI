@@ -43,14 +43,13 @@ function GoShortcut({ path }: { path: string }) {
 
 /**
  * The shell's own shortcuts and palette items: sections the role may open, and a new
- * session. Everything is filtered by the same permissions as the sidebar.
+ * session. Everything is filtered by the same rules as the sidebar.
  */
 export function ShellCommands() {
   const me = useMe();
   const navigate = useNavigate();
-  const permissions = me?.permissions ?? [];
-  const sections = visibleNavItems(permissions);
-  const canChat = canAccessRoute(paths.sessions, permissions);
+  const sections = me ? visibleNavItems(me) : [];
+  const canChat = me ? canAccessRoute(paths.sessions, me) : false;
 
   useShortcut('n', () => void navigate(NEW_SESSION_PATH), {
     description: t('shell.shortcuts.newSession'),
@@ -113,7 +112,7 @@ export function ShellCommands() {
       keywords: ['tlp', 'classificazione', 'at field', 'provider'],
     },
   ]
-    .filter((tab) => canAccessRoute(tab.path, permissions))
+    .filter((tab) => me !== null && canAccessRoute(tab.path, me))
     .map((tab) => ({
       id: tab.path,
       label: tab.label,
@@ -157,8 +156,8 @@ export function ShellCommands() {
   return (
     <>
       {canChat ? <SessionCommands /> : null}
-      {canAccessRoute(paths.resources, permissions) ? <ResourcesCommands /> : null}
-      {canAccessRoute(paths.entities, permissions) ? <EntitiesCommands /> : null}
+      {me && canAccessRoute(paths.resources, me) ? <ResourcesCommands /> : null}
+      {me && canAccessRoute(paths.entities, me) ? <EntitiesCommands /> : null}
       {sections.map((item) =>
         CHORDS[item.path] ? <GoShortcut key={item.path} path={item.path} /> : null,
       )}

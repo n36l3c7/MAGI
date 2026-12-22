@@ -32,6 +32,7 @@ import { docTypeLabel } from '../resources/labels';
 import { isUnavailable, resourceErrorMessage } from '../resources/messages';
 import { resourcePaths } from '../resources/paths';
 import prose from '../resources/Prose.module.css';
+import { personName } from '../../lib/person';
 import styles from './Reviews.module.css';
 import {
   isStale,
@@ -205,7 +206,7 @@ function RequestView({ request }: { request: ShareRequestDetail }) {
     <PageLayout width="wide">
       <PageHeader
         title={request.document.title}
-        description={`${t('teamwork.sharing.from', { name: request.requested_by_name })} · ${formatDateTime(request.created_at)}`}
+        description={`${t('teamwork.sharing.from', { name: personName(request.requested_by_name, request.requested_by_deleted) })} · ${formatDateTime(request.created_at)}`}
         actions={
           <>
             {request.can_decide ? (
@@ -237,7 +238,9 @@ function RequestView({ request }: { request: ShareRequestDetail }) {
       {request.note ? <p className={styles.note}>{request.note}</p> : null}
       {request.decided_by_name ? (
         <p className={styles.note}>
-          {t('teamwork.sharing.decision', { name: request.decided_by_name })}
+          {t('teamwork.sharing.decision', {
+            name: personName(request.decided_by_name, request.decided_by_deleted),
+          })}
           {request.decision_note ? `: ${request.decision_note}` : ''}
         </p>
       ) : null}

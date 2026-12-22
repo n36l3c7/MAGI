@@ -553,3 +553,19 @@ describe('Modelli: failures', () => {
     expect(ALL_PERMISSIONS).toContain('providers.manage');
   });
 });
+
+describe('Modelli: empty and unknown values', () => {
+  it('shows no locality row when the server sends none', async () => {
+    install(MEMBER, [{ ...claude, locality: undefined } as unknown as Provider]);
+    renderApp('/modelli');
+    await screen.findByRole('heading', { name: 'Claude', level: 2 });
+    expect(card('Claude').queryByText('Località')).toBeNull();
+  });
+
+  it('does not repeat the page title inside the empty panel', async () => {
+    install(MEMBER, []);
+    renderApp('/modelli');
+    expect(await screen.findByText('Nessun provider disponibile.')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { name: 'Modelli' })).toHaveLength(1);
+  });
+});

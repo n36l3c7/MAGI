@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   ContextMenu,
+  KeyValue,
   LinkButton,
   StatusLabel,
   StripeBand,
@@ -16,6 +17,7 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import type { ModuleId } from '../shell/useSystemStatus';
+import { processRows } from './consoleData';
 import { formatClock, isFailing, orderModules, type ModuleView, type ProviderCell } from './board';
 import { StatusFrame } from './StatusFrame';
 import { DeliberationBoard } from './DeliberationBoard';
@@ -28,10 +30,11 @@ const cardId = (id: ModuleId) => `status-card-${id}`;
 
 export function StatusBoard() {
   const { query, model } = useBoard();
+  const instance = query.data?.detailed ? processRows(query.data) : [];
   const { refresh, refreshing } = useRefresh();
   const navigate = useNavigate();
   const me = useMe();
-  const canOpenModels = me ? canAccessRoute(paths.models, me.permissions) : false;
+  const canOpenModels = me ? canAccessRoute(paths.models, me) : false;
   const moduleMenu = useContextMenu<ModuleId>();
   const providerMenu = useContextMenu<ProviderCell>();
 
@@ -73,7 +76,7 @@ export function StatusBoard() {
   return (
     <StatusFrame
       active="board"
-      description={
+      intro={
         model.checkedAt
           ? t('status.checkDescription', { time: formatClock(model.checkedAt) })
           : t('status.autoRefresh')
@@ -119,6 +122,11 @@ export function StatusBoard() {
           />
         ))}
       </div>
+      {instance.length > 0 ? (
+        <Card title={t('status.console.processTitle')} headingLevel={3}>
+          <KeyValue items={instance} />
+        </Card>
+      ) : null}
       {query.data?.detailed ? <HistoryPanel providers={model.providers} /> : null}
       {query.data && !query.data.detailed ? (
         <p className={styles.note}>{t('status.noDetails')}</p>

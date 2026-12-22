@@ -11,6 +11,7 @@ const template: SessionTemplate = {
   id: 't1',
   owner_id: 'u1',
   owner_display_name: 'Alice Rossi',
+  owner_deleted: false,
   owned: true,
   can_edit: true,
   name: 'Triage',

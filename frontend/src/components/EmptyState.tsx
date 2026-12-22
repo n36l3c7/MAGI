@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import styles from './EmptyState.module.css';
 
 interface EmptyStateProps {
-  title: string;
+  /** Left out when the page header above already says it. */
+  title?: string;
   /** Explains what will appear here, or what to do next. */
   children?: ReactNode;
   action?: ReactNode;
@@ -18,7 +19,7 @@ export function EmptyState({ title, children, action, headingLevel = 2, code }: 
   return (
     <section className={styles.empty}>
       {code ? <p className={styles.code}>{code}</p> : null}
-      <Heading className={styles.title}>{title}</Heading>
+      {title ? <Heading className={styles.title}>{title}</Heading> : null}
       {children ? <p className={styles.body}>{children}</p> : null}
       {action}
     </section>

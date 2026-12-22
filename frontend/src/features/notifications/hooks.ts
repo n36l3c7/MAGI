@@ -9,7 +9,7 @@ import {
 } from '../../api/notifications';
 import { queryKeys } from '../../api/keys';
 import { useToast, type MenuItem } from '../../components';
-import { t } from '../../i18n';
+import { t, type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 import { NOTIFICATIONS_PATH, notificationPath } from './labels';
 import { startNotificationFeed } from './stream';
@@ -17,9 +17,15 @@ import { startNotificationFeed } from './stream';
 export const POLL_MS = 60_000;
 export const PANEL_SIZE = 20;
 
+export const NOTIFICATION_ERROR_CODES: Record<string, StringKey> = {
+  notification_not_found: 'notifications.errors.notFound',
+  unknown_kind: 'notifications.errors.unknownKind',
+  too_many_live_streams: 'sessions.errors.tooManyLiveStreams',
+};
+
 const errorText = (error: unknown) =>
   apiErrorMessage(error, {
-    codes: {},
+    codes: NOTIFICATION_ERROR_CODES,
     notFound: 'notifications.loadFailed',
     forbidden: 'common.forbidden',
   });
@@ -40,6 +46,20 @@ function useNotificationFeed(): boolean {
       signal: abort.signal,
       onLive: setLive,
       onEvent: (name, data) => {
+        // A run moved on: only its id travels, the figures are read again.
+        if (name === 'evaluation.progress') {
+          const runId = data['run_id'];
+          if (typeof runId !== 'string') return;
+          void queryClient.invalidateQueries(
+            { queryKey: queryKeys.evalRun(runId) },
+            { cancelRefetch: false },
+          );
+          void queryClient.invalidateQueries(
+            { queryKey: queryKeys.evalRuns, exact: true },
+            { cancelRefetch: false },
+          );
+          return;
+        }
         if (!name.startsWith('notifications.')) return;
         const unread = data['unread'];
         if (typeof unread === 'number') {

@@ -39,3 +39,9 @@
   border-left: 2px solid var(--color-status-down);
   border-radius: var(--radius);
 }
+
+.transferred {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}

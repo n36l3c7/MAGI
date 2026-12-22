@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { makeSession } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
@@ -393,10 +393,10 @@ describe('notifications page', () => {
     const { user } = render('/notifiche');
     const group = await screen.findByRole('group', { name: 'Eventi' });
     const switches = within(group).getAllByRole('switch');
-    expect(switches).toHaveLength(16);
-    // Sessions opened to the whole team are opt-in; every kind starts on.
-    switches.slice(0, 15).forEach((s) => expect(s).toBeChecked());
-    expect(switches[15]).not.toBeChecked();
+    expect(switches).toHaveLength(17);
+    // Sessions opened to the whole team are opt-out, like every kind.
+    switches.slice(0, 16).forEach((s) => expect(s).toBeChecked());
+    expect(switches[15]).toBeChecked();
     const save = screen.getByRole('button', { name: 'Salva le preferenze' });
     expect(save).toBeDisabled();
     await user.click(within(group).getByRole('switch', { name: 'Provider non raggiungibili' }));
@@ -406,7 +406,7 @@ describe('notifications page', () => {
     const put = state.calls.find((c) => c.method === 'PUT')!;
     expect(put.path).toBe('/notifications/preferences');
     expect(put.body).toMatchObject({ 'provider.down': false, 'document.changed': true });
-    expect(Object.keys(put.body as object)).toHaveLength(16);
+    expect(Object.keys(put.body as object)).toHaveLength(17);
     expect(await screen.findByText('Preferenze salvate.')).toBeInTheDocument();
     expect(save).toBeDisabled();
   });
@@ -430,5 +430,31 @@ describe('notifications page', () => {
     await user.type(screen.getByRole('searchbox', { name: /Cerca nelle notifiche/ }), 'giro');
     const list = screen.getByRole('list', { name: 'Elenco delle notifiche' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+  });
+});
+
+describe('session.owner_changed', () => {
+  const item = () =>
+    makeNotification({
+      kind: 'session.owner_changed',
+      params: { session_title: 'Indagine' },
+      link: { type: 'session', id: 's1' },
+    });
+  const SENTENCE =
+    'Ora sei il proprietario della sessione «Indagine»: l’account di chi la possedeva è stato eliminato.';
+
+  it('has its sentence and leads to the session', () => {
+    expect(notificationText(item())).toBe(SENTENCE);
+    expect(notificationPath(item().link)).toBe('/sessioni/s1');
+  });
+
+  it('is listed in the panel with the same context menu as the other kinds', async () => {
+    mockNotifications([item()]);
+    const { user } = render();
+    await user.click(await screen.findByRole('button', { name: '1 notifica non letta' }));
+    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
+    fireEvent.contextMenu(await within(panel).findByText(SENTENCE));
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(0);
   });
 });

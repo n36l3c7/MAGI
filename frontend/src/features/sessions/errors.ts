@@ -3,7 +3,7 @@ import { t, type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
 /** Backend error codes of the sessions, sources and collections routes, with their text. */
-const CODE_MESSAGES: Record<string, StringKey> = {
+export const SESSION_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.streamInProgress]: 'sessions.errors.streamInProgress',
   [ErrorCode.tooManyStreams]: 'sessions.errors.tooManyStreams',
   [ErrorCode.permissionDenied]: 'sessions.errors.permissionDenied',
@@ -41,13 +41,22 @@ const CODE_MESSAGES: Record<string, StringKey> = {
   sources_no_longer_available: 'sessions.errors.sourcesGone',
   collection_too_open: 'sessions.errors.collectionTooOpen',
   transcript_too_large: 'sessions.errors.transcriptTooLarge',
+  session_not_found: 'sessions.errors.notFound',
+  message_not_found: 'sessions.errors.messageNotFound',
+  draft_too_long: 'sessions.errors.draftTooLong',
+  invalid_query: 'sessions.errors.invalidQuery',
+  stop_not_allowed: 'sessions.errors.stopNotAllowed',
+  too_many_live_streams: 'sessions.errors.tooManyLiveStreams',
+  export_too_large: 'sessions.errors.exportTooLarge',
+  unsupported_format: 'sessions.errors.unsupportedFormat',
+  semantic_unavailable: 'sessions.errors.semanticUnavailable',
   [ErrorCode.network]: 'sessions.errors.network',
 };
 
 /** Clear Italian text for any failure of a sessions request. */
 export function apiErrorText(error: unknown): string {
   return apiErrorMessage(error, {
-    codes: CODE_MESSAGES,
+    codes: SESSION_ERROR_CODES,
     notFound: 'sessions.errors.notFound',
     forbidden: 'sessions.errors.permissionDenied',
     extra: (e) => (e.status === 0 ? 'sessions.errors.network' : null),
@@ -67,6 +76,8 @@ export function streamErrorText(kind: string | null | undefined): string {
       return t('sessions.streamErrors.bad_request');
     case 'at_field':
       return t('sessions.streamErrors.at_field');
+    case 'access_revoked':
+      return t('sessions.streamErrors.access_revoked');
     case 'interrupted':
       return t('sessions.streamErrors.interrupted');
     case 'unknown':
@@ -74,6 +85,12 @@ export function streamErrorText(kind: string | null | undefined): string {
     default:
       return t('sessions.streamErrors.internal');
   }
+}
+
+/** A warning of the search phase: a known code in Italian, anything else as received. */
+export function searchWarningText(warning: string): string {
+  const key = warning === 'semantic_unavailable' ? SESSION_ERROR_CODES[warning] : undefined;
+  return key ? t(key) : warning;
 }
 
 export function isCode(error: unknown, code: string): error is ApiError {

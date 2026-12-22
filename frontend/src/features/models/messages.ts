@@ -2,7 +2,7 @@ import { ErrorCode } from '../../api/errors';
 import { type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
-const CODE_MESSAGES: Record<string, StringKey> = {
+export const MODEL_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.invalidSettings]: 'models.errors.invalidSettings',
   [ErrorCode.invalidCredentials]: 'models.errors.invalidCredentials',
   [ErrorCode.permissionDenied]: 'models.errors.destination',
@@ -14,7 +14,7 @@ const CODE_MESSAGES: Record<string, StringKey> = {
 /** A message in Italian for any failure of this page. Never echoes what was submitted. */
 export function modelsErrorMessage(error: unknown): string {
   return apiErrorMessage(error, {
-    codes: CODE_MESSAGES,
+    codes: MODEL_ERROR_CODES,
     notFound: 'models.errors.notFound',
     forbidden: 'models.errors.forbidden',
     extra: (e) => (e.code === ErrorCode.validation ? 'models.errors.validation' : null),

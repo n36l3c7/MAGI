@@ -151,3 +151,12 @@
     padding: var(--space-5) var(--space-4);
   }
 }
+
+.readout {
+  margin-top: var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}

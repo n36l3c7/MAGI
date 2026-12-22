@@ -223,6 +223,14 @@ const tabNames = (list: HTMLElement) =>
     .getAllByRole('tab')
     .map((tab) => tab.textContent);
 
+describe('feedback search', () => {
+  it('is done by the server', async () => {
+    const { user, calls } = open('/stato/riscontri', ['feedback.read']);
+    await user.type(await screen.findByRole('searchbox', { name: 'Cerca nei riscontri' }), 'vpn');
+    await waitFor(() => expect(calls.list.some((q) => q.includes('q=vpn'))).toBe(true));
+  });
+});
+
 describe('Stato tabs', () => {
   it('shows no tabs to a plain member, and keeps the console button', async () => {
     open('/stato', MEMBER);
@@ -264,6 +272,15 @@ describe('Stato tabs', () => {
     expect(screen.queryByRole('link', { name: 'Vista console' })).toBeNull();
     await user.click(screen.getByRole('tab', { name: 'Valutazione' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/stato/valutazione'));
+  });
+
+  it('keeps the same header on every tab', async () => {
+    const { user } = open('/stato', REVIEWER);
+    const header = 'Salute dei moduli e gestione dell’istanza';
+    expect(await screen.findByText(header)).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Riscontri' }));
+    await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    expect(screen.getByText(header)).toBeInTheDocument();
   });
 
   it('refuses the routes without the permission', async () => {

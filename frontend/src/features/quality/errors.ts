@@ -3,7 +3,7 @@ import { type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 import { apiErrorText } from '../sessions/errors';
 
-const CODES: Record<string, StringKey> = {
+export const QUALITY_ERROR_CODES: Record<string, StringKey> = {
   expected_document_not_shared: 'quality.errors.expected_document_not_shared',
   collection_not_found: 'quality.errors.collection_not_found',
   invalid_case: 'quality.errors.invalid_case',
@@ -25,11 +25,16 @@ const CODES: Record<string, StringKey> = {
 
 /** Italian text for a failure of the feedback and evaluation routes. */
 export function qualityErrorText(error: unknown): string {
-  if (isApiError(error) && !(error.code in CODES) && error.status !== 404 && error.status !== 403) {
+  if (
+    isApiError(error) &&
+    !(error.code in QUALITY_ERROR_CODES) &&
+    error.status !== 404 &&
+    error.status !== 403
+  ) {
     return apiErrorText(error);
   }
   return apiErrorMessage(error, {
-    codes: CODES,
+    codes: QUALITY_ERROR_CODES,
     notFound: 'quality.errors.notFound',
     forbidden: 'quality.errors.forbidden',
   });

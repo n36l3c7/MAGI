@@ -28,7 +28,7 @@ import {
 import { cx } from '../../components/cx';
 import { t } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
-import { useNotificationActions, useNotificationList } from './hooks';
+import { NOTIFICATION_ERROR_CODES, useNotificationActions, useNotificationList } from './hooks';
 import { notificationText, relativeTime } from './labels';
 import { UnreadMark } from './NotificationBell';
 import styles from './Notifications.module.css';
@@ -37,6 +37,7 @@ const PAGE_SIZE = 20;
 type KindKey =
   | 'session_invited'
   | 'session_level_changed'
+  | 'session_owner_changed'
   | 'document_changed'
   | 'document_index_failed'
   | 'feedback_received'
@@ -48,17 +49,17 @@ type Filter = 'all' | 'unread';
 
 const failure = (error: unknown) =>
   apiErrorMessage(error, {
-    codes: {},
+    codes: NOTIFICATION_ERROR_CODES,
     notFound: 'notifications.loadFailed',
     forbidden: 'common.forbidden',
   });
 
-/** The server's defaults: every kind on, the opt-in switch off. */
+/** The server's defaults: every switch on (the server sends the real values). */
 const defaults = (): NotificationPreferences => ({
   ...(Object.fromEntries(
     NOTIFICATION_KINDS.map((kind) => [kind, true]),
   ) as NotificationPreferences),
-  [TEAM_SHARED_PREFERENCE]: false,
+  [TEAM_SHARED_PREFERENCE]: true,
 });
 
 /** `/notifiche`: every notification, with filters, pagination and one switch per kind. */
@@ -141,7 +142,7 @@ export function NotificationsPage() {
           <Button onClick={() => void list.refetch()}>{t('common.retry')}</Button>
         </div>
       ) : items.length === 0 ? (
-        <EmptyState title={t('notifications.title')}>
+        <EmptyState>
           {needle
             ? t('notifications.page.noMatches')
             : filter === 'unread'

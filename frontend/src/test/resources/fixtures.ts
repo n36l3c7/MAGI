@@ -73,6 +73,7 @@ export function makeDocument(overrides: DocOverrides): DocumentDetail {
     collection_id: C1,
     author_id: ME,
     author_display_name: 'Alice Rossi',
+    author_deleted: false,
     owned: true,
     kind: 'native',
     doc_type: 'runbook',

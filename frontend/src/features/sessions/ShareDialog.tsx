@@ -18,6 +18,8 @@ import {
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
+import { formatDate } from '../../lib/format';
+import { personName } from '../../lib/person';
 import { apiErrorText, isCode } from './errors';
 import styles from './ShareDialog.module.css';
 
@@ -31,6 +33,8 @@ interface Props {
 type Action =
   | { kind: 'team'; access: TeamAccess }
   | { kind: 'member'; userId: Uuid; name: string; level: MemberLevel; added: boolean };
+
+const nameOf = (member: SessionMember) => personName(member.display_name, member.deleted);
 
 const SEARCH_PAUSE_MS = 250;
 const CANDIDATES = 10;
@@ -120,7 +124,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
     onSuccess: (_result, member) => {
       setError(null);
       refreshAfterMembers();
-      toast.show(t('sessions.share.removed', { name: member.display_name }));
+      toast.show(t('sessions.share.removed', { name: nameOf(member) }));
     },
     onError: (failure) => setError(apiErrorText(failure)),
   });
@@ -146,7 +150,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
           run({
             kind: 'member',
             userId: member.user_id,
-            name: member.display_name,
+            name: nameOf(member),
             level,
             added: false,
           }),
@@ -184,6 +188,13 @@ export function ShareDialog({ open, onClose, session }: Props) {
             <h3 id="share-people" className={styles.heading}>
               {t('sessions.share.people')}
             </h3>
+            {session.owner_transferred_at ? (
+              <p className={styles.muted}>
+                {t('sessions.chat.ownerTransferred', {
+                  date: formatDate(session.owner_transferred_at),
+                })}
+              </p>
+            ) : null}
             {members.isPending ? (
               <Skeleton className={styles.skeleton} />
             ) : members.isError ? (
@@ -200,10 +211,10 @@ export function ShareDialog({ open, onClose, session }: Props) {
                     tabIndex={0}
                     {...memberMenu.bind(member)}
                   >
-                    <Avatar name={member.display_name} size="sm" />
-                    <span className={styles.name}>{member.display_name}</span>
+                    <Avatar name={nameOf(member)} size="sm" />
+                    <span className={styles.name}>{nameOf(member)}</span>
                     <Select
-                      label={t('sessions.share.levelFor', { name: member.display_name })}
+                      label={t('sessions.share.levelFor', { name: nameOf(member) })}
                       value={member.level}
                       disabled={busy}
                       options={levelOptions()}
@@ -211,7 +222,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
                         run({
                           kind: 'member',
                           userId: member.user_id,
-                          name: member.display_name,
+                          name: nameOf(member),
                           level: event.target.value as MemberLevel,
                           added: false,
                         })
@@ -219,7 +230,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
                     />
                     <Button
                       disabled={busy}
-                      aria-label={t('sessions.share.removeFor', { name: member.display_name })}
+                      aria-label={t('sessions.share.removeFor', { name: nameOf(member) })}
                       onClick={() => remove.mutate(member)}
                     >
                       {t('sessions.share.remove')}

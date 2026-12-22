@@ -3,6 +3,7 @@ import type { ContextMenuHandlers } from '../../components';
 import { t } from '../../i18n';
 import { MODULE_IDS, type ModuleId } from '../shell/useSystemStatus';
 import { clip, formatClock, LEVEL_CLASS, type BoardModel, type ModuleView } from './board';
+import { keepByPriority } from './consoleLayout';
 import styles from './Drawing.module.css';
 import { StateAlternative } from './StateAlternative';
 
@@ -215,7 +216,7 @@ export function DeliberationBoard({ model, bindModule }: Props) {
     checks.length > 0
       ? (CHECKS.width - CHECKS.gap * (checks.length - 1)) / checks.length
       : CHECKS.width;
-  const shown = checks.slice(0, STRIP.slots);
+  const shown = keepByPriority(checks, STRIP.slots);
   const slot = STRIP.width / STRIP.slots;
 
   return (

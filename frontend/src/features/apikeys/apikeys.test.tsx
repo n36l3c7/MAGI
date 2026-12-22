@@ -43,6 +43,7 @@ interface World {
   max_days: number;
   max_keys: number;
   mfa_required: boolean;
+  forbidden: string[];
   calls: Call[];
   createError: { status: number; code: string } | null;
 }
@@ -53,6 +54,15 @@ function install(permissions: string[], overrides: Partial<World> = {}) {
   world = {
     keys: [],
     userKeys: [],
+    forbidden: [
+      'audit.read',
+      'collections.manage',
+      'providers.manage',
+      'roles.manage',
+      'settings.manage',
+      'users.delete',
+      'users.manage',
+    ],
     max_days: 90,
     max_keys: 10,
     mfa_required: false,
@@ -63,6 +73,7 @@ function install(permissions: string[], overrides: Partial<World> = {}) {
   mockAuthServer(makeMe({ permissions }));
   const list = (): ApiKeyList => ({
     items: world.keys,
+    forbidden_scopes: world.forbidden,
     max_days: world.max_days,
     max_keys: world.max_keys,
     mfa_required: world.mfa_required,
@@ -546,5 +557,20 @@ describe('notification', () => {
       'La chiave «Script notturno» scade tra pochi giorni.',
     );
     expect(notificationPath(item({}).link)).toBe('/profilo/chiavi');
+  });
+});
+
+describe('API keys: forbidden scopes', () => {
+  it('leaves out whatever the server says no key can carry', async () => {
+    install(ADMIN, { forbidden: ['sessions.use'] });
+    const { user } = renderApp('/profilo/chiavi');
+    await user.click(await screen.findByRole('button', { name: 'Nuova chiave' }));
+    const d = await dialog();
+    await user.click(within(d).getByRole('radio', { name: 'Scegli' }));
+    const boxes = within(d)
+      .getAllByRole('checkbox')
+      .map((c) => c.closest('label')!.textContent);
+    expect(boxes).not.toContain('sessions.use');
+    expect(boxes).toContain('users.manage');
   });
 });

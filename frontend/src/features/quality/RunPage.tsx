@@ -19,6 +19,7 @@ import {
 import { t } from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { Readouts } from '../governance';
+import { personName } from '../../lib/person';
 import { qualityErrorText } from './errors';
 import { CompareView } from './CompareView';
 import {
@@ -34,6 +35,7 @@ import {
   runPhase,
   runPhaseLabel,
 } from './labels';
+import { RunProgress } from './RunProgress';
 import styles from './Quality.module.css';
 import { runName, useRun, useRuns } from './runs';
 
@@ -286,6 +288,8 @@ export function RunPage() {
         </p>
       ) : null}
 
+      {phase === 'done' ? null : <RunProgress run={data} />}
+
       <div className={styles.metrics}>
         <Card
           title={t('quality.runs.summary')}
@@ -326,7 +330,12 @@ export function RunPage() {
                 ? [{ label: t('quality.runs.finished'), value: formatDateTime(data.finished_at) }]
                 : []),
               ...(data.started_by
-                ? [{ label: t('quality.runs.startedBy'), value: data.started_by }]
+                ? [
+                    {
+                      label: t('quality.runs.startedBy'),
+                      value: personName(data.started_by, data.started_by_deleted),
+                    },
+                  ]
                 : []),
             ]}
           />

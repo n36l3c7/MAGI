@@ -128,7 +128,7 @@
 
 .split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 16rem;
+  grid-template-columns: minmax(0, 1fr) 20rem;
   gap: var(--space-5);
   align-items: start;
 }
@@ -138,7 +138,8 @@
   white-space: nowrap;
 }
 
-@media (max-width: 1000px) {
+/* Below this the table and the detail rail are both cramped: the rail goes underneath. */
+@media (max-width: 1360px) {
   .split {
     grid-template-columns: minmax(0, 1fr);
   }

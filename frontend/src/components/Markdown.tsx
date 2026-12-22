@@ -135,13 +135,37 @@ interface MarkdownProps {
    */
   citations?: MarkdownCitations;
   entities?: MarkdownEntities;
+  /** Ids for the headings, matched by their line in the text. */
+  headings?: readonly { id: string; line: number }[] | undefined;
+}
+
+/** Headings that carry the id of their section, so that a link can lead to them. */
+function headingComponents(ids: ReadonlyMap<number, string>): Components {
+  const make = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'): Components[typeof Tag] =>
+    function Heading({ node, children }) {
+      const id = ids.get(node?.position?.start.line ?? 0);
+      // Focusable by code only: the reader lands on the section.
+      return (
+        <Tag id={id} tabIndex={id ? -1 : undefined}>
+          {children}
+        </Tag>
+      );
+    };
+  return {
+    h1: make('h1'),
+    h2: make('h2'),
+    h3: make('h3'),
+    h4: make('h4'),
+    h5: make('h5'),
+    h6: make('h6'),
+  };
 }
 
 /**
  * Renders untrusted Markdown. Raw HTML is not interpreted (it appears as literal text),
  * links are filtered and open with `noopener noreferrer`, images are never loaded.
  */
-export function Markdown({ children, className, citations, entities }: MarkdownProps) {
+export function Markdown({ children, className, citations, entities, headings }: MarkdownProps) {
   const hasCitations = citations !== undefined;
   const labelKey = citations?.labels.join('|') ?? '';
   const items = entities?.items;
@@ -155,10 +179,17 @@ export function Markdown({ children, className, citations, entities }: MarkdownP
   );
   const render = citations?.render;
   const renderEntity = entities?.render;
+  const sections = useMemo<Components>(
+    () =>
+      headings && headings.length > 0
+        ? { ...components, ...headingComponents(new Map(headings.map((h) => [h.line, h.id]))) }
+        : components,
+    [headings],
+  );
   const merged = useMemo<Components>(() => {
-    if (!render && !renderEntity) return components;
+    if (!render && !renderEntity) return sections;
     return {
-      ...components,
+      ...sections,
       a: ({ node, href, children: content }) => {
         const mark = node?.properties?.[ENTITY_ATTRIBUTE];
         const entity = mark === undefined ? undefined : items?.[Number(mark)];
@@ -173,7 +204,7 @@ export function Markdown({ children, className, citations, entities }: MarkdownP
         );
       },
     };
-  }, [render, renderEntity, items]);
+  }, [render, renderEntity, items, sections]);
   return (
     <div className={cx(styles.root, className)}>
       <ReactMarkdown

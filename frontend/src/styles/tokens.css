@@ -28,6 +28,7 @@
   /* Theme: orange marks the active item, the primary action and page titles; teal only the
      double rules. Neither means a state. */
   --color-orange: #ff8a1f;
+  --color-orange-hover: #ff9c42; /* fill of the primary action under the pointer */
   --color-orange-dim: #c9611a; /* borders only: it does not reach 4.5:1 as text */
   --color-teal: #58c9b9;
   --color-on-accent: #0b0b0b;

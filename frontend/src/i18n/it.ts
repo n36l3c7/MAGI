@@ -30,8 +30,16 @@ export const it = {
     done: 'pronto',
     ms: '{ms} ms',
   },
-  progress: { pending: 'in attesa', active: 'in corso', done: 'completata', error: 'non riuscita' },
+  progress: {
+    pending: 'in attesa',
+    active: 'in corso',
+    done: 'completata',
+    error: 'non riuscita',
+    stopped: 'fermata',
+  },
   common: {
+    csrfError: 'Richiesta rifiutata per sicurezza. Ricarica la pagina e riprova.',
+    deletedUser: 'Utente eliminato',
     save: 'Salva',
     cancel: 'Annulla',
     close: 'Chiudi',
@@ -146,6 +154,11 @@ export const it = {
   teamwork: teamworkStrings,
   sessionSearch: sessionSearchStrings,
   auth: {
+    errors: {
+      mfaNotEnabled: 'La verifica in due passaggi non è attiva.',
+      mfaNotEnrolling: 'L’attivazione non è in corso: ricomincia dalla password.',
+      mfaNotPending: 'Nessuna verifica in attesa: ricarica la pagina.',
+    },
     login: {
       title: 'Accedi',
       subtitle: 'Gestione della conoscenza e dei modelli per il team di cybersecurity.',
@@ -153,6 +166,7 @@ export const it = {
       password: 'Password',
       submit: 'Accedi',
       submitting: 'Accesso in corso…',
+      version: 'Versione {version}',
       invalid: 'Nome utente o password non validi.',
       unavailable: 'Il servizio non è raggiungibile. Riprova tra poco.',
       usernameRequired: 'Inserisci il nome utente.',

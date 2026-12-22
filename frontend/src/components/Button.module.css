@@ -27,7 +27,7 @@
   font-weight: 600;
 }
 .primary:hover:not(:disabled):not([aria-disabled='true']) {
-  --fill: #ff9c42;
+  --fill: var(--color-orange-hover);
 }
 
 .secondary {

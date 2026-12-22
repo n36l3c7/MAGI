@@ -12,7 +12,9 @@ import {
 } from '../../components';
 import { formatDateTime } from '../../lib/format';
 import { t } from '../../i18n';
+import { personName } from '../../lib/person';
 import styles from './Document.module.css';
+import { DocumentOutline } from './DocumentOutline';
 import { RelatedCard } from './RelatedCard';
 import { ReviewCard } from '../reviews/ReviewCard';
 import { useCollections, useProviderNames } from './hooks';
@@ -59,6 +61,13 @@ export function DocumentRail({
     counts.set(entity.type, (counts.get(entity.type) ?? 0) + 1);
   }
 
+  // Running numbers of the cards that are there.
+  const headings = doc.headings ?? [];
+  const outlineIndex = 3;
+  const reviewIndex = outlineIndex + (headings.length > 0 ? 1 : 0);
+  const entitiesIndex = reviewIndex + (doc.deleted_at ? 0 : 1);
+  const relatedIndex = entitiesIndex + (counts.size > 0 ? 1 : 0);
+
   return (
     <div className={styles.rail}>
       <Card index={1} title={t('resources.rail.meta')} aria-label={t('resources.rail.meta')}>
@@ -69,7 +78,10 @@ export function DocumentRail({
             { label: t('resources.fields.type'), value: docTypeLabel(doc.doc_type) },
             { label: t('resources.fields.tlp'), value: <TlpBadge tlp={doc.tlp} /> },
             { label: t('resources.filters.visibility'), value: visibilityLabel(doc.visibility) },
-            { label: t('resources.table.author'), value: doc.author_display_name },
+            {
+              label: t('resources.table.author'),
+              value: personName(doc.author_display_name, doc.author_deleted),
+            },
             {
               label: t('resources.rail.origin'),
               value:
@@ -113,10 +125,13 @@ export function DocumentRail({
           />
         )}
       </Card>
-      {doc.deleted_at ? null : <ReviewCard doc={doc} index={3} />}
+      {headings.length > 0 ? (
+        <DocumentOutline documentId={doc.id} headings={headings} index={outlineIndex} />
+      ) : null}
+      {doc.deleted_at ? null : <ReviewCard doc={doc} index={reviewIndex} />}
       {counts.size > 0 ? (
         <Card
-          index={4}
+          index={entitiesIndex}
           title={t('resources.rail.entities')}
           aria-label={t('resources.rail.entities')}
         >
@@ -132,7 +147,7 @@ export function DocumentRail({
           </button>
         </Card>
       ) : null}
-      <RelatedCard doc={doc} index={counts.size > 0 ? 5 : 4} />
+      <RelatedCard doc={doc} index={relatedIndex} />
     </div>
   );
 }

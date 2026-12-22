@@ -124,7 +124,7 @@ export function ApiKeysPage() {
           maxDays={data.max_days}
           mfaRequired={data.mfa_required}
           passwordRequired={data.password_required}
-          scopeChoices={allowedScopes(me?.permissions ?? [])}
+          scopeChoices={allowedScopes(me?.permissions ?? [], data.forbidden_scopes)}
           onCreated={() => void refresh()}
           onClose={() => setCreating(false)}
         />

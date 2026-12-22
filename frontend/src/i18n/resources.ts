@@ -389,6 +389,14 @@ export const resourcesStrings = {
     deniedTitle: 'Non puoi creare documenti',
     denied: 'Il tuo ruolo non permette di creare documenti.',
   },
+  outline: {
+    title: 'Indice',
+    menu: 'Azioni sulla sezione',
+    open: 'Vai alla sezione',
+    copy: 'Copia il collegamento alla sezione',
+    copied: 'Collegamento alla sezione copiato.',
+    copyFailed: 'Non riesco a copiare negli appunti.',
+  },
   import: {
     steps: {
       label: 'Avanzamento dell’importazione',
@@ -404,6 +412,8 @@ export const resourcesStrings = {
         'Il file è marcato TLP:{file}, più restrittivo del TLP:{requested} richiesto: è stato applicato il livello del file.',
       tlp_marking_ignored:
         'Nel testo compare la dicitura TLP:{file}, meno restrittiva del livello predefinito: non è stata applicata. Se è corretta, cambia la classificazione a mano.',
+      tlp_mention_found:
+        'Nel testo si cita TLP:{level} dentro una frase: «{passage}». Il livello non è stato alzato; se serve, impostalo a mano.',
       ocr_memory_limit:
         'L’OCR ha esaurito i suoi {limit_mb} MB di memoria: pagine non lette {pages}.',
     },
@@ -505,6 +515,10 @@ export const resourcesStrings = {
     noOriginal: 'Questo documento non ha un file originale.',
     originalMissing: 'Il file originale non è disponibile.',
     alreadyCurrent: 'Il documento ha già il contenuto di questa versione.',
+    entityNotFound: 'L’entità non esiste o non è visibile al tuo account.',
+    structuredTooDeep: 'Il file è annidato troppo in profondità per essere letto.',
+    structuredTooLarge: 'Il file contiene troppi elementi per essere importato.',
+    exportTooLarge: 'Il contenuto è troppo grande per essere esportato.',
     versionNotFound: 'Versione non trovata.',
     searchUnavailable:
       'La ricerca non è disponibile: il modello di embedding configurato non corrisponde a quello dell’indice.',
