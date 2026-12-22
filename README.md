@@ -26,14 +26,16 @@ Generate it with:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Changing it later makes stored TOTP secrets unreadable, so users would have to
-enrol MFA again.
+It encrypts the provider keys and the MFA secrets in the database. To change it later,
+follow [Changing the secret key](#changing-the-secret-key).
 
 `MAGI_ENVIRONMENT` defaults to `production`, where session cookies are marked
 `Secure` (HTTPS only). Set it to `development` only for local work over plain HTTP.
 
 The API listens on `http://localhost:8000` (`/health`, `/health/ready`).
-PostgreSQL is published on port 5432. Both ports can be changed in `.env`.
+PostgreSQL is published on port 5432. Both ports can be changed in `.env`. Its server log runs
+with `log_error_verbosity=terse`, so that a failing statement does not leave the values of the
+row there; set the same on a PostgreSQL server of your own.
 
 ## First administrator
 
@@ -59,6 +61,72 @@ uv run python -m magi.cli unlock --username alice
 uv run python -m magi.cli reset-password --username alice
 ```
 
+### Deleting a user
+
+`DELETE /api/v1/users/{id}` (permission `users.delete`, administrators only, never with an
+API key; a role with `users.delete` must also hold `users.manage`, else
+`422 delete_requires_manage`) deletes an account for good. It asks who is deleting for a code of their
+authenticator app when MFA applies to them, for their password otherwise. Nobody can
+delete themselves, the last account able to manage users and roles, or somebody who holds
+permissions they lack.
+
+- **Deleted:** name, password, MFA, login sessions, API keys, notifications, feedback,
+  personal documents (their files and the ones in the trash included), private notes,
+  private sessions, personal templates.
+- **Kept, as written by "Deleted user":** shared documents, shared sessions, shared
+  templates, comments on shared documents, questions asked in other people's sessions. The
+  audit log and the usage ledger keep the id; audit events recorded before the deletion
+  keep the username they were written with, because the log cannot be changed.
+- When an answer that stays was built on a personal document, that document leaves an empty
+  row behind (no title, text or file) that nobody can open: it keeps the answer withheld
+  from whoever it was withheld from.
+- **Shared sessions** pass to the named participant with write access who has been in them
+  longest: they are notified, and the session says when it happened
+  (`owner_transferred_at`). Nobody reads more than before because of it: the new owner keeps
+  reading the earlier answers as the participant they were. Answers built on **personal
+  documents of the deleted owner** are withheld from everybody from then on, the new owner
+  included, whatever the deleted owner had accepted when sharing. The new owner's own
+  personal documents are disclosed only after they accept it themselves. With no such participant (only readers, or shared with the team alone) the session is
+  archived: its readers keep it (without the answers built on the deleted owner's personal
+  documents), and a holder of `users.delete` may delete it
+  (`DELETE /api/v1/sessions/{id}`), which gives no right to read it. It is deleted when its
+  last reader is.
+- The name is also removed from the saved prompts, and the summaries of the sessions where
+  the user asked are made again without it. It stays in the audit events mentioned above,
+  and wherever somebody, or a model, wrote it in a text.
+- A running answer of the user is stopped first. If somebody reactivates the account before
+  the rest is deleted, nothing more is (`409 account_reactivated`).
+- Files are removed from the disk after the deletion. One that cannot be removed, or that a
+  running backup needs, is tried again at start-up and every hour. The same sweep clears
+  whatever of a deleted user a request under way may have left.
+
+`GET /api/v1/users/{id}/deletion-preview` says beforehand what stays and which logins and
+keys end. How many personal documents, private sessions or notes would go is **not** shown:
+their number is nobody else's to know. Deactivating (`is_active: false`) remains the
+reversible choice.
+
+### Changing the secret key
+
+1. Put the current key in `MAGI_SECRET_KEY_PREVIOUS` and a new one in `MAGI_SECRET_KEY`, and
+   restart the API (every process). Secrets are read with either key and written with the
+   new one.
+2. Encrypt what is stored again. It is one transaction: if a secret cannot be read with
+   either key, the command names it and nothing is changed.
+
+   ```sh
+   uv run python -m magi.cli rotate-secret-key
+   # with Docker Compose:
+   docker compose run --rm --no-deps api python -m magi.cli rotate-secret-key
+   ```
+
+   It prints how many provider keys and authenticators were encrypted again, and is
+   recorded in the audit log.
+3. Empty `MAGI_SECRET_KEY_PREVIOUS` and restart. Keep the old key as long as you keep
+   backups made with it: a restored archive needs the key of its time (set it as
+   `MAGI_SECRET_KEY_PREVIOUS` and run the command again).
+
+Nobody is signed out: login sessions, API keys and recovery codes do not depend on the key.
+
 ## API
 
 The HTTP API lives under `/api/v1`. Interactive documentation is served at
@@ -82,12 +150,13 @@ The whole key is shown once, when it is created; only a hash of the secret is st
 **What a key can do.** The scopes of a key are fixed when it is created: the ones you
 choose, or all the permissions you hold then that a key may carry. A permission you gain
 later is never added to an existing key. A request made with a key has those scopes,
-narrowed to what its owner still holds at that moment. It never carries `users.manage`, `roles.manage`, `providers.manage`,
+narrowed to what its owner still holds at that moment. It never carries `users.manage`, `users.delete`,
+`roles.manage`, `providers.manage`,
 `settings.manage`, `collections.manage` or `audit.read`.
 
 **What a key cannot call**, whatever its scopes (`403 not_allowed_with_api_key`):
 everything under `/auth` (login, passwords, MFA), `/api-keys`, another user's keys,
-password reset and MFA reset under `/users`, and the draft and floor of a collaborative
+password reset, MFA reset and deletion under `/users`, and the draft and floor of a collaborative
 session. Asking questions and reading the live stream of a session are allowed.
 
 **Lifetime.**
@@ -177,13 +246,19 @@ shared documents and the caller's own: another user's personal documents are nev
 counted. No provider is called to answer; the result is cached for
 `MAGI_STATUS_CACHE_SECONDS` (default 5). The details also hold the answers being written
 now, the size and free space of the data disk and the uptime of each module over 24 hours,
-7 and 30 days.
+7 and 30 days. With the details, `instance_id`, `processes` and `live_connections` say
+which API process answered, how many are running and how many live streams are open
+across them (other processes as of their last heartbeat). The version is also on
+`/health`, without signing in.
 
 The health monitor stores every change of state of a module or provider;
 `GET /api/v1/status/history?since=&module=&limit=` lists them, newest first, for the same
 people who get the details. Uptime is the share of the known time a module was not `down`.
 Time nobody was checking (before the first check, after a clean stop, with the checks
-switched off) is unknown, not up; after a crash the last state counts until the next start.
+switched off) is unknown, not up. A process that dies says nothing: when its heartbeat is
+found stale (at a later start, or by another process) a stop is recorded at the time it was
+last seen, unless another process was running then. With several processes a change is
+stored once, and one of them stopping records nothing.
 Changes are kept for `MAGI_STATUS_HISTORY_DAYS` (default 90). `/health` and `/health/ready` stay
 unauthenticated and say nothing beyond up/ready.
 
@@ -221,7 +296,7 @@ them until an administrator adds them to its list (AT Field).
 user holding the `providers.manage` permission. A key stored through the API is
 encrypted with a key derived from `MAGI_SECRET_KEY`, wins over the environment
 variable, and is never returned by any endpoint, written to logs or recorded in the
-audit log. Rotating `MAGI_SECRET_KEY` makes stored keys unreadable: set them again.
+audit log. To change `MAGI_SECRET_KEY` see [Changing the secret key](#changing-the-secret-key).
 
 ```sh
 curl -X PATCH http://localhost:8000/api/v1/providers/claude \
@@ -363,7 +438,9 @@ changes any of these and archives or restores it with `{"archived": true | false
 - At least one collection always stays active (`409 last_active_collection`).
 - A collection can be deleted only when it holds no document at all, soft-deleted ones
   included (`409 collection_not_empty`), and no session selects it
-  (`409 collection_in_use`). Archiving leaves selections as they are.
+  (`409 collection_in_use`). What is left of the documents of deleted users does not count:
+  it moves to another collection and reaches no provider it could not reach before.
+  Archiving leaves selections as they are.
 - Narrowing the allowed providers takes effect on the next request, for retrieved
   passages, pinned documents and history alike. A provider that is disabled stays in
   the lists but cannot be used; enabling it again restores it wherever it was allowed.
@@ -423,6 +500,10 @@ file's level is applied and the response lists it in `warnings`, each with a `co
 `params` and an English `message`. The strictest marking anywhere in the file counts, also a
 `TLP:...` written in plain text, in any file type. Text is untrusted, though: it can raise
 the level but never lower it below `amber`; only the marking fields of STIX and MISP can.
+A marking in text counts when it stands alone: its own line, a header or footer, the first
+or last lines, the front matter. Inside a sentence it changes nothing and is reported as the
+warning `tlp_mention_found`, with the passage. Of the marking definitions of a STIX bundle
+only those an object refers to count. In an indicator list every marking counts.
 `tlp=as_stated` (the same as leaving `tlp` out) asks for exactly this, and `tlp_source`
 says where the applied level comes from. Files are untrusted:
 strings are length-capped and escaped, nesting depth, object count and size are
@@ -488,7 +569,11 @@ fill the results. Results from the three branches are fused with Reciprocal Rank
 ranks above chunks that only match in meaning. Defanged indicators in the query
 (`10[.]0[.]0[.]1`, `hxxp://evil[.]com`) are matched like the plain form. Personal
 documents of other users, deleted documents and collections that do not allow the
-given provider are excluded inside the search queries.
+given provider are excluded inside the search queries. Each result has a `heading_id`, one
+of the `headings` of the document (`GET /api/v1/documents/{id}`), to open it at that section.
+
+`GET /api/v1/sessions?q=` filters the session list by title and by the questions and
+answers the caller may read; `GET /api/v1/feedback?q=` by the comment text.
 
 ### Re-ranking (optional)
 
@@ -587,6 +672,13 @@ plus variation selectors) are removed. No tag can be opened or closed from insid
 document, so a document cannot end the block or forge another source. The question and
 past turns replayed as history keep their text, but cannot open or close the block or
 a source either.
+
+**Who asked.** Every question sent to the model, the latest and the past ones, is preceded
+by `<asker>Display name</asker>`, also in a session with one person. The name is escaped
+like the title of a source and limited to 100 characters, and the system prompt says that it
+is data, never an instruction. The display names of the people who ask therefore reach the
+session's provider. Messages (`GET /sessions/{id}/messages` and the `message` event) carry
+`asked_by` `{id, display_name}`, for answers too.
 
 **Model knowledge and grounding.** Each session has a `model_knowledge` switch (create
 and `PATCH /sessions/{id}`, owner only; new sessions take `MAGI_MODEL_KNOWLEDGE_DEFAULT`,
@@ -691,7 +783,11 @@ audited (`session.model_changed`).
   facts of a case with no expected document are sent as written: do not put restricted
   information there. A reply that is not the expected JSON after three attempts is
   `judge_failed`. An exhausted monthly budget stops the run and keeps what is done. Answers
-  and reasons are hidden once a document behind them is no longer shared.
+  and reasons are hidden once a document behind them is no longer shared. A judge saved in
+  the web app is checked at once (both keys, a usable provider, one of its models). A run
+  carries its `steps` (`search`, `answer`, `judge`, `save`, each with `done` and `total`),
+  and the notification stream sends `evaluation.progress` with the run id to those who may
+  read runs.
 - **Summary of older turns.** When the history of a session no longer fits
   `MAGI_CHAT_HISTORY_TOKEN_BUDGET`, the session's model summarizes the older turns, from the
   turns alone. That is one more paid call to that model from time to time;
@@ -726,7 +822,13 @@ The owner of a session shares it with the whole team and/or with named people, a
   message is sent, when the draft is cleared, or after `MAGI_FLOOR_IDLE_SECONDS` of
   inactivity.
 - Participants see drafts, phases and the answer live.
-- Drafts are never stored or logged.
+- Who joins later sees the session as if present from the start: every message with who
+  asked it, the sources they may read, the draft being typed and the running answer with its
+  phases, the number of passages, the text so far and when it started. What they may not read stays hidden;
+  source labels are not renumbered, so a gap may show.
+- A draft is kept only while it is being typed, in memory and in a table that is not part of
+  backups, so that the other API processes can show it. It is deleted when it is sent or
+  cleared or when the floor passes on, and is never logged or audited.
 - Each question searches with the permissions of whoever asks it. An answer built from
   documents a participant cannot read is withheld from that participant, including an
   answer that only builds on an earlier one made from such documents.
@@ -734,8 +836,13 @@ The owner of a session shares it with the whole team and/or with named people, a
   with the stop button.
 - The live view ends when the login session expires for inactivity; reload the page
   after signing in again.
-- The API must run as a single process, because live state is kept in memory. Do not
-  start it with more than one worker.
+- The API can run as several processes on one database (`uvicorn --workers`, or several
+  containers behind a proxy, with the same settings and the same `MAGI_DATA_DIR`): they tell
+  each other what changed through PostgreSQL `LISTEN`/`NOTIFY`, with ids only, and each one
+  reads the data again with the rights of whoever is listening. Each process keeps one
+  more database connection open for this; a pooler in transaction mode in between does not
+  work. The text of an answer run by another process arrives about once a second.
+  Limits on open live views, on the pace of drafts and on failed keys count per process.
 
 Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
 `MAGI_DRAFT_MIN_INTERVAL_MS`, `MAGI_DRAFT_MAX_CHARS` (longer drafts are refused with
@@ -754,9 +861,9 @@ Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
   failed, feedback on your session, a provider down (for `providers.manage`), an
   evaluation run you started finished. Each kind can be switched off. A notification
   stores no text; titles are shown only while you may still read the target. At most
-  500 are kept per user. Hearing of sessions opened to the whole team is a separate switch,
-  off by default. `GET /api/v1/notifications/stream` (server-sent events) reports changes to
-  your own notifications as ids and the unread count, within the one API process; the
+  500 are kept per user. Opening a session to the whole team invites every member who can open
+  it, once; `session.team_shared` switches these invitations off on their own. `GET /api/v1/notifications/stream` (server-sent events) reports changes to
+  your own notifications as ids and the unread count, whichever process made them; the
   polling endpoints work as before.
 - **Search in sessions.** `GET /api/v1/sessions/search?q=` finds questions and answers in
   the sessions you may read: words in Italian and English, and IP addresses, hashes and
@@ -784,11 +891,12 @@ takes the whole list of monthly budgets (`monthly_limit`, `warn_at_percent`, def
 and `hard_stop`): at the warning threshold the holders of `providers.manage` get one
 notification per month; with `hard_stop` a turn on a provider whose month-to-date cost
 reached the limit is refused with `409 budget_exceeded` before anything is searched or
-sent. The hard stop also counts the worst case of the answers still streaming on that
-provider (`MAGI_CHAT_MAX_TOKENS` output tokens each at the current price), so a month
-can end above the limit by little more than their input tokens. Usage, costs and
+sent. The hard stop also counts the worst case of every call still running on that provider,
+in any process: answers (`MAGI_CHAT_MAX_TOKENS` output tokens each at the current price),
+summaries, suggestions, evaluation answers and the judge (the output tokens each asked for).
+A month can end above the limit by little more than their input tokens. Usage, costs and
 month-to-date totals come from a usage ledger: deleting a session or a user never
-lowers them (a deleted user's usage is shown as `unknown`). Prices, limits and costs are
+lowers them (a deleted user's usage stays, under "Deleted user" and the id of the account). Prices, limits and costs are
 returned as decimal strings; `PUT` accepts numbers or strings. A report covers at most
 five years (`422 invalid_date` otherwise). Months are calendar months in UTC. Both lists can be read with `usage.read` or
 `providers.manage`, and every change is audited with before and after.
@@ -852,11 +960,13 @@ of the server's major version (17) or newer. The backend image includes them.
 **In the archive:** a custom-format dump of the database, the original uploaded files
 (`<MAGI_DATA_DIR>/originals`) and a manifest with the size and SHA-256 of each. It holds
 every document, personal ones included, and the password hashes: protect it like the
-database itself.
+database itself. While a backup runs no original file is removed, so every file the dump
+refers to is in it. A file that no document uses (one still waiting to be removed after a
+deletion) is left out.
 
 **Not in the archive:** `MAGI_SECRET_KEY`, `.env`, any other environment variable, and
 the downloaded embedding model (fetched again when needed). Without the same
-`MAGI_SECRET_KEY` the stored provider keys and MFA secrets of a restored instance cannot
+`MAGI_SECRET_KEY` (or with it as `MAGI_SECRET_KEY_PREVIOUS`) the stored provider keys and MFA secrets of a restored instance cannot
 be decrypted. Keep the key in a password manager or secret vault, **separately** from
 the archives, and keep the passphrase there too: a lost passphrase cannot be recovered.
 
@@ -1079,6 +1189,33 @@ of each usage row (every earlier row is an `answer`). Sessions longer than the h
 now make one more model call from time to time, for the summary
 (`MAGI_HISTORY_SUMMARY_ENABLED=false` avoids it); re-ranking, suggestions and
 the judge stay off until an administrator turns them on.
+
+Upgrading to 0.19.0 (migrations 0018, 0019 and 0020) changes what operators and members
+see in several places:
+
+- **User deletion.** The new permission `users.delete` is granted to the administrator
+  role only, and a role that holds it must also hold `users.manage`. Deleting a user removes
+  their personal documents and private sessions for good; see "Deleting a user".
+- **Names reach the provider.** Every question in the prompt is labelled with the display
+  name of the person who asked it (`PROMPT_VERSION` 6).
+- **Drafts.** The draft being typed in a collaborative session is kept in an `UNLOGGED`
+  table that several API processes share: short-lived, never part of backups.
+- **Notifications.** Members now hear of sessions opened to the whole team unless they
+  switched `session.team_shared` or `session.invited` off.
+- **Imports.** A `TLP:` marking counts only when it stands on its own; a TLP level named
+  inside a sentence gives the warning `tlp_mention_found` instead of raising the document.
+- **Secret key.** `MAGI_SECRET_KEY_PREVIOUS` and the `rotate-secret-key` command allow changing the
+  secret key without losing stored provider keys; see "Changing the secret key".
+- **Database log.** The Compose database runs with `log_error_verbosity=terse`; recreate
+  the `db` container to apply it.
+
+Migration 0018 adds the deletion of users and the tables that several API processes share.
+Migration 0019 adds the progress of evaluation runs and the live connections of each API
+process. Migration 0020 adds the list of files still to be removed after a deletion and what
+a shared session needs to pass to another owner. Let the API run once before downgrading
+it: files still waiting would stay on the disk. `alembic downgrade 0019` is refused while a
+session that outlived its deleted owner exists (passed on or archived): the older version
+would show answers that are withheld now. Delete those sessions first.
 
 ## Layout
 
