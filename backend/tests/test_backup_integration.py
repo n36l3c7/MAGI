@@ -110,8 +110,12 @@ def test_backup_and_restore(
     # Same totals: the source got "backup.created" after the dump, the copy "backup.restored".
     assert asyncio.run(_row_counts(second_database)) == counts
     assert _hashes(target) == _hashes(source)
-    assert asyncio.run(_actions(second_database))[-1] == "backup.restored"
-    assert asyncio.run(_actions(test_database))[-1] == "backup.created"
+    # Other tests leave events dated in the future in the shared database, so "the last
+    # one by time" is not reliable: each event must be there exactly where it belongs.
+    restored = asyncio.run(_actions(second_database))
+    source_actions = asyncio.run(_actions(test_database))
+    assert restored.count("backup.restored") == source_actions.count("backup.restored") + 1
+    assert source_actions.count("backup.created") == restored.count("backup.created") + 1
     assert database.current_head() == manifest.alembic_head
 
     with pytest.raises(BackupError, match="not empty"):
