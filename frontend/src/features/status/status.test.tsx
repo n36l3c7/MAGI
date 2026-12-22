@@ -18,7 +18,7 @@ function serve(body: SystemStatusResponse, permissions: string[] = MEMBER) {
 
 const main = () => within(screen.getByRole('main'));
 const cards = () => within(screen.getByRole('group', { name: 'Dettagli dei moduli' }));
-const board = () => document.querySelector('svg[role="img"]') as SVGSVGElement;
+const board = () => document.querySelector('svg[aria-label]') as SVGSVGElement;
 const alternative = () => within(screen.getByRole('list', { name: 'Stato dei moduli' }));
 
 describe('Stato page: all operational', () => {
@@ -233,6 +233,15 @@ describe('Stato page: context menu', () => {
     await user.keyboard('{Shift>}{F10}{/Shift}');
     expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Apri Modelli' })).toBeInTheDocument();
+  });
+
+  it('reaches a panel of the drawing by keyboard', async () => {
+    serve(makeStatus());
+    const { user } = renderApp('/stato');
+    const panel = await screen.findByRole('group', { name: /^Casper: Operativo/ });
+    (panel as HTMLElement).focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
   });
 
   it('opens on right-click on a panel of the drawing', async () => {

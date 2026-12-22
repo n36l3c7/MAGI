@@ -1,4 +1,4 @@
-import type { ReactNode, SVGProps } from 'react';
+import type { ReactNode } from 'react';
 import type { ContextMenuHandlers } from '../../components';
 import { t } from '../../i18n';
 import type { ModuleId } from '../shell/useSystemStatus';
@@ -12,7 +12,8 @@ import {
 } from './board';
 import {
   cut,
-  fitReadouts,
+  flowReadouts,
+  keepByPriority,
   TRIAD_BOX,
   type ConsoleLayout,
   type PlacedBlock,
@@ -33,14 +34,12 @@ interface Props {
   model: BoardModel;
   layout: ConsoleLayout;
   collections: readonly CollectionCell[];
-  readouts: { left: readonly ReadBlock[]; right: readonly ReadBlock[] };
+  readouts: readonly ReadBlock[];
   bindModule?: (id: ModuleId) => ContextMenuHandlers;
   bindProvider?: (cell: ProviderCell) => ContextMenuHandlers;
 }
 
 const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
-const asSvg = (handlers: ContextMenuHandlers | undefined) =>
-  (handlers ?? {}) as unknown as SVGProps<SVGGElement>;
 
 const TRIAD: Readonly<Record<ModuleId, { x: number; y: number; ty: number }>> = {
   balthasar: { x: 500, y: 96, ty: 150 },
@@ -56,18 +55,29 @@ function Hex({ module, bind }: { module: ModuleView; bind: Props['bindModule'] }
   const shape = `M${pos.x} ${pos.y}L${pos.x + 92} ${pos.y + 53}V${pos.y + 159}L${pos.x} ${pos.y + 212}L${pos.x - 92} ${pos.y + 159}V${pos.y + 53}Z`;
   const clipId = `console-clip-${module.id}`;
   return (
-    <g className={styles.target} data-module={module.id} {...asSvg(bind?.(module.id))}>
+    <g
+      className={cx(styles.target, styles.hex)}
+      data-module={module.id}
+      tabIndex={0}
+      role="group"
+      aria-label={`${module.name}: ${module.word}`}
+      {...bind?.(module.id)}
+    >
       <clipPath id={clipId}>
         <path d={shape} />
       </clipPath>
-      <path d={shape} className={cx(styles[klass], module.level === 'down' && styles.alarm)} />
+      <path
+        d={shape}
+        data-shape=""
+        className={cx(styles[klass], module.level === 'down' && styles.alarm)}
+      />
       {unknown ? null : (
         <g clipPath={`url(#${clipId})`} fill="none">
           <path d={shape} className={styles.rimDark} strokeWidth={14} />
           <path d={shape} className={styles[`${klass}Stroke`]} strokeWidth={8} />
         </g>
       )}
-      <path d={shape} className={styles.themeStroke} strokeWidth={2.5} />
+      <path d={shape} data-rim="" className={styles.themeStroke} strokeWidth={2.5} />
       <g textAnchor="middle" className={unknown ? styles.onPanelUnknown : styles.onPanel}>
         <text
           x={pos.x}
@@ -265,22 +275,21 @@ function Hazard({ area }: { area: Rect }): ReactNode {
   );
 }
 
-/** The numbered checks down the left edge: as many as fit, then how many are left. */
+/** The numbered checks down the left edge: the most important that fit, then how many not. */
 function CheckList({ model, layout }: { model: BoardModel; layout: ConsoleLayout }) {
-  const { list, ts } = layout;
+  const { list, checks: slots, ts } = layout;
   const all = model.indicators;
-  const step = Math.min(40 * ts, Math.max(28 * ts, list.height / Math.max(1, all.length)));
-  const room = Math.max(1, Math.floor(list.height / step));
-  const rows = all.length > room ? all.slice(0, room - 1) : all;
+  const overflow = all.length > slots.length;
+  const rows = overflow ? keepByPriority(all, slots.length - 1) : all;
   const size = 11 * ts;
   return (
     <>
       {rows.map((row, i) => {
-        const y = list.y + i * step + 14 * ts;
+        const y = (slots[i] as Rect).y + 14 * ts;
         return (
           <g key={row.id} data-indicator={row.id}>
             <text x={list.x} y={y} className={cx(styles.mo, styles.themeText)} fontSize={size}>
-              {String(i + 1).padStart(2, '0')}
+              {String(all.indexOf(row) + 1).padStart(2, '0')}
             </text>
             <rect
               x={list.x + 22 * ts}
@@ -319,10 +328,10 @@ function CheckList({ model, layout }: { model: BoardModel; layout: ConsoleLayout
           </g>
         );
       })}
-      {rows.length < all.length ? (
+      {overflow ? (
         <text
           x={list.x}
-          y={list.y + rows.length * step + 14 * ts}
+          y={(slots[rows.length] as Rect).y + 14 * ts}
           className={cx(styles.mo, styles.themeText)}
           fontSize={size}
         >
@@ -336,7 +345,7 @@ function CheckList({ model, layout }: { model: BoardModel; layout: ConsoleLayout
 const hexPath = (x: number, y: number, w: number, h: number) =>
   `M${x} ${y - h / 2}L${x + w / 2} ${y - h / 4}V${y + h / 4}L${x} ${y + h / 2}L${x - w / 2} ${y + h / 4}V${y - h / 4}Z`;
 
-/** Providers in their status colour, then collections, then the empty cells of the comb. */
+/** Providers in their status colour, then collections: one cell each, none empty. */
 function Comb({
   model,
   layout,
@@ -387,15 +396,6 @@ function Comb({
           {title}
         </text>
       ) : null}
-      {slots.slice(used).map(({ x, y }) => (
-        <path
-          key={`${x}-${y}`}
-          d={hexPath(x, y, w, h)}
-          className={styles.themeStroke}
-          strokeWidth="1"
-          opacity="0.45"
-        />
-      ))}
       {providers.map((cell, i) => {
         const { x, y } = slots[i] as { x: number; y: number };
         return (
@@ -407,7 +407,7 @@ function Comb({
             tabIndex={0}
             role="group"
             aria-label={`${cell.name}: ${cell.word}`}
-            {...asSvg(bind?.(cell))}
+            {...bind?.(cell)}
           >
             <title>{[cell.name, cell.word, cell.detail].filter(Boolean).join(' · ')}</title>
             <path
@@ -516,18 +516,14 @@ export function ConsoleBoard({
     { length: Math.max(0, Math.floor((height - 2 * margin) / 20)) },
     (_, i) => margin + i * 20,
   );
-  const columns = [
-    { area: layout.readLeft, blocks: readouts.left },
-    { area: layout.readRight, blocks: readouts.right },
-  ];
-
   return (
     <figure className={styles.screen}>
       <svg
         viewBox={`0 0 ${width} ${height}`}
         width={width}
         height={height}
-        role="img"
+        // A group, not an image: its hexagons and cells are focusable objects with a menu.
+        role="group"
         aria-label={label}
         className={styles.canvas}
       >
@@ -662,13 +658,9 @@ export function ConsoleBoard({
           );
         })}
 
-        {columns.map(({ area, blocks }) =>
-          area
-            ? fitReadouts(area, blocks, ts).map((block) => (
-                <Readout key={block.id} block={block} area={area} ts={ts} />
-              ))
-            : null,
-        )}
+        {flowReadouts(layout.wells, readouts, ts).map(({ area, block }) => (
+          <Readout key={`${block.id}-${area.id}`} block={block} area={area} ts={ts} />
+        ))}
 
         <Triad model={model} layout={layout} bind={bindModule} />
         <Comb model={model} layout={layout} collections={collections} bind={bindProvider} />

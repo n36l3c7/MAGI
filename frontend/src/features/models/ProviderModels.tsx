@@ -9,12 +9,12 @@ import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import styles from './Models.module.css';
 
-/** Models of one provider, asked of the provider only once the list is opened. */
-export function useProviderModels(provider: Provider, open: boolean) {
+/** Models of one provider, asked of the provider only while `wanted`. */
+export function useProviderModels(provider: Provider, wanted: boolean) {
   return useQuery({
     queryKey: queryKeys.providerModels(provider.id),
     queryFn: ({ signal }) => providersApi.models(provider.id, { signal }),
-    enabled: open,
+    enabled: wanted,
     retry: false,
     staleTime: 60_000,
   });

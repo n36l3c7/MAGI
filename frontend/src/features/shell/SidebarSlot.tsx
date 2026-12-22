@@ -8,7 +8,7 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, useLocation, useResolvedPath } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import styles from './Sidebar.module.css';
 
@@ -66,19 +66,44 @@ export function SidebarSlotList({ children }: { children: ReactNode }) {
   return <ul className={styles.slotList}>{children}</ul>;
 }
 
-/** A row of the slot list: one line, ellipsis, orange-less active state. */
+/**
+ * A row of the slot list: one line, ellipsis. It is the current page when the path matches
+ * and the query string says so too: a link with parameters needs all of them in the address,
+ * a link without any needs an address without a query (unless `anyQuery`).
+ */
 export function SidebarSlotLink({
   to,
   children,
   end = true,
+  anyQuery = false,
   ...rest
-}: { to: string; children: ReactNode; end?: boolean } & Omit<
-  ComponentProps<typeof NavLink>,
-  'to' | 'children' | 'end' | 'className'
->) {
+}: {
+  to: string;
+  children: ReactNode;
+  /** False: also the current page on the paths below `to`. */
+  end?: boolean;
+  /** True: whatever the query string, for a link that stands for the whole page. */
+  anyQuery?: boolean;
+} & Omit<ComponentProps<typeof Link>, 'to' | 'children' | 'className'>) {
+  const location = useLocation();
+  const path = useResolvedPath(to);
+  const wanted = [...new URLSearchParams(path.search)];
+  const current = new URLSearchParams(location.search);
+  const samePath =
+    location.pathname === path.pathname ||
+    (!end && location.pathname.startsWith(`${path.pathname}/`));
+  const sameQuery =
+    wanted.length > 0
+      ? wanted.every(([key, value]) => current.get(key) === value)
+      : anyQuery || current.size === 0;
   return (
-    <NavLink to={to} end={end} className={styles.slotLink} {...rest}>
+    <Link
+      to={to}
+      className={styles.slotLink}
+      aria-current={samePath && sameQuery ? 'page' : undefined}
+      {...rest}
+    >
       {children}
-    </NavLink>
+    </Link>
   );
 }

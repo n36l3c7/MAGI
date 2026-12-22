@@ -241,6 +241,8 @@ export interface Indicator {
   word: string;
   /** 0..1 length of the bar: full when operational, half when degraded, short when down. */
   fill: number;
+  /** Higher stays longer when the drawing has no room for every check. */
+  priority: number;
 }
 
 const BAR_FILL: Readonly<Record<StatusLevel, number>> = {
@@ -252,8 +254,25 @@ const BAR_FILL: Readonly<Record<StatusLevel, number>> = {
 
 const PENDING_TOO_OLD_SECONDS = 900;
 
+/** How much each check matters; a failing one always comes before any healthy one. */
+const PRIORITY: Readonly<Record<string, number>> = {
+  casper: 100,
+  melchior: 99,
+  balthasar: 98,
+  database: 97,
+  embedding: 90,
+  provider: 80,
+  indexer: 70,
+  migrations: 60,
+  queue: 50,
+  errors: 40,
+  reranker: 30,
+};
+
 function indicator(id: string, label: string, level: StatusLevel): Indicator {
-  return { id, label, level, word: levelWord(level), fill: BAR_FILL[level] };
+  const base = PRIORITY[id.startsWith('provider-') ? 'provider' : id] ?? 0;
+  const priority = base + (isFailing(level) ? SEVERITY[level] * 1000 : 0);
+  return { id, label, level, word: levelWord(level), fill: BAR_FILL[level], priority };
 }
 
 /**
@@ -316,6 +335,16 @@ export function buildIndicators(
   if (m.hasCounts && m.error !== null) {
     out.push(
       indicator('errors', t('status.indicator.errors'), m.error > 0 ? 'degraded' : 'operational'),
+    );
+  }
+  const rerank = m.reranker?.state;
+  if (m.reranker?.enabled && rerank) {
+    out.push(
+      indicator(
+        'reranker',
+        t('status.indicator.reranker'),
+        rerank === 'unavailable' ? 'degraded' : 'operational',
+      ),
     );
   }
   for (const p of providers) out.push(indicator(`provider-${p.id}`, p.name, p.level));

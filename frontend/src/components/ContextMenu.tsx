@@ -14,23 +14,27 @@ import { MenuRow, type MenuItem } from './Menu';
 import menuStyles from './Menu.module.css';
 import styles from './ContextMenu.module.css';
 
+/** What the menu was opened from: an HTML row, or a shape of a drawing. */
+type Opener = HTMLElement | SVGElement;
+
 interface OpenState<T> {
   target: T;
   x: number;
   y: number;
-  opener: HTMLElement | null;
+  opener: Opener | null;
 }
 
+/** Typed on `Element`, so that they spread on HTML and SVG elements alike. */
 export interface ContextMenuHandlers {
-  onContextMenu: (event: ReactMouseEvent<HTMLElement>) => void;
-  onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
+  onContextMenu: (event: ReactMouseEvent<Element>) => void;
+  onKeyDown: (event: ReactKeyboardEvent<Element>) => void;
 }
 
 export interface ContextMenuController<T> {
   state: OpenState<T> | null;
   /** Spread on the element that stands for `target`: `<tr {...menu.bind(row)} tabIndex={0}>`. */
   bind: (target: T, options?: { disabled?: boolean }) => ContextMenuHandlers;
-  open: (target: T, point: { x: number; y: number }, opener?: HTMLElement | null) => void;
+  open: (target: T, point: { x: number; y: number }, opener?: Opener | null) => void;
   close: (options?: { returnFocus?: boolean }) => void;
 }
 
@@ -55,7 +59,7 @@ export function useContextMenu<T>(): ContextMenuController<T> {
   const [state, setState] = useState<OpenState<T> | null>(null);
 
   const open = useCallback(
-    (target: T, point: { x: number; y: number }, opener: HTMLElement | null = null) =>
+    (target: T, point: { x: number; y: number }, opener: Opener | null = null) =>
       setState({ target, x: point.x, y: point.y, opener }),
     [],
   );
@@ -72,7 +76,7 @@ export function useContextMenu<T>(): ContextMenuController<T> {
         event.preventDefault();
         // The innermost object wins: its row must not also open the menu of its parent.
         event.stopPropagation();
-        open(target, { x: event.clientX, y: event.clientY }, event.currentTarget);
+        open(target, { x: event.clientX, y: event.clientY }, event.currentTarget as Opener);
       },
       onKeyDown: (event) => {
         const menuKey = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
@@ -86,7 +90,7 @@ export function useContextMenu<T>(): ContextMenuController<T> {
             x: rect.left + Math.min(24, rect.width / 2),
             y: rect.bottom - Math.min(8, rect.height / 2),
           },
-          event.currentTarget,
+          event.currentTarget as Opener,
         );
       },
     }),

@@ -33,7 +33,7 @@ export function RecentSessions() {
         <SidebarSlotList>
           {(recent.data?.items ?? []).map((session) => (
             <li key={session.id} {...menu.bind(session)}>
-              <SidebarSlotLink to={sessionPath(session.id)}>
+              <SidebarSlotLink to={sessionPath(session.id)} anyQuery>
                 <span className={styles.slotDate} aria-hidden="true">
                   {formatShortStamp(session.updated_at)}
                 </span>
@@ -42,12 +42,14 @@ export function RecentSessions() {
             </li>
           ))}
           <li>
-            <SidebarSlotLink to={paths.sessionTemplates}>
+            <SidebarSlotLink to={paths.sessionTemplates} anyQuery>
               {t('teamwork.templates.title')}
             </SidebarSlotLink>
           </li>
           <li>
-            <SidebarSlotLink to={paths.sessions}>{t('sessions.recent.all')}</SidebarSlotLink>
+            <SidebarSlotLink to={paths.sessions} anyQuery>
+              {t('sessions.recent.all')}
+            </SidebarSlotLink>
           </li>
         </SidebarSlotList>
       </SidebarSlot>

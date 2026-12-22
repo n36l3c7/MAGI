@@ -233,3 +233,13 @@
   stroke: var(--color-text);
   stroke-width: 3;
 }
+
+/* Keyboard focus on a hexagon or panel of a drawing: its rim turns light. */
+.hex:focus-visible {
+  outline: none;
+}
+
+.hex:focus-visible > [data-rim] {
+  stroke: var(--color-text);
+  stroke-width: 5;
+}

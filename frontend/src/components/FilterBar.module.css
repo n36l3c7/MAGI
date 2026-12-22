@@ -66,7 +66,7 @@
   max-height: min(32rem, 70vh);
   padding: var(--space-4);
   overflow-y: auto;
-  background: #1b1b1b;
+  background: var(--color-surface);
   border: 1px solid var(--color-line-strong);
   border-top: 2px solid var(--color-orange);
   border-radius: var(--radius);
