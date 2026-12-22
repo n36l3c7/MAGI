@@ -62,7 +62,8 @@ async def lock_managers(db: AsyncSession) -> dict[str, int]:
             or_(*(Role.permissions.contains([p]) for p, _, _ in GUARDED_PERMISSIONS)),
         )
         .order_by(User.id)  # a stable lock order avoids deadlocks between managers
-        .with_for_update(of=User)
+        # Not against foreign keys: an audit event of a manager waits for nobody.
+        .with_for_update(of=User, key_share=True)
     )
     rows = (await db.execute(stmt)).all()
     return {

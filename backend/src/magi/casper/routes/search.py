@@ -9,13 +9,13 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, status
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, computed_field
 from sqlalchemy import select
 
 from magi.casper import permissions
 from magi.casper.deps import AuthContext, DbSession, api_error, require_any
 from magi.casper.schemas import StrictModel
-from magi.melchior import rerank, service
+from magi.melchior import chunker, rerank, service
 from magi.melchior import search as melchior_search
 from magi.melchior.embedding import EmbeddingModelMismatch
 from magi.melchior.models import Collection
@@ -60,6 +60,13 @@ class SearchHitOut(BaseModel):
     tags: list[str]
     visibility: str
     matched_chunks: int
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def heading_id(self) -> str:
+        """The section of the passage, as ``headings`` of the document names it; empty
+        above the first heading."""
+        return chunker.heading_id(self.heading_path)
 
 
 class SearchOut(BaseModel):

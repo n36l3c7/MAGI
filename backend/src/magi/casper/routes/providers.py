@@ -23,7 +23,7 @@ from magi.balthasar.registry import ProviderUnavailable, registry
 from magi.balthasar.types import ModelInfo, ProviderError
 from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require
+from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.schemas import StrictModel
 from magi.melchior.models import Collection, Document
 
@@ -286,6 +286,7 @@ async def list_provider_models(provider_id: str, _: Member, db: DbSession) -> li
 async def update_provider(
     provider_id: str, body: ProviderPatch, ctx: Manager, db: DbSession
 ) -> ProviderOut:
+    await hold_account(db, ctx)
     row = (
         await db.execute(select(ProviderRow).where(ProviderRow.id == provider_id).with_for_update())
     ).scalar_one_or_none()
@@ -490,6 +491,7 @@ async def test_provider(provider_id: str, ctx: Manager, db: DbSession) -> TestRe
         )
     _last_test[provider_id] = now
     await _check_and_record(db, config, actor_id=ctx.user.id)
+    await hold_account(db, ctx)
     stmt = (
         select(ProviderRow)
         .where(ProviderRow.id == provider_id)

@@ -16,7 +16,7 @@ from sqlalchemy.orm import aliased
 
 from magi.casper import audit, instance_settings, live, notify, permissions, share_requests
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
+from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require, require_any
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination
 from magi.casper.routes.documents import (
@@ -37,6 +37,7 @@ from magi.melchior.models import (
     ShareRequest,
     ShareRequestStatus,
 )
+from magi.orchestrator import store
 
 router = APIRouter(tags=["share requests"])
 
@@ -85,6 +86,7 @@ class ShareRequestOut(BaseModel):
     metadata_changed: bool
     requested_by: uuid.UUID
     requested_by_name: str
+    requested_by_deleted: bool
     # The caller asked for it.
     own: bool
     # The caller may approve or reject it now.
@@ -92,6 +94,7 @@ class ShareRequestOut(BaseModel):
     note: str
     created_at: datetime
     decided_by_name: str | None
+    decided_by_deleted: bool
     decided_at: datetime | None
     decision_note: str
     # Null unless the caller may read the document itself, apart from the request.
@@ -147,7 +150,9 @@ def _select(ctx: AuthContext) -> Select[*tuple[Any, ...]]:
         select(
             ShareRequest,
             User.display_name.label("requester_name"),
+            User.deleted_at.is_not(None).label("requester_deleted"),
             decider.display_name.label("decider_name"),
+            decider.deleted_at.is_not(None).label("decider_deleted"),
             case((readable, Document.id)).label("document_id"),
             case((readable, Document.title)).label("document_title"),
             DocumentVersion.number.label("current"),
@@ -174,11 +179,13 @@ def _out(row: Any, ctx: AuthContext) -> ShareRequestOut:
         metadata_changed=waiting and row.metadata_changed,
         requested_by=request.requested_by,
         requested_by_name=row.requester_name,
+        requested_by_deleted=row.requester_deleted,
         own=own,
         can_decide=waiting and not own and ctx.has(permissions.DOCUMENTS_REVIEW),
         note=request.note,
         created_at=request.created_at,
         decided_by_name=row.decider_name,
+        decided_by_deleted=bool(row.decider_deleted),
         decided_at=request.decided_at,
         decision_note=request.decision_note,
         document_id=row.document_id,
@@ -190,14 +197,9 @@ async def _serialize(
     db: DbSession, ctx: AuthContext, request: ShareRequest, doc: Document
 ) -> ShareRequestOut:
     """The outcome of a decision, for who took it: the request may be closed to them now."""
-    names = (
-        await db.execute(
-            select(User.id, User.display_name).where(
-                User.id.in_({request.requested_by, request.decided_by} - {None})
-            )
-        )
-    ).all()
-    by_id = {uid: name for uid, name in names}
+    people = await store.people_of(db, [request.requested_by, request.decided_by])
+    requester = people[request.requested_by]
+    decider = people.get(request.decided_by)
     own = request.requested_by == ctx.user.id
     readable = own or (doc.visibility == DocumentVisibility.SHARED.value and _include_shared(ctx))
     return ShareRequestOut(
@@ -207,12 +209,14 @@ async def _serialize(
         version_changed=False,
         metadata_changed=False,
         requested_by=request.requested_by,
-        requested_by_name=by_id[request.requested_by],
+        requested_by_name=requester.display_name,
+        requested_by_deleted=requester.deleted,
         own=own,
         can_decide=False,
         note=request.note,
         created_at=request.created_at,
-        decided_by_name=by_id.get(request.decided_by) if request.decided_by else None,
+        decided_by_name=None if decider is None else decider.display_name,
+        decided_by_deleted=decider is not None and decider.deleted,
         decided_at=request.decided_at,
         decision_note=request.decision_note,
         document_id=doc.id if readable else None,
@@ -389,6 +393,7 @@ async def _lock_for_decision(
 ) -> tuple[ShareRequest, Document]:
     """The pending request and its document, both locked (the document first, as every
     change of a document does), for someone who may decide it."""
+    await hold_account(db, ctx)
     doc = (
         await db.execute(
             select(Document)
@@ -499,6 +504,7 @@ async def reject_share_request(
 async def withdraw_share_request(
     request_id: uuid.UUID, ctx: Author, db: DbSession
 ) -> ShareRequestOut:
+    await hold_account(db, ctx)
     mine = access.share_request_open_to(ctx.user.id, review=False)
     doc = (
         await db.execute(

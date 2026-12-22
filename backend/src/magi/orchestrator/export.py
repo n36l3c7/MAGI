@@ -210,15 +210,60 @@ async def collect(
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _HEADING = re.compile(r"^( {0,3})(#{1,3})(?=[ \t]|$)")
 _SETEXT = re.compile(r"^( {0,3})(=+|-+)[ \t]*$")
-_HTML_TAG = re.compile(r"<(?=[A-Za-z/!?])")
+# A ``<`` that could open a tag, with the backslashes before it.
+_HTML_TAG = re.compile(r"(\\*)<(?=[A-Za-z/!?])")
+_TICKS = re.compile(r"`+")
 _LEADING_EMPHASIS = re.compile(r"^( {0,3})([_*])(?=\S)")
 
 
-def _neutral_line(line: str) -> str:
+def _escaped(text: str) -> str:
+    """Text outside code: no tag opens (one already escaped is left as it is), no image."""
+    text = _HTML_TAG.sub(lambda m: m.group(1) + ("<" if len(m.group(1)) % 2 else "\\<"), text)
+    return text.replace("![", "\\![")
+
+
+def _code_spans(line: str) -> tuple[list[tuple[int, int]], bool]:
+    """The inline code spans opened and closed on this line, and whether a run of
+    backticks is left that a later line could close."""
+    spans: list[tuple[int, int]] = []
+    at = 0
+    open_run = False
+    while found := _TICKS.search(line, at):
+        start, end = found.span()
+        slashes = start - len(line[:start].rstrip("\\"))
+        if slashes % 2:  # an escaped backtick is text; the rest of the run is not
+            start += 1
+        at = end
+        if start == end:
+            continue
+        for closing in _TICKS.finditer(line, end):
+            if len(closing.group()) == end - start:
+                spans.append((start, closing.end()))
+                at = closing.end()
+                break
+        else:
+            open_run = True
+    return spans, open_run
+
+
+def _neutral_inline(line: str, spans: list[tuple[int, int]]) -> str:
+    out: list[str] = []
+    at = 0
+    for start, end in spans:
+        # A pipe could split a table row inside the span: then it is not code.
+        if "|" in line[start:end]:
+            continue
+        out += [_escaped(line[at:start]), line[start:end]]
+        at = end
+    out.append(_escaped(line[at:]))
+    return "".join(out)
+
+
+def _neutral_line(line: str, *, code_spans: bool) -> str:
+    """``code_spans``: what stands in inline code of this line is left as written."""
     line = _HEADING.sub(r"\1\\\2", line)
     line = _SETEXT.sub(r"\1\\\2", line)
-    line = _HTML_TAG.sub(r"\\<", line)
-    line = line.replace("![", "\\![")
+    line = _neutral_inline(line, _code_spans(line)[0] if code_spans else [])
     # A line opening with emphasis could pass for one of the export's own italic lines
     # (the withheld placeholder, the metadata).
     return _LEADING_EMPHASIS.sub(r"\1\\\2", line)
@@ -229,6 +274,9 @@ def untrusted_markdown(text: str) -> list[str]:
     fenced code blocks nothing is changed; a block left open is closed."""
     out: list[str] = []
     fence: str | None = None
+    # An earlier line of the paragraph left backticks open (or holds a link): which ones
+    # are code is then not decided by one line, and every tag is escaped.
+    unsure = False
     for line in text.splitlines():
         found = _FENCE.match(line)
         if fence is not None:
@@ -243,9 +291,13 @@ def untrusted_markdown(text: str) -> list[str]:
             continue
         if found and not (found.group(1)[0] == "`" and "`" in found.group(2)):
             fence = found.group(1)
+            unsure = False
             out.append(line)
             continue
-        out.append(_neutral_line(line))
+        # The destination or title of a link may hold a backtick that pairs with nothing.
+        linked = "](" in line
+        out.append(_neutral_line(line, code_spans=not (unsure or linked)))
+        unsure = bool(line.strip()) and (unsure or linked or _code_spans(line)[1])
     if fence is not None:
         out.append(fence)
     return out

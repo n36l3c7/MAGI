@@ -1,6 +1,7 @@
 """Request and response models for the Casper API."""
 
 import uuid
+from collections.abc import Collection
 from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
@@ -20,6 +21,13 @@ from magi.casper.security import PASSWORD_MAX_LENGTH
 Password = Annotated[str, StringConstraints(min_length=1, max_length=PASSWORD_MAX_LENGTH)]
 TotpCode = Annotated[str, StringConstraints(min_length=6, max_length=10)]
 RecoveryCode = Annotated[str, StringConstraints(min_length=8, max_length=40)]
+
+
+def no_nul(value: str) -> str:
+    """PostgreSQL text cannot hold it: refused here, not by a failing statement."""
+    if "\x00" in value:
+        raise ValueError("NUL characters are not allowed")
+    return value
 
 
 class UserOut(BaseModel):
@@ -81,10 +89,47 @@ class SessionInfo(BaseModel):
     expires_at: datetime
 
 
+class Capabilities(BaseModel):
+    """The sections the interface shows that depend on more than one permission, as the
+    routes behind them enforce it. Display only: every route checks again."""
+
+    # Reading runs and cases: ``evaluation.read`` and the shared documents.
+    evaluation: bool
+    resources: bool
+    entities: bool
+    reviews: bool
+    session_templates: bool
+    team: bool
+
+    @classmethod
+    def of(cls, granted: Collection[str]) -> "Capabilities":
+        catalogue = permission_catalogue
+
+        def any_of(*wanted: str) -> bool:
+            return any(p in granted for p in wanted)
+
+        documents = any_of(catalogue.DOCUMENTS_READ_SHARED, catalogue.DOCUMENTS_WRITE_OWN)
+        return cls(
+            evaluation=catalogue.EVALUATION_READ in granted
+            and catalogue.DOCUMENTS_READ_SHARED in granted,
+            resources=documents,
+            entities=documents,
+            reviews=any_of(catalogue.DOCUMENTS_SHARE_OWN, catalogue.DOCUMENTS_REVIEW),
+            session_templates=any_of(catalogue.SESSIONS_USE, catalogue.TEMPLATES_MANAGE),
+            team=any_of(
+                catalogue.USERS_MANAGE,
+                catalogue.ROLES_MANAGE,
+                catalogue.AUDIT_READ,
+                catalogue.SETTINGS_MANAGE,
+            ),
+        )
+
+
 class MeResponse(BaseModel):
     user: UserOut
     role: RoleRef
     permissions: list[str]
+    capabilities: Capabilities
     mfa_required: bool
     session: SessionInfo
     # Instance default of the model knowledge switch of new sessions.
@@ -326,6 +371,8 @@ class ChatSessionOut(BaseModel):
     id: uuid.UUID
     owner_id: uuid.UUID
     owner_display_name: str
+    # The owner's account was deleted and nobody could take the session over.
+    owner_deleted: bool
     owned: bool
     title: str
     provider: str
@@ -341,6 +388,8 @@ class ChatSessionOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
+    # When the session passed to its present owner, because the one before was deleted.
+    owner_transferred_at: datetime | None
 
 
 class TemplateAppliedOut(BaseModel):
@@ -377,6 +426,7 @@ class SessionMemberPut(StrictModel):
 class SessionMemberOut(BaseModel):
     user_id: uuid.UUID
     display_name: str
+    deleted: bool = False
     level: MemberLevelName
     added_at: datetime
 
@@ -419,7 +469,7 @@ class MessageCreate(StrictModel):
     def _not_blank(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("content must not be blank")
-        return value
+        return no_nul(value)
 
 
 class CitationOut(BaseModel):
@@ -451,6 +501,13 @@ class FeedbackSummaryOut(BaseModel):
     down: int
 
 
+class AskerOut(BaseModel):
+    id: uuid.UUID
+    display_name: str
+    # The account was deleted: the name is only a placeholder.
+    deleted: bool = False
+
+
 class MessageOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -460,6 +517,10 @@ class MessageOut(BaseModel):
     # Who asked (user messages); None for answers.
     author_id: uuid.UUID | None = None
     author_display_name: str | None = None
+    author_deleted: bool = False
+    # Who asked: the author of a question, and for an answer whoever asked its question.
+    # Known to every reader of the session, withheld answers included.
+    asked_by: AskerOut | None = None
     content: str
     status: Literal["complete", "streaming", "error", "cancelled"]
     provider: str | None
@@ -529,6 +590,39 @@ class ApiKeyCreate(StrictModel):
     )
 
 
+class IdentityConfirmation(StrictModel):
+    """Who is signed in proves it again: a TOTP code when MFA applies to them, their
+    current password otherwise."""
+
+    mfa_code: Annotated[str, StringConstraints(max_length=32)] | None = None
+    current_password: Annotated[str, StringConstraints(max_length=PASSWORD_MAX_LENGTH)] | None = (
+        None
+    )
+
+
+class DeletionPreviewOut(BaseModel):
+    """What stays (shared with the team, shown as written by a deleted user) and which
+    accesses end. Personal documents, private sessions and private notes are deleted too:
+    how many there are is known to their author only, and never returned."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: uuid.UUID
+    username: str
+    display_name: str
+    # Kept.
+    shared_documents: int
+    shared_sessions: int
+    shared_templates: int
+    comments: int
+    # Ended.
+    active_logins: int
+    active_keys: int
+    # What ``DELETE`` asks the caller for: a TOTP code, or else their password.
+    mfa_required: bool
+    password_required: bool
+
+
 class ApiKeyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -550,6 +644,8 @@ class ApiKeyCreatedOut(ApiKeyOut):
 
 class ApiKeyListOut(BaseModel):
     items: list[ApiKeyOut]
+    # Permissions no key can carry, whatever its owner holds.
+    forbidden_scopes: list[str]
     max_days: int
     max_keys: int
     # What creating a key needs, exactly one of the two: a fresh TOTP code

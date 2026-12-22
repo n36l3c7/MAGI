@@ -22,11 +22,19 @@ from magi.balthasar import tlp_policy
 from magi.balthasar.models import ProviderRow
 from magi.casper import audit, instance_settings, live, permissions, share_requests
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
+from magi.casper.deps import (
+    AuthContext,
+    DbSession,
+    api_error,
+    hold_account,
+    require,
+    require_any,
+)
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination
-from magi.casper.schemas import Page, StrictModel
+from magi.casper.schemas import Page, StrictModel, no_nul
 from magi.melchior import access, extraction, review, service, storage
+from magi.melchior.chunker import headings
 from magi.melchior.formats import base as base_formats
 from magi.melchior.models import (
     Collection,
@@ -95,6 +103,7 @@ class DocumentOut(BaseModel):
     collection_id: uuid.UUID
     author_id: uuid.UUID
     author_display_name: str
+    author_deleted: bool
     owned: bool
     title: str
     kind: str
@@ -132,6 +141,7 @@ class DocumentOut(BaseModel):
     last_reviewed_at: datetime | None
     last_reviewed_by: uuid.UUID | None
     last_reviewed_by_name: str | None
+    last_reviewed_by_deleted: bool
     # The author's request to share it that waits for a decision.
     pending_share_request_id: uuid.UUID | None
     deleted_at: datetime | None
@@ -168,8 +178,18 @@ class ImportOut(DocumentOut):
     tlp_source: Literal["requested", "file", "file_stricter", "default"]
 
 
+class HeadingOut(BaseModel):
+    id: str
+    level: int
+    title: str
+    path: str
+    # 1-based line of the content.
+    line: int
+
+
 class DocumentDetail(DocumentOut):
     content: str
+    headings: list[HeadingOut]
 
 
 class VersionOut(BaseModel):
@@ -209,10 +229,7 @@ def _tags_or_422(tags: list[str]) -> list[str]:
         raise ValueError(exc.message) from None
 
 
-def _no_nul(value: str) -> str:
-    if "\x00" in value:
-        raise ValueError("NUL characters are not allowed")
-    return value
+_no_nul = no_nul
 
 
 class DocumentCreate(_Fields):
@@ -300,6 +317,7 @@ async def _load(
     )
     stmt = select(Document).where(Document.id == doc_id, visible)
     if lock:
+        await hold_account(db, ctx)
         stmt = stmt.with_for_update()
     doc = (await db.execute(stmt)).scalar_one_or_none()
     if doc is None:
@@ -345,6 +363,7 @@ def _select_out(user_id: uuid.UUID) -> Select[*tuple[Any, ...]]:
         select(
             Document,
             User.display_name.label("author_name"),
+            User.deleted_at.is_not(None).label("author_deleted"),
             DocumentVersion.number.label("version"),
             first_note.label("note"),
             DocumentVersion.ocr.label("ocr"),
@@ -353,6 +372,7 @@ def _select_out(user_id: uuid.UUID) -> Select[*tuple[Any, ...]]:
             pending.label("pending_request"),
             review_owner.display_name.label("review_owner_name"),
             reviewer.display_name.label("reviewer_name"),
+            reviewer.deleted_at.is_not(None).label("reviewer_deleted"),
         )
         .join(User, User.id == Document.author_id)
         .outerjoin(DocumentVersion, DocumentVersion.id == Document.current_version_id)
@@ -370,6 +390,7 @@ def _from_row(row: Any, ctx: AuthContext) -> DocumentOut:
         collection_id=doc.collection_id,
         author_id=doc.author_id,
         author_display_name=row.author_name,
+        author_deleted=row.author_deleted,
         owned=owned,
         title=doc.title,
         kind=doc.kind,
@@ -399,6 +420,7 @@ def _from_row(row: Any, ctx: AuthContext) -> DocumentOut:
         last_reviewed_at=doc.last_reviewed_at,
         last_reviewed_by=doc.last_reviewed_by,
         last_reviewed_by_name=row.reviewer_name,
+        last_reviewed_by_deleted=bool(row.reviewer_deleted),
         pending_share_request_id=row.pending_request if owned else None,
         deleted_at=doc.deleted_at,
         created_at=doc.created_at,
@@ -587,6 +609,7 @@ async def list_documents(
 async def create_document(body: DocumentCreate, ctx: Creator, db: DbSession) -> DocumentOut:
     if body.visibility == DocumentVisibility.SHARED.value:
         _check_share_rights(ctx)
+    await hold_account(db, ctx)
     try:
         collection = await service.get_open_collection(db, body.collection_id)
         providers = (
@@ -678,7 +701,8 @@ async def import_document(
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
     structured = extracted.structured
     warnings = list(extracted.warnings)
-    # The strictest marking in the file wins, and always over a looser request. Marking
+    # The strictest marking in the file wins, and always over a looser request. A level
+    # mentioned in a sentence is no marking. Marking
     # fields of a structured format may set any level when the uploader names none;
     # ``TLP:...`` in free text is untrusted content: it can raise the level, never lower
     # it below the default.
@@ -704,62 +728,82 @@ async def import_document(
             warnings.append(
                 base_formats.notice("tlp_marking_ignored", file=base_formats.tlp_label(marked))
             )
+    if extracted.tlp_mention is not None:
+        # Reported, never applied.
+        warnings.append(
+            base_formats.notice(
+                "tlp_mention_found",
+                level=base_formats.tlp_label(extracted.tlp_mention),
+                passage=extracted.tlp_passage,
+            )
+        )
+    # Extracting took a while: the account may be gone. Nothing is stored before this.
+    await hold_account(db, ctx)
     try:
         collection = await service.get_open_collection(db, collection_id)
     except service.MelchiorError as exc:
         raise _service_error(exc) from None
-    digest, stored_path = await anyio.to_thread.run_sync(storage.store, data)
+    # Until the document is committed, nobody removes the file as unused.
+    wanted_path = storage.relative_path(storage.sha256_hex(data))
+    await storage.lock_path(db, wanted_path)
+    try:
+        digest, stored_path = await anyio.to_thread.run_sync(storage.store, data)
 
-    stem = name.rsplit(".", 1)[0].strip() if "." in name else name
-    doc = Document(
-        collection_id=collection.id,
-        author_id=ctx.user.id,
-        title=title or (structured.title if structured else None) or stem[:300] or "Untitled",
-        kind=DocumentKind.IMPORTED.value,
-        doc_type=doc_type,
-        tags=clean_tags,
-        tlp=final_tlp,
-        visibility=visibility,
-        original_path=stored_path,
-        original_mime=extracted.mime,
-        original_sha256=digest,
-        original_size=len(data),
-        text_source=extracted.text_source,
-        import_format=structured.format if structured else None,
-    )
-    db.add(doc)
-    await db.flush()
-    await service.save_content(
-        db,
-        doc,
-        content=extracted.text,
-        user_id=ctx.user.id,
-        note=extracted.note,
-        initial=True,
-        ocr=extracted.ocr,
-    )
-    if structured is not None:
-        await service.add_import_entities(db, doc, structured.entities)
-    audit.record(
-        db,
-        ctx.user,
-        AuditAction.DOCUMENT_IMPORTED,
-        AuditTarget.DOCUMENT,
-        doc.id,
-        {
-            "mime": extracted.mime,
-            "size": len(data),
-            "visibility": doc.visibility,
-            "collection_id": str(doc.collection_id),
-            "text_source": doc.text_source,
-            "tlp": doc.tlp,
-            "tlp_source": tlp_source,
-            **({"format": doc.import_format} if doc.import_format else {}),
-        },
-        at=ctx.now,
-        personal=_personal(doc),
-    )
-    await db.commit()
+        stem = name.rsplit(".", 1)[0].strip() if "." in name else name
+        doc = Document(
+            collection_id=collection.id,
+            author_id=ctx.user.id,
+            title=title or (structured.title if structured else None) or stem[:300] or "Untitled",
+            kind=DocumentKind.IMPORTED.value,
+            doc_type=doc_type,
+            tags=clean_tags,
+            tlp=final_tlp,
+            visibility=visibility,
+            original_path=stored_path,
+            original_mime=extracted.mime,
+            original_sha256=digest,
+            original_size=len(data),
+            text_source=extracted.text_source,
+            import_format=structured.format if structured else None,
+        )
+        db.add(doc)
+        await db.flush()
+        await service.save_content(
+            db,
+            doc,
+            content=extracted.text,
+            user_id=ctx.user.id,
+            note=extracted.note,
+            initial=True,
+            ocr=extracted.ocr,
+        )
+        if structured is not None:
+            await service.add_import_entities(db, doc, structured.entities)
+        audit.record(
+            db,
+            ctx.user,
+            AuditAction.DOCUMENT_IMPORTED,
+            AuditTarget.DOCUMENT,
+            doc.id,
+            {
+                "mime": extracted.mime,
+                "size": len(data),
+                "visibility": doc.visibility,
+                "collection_id": str(doc.collection_id),
+                "text_source": doc.text_source,
+                "tlp": doc.tlp,
+                "tlp_source": tlp_source,
+                **({"format": doc.import_format} if doc.import_format else {}),
+            },
+            at=ctx.now,
+            personal=_personal(doc),
+        )
+        await db.commit()
+    except BaseException:
+        # Also when the request is cancelled: the file must not stay without a document.
+        with anyio.CancelScope(shield=True):
+            await storage.abandon(db, wanted_path)
+        raise
     out = await document_out(db, ctx, doc.id)
     return ImportOut(
         **out.model_dump(),
@@ -800,7 +844,12 @@ async def review_counts(
 async def get_document(doc_id: uuid.UUID, ctx: Reader, db: DbSession) -> DocumentDetail:
     doc = await _load(db, ctx, doc_id, trash=True)
     out = await document_out(db, ctx, doc.id)
-    return DocumentDetail(**out.model_dump(), content=await service.current_text(db, doc))
+    content = await service.current_text(db, doc)
+    return DocumentDetail(
+        **out.model_dump(),
+        content=content,
+        headings=[HeadingOut.model_validate(h, from_attributes=True) for h in headings(content)],
+    )
 
 
 @router.patch("/{doc_id}")
@@ -949,6 +998,7 @@ async def restore_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Doc
     """Undo a soft delete: the author (with ``documents.write_own``), or a holder of
     ``documents.edit_shared`` for a shared document. Others get 404."""
     edit_shared = ctx.has(permissions.DOCUMENTS_EDIT_SHARED)
+    await hold_account(db, ctx)
     doc = (
         await db.execute(
             select(Document)

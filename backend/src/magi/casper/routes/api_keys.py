@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, Response, status
 
 from magi.casper import api_keys, instance_settings, live, permissions
 from magi.casper.auth_service import AuthServiceError
-from magi.casper.deps import AuthContext, CurrentUser, DbSession, api_error, require
+from magi.casper.deps import AuthContext, CurrentUser, DbSession, api_error, hold_account, require
 from magi.casper.routes.common import raise_service_error
 from magi.casper.schemas import ApiKeyCreate, ApiKeyCreatedOut, ApiKeyListOut, ApiKeyOut
 
@@ -24,6 +24,7 @@ async def list_own_keys(ctx: CurrentUser, db: DbSession) -> ApiKeyListOut:
     with_code = api_keys.mfa_code_needed(ctx.user, ctx.mfa_required)
     return ApiKeyListOut(
         items=[ApiKeyOut.model_validate(k) for k in await api_keys.list_keys(db, ctx.user.id)],
+        forbidden_scopes=sorted(permissions.ALL_PERMISSIONS - permissions.KEY_ALLOWED_PERMISSIONS),
         max_days=instance_settings.effective().api_key_max_days,
         max_keys=api_keys.MAX_ACTIVE_KEYS,
         mfa_required=with_code,
@@ -62,6 +63,7 @@ async def create_key(
 
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_own_key(key_id: uuid.UUID, ctx: CurrentUser, db: DbSession) -> Response:
+    await hold_account(db, ctx)
     try:
         await api_keys.revoke(db, owner_id=ctx.user.id, key_id=key_id, actor=ctx.user, now=ctx.now)
     except AuthServiceError as exc:

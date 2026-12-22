@@ -10,7 +10,8 @@ import os
 import re
 import shutil
 import subprocess
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,15 +19,22 @@ from typing import Any
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from sqlalchemy.pool import NullPool
 
 import magi
 from magi.backup.errors import BackupError
 from magi.config import get_settings
+from magi.db import make_engine
+from magi.melchior.storage import REMOVALS_LOCK
 
 # Variables of this process that the client programs have no business receiving.
-_WITHHELD = ("MAGI_SECRET_KEY", "DATABASE_URL", "MAGI_ADMIN_PASSWORD")
+_WITHHELD = (
+    "MAGI_SECRET_KEY",
+    "MAGI_SECRET_KEY_PREVIOUS",
+    "DATABASE_URL",
+    "MAGI_ADMIN_PASSWORD",
+)
 
 
 def find_program(name: str, given: str | None) -> str:
@@ -95,7 +103,16 @@ def _run(command: list[str]) -> None:
 
 
 def dump(pg_dump: str, target: Path) -> None:
-    _run([pg_dump, "--format=custom", "--no-password", f"--file={target}"])
+    # Unlogged tables hold only what running processes tell each other: no data to keep.
+    _run(
+        [
+            pg_dump,
+            "--format=custom",
+            "--no-password",
+            "--no-unlogged-table-data",
+            f"--file={target}",
+        ]
+    )
 
 
 def restore(pg_restore: str, source: Path, *, clean: bool) -> None:
@@ -117,7 +134,7 @@ def restore(pg_restore: str, source: Path, *, clean: bool) -> None:
 
 def _query[T](work: Callable[[AsyncConnection], Awaitable[T]], *, write: bool = False) -> T:
     async def _go() -> T:
-        engine = create_async_engine(get_settings().async_database_url, poolclass=NullPool)
+        engine = make_engine(poolclass=NullPool)
         try:
             async with engine.begin() if write else engine.connect() as conn:
                 return await work(conn)
@@ -133,6 +150,41 @@ def _query[T](work: Callable[[AsyncConnection], Awaitable[T]], *, write: bool = 
         raise BackupError(f"Cannot query the database ({type(exc).__name__})") from None
 
 
+async def _connect(engine: AsyncEngine) -> AsyncConnection:
+    return await engine.connect()
+
+
+@contextmanager
+def originals_kept() -> Iterator[None]:
+    """No original file is removed meanwhile, by any process: deletions committed now have
+    theirs removed later (``magi.melchior.storage``). Waits for a removal under way, and for
+    another backup."""
+    failed = BackupError("The connection to the database was lost: run the backup again")
+    with asyncio.Runner() as runner:
+        engine = make_engine(poolclass=NullPool, isolation_level="AUTOCOMMIT")
+        conn: AsyncConnection | None = None
+        try:
+            try:
+                conn = runner.run(_connect(engine))
+                runner.run(conn.execute(text(f"SELECT pg_advisory_lock({REMOVALS_LOCK})")))
+            except Exception as exc:
+                raise BackupError(f"Cannot query the database ({type(exc).__name__})") from None
+            yield
+            # Held to the end: had the connection been lost, a file could have gone.
+            try:
+                release = text(f"SELECT pg_advisory_unlock({REMOVALS_LOCK})")
+                held = bool(runner.run(conn.execute(release)).scalar_one())
+            except Exception:
+                raise failed from None
+            if not held:
+                raise failed
+        finally:
+            with suppress(Exception):
+                if conn is not None:
+                    runner.run(conn.close())
+            runner.run(engine.dispose())
+
+
 def current_head() -> str | None:
     """The alembic revision of the database, None when it has never been migrated."""
 
@@ -143,6 +195,21 @@ def current_head() -> str | None:
         if len(rows) > 1:
             raise BackupError("The database has several alembic heads")
         return str(rows[0][0]) if rows else None
+
+    return _query(_work)
+
+
+def original_paths() -> set[str]:
+    """The stored originals that a document uses."""
+
+    async def _work(conn: AsyncConnection) -> set[str]:
+        if "original_path" not in await _columns(conn, "documents"):
+            return set()
+        # access: internal — which files belong to a backup, itself a copy of every document
+        rows = await conn.execute(
+            text("SELECT DISTINCT original_path FROM documents WHERE original_path IS NOT NULL")
+        )
+        return set(rows.scalars().all())
 
     return _query(_work)
 

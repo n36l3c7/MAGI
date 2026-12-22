@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 from magi.casper import audit, instance_settings, permissions, session_templates
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require_any
+from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require_any
 from magi.casper.models import SessionTemplate, User
 from magi.casper.routes.chat_sessions import validate_selection
 from magi.casper.routes.common import Pagination
@@ -24,7 +24,8 @@ from magi.casper.routes.documents import _no_nul
 from magi.casper.schemas import ModelName, Page, ProviderName, StrictModel
 from magi.casper.session_templates import MAX_INSTRUCTIONS_CHARS, SHARED
 from magi.melchior.models import Collection
-from magi.orchestrator.prompt import strip_invisible
+from magi.orchestrator import store
+from magi.orchestrator.prompt import strip_invisible_keeping_emoji
 
 router = APIRouter(prefix="/session-templates", tags=["session templates"])
 
@@ -52,7 +53,7 @@ class _Fields(StrictModel):
     )
     @classmethod
     def _invisible(cls, value: Any) -> Any:
-        return strip_invisible(value) if isinstance(value, str) else value
+        return strip_invisible_keeping_emoji(value) if isinstance(value, str) else value
 
     @field_validator("name", "description", "instructions", "first_message", check_fields=False)
     @classmethod
@@ -121,6 +122,7 @@ class SessionTemplateOut(BaseModel):
     id: uuid.UUID
     owner_id: uuid.UUID
     owner_display_name: str
+    owner_deleted: bool
     owned: bool
     visibility: VisibilityName
     can_edit: bool
@@ -152,7 +154,7 @@ def _denied(message: str) -> Exception:
 
 
 async def _build(
-    db: DbSession, ctx: AuthContext, rows: list[tuple[SessionTemplate, str]]
+    db: DbSession, ctx: AuthContext, rows: list[tuple[SessionTemplate, store.Person]]
 ) -> list[SessionTemplateOut]:
     wanted = {c for t, _ in rows for c in t.collection_ids}
     active = set(
@@ -181,7 +183,7 @@ async def _build(
         for shared in (True, False)
     }
     result = []
-    for t, owner_name in rows:
+    for t, owner in rows:
         known = titles[t.visibility == SHARED]
         collections = [c for c in t.collection_ids if c in active]
         pins = [
@@ -192,7 +194,8 @@ async def _build(
             SessionTemplateOut(
                 id=t.id,
                 owner_id=t.owner_id,
-                owner_display_name=owner_name,
+                owner_display_name=owner.display_name,
+                owner_deleted=owner.deleted,
                 owned=t.owner_id == ctx.user.id,
                 visibility=t.visibility,  # type: ignore[arg-type]
                 can_edit=editable,
@@ -218,10 +221,8 @@ async def _build(
 
 
 async def _one(db: DbSession, ctx: AuthContext, template: SessionTemplate) -> SessionTemplateOut:
-    owner = (
-        await db.execute(select(User.display_name).where(User.id == template.owner_id))
-    ).scalar_one()
-    return (await _build(db, ctx, [(template, owner)]))[0]
+    owners = await store.people_of(db, [template.owner_id])
+    return (await _build(db, ctx, [(template, owners[template.owner_id])]))[0]
 
 
 async def _check_collections(db: DbSession, ids: list[uuid.UUID]) -> None:
@@ -294,7 +295,7 @@ async def list_templates(
     ).scalar_one()
     rows = (
         await db.execute(
-            select(SessionTemplate, User.display_name)
+            select(SessionTemplate, User.display_name, User.deleted_at)
             .join(User, User.id == SessionTemplate.owner_id)
             .where(*conditions)
             .order_by(func.lower(SessionTemplate.name), SessionTemplate.id)
@@ -303,7 +304,9 @@ async def list_templates(
         )
     ).all()
     return Page(
-        items=await _build(db, ctx, [(t, name) for t, name in rows]),
+        items=await _build(
+            db, ctx, [(t, store.Person(name, gone is not None)) for t, name, gone in rows]
+        ),
         total=total,
         limit=page.limit,
         offset=page.offset,
@@ -321,6 +324,7 @@ async def create_template(body: TemplateCreate, ctx: Member, db: DbSession) -> S
         )
     if body.provider_id is not None and body.model is not None:
         await validate_selection(db, body.provider_id, body.model)
+    await hold_account(db, ctx)
     await _check_collections(db, body.collection_ids)
     await _check_pins(db, ctx, body.pinned_document_ids, shared=shared)
     template = SessionTemplate(
@@ -348,6 +352,8 @@ async def get_template(template_id: uuid.UUID, ctx: Member, db: DbSession) -> Se
 async def _load_for_edit(
     db: DbSession, ctx: AuthContext, template_id: uuid.UUID, *, lock: bool = True
 ) -> SessionTemplate:
+    if lock:
+        await hold_account(db, ctx)
     template = await session_templates.load(db, ctx, template_id, lock=lock)
     if template is None:
         raise _not_found()

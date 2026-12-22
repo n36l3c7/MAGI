@@ -16,9 +16,9 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from magi.casper import notification_stream, notify, permissions
-from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require_any
+from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_account, require_any
 from magi.casper.notification_models import (
-    OPT_IN_PREFERENCES,
+    EXTRA_PREFERENCES,
     Notification,
     NotificationPreference,
 )
@@ -47,6 +47,8 @@ class NotificationOut(BaseModel):
     # {type: session|document|run|provider|api_keys|share_request, id, message_id?,
     # comment_id?}; null when not readable.
     link: dict[str, str] | None
+    # The account of ``actor_name`` was deleted. False when no actor is shown.
+    actor_deleted: bool
 
 
 class NotificationListOut(BaseModel):
@@ -70,8 +72,7 @@ async def _preferences(db: DbSession, user_id: uuid.UUID) -> dict[str, bool]:
             )
         ).all()
     )
-    shown = {kind: bool(stored.get(kind, True)) for kind in notify.KINDS}
-    return shown | {key: bool(stored.get(key, False)) for key in OPT_IN_PREFERENCES}
+    return {k: bool(stored.get(k, True)) for k in (*notify.KINDS, *EXTRA_PREFERENCES)}
 
 
 @router.get("/preferences")
@@ -83,13 +84,14 @@ async def get_preferences(ctx: Member, db: DbSession) -> dict[str, bool]:
 async def put_preferences(body: dict[str, bool], ctx: Member, db: DbSession) -> dict[str, bool]:
     """A partial or full map of kinds (and ``session.team_shared``) to switches. An
     unknown one changes nothing."""
-    unknown = sorted(set(body) - set(notify.KINDS) - set(OPT_IN_PREFERENCES))
+    unknown = sorted(set(body) - set(notify.KINDS) - set(EXTRA_PREFERENCES))
     if unknown:
         raise api_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             CODE_UNKNOWN_KIND,
             f"Unknown notification kind: {unknown[0][:64]}",
         )
+    await hold_account(db, ctx)
     for kind, enabled in body.items():
         await db.execute(
             pg_insert(NotificationPreference)
@@ -180,6 +182,7 @@ async def list_notifications(
                 read_at=r.read_at,
                 params=shown[r.id].params,
                 link=shown[r.id].link,
+                actor_deleted=shown[r.id].actor_deleted,
             )
             for r in rows
         ],
@@ -190,6 +193,7 @@ async def list_notifications(
 
 @router.post("/read-all", status_code=status.HTTP_204_NO_CONTENT)
 async def read_all(ctx: Member, db: DbSession) -> Response:
+    await hold_account(db, ctx)
     found = await db.execute(
         update(Notification)
         .where(Notification.user_id == ctx.user.id, Notification.read_at.is_(None))
@@ -203,6 +207,7 @@ async def read_all(ctx: Member, db: DbSession) -> Response:
 
 @router.post("/{notification_id}/read", status_code=status.HTTP_204_NO_CONTENT)
 async def read_one(notification_id: uuid.UUID, ctx: Member, db: DbSession) -> Response:
+    await hold_account(db, ctx)
     found = (
         await db.execute(
             update(Notification)
@@ -220,6 +225,7 @@ async def read_one(notification_id: uuid.UUID, ctx: Member, db: DbSession) -> Re
 
 @router.delete("/{notification_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_one(notification_id: uuid.UUID, ctx: Member, db: DbSession) -> Response:
+    await hold_account(db, ctx)
     found = (
         await db.execute(
             delete(Notification)

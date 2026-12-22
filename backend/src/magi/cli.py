@@ -5,6 +5,7 @@ Usage::
     python -m magi.cli create-admin --username <name>
     python -m magi.cli reset-password --username <name>
     python -m magi.cli unlock --username <name>
+    python -m magi.cli rotate-secret-key
     python -m magi.cli reindex --all | --document <id>
     python -m magi.cli reindex-entities --all | --document <id>
     python -m magi.cli eval run [--label <text>] [--provider <id>]
@@ -30,16 +31,16 @@ from typing import Any
 import anyio
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from magi.backup import cli as backup_cli
 from magi.balthasar.adapters import register_all
 from magi.balthasar.registry import registry
-from magi.casper import audit, auth_service, instance_settings, permissions
+from magi.casper import audit, auth_service, instance_settings, key_rotation, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import Role, User
 from magi.config import ConfigurationError, get_settings
-from magi.db import dispose_engine
+from magi.db import dispose_engine, make_engine
 from magi.melchior import evaluation, indexer, rerank
 from magi.melchior.embedding import EmbeddingRunner
 from magi.melchior.eval_models import EvalCase, EvalRun, EvalRunStatus
@@ -154,6 +155,32 @@ async def unlock(db: AsyncSession, username: str) -> User:
     )
     await db.commit()
     return user
+
+
+async def rotate_secret_key(db: AsyncSession) -> key_rotation.Rotated:
+    """Encrypt every stored secret with ``MAGI_SECRET_KEY`` again. All or nothing."""
+    if get_settings().secret_key_previous is None:
+        raise CliError(
+            "MAGI_SECRET_KEY_PREVIOUS is not set: put the old key there and the new one in "
+            "MAGI_SECRET_KEY"
+        )
+    try:
+        done = await key_rotation.rotate(db)
+    except key_rotation.RotationError as exc:
+        await db.rollback()
+        raise CliError(f"{exc}; nothing was changed") from exc
+    audit.record(
+        db,
+        None,
+        AuditAction.ENCRYPTION_KEY_ROTATED,
+        AuditTarget.SETTINGS,
+        None,
+        {"providers": done.providers, "authenticators": done.authenticators},
+        actor_username=CLI_ACTOR,
+        at=datetime.now(UTC),
+    )
+    await db.commit()
+    return done
 
 
 async def reindex(db: AsyncSession, document_id: uuid.UUID | None) -> int:
@@ -335,7 +362,7 @@ def _read_password() -> str:
 async def _with_session(
     action: Callable[[AsyncSession], Awaitable[object]],
 ) -> None:
-    engine = create_async_engine(get_settings().async_database_url)
+    engine = make_engine()
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
             await action(db)
@@ -344,7 +371,7 @@ async def _with_session(
 
 
 async def _reindex_entities(document_id: uuid.UUID | None) -> None:
-    engine = create_async_engine(get_settings().async_database_url)
+    engine = make_engine()
     try:
         report = await reindex_entities(
             async_sessionmaker(engine, expire_on_commit=False), document_id
@@ -359,7 +386,7 @@ async def _reindex_entities(document_id: uuid.UUID | None) -> None:
 
 
 async def _eval_command(args: argparse.Namespace) -> int:
-    engine = create_async_engine(get_settings().async_database_url)
+    engine = make_engine()
     maker = async_sessionmaker(engine, expire_on_commit=False)
     try:
         if args.eval_command == "run":
@@ -448,6 +475,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     reset.add_argument("--username", required=True)
     unlock_cmd = sub.add_parser("unlock", help="Clear a login lockout")
     unlock_cmd.add_argument("--username", required=True)
+    sub.add_parser(
+        "rotate-secret-key",
+        help="Encrypt stored secrets with MAGI_SECRET_KEY (old key: MAGI_SECRET_KEY_PREVIOUS)",
+    )
     reindex_cmd = sub.add_parser("reindex", help="Queue documents for indexing")
     target = reindex_cmd.add_mutually_exclusive_group(required=True)
     target.add_argument("--all", action="store_true", help="Every live document")
@@ -495,6 +526,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "unlock":
             asyncio.run(_with_session(lambda db: unlock(db, args.username)))
             print(f"User {args.username!r} unlocked.")
+        elif args.command == "rotate-secret-key":
+            rotated: list[key_rotation.Rotated] = []
+
+            async def _rotate(db: AsyncSession) -> None:
+                rotated.append(await rotate_secret_key(db))
+
+            asyncio.run(_with_session(_rotate))
+            print(
+                f"{rotated[0].providers} provider credential(s) and "
+                f"{rotated[0].authenticators} authenticator(s) encrypted with the new key. "
+                "MAGI_SECRET_KEY_PREVIOUS can be removed."
+            )
         elif args.command == "reindex":
             box: list[int] = []
 

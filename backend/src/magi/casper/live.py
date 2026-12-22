@@ -1,14 +1,17 @@
 """Live channel of chat sessions, and the answers running on the server.
 
-Everything here lives in the memory of the one API process (the indexer and the health
-monitor are in-process too).
+Each API process serves the streams opened on it and runs the answers asked through it.
+Processes tell each other what changed with ids only (``magi.casper.bus``) and read the
+rest from the database: a listener sees the same whichever process it is connected to,
+except that the text of an answer run elsewhere arrives in larger pieces (as it is saved).
 
 - ``Hub``: per session, the connected subscribers (``GET /sessions/{id}/events``), the
   current draft and the running answer. Publishing never waits: each subscriber has its
   own queue, and one that falls ``QUEUE_LIMIT`` frames or ``QUEUE_BYTES_LIMIT`` bytes
   behind is dropped.
-- Drafts are kept in memory only: never stored, logged or audited. They are coalesced: a
-  subscriber holds at most one pending draft frame per author, the latest.
+- Drafts are kept only while they are typed: in memory, and in an unlogged table
+  (``live_drafts``) for the other processes; never logged or audited. They are coalesced:
+  a subscriber holds at most one pending draft frame per author, the latest.
 - ``LiveTurn``: the sink of a running turn. It fans the turn's events out to the
   asker's own request stream (today's ``phase``/``delta``/... events) and to the
   session's subscribers (``answer.*``). Once the context is assembled, before any text
@@ -16,7 +19,11 @@ monitor are in-process too).
   (the rule ``list_messages`` applies afterwards); a subscriber who may not gets
   ``answer.withheld`` and no text. The documents are the answer's provenance closure:
   its reference items and the provenance of the history answers sent with it. When the
-  decision cannot be made, it withholds.
+  decision cannot be made, it withholds. For an answer run by another process the same
+  object is a mirror, fed from what that process saves (``sync_answer``): every reader is
+  filtered here by the same code.
+- Whoever connects gets the whole state (``answer.snapshot``: every phase so far, the
+  number of passages, the text), filtered as if they had been listening from the start.
 - ``TurnManager``: runs turns as background tasks owned by the process, not by the
   asker's request. Only ``stop`` and shutdown end them early.
 - Every subscriber is checked again on each heartbeat with a fresh database read; one
@@ -30,19 +37,33 @@ import asyncio
 import enum
 import logging
 import uuid
-from collections.abc import Coroutine, Iterable
+from collections.abc import Coroutine, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 import anyio
-from sqlalchemy import select
+from sqlalchemy import and_, delete, exists, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.registry import registry
 from magi.casper import api_keys, floor, notification_stream, permissions, standing
-from magi.casper.clock import Clock
+from magi.casper.bus import bus, fresh_instance
+from magi.casper.clock import Clock, SystemClock
 from magi.casper.floor import FREE, FloorState
-from magi.casper.models import ChatSession, Role, User
+from magi.casper.live_models import ApiInstance, LiveAnswer, LiveDraft, LivePresence
+from magi.casper.models import (
+    ChatSession,
+    MemberLevel,
+    Message,
+    MessageStatus,
+    Role,
+    SessionMember,
+    TeamAccess,
+    User,
+)
+from magi.casper.schemas import AskerOut, MessageOut
 from magi.casper.session_access import (
     Level,
     at_least,
@@ -54,6 +75,7 @@ from magi.casper.sse import Emit, sse_comment, sse_event
 from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.orchestrator import pipeline, queries, store, suggestions
+from magi.orchestrator.models import MessageProvenance
 from magi.orchestrator.pipeline import PreparedContext
 from magi.orchestrator.queries import Viewer
 from magi.orchestrator.turn import FinishedAnswer, Turn, abort_turn, run_turn
@@ -65,6 +87,7 @@ QUEUE_LIMIT = 1000
 QUEUE_BYTES_LIMIT = 2 * 1024 * 1024
 # How long stop and shutdown wait for a turn to close its answer.
 STOP_WAIT_SECONDS = 10.0
+REMOTE_STOP_POLL_SECONDS = 0.1
 # Entries of the draft rate limit before the expired ones are pruned.
 DRAFT_LIMIT_ENTRIES = 10_000
 
@@ -204,16 +227,27 @@ class Subscriber:
 class Room:
     session_id: uuid.UUID
     subscribers: list[Subscriber] = field(default_factory=list)
-    # (author, text); in memory only.
+    # (author, text).
     draft: tuple[uuid.UUID, str] | None = None
     turn: "LiveTurn | None" = None
     # The floor as last published, and a counter of publications.
     floor: FloorState = FREE
     floor_seq: int = 0
     timer: asyncio.TimerHandle | None = None
+    # People listening through other processes.
+    remote: list[dict[str, str]] = field(default_factory=list)
+    # Subscribers about to be attached: the room is kept for them.
+    connecting: int = 0
+    # One reading of what the other processes wrote at a time.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # The last answer of another process whose end was told here.
+    followed: uuid.UUID | None = None
 
     def listeners(self) -> list[Subscriber]:
         return [s for s in self.subscribers if not s.closed]
+
+    def clock(self) -> Clock:
+        return self.subscribers[0].clock if self.subscribers else SystemClock()
 
     def everyone(self) -> list[Subscriber]:
         """Listeners plus the request streams of the running answer."""
@@ -221,7 +255,16 @@ class Room:
         return self.listeners() + direct
 
     def presence(self) -> list[dict[str, str]]:
-        """Distinct users with an attached stream (until it is detached)."""
+        """Distinct users with an attached stream (until it is detached), through any
+        process."""
+        people = {p["user_id"]: p for p in self.remote}
+        for mine in self.local_presence():
+            known = people.get(mine["user_id"])
+            if known is None or _rank(Level(mine["level"])) >= _rank(Level(known["level"])):
+                people[mine["user_id"]] = mine
+        return list(people.values())
+
+    def local_presence(self) -> list[dict[str, str]]:
         people: dict[uuid.UUID, Subscriber] = {}
         for sub in self.subscribers:
             known = people.get(sub.user_id)
@@ -251,18 +294,35 @@ async def _may_read(
 ) -> bool:
     """Whether ``user_id`` may read the running answer, by the rule ``list_messages``
     applies to saved answers: every document in its context must be readable by them,
-    except, for a reader other than the owner, the owner's personal documents
-    (acknowledged when the session was shared). The asker always may: retrieval used
+    except the personal documents acknowledged when the session was shared
+    (``ChatSession.acknowledged_authors``: the owner's). The asker always may: retrieval used
     their own permissions (unless they listen through a narrower key, ``narrowed``). Once
     the answer has ``ended`` that is no longer about now: as in ``list_messages``, only the
     owner keeps reading what they asked, a participant is checked like anybody else."""
-    if user_id == turn.asker_id and not narrowed and (not ended or user_id == turn.owner_id):
+    own = user_id == turn.asker_id and not narrowed
+    if own and not ended:
+        return True
+    # Read now: the session may have passed to somebody else since the answer started.
+    row = (
+        await db.execute(
+            select(ChatSession, Message.created_at)
+            .join(Message, Message.session_id == ChatSession.id)
+            .where(Message.id == turn.message_id)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if row is None:
+        return False
+    chat = row.ChatSession
+    if own and user_id == chat.owner_id and chat.owned_at(row.created_at):
         return True
     if turn.document_ids is None:  # pragma: no cover - callers decide only once ready
         return False
-    acknowledged = turn.owner_id if user_id != turn.owner_id else None
     hidden = await queries.documents_hidden_from(
-        db, turn.document_ids, Viewer(user_id, include_shared), acknowledged_author=acknowledged
+        db,
+        turn.document_ids,
+        Viewer(user_id, include_shared),
+        acknowledged_authors=chat.acknowledged_authors,
     )
     return not hidden
 
@@ -367,6 +427,14 @@ class LiveTurn:
     api_key_id: uuid.UUID | None = None
     # Document of every retrieved passage, once the context is assembled.
     retrieved: tuple[uuid.UUID, ...] = ()
+    asker_name: str = ""
+    asker_deleted: bool = False
+    # When the answer was started: who joins later shows how long it has been running.
+    started_at: datetime | None = None
+    # The phases so far, as the asker sees them.
+    phases: list[dict[str, Any]] = field(default_factory=list)
+    # The answer runs in another process: this object only follows it.
+    mirror: bool = False
 
     @property
     def text(self) -> str:
@@ -393,11 +461,72 @@ class LiveTurn:
         for sub in subs:
             sub.offer(frame)
 
+    def _asked(self) -> dict[str, Any]:
+        """Who asked, known to every reader of the session."""
+        asker = asked_by(self.asker_id, store.Person(self.asker_name, self.asker_deleted))
+        return {
+            "asker_id": str(self.asker_id),
+            "asked_by": None if asker is None else asker.model_dump(mode="json"),
+            **self.started(),
+        }
+
+    def started(self) -> dict[str, Any]:
+        """``started_at`` of ``answer.started``, ``answer.snapshot`` and
+        ``answer.withheld``: known to every reader, like the question's time."""
+        at = self.started_at
+        return {
+            "started_at": None if at is None else at.isoformat().replace("+00:00", "Z"),
+        }
+
+    async def _share(self, **values: object) -> None:
+        """Save what the other processes need, then tell them. They show no text before
+        ``document_ids`` is there."""
+        if self.mirror or not bus.active:
+            return
+        try:
+            async with get_sessionmaker()() as db:
+                await db.execute(
+                    update(LiveAnswer)
+                    .where(LiveAnswer.message_id == self.message_id)
+                    .values(**values)
+                )
+                await db.commit()
+        except Exception as exc:
+            log.warning("Could not share a running answer: %s", type(exc).__name__)
+        self._tell()
+
+    def _tell(self) -> None:
+        if not self.mirror:
+            bus.send("answer", s=self.session_id, m=self.message_id)
+
+    async def retire(self) -> None:
+        """The answer row is closed: the other processes finish their listeners."""
+        if self.mirror or not bus.active:
+            return
+        try:
+            async with get_sessionmaker()() as db:
+                await db.execute(delete(LiveAnswer).where(LiveAnswer.message_id == self.message_id))
+                await db.commit()
+        except Exception as exc:  # swept later
+            log.warning("Could not retire a running answer: %s", type(exc).__name__)
+        self._tell()
+        # A next answer may have started elsewhere while this one was being closed.
+        self.hub.spawn(sync_answer(self.session_id))
+
     async def context_ready(self, prepared: PreparedContext) -> None:
         # The provenance closure, not the items alone: history answers sent with the
         # request carry the text of their own sources.
-        self.document_ids = tuple(sorted(prepared.provenance, key=str))
-        self.retrieved = tuple(p.document_id for p in prepared.retrieval.retrieved)
+        await self.set_context(
+            tuple(sorted(prepared.provenance, key=str)),
+            tuple(p.document_id for p in prepared.retrieval.retrieved),
+        )
+        await self._share(document_ids=list(self.document_ids or ()), retrieved=self.retrieved)
+
+    async def set_context(
+        self, document_ids: tuple[uuid.UUID, ...], retrieved: tuple[uuid.UUID, ...]
+    ) -> None:
+        self.retrieved = retrieved
+        self.document_ids = document_ids
         # Subscribers connecting from now on decide for themselves before attaching.
         pending = [s for s in self._listeners() if self.message_id not in s.decisions]
         decided = await _decide_many(self, pending)
@@ -407,35 +536,19 @@ class LiveTurn:
             allowed = decided.get(sub, False)
             sub.decisions[self.message_id] = allowed
             if not allowed:
-                self._answer("answer.withheld", {}, [sub])
+                self._answer("answer.withheld", self.started(), [sub])
 
     async def publish(self, event: str, data: dict[str, Any]) -> None:
         if event == "phase":
             self.phase = str(data.get("phase"))
+            self.phases.append(data)
             self._direct(event, data)
-            excluded = data.get("excluded")
-            # How many passages the search found is the asker's to know at once; the
-            # other readers get, once it is decided that they may read the answer, the
-            # number of those from documents they may read themselves.
-            plain = {k: v for k, v in data.items() if k != "retrieved_count"}
-            if excluded:
-                visible = await _visible_excluded(
-                    list(excluded), [s for s in self._listeners() if not self._own(s)]
-                )
-                for sub in self._listeners():
-                    if self._own(sub):
-                        self._answer("answer.phase", data, [sub])
-                    else:
-                        shown = {**plain, "excluded": visible.get(sub, [])}
-                        self._answer("answer.phase", shown, [sub])
-            elif self.phase == "balthasar":
-                counts = await _visible_retrieved(self, self._readers())
-                for sub in self._listeners():
-                    found = {"retrieved_count": counts[sub]} if sub in counts else {}
-                    self._answer("answer.phase", {**plain, **found}, [sub])
-            else:
-                for sub in self._listeners():
-                    self._answer("answer.phase", data if self._own(sub) else plain, [sub])
+            # Whoever attaches meanwhile finds this phase in their snapshot.
+            listeners = self._listeners()
+            shown = await self._shown(data, listeners, self._readers())
+            for sub in listeners:
+                self._answer("answer.phase", shown[sub], [sub])
+            await self._share(phases=self.phases)
         elif event == "delta":
             self.parts.append(str(data["text"]))
             self._direct(event, data)
@@ -444,37 +557,77 @@ class LiveTurn:
             self.parts.clear()
             self._direct(event, data)
             self._answer("answer.reset", {}, self._readers())
+        elif event == "saved":
+            self._tell()
         elif event == "closed":
             self.grounding = data.get("grounding")
         elif event in ("done", "error"):
             self.status = "complete" if event == "done" else "error"
             self.terminal = (event, data)
 
-    def snapshot(self, allowed: bool | None) -> bytes:
-        """What a subscriber connecting now gets: the text so far, or the withholding."""
+    async def _shown(
+        self, data: dict[str, Any], subs: Sequence[Subscriber], readers: Sequence[Subscriber]
+    ) -> dict[Subscriber, dict[str, Any]]:
+        """A phase as each of ``subs`` may see it, live or on connecting later. ``readers``
+        are those already known to be allowed to read the answer."""
+        # How many passages the search found is the asker's to know at once; the other
+        # readers get, once it is decided that they may read the answer, the number of
+        # those from documents they may read themselves.
+        plain = {k: v for k, v in data.items() if k != "retrieved_count"}
+        if data.get("excluded"):
+            visible = await _visible_excluded(
+                list(data["excluded"]), [s for s in subs if not self._own(s)]
+            )
+            return {
+                s: data if self._own(s) else {**plain, "excluded": visible.get(s, [])} for s in subs
+            }
+        if data.get("phase") == "balthasar":
+            counts = await _visible_retrieved(self, readers)
+            return {
+                s: {**plain, **({"retrieved_count": counts[s]} if s in counts else {})}
+                for s in subs
+            }
+        return {s: data if self._own(s) else plain for s in subs}
+
+    async def history_for(self, sub: Subscriber, allowed: bool | None) -> list[dict[str, Any]]:
+        """The phases so far, as ``sub`` would have received them from the start."""
+        readers = [sub] if allowed else []
+        return [(await self._shown(data, [sub], readers))[sub] for data in list(self.phases)]
+
+    def snapshot(self, allowed: bool | None, phases: list[dict[str, Any]]) -> bytes:
+        """What a subscriber connecting now gets: everything so far (``phases`` filtered
+        for them), or the withholding."""
+        state = {
+            "message_id": str(self.message_id),
+            **self._asked(),
+            "phase": self.phase,
+            "phases": phases,
+        }
         if allowed is False:
-            return sse_event("answer.withheld", {"message_id": str(self.message_id)})
+            return sse_event("answer.withheld", state)
+        counts = [p["retrieved_count"] for p in phases if "retrieved_count" in p]
         return sse_event(
             "answer.snapshot",
             {
-                "message_id": str(self.message_id),
-                "asker_id": str(self.asker_id),
-                "phase": self.phase,
+                **state,
+                "retrieved_count": counts[-1] if counts else None,
                 # Before the decision there is no text yet.
                 "text": self.text if allowed else "",
             },
         )
 
-    async def suggest(self, suggestions: list[str]) -> None:
+    async def suggest(self, suggestions: Sequence[str]) -> None:
         """Suggestions of the ended answer, for whoever may read it now: decided again,
         because access may have changed since the answer was streamed."""
         listeners = [s for s in self._listeners() if s.decisions.get(self.message_id) is not False]
         allowed = await _decide_many(self, listeners, ended=True)
         self._answer(
             "answer.suggestions",
-            {"suggestions": suggestions},
+            {"suggestions": list(suggestions)},
             [s for s in listeners if allowed.get(s) is True],
         )
+        if not self.mirror:
+            bus.send("suggestions", s=self.session_id, m=self.message_id)
 
     def finish(self) -> None:
         """The answer has ended (its row is closed): last events, request streams end."""
@@ -551,7 +704,11 @@ class Hub:
         return found
 
     def _collect(self, room: Room) -> None:
-        if room.subscribers or room.turn is not None or room.draft is not None:
+        if room.subscribers or room.connecting:
+            return
+        if room.turn is not None and not room.turn.mirror:
+            return
+        if room.draft is not None and not bus.active:  # nowhere else to find it again
             return
         if room.floor.holder_id is not None and room.timer is not None:
             return
@@ -572,6 +729,7 @@ class Hub:
         state: FloorState,
         turn: LiveTurn | None,
         allowed: bool | None,
+        phases: list[dict[str, Any]] | None = None,
     ) -> None:
         """Register a subscriber and queue the connection frames, in order: presence,
         floor, draft, answer. No await: nothing can slip in between. If access changed
@@ -588,13 +746,14 @@ class Hub:
             for other in room.listeners():
                 if other is not sub:
                     other.offer(presence)
+        self._presence_moved(room)
         sub.offer(sse_event("floor", state.payload()))
         if room.draft is not None:
             author, text = room.draft
             if author == state.holder_id and author != sub.user_id:
                 sub.offer(sse_event("draft", {"author_id": str(author), "text": text}))
         if turn is not None:
-            sub.offer(turn.snapshot(allowed))
+            sub.offer(turn.snapshot(allowed, phases or []))
         self._recheck_if_moved(sub)
 
     def detach(self, sub: Subscriber) -> None:
@@ -608,7 +767,20 @@ class Hub:
             before = room.presence()
             room.subscribers.remove(sub)
             self._publish_presence(room, before)
+            self._presence_moved(room)
         self._collect(room)
+
+    def _presence_moved(self, room: Room) -> None:
+        """The people listening here changed: the other processes are told."""
+        if bus.active:
+            self.spawn(share_presence(room.session_id))
+
+    def set_remote_presence(self, session_id: uuid.UUID, people: list[dict[str, str]]) -> None:
+        room = self.rooms.get(session_id)
+        if room is not None:
+            before = room.presence()
+            room.remote = people
+            self._publish_presence(room, before)
 
     def _publish_presence(self, room: Room, before: list[dict[str, str]]) -> None:
         after = room.presence()
@@ -624,6 +796,7 @@ class Hub:
         sub.offer(sse_event("session", {"reason": "level"}))
         if room is not None:
             self._publish_presence(room, before)
+            self._presence_moved(room)
 
     def publish(
         self, session_id: uuid.UUID, frame: bytes, *, skip_user: uuid.UUID | None = None
@@ -660,9 +833,14 @@ class Hub:
         self._last_draft[key] = now
         return True
 
-    def floor_changed(self, session_id: uuid.UUID, state: FloorState, clock: Clock) -> None:
+    def floor_changed(
+        self, session_id: uuid.UUID, state: FloorState, clock: Clock, *, relay: bool = True
+    ) -> None:
         """Publish the floor if it changed; a draft of anyone but the holder is dropped.
-        Schedules the publication of its lapse."""
+        Schedules the publication of its lapse. ``relay``: this process changed it, and
+        tells the others."""
+        if relay:
+            bus.send("floor", s=session_id)
         room = self.room(session_id)
         if state != room.floor:
             room.floor = state
@@ -688,12 +866,14 @@ class Hub:
         )
 
     def set_draft(self, session_id: uuid.UUID, author: uuid.UUID, text: str) -> None:
+        """After ``floor_changed``, which tells the other processes."""
         room = self.room(session_id)
         room.draft = (author, text) if text else None
         self._publish_draft(session_id, author, text)
         self._collect(room)
 
     def clear_draft(self, session_id: uuid.UUID, author: uuid.UUID) -> None:
+        bus.send("floor", s=session_id)
         room = self.rooms.get(session_id)
         if room is not None and room.draft is not None and room.draft[0] == author:
             self._drop_draft(room)
@@ -715,15 +895,16 @@ class Hub:
             self._recheck_if_moved(sub)
         if room.draft is not None:
             self._drop_draft(room)
-        self.floor_changed(live.session_id, state, live.clock)
+        self.floor_changed(live.session_id, state, live.clock, relay=False)
         self.publish(live.session_id, sse_event("message", {"message": message}))
         self.publish(
             live.session_id,
             sse_event(
                 "answer.started",
-                {"message_id": str(live.message_id), "asker_id": str(live.asker_id)},
+                {"message_id": str(live.message_id), **live._asked()},
             ),
         )
+        live._tell()
 
     def turn_ended(self, live: LiveTurn) -> None:
         room = self.rooms.get(live.session_id)
@@ -733,11 +914,15 @@ class Hub:
 
     # access changes
 
-    def session_changed(self, session_id: uuid.UUID, *, members: bool) -> None:
+    # ``relay`` is False when another process reported the change.
+
+    def session_changed(self, session_id: uuid.UUID, *, members: bool, relay: bool = True) -> None:
         """Called by the session routes after commit. Membership or sharing changes
         re-check every subscriber at once (best effort: the heartbeat check is the
         guarantee) and re-evaluate the floor. A subscriber whose access check ran before
         this call and who attaches after it is checked again (``mark``)."""
+        if relay:
+            bus.send("session", s=session_id, members=members)
         self._bump(session_id)
         room = self.rooms.get(session_id)
         if room is None:
@@ -752,9 +937,11 @@ class Hub:
         if subs:
             self.spawn(refresh_floor(session_id, subs[0].clock))
 
-    def recheck_user(self, user_id: uuid.UUID) -> None:
+    def recheck_user(self, user_id: uuid.UUID, *, relay: bool = True) -> None:
         """The account, role or login sessions of a user changed (after commit): check
         their streams now and whether they may still ask in a running answer."""
+        if relay:
+            bus.send("user", u=user_id)
         self._bump()
         notification_stream.hub.recheck(user_id)
         for room in list(self.rooms.values()):
@@ -764,9 +951,11 @@ class Hub:
             if room.turn is not None and room.turn.asker_id == user_id:
                 self.spawn(enforce_asker(room.session_id))
 
-    def recheck_all(self) -> None:
+    def recheck_all(self, *, relay: bool = True) -> None:
         """Permissions of a role changed (after commit): check every stream now, and
         every running answer's asker."""
+        if relay:
+            bus.send("all")
         self._bump()
         notification_stream.hub.recheck()
         for room in list(self.rooms.values()):
@@ -775,22 +964,26 @@ class Hub:
             if room.turn is not None:
                 self.spawn(enforce_asker(room.session_id))
 
-    def recheck_answers(self) -> None:
+    def recheck_answers(self, *, relay: bool = True) -> None:
         """Visibility or providers of documents or collections changed (after commit):
         check the listeners of every running answer, whose decision may change."""
+        if relay:
+            bus.send("answers")
         self._bump()
         for room in list(self.rooms.values()):
             if room.turn is not None:
                 for sub in room.listeners():
                     self.spawn(check(sub))
 
-    def session_deleted(self, session_id: uuid.UUID) -> None:
+    def session_deleted(self, session_id: uuid.UUID, *, relay: bool = True) -> None:
+        if relay:
+            bus.send("deleted", s=session_id)
         room = self.rooms.get(session_id)
         if room is None:
             return
         for sub in room.everyone():
             sub.revoke()
-        if room.turn is not None:
+        if room.turn is not None and not room.turn.mirror:
             self.spawn(manager.stop(room.turn.message_id))
 
     def close_all(self) -> None:
@@ -897,7 +1090,7 @@ async def check(sub: Subscriber) -> bool:
         if prior is None and room is not None and room.turn is turn:
             sub.decisions[turn.message_id] = verdict
             if not verdict:
-                sub.offer(sse_event("answer.withheld", {"message_id": str(turn.message_id)}))
+                turn._answer("answer.withheld", turn.started(), [sub])
     if standing.level != sub.level:
         hub.level_changed(sub, standing.level)
     if room is not None:
@@ -923,29 +1116,49 @@ async def refresh_floor(
             ).scalar_one_or_none()
             if chat is None:
                 return
+            changed = False
             if answer_of is not None and chat.floor_expires_at is None:
-                floor.release(chat, answer_of)
+                changed = floor.release(chat, answer_of)
             streaming = await store.has_streaming(db, session_id)
             state = await floor.current(db, chat, clock.now(), streaming=streaming)
             if state.holder_id is None:
-                floor.clear(chat)
+                changed = floor.clear(chat) or changed
+                await save_draft(db, session_id, None, "")
             await db.commit()
     except Exception as exc:
         log.warning("Could not refresh the floor: %s", type(exc).__name__)
         return
-    hub.floor_changed(session_id, state, clock)
+    # Every process times the lapse on its own: only the one that wrote it tells.
+    hub.floor_changed(session_id, state, clock, relay=changed)
 
 
 async def connect(db: AsyncSession, chat: ChatSession, sub: Subscriber) -> None:
     """Attach an events subscriber with its connection frames. The running answer is
     decided for it before it is attached, so it never gets text it may not read."""
     room = hub.room(chat.id)
+    room.connecting += 1
+    try:
+        if bus.active:
+            # What the other processes know of this session: not followed while nobody
+            # listened here.
+            await sync_floor(chat.id)
+            await sync_presence(chat.id)
+            await sync_answer(chat.id)
+        await _connect(db, chat, sub, room)
+    finally:
+        room.connecting -= 1
+        hub._collect(room)
+
+
+async def _connect(db: AsyncSession, chat: ChatSession, sub: Subscriber, room: Room) -> None:
     turn: LiveTurn | None = None
     allowed: bool | None = None
     state = FREE
+    phases: list[dict[str, Any]] = []
     seq = room.floor_seq
     for _ in range(5):
         turn = room.turn
+        known = len(turn.phases) if turn is not None else 0
         ready = turn is not None and turn.document_ids is not None
         seq = room.floor_seq
         await db.refresh(chat, ["floor_user_id", "floor_expires_at"])
@@ -957,10 +1170,14 @@ async def connect(db: AsyncSession, chat: ChatSession, sub: Subscriber) -> None:
             except Exception as exc:
                 log.error("Could not decide who may read an answer: %s", type(exc).__name__)
                 allowed = False
-        if room.turn is turn and (turn is None or (turn.document_ids is not None) == ready):
+        phases = await turn.history_for(sub, allowed) if turn is not None else []
+        if room.turn is turn and (
+            turn is None or ((turn.document_ids is not None) == ready and len(turn.phases) == known)
+        ):
             break
     else:
         turn = room.turn
+        phases = []
         allowed = False if turn is not None and turn.document_ids is not None else None
     if room.floor_seq != seq:
         state = room.floor
@@ -969,9 +1186,8 @@ async def connect(db: AsyncSession, chat: ChatSession, sub: Subscriber) -> None:
     if sub.kind is Kind.EVENTS and hub.live_streams(sub.user_id) >= (
         get_settings().live_max_streams_per_user
     ):
-        hub._collect(room)
         raise TooManyStreams
-    hub.attach(sub, state, turn, allowed)
+    hub.attach(sub, state, turn, allowed, phases)
 
 
 async def pump(sub: Subscriber, emit: Emit) -> None:
@@ -1041,7 +1257,9 @@ async def enforce_asker(session_id: uuid.UUID) -> None:
     Best effort: the second barrier checks the asker again before anything is sent."""
     room = hub.rooms.get(session_id)
     live = room.turn if room is not None else None
-    if live is None or (live.asker_id == live.owner_id and live.api_key_id is None):
+    if live is None or live.mirror:  # the process that runs it checks
+        return
+    if live.asker_id == live.owner_id and live.api_key_id is None:
         return
     try:
         async with get_sessionmaker()() as db:
@@ -1138,14 +1356,15 @@ class TurnManager:
             hub.turn_ended(live)
             self._running.pop(entry.turn.message_id, None)
             entry.done.set()
+            await live.retire()
         finished = entry.turn.finished
         if finished is not None and finished.has_material and entry.turn.input.suggestions:
             # After the end of the answer: nobody waits for them, and the floor is free.
             hub.spawn(_suggest(entry.turn, finished, live))
 
     async def stop(self, message_id: uuid.UUID) -> bool:
-        """Stop a running answer and wait (bounded) for it to be closed. False when it is
-        not running here."""
+        """Stop an answer running in this process and wait (bounded) for it to be closed.
+        False when it is not running here."""
         entry = self._running.get(message_id)
         if entry is None:
             return False
@@ -1189,6 +1408,505 @@ def reset() -> None:
     manager.reset()
 
 
-def message_payload(message: Any) -> dict[str, Any]:
-    """JSON form of a ``MessageOut`` for the ``message`` event."""
-    return dict(message.model_dump(mode="json"))
+def asked_by(user_id: uuid.UUID | None, person: store.Person | None) -> AskerOut | None:
+    if user_id is None:
+        return None
+    person = person or store.Person()
+    return AskerOut(id=user_id, display_name=person.display_name, deleted=person.deleted)
+
+
+def question_payload(question: Message, person: store.Person) -> dict[str, Any]:
+    """JSON form of a question for the ``message`` event."""
+    out = MessageOut.model_validate(question).model_copy(
+        update={
+            "author_display_name": person.display_name,
+            "author_deleted": person.deleted,
+            "asked_by": asked_by(question.author_id, person),
+        }
+    )
+    return dict(out.model_dump(mode="json"))
+
+
+# --- the other processes -------------------------------------------------------------
+
+
+async def save_started(
+    db: AsyncSession,
+    *,
+    message_id: uuid.UUID,
+    session_id: uuid.UUID,
+    asker_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    api_key_id: uuid.UUID | None,
+) -> None:
+    """Record, with the question, that this process runs the answer. The draft it was
+    typed as is gone. The caller commits."""
+    if not bus.active:
+        return
+    db.add(
+        LiveAnswer(
+            message_id=message_id,
+            session_id=session_id,
+            instance_id=bus.id,
+            asker_id=asker_id,
+            owner_id=owner_id,
+            api_key_id=api_key_id,
+            phases=[],
+            retrieved=[],
+        )
+    )
+    await save_draft(db, session_id, None, "")
+
+
+async def save_draft(
+    db: AsyncSession, session_id: uuid.UUID, author: uuid.UUID | None, text: str
+) -> None:
+    """Keep the draft of the floor holder for the other processes; no ``text`` drops it
+    (of ``author``, or of anybody). Under the session row lock; the caller commits."""
+    if not bus.active:
+        return
+    if text and author is not None:
+        row = insert(LiveDraft).values(session_id=session_id, author_id=author, text=text)
+        await db.execute(
+            row.on_conflict_do_update(
+                index_elements=[LiveDraft.session_id], set_={"author_id": author, "text": text}
+            )
+        )
+        return
+    stmt = delete(LiveDraft).where(LiveDraft.session_id == session_id)
+    await db.execute(stmt if author is None else stmt.where(LiveDraft.author_id == author))
+
+
+async def drop_others_drafts(db: AsyncSession, session_id: uuid.UUID, holder: uuid.UUID) -> None:
+    """Forget what anybody but the new ``holder`` of the floor was typing. In the
+    transaction that gives it to them."""
+    await db.execute(
+        delete(LiveDraft).where(LiveDraft.session_id == session_id, LiveDraft.author_id != holder)
+    )
+
+
+async def drop_lost_drafts(db: AsyncSession, chat: ChatSession) -> None:
+    """Forget what somebody was typing in ``chat`` once they may not ask in it any more.
+    In the transaction that removes them, under the session row lock."""
+    await db.flush()
+    writer = exists().where(
+        SessionMember.session_id == chat.id,
+        SessionMember.user_id == LiveDraft.author_id,
+        SessionMember.level == MemberLevel.WRITE.value,
+    )
+    if chat.team_access != TeamAccess.WRITE.value:
+        await db.execute(
+            delete(LiveDraft).where(
+                LiveDraft.session_id == chat.id, LiveDraft.author_id != chat.owner_id, ~writer
+            )
+        )
+
+
+async def share_presence(session_id: uuid.UUID) -> None:
+    """Write who listens to a session here, and tell the others."""
+    if not bus.active:
+        return
+    try:
+        async with get_sessionmaker()() as db:
+            # One writer per process and session; the last one writes the latest state.
+            await db.execute(
+                select(func.pg_advisory_xact_lock(func.hashtext(f"{bus.id}:{session_id}")))
+            )
+            room = hub.rooms.get(session_id)
+            people = room.local_presence() if room is not None else []
+            await db.execute(
+                delete(LivePresence).where(
+                    LivePresence.instance_id == bus.id, LivePresence.session_id == session_id
+                )
+            )
+            for person in people:
+                db.add(
+                    LivePresence(
+                        instance_id=bus.id,
+                        session_id=session_id,
+                        user_id=uuid.UUID(person["user_id"]),
+                        level=person["level"],
+                    )
+                )
+            await db.commit()
+    except Exception as exc:  # the session may be gone; the next resync writes it again
+        log.info("Could not share who is listening: %s", type(exc).__name__)
+        return
+    bus.send("presence", s=session_id)
+
+
+async def sync_presence(session_id: uuid.UUID) -> None:
+    async with get_sessionmaker()() as db:
+        rows = await db.execute(
+            select(LivePresence.user_id, User.display_name, LivePresence.level)
+            .join(User, User.id == LivePresence.user_id)
+            .join(ApiInstance, ApiInstance.id == LivePresence.instance_id)
+            .where(
+                LivePresence.session_id == session_id,
+                LivePresence.instance_id != bus.id,
+                fresh_instance(),
+            )
+            .order_by(User.display_name, LivePresence.user_id)
+        )
+        best: dict[uuid.UUID, dict[str, str]] = {}
+        for user_id, name, level in rows.all():
+            known = best.get(user_id)
+            if known is None or _rank(Level(level)) > _rank(Level(known["level"])):
+                best[user_id] = {
+                    "user_id": str(user_id),
+                    "display_name": name,
+                    "level": level,
+                }
+    hub.set_remote_presence(session_id, list(best.values()))
+
+
+async def sync_floor(session_id: uuid.UUID) -> None:
+    """Read the floor and the draft again, after another process changed them."""
+    room = hub.rooms.get(session_id)
+    if room is None:
+        return
+    clock = room.clock()
+    async with room.lock:
+        for _ in range(3):
+            seq = room.floor_seq
+            async with get_sessionmaker()() as db:
+                chat = await db.get(ChatSession, session_id)
+                if chat is None:
+                    return
+                streaming = await store.has_streaming(db, session_id)
+                state = await floor.current(db, chat, clock.now(), streaming=streaming)
+                # Only the holder's: a draft left by anybody else is not shown.
+                text = (
+                    await db.execute(
+                        select(LiveDraft.text).where(
+                            LiveDraft.session_id == session_id,
+                            LiveDraft.author_id == state.holder_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+            if room.floor_seq == seq:  # else it changed here meanwhile
+                break
+        else:
+            return
+        hub.floor_changed(session_id, state, clock, relay=False)
+        if hub.rooms.get(session_id) is not room or state.holder_id is None:
+            return
+        shown = room.draft[1] if room.draft is not None else ""
+        if (text or "") != shown:
+            hub.set_draft(session_id, state.holder_id, text or "")
+
+
+async def sync_answer(session_id: uuid.UUID, ended: uuid.UUID | None = None) -> None:
+    """Follow the answer another process is writing in a session somebody listens to here:
+    feed what it saved since the last time to a mirror ``LiveTurn``, which filters it for
+    every listener. ``ended`` is an answer reported by its process: it is shown even when
+    it was closed before this process read it."""
+    room = hub.rooms.get(session_id)
+    if not bus.active or room is None:
+        return
+    async with room.lock:
+        mirror = room.turn
+        if mirror is not None:
+            if not mirror.mirror or await _follow(mirror):
+                return
+        if ended == room.followed:
+            ended = None
+        async with get_sessionmaker()() as db:
+            question = await _remote_question(db, session_id, ended)
+            if question is None:
+                return
+            answer, asked = question
+            people = await store.people_of(db, [asked.author_id])
+            chat = await db.get(ChatSession, session_id)
+            if chat is None or asked.author_id is None:
+                return
+            state = await floor.current(db, chat, room.clock().now(), streaming=True)
+        if room.turn is not None or hub.rooms.get(session_id) is not room:
+            return  # an answer started here meanwhile
+        person = people.get(asked.author_id, store.Person())
+        started = LiveTurn(
+            hub=hub,
+            session_id=session_id,
+            message_id=answer.id,
+            asker_id=asked.author_id,
+            asker_name=person.display_name,
+            asker_deleted=person.deleted,
+            started_at=answer.created_at,
+            owner_id=chat.owner_id,
+            clock=room.clock(),
+            mirror=True,
+        )
+        hub.turn_started(started, question_payload(asked, person), state)
+        await _follow(started)
+
+
+async def _remote_question(
+    db: AsyncSession, session_id: uuid.UUID, ended: uuid.UUID | None
+) -> tuple[Message, Message] | None:
+    """(answer, its question) of the answer running in another process, or of ``ended``."""
+    running = and_(
+        Message.status == MessageStatus.STREAMING.value,
+        exists().where(LiveAnswer.message_id == Message.id, LiveAnswer.instance_id != bus.id),
+    )
+    answer = (
+        await db.execute(
+            select(Message)
+            .where(
+                Message.session_id == session_id,
+                Message.role == "assistant",
+                or_(running, Message.id == ended) if ended is not None else running,
+            )
+            .order_by(Message.seq.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if answer is None:
+        return None
+    asked = (
+        await db.execute(
+            select(Message).where(Message.session_id == session_id, Message.seq == answer.seq - 1)
+        )
+    ).scalar_one_or_none()
+    return None if asked is None else (answer, asked)
+
+
+async def _follow(turn: LiveTurn) -> bool:
+    """Feed a mirror with what was saved since the last time. False once the answer has
+    ended (its listeners are told)."""
+    async with get_sessionmaker()() as db:
+        # One statement: the text is never newer than the documents that decide on it.
+        row = (
+            await db.execute(
+                select(
+                    Message.status,
+                    Message.content,
+                    Message.error_kind,
+                    Message.grounding,
+                    LiveAnswer.phases,
+                    LiveAnswer.document_ids,
+                    LiveAnswer.retrieved,
+                )
+                .outerjoin(LiveAnswer, LiveAnswer.message_id == Message.id)
+                .where(Message.id == turn.message_id)
+            )
+        ).first()
+        documents = None if row is None else row.document_ids
+        if row is not None and documents is None and row.status != MessageStatus.STREAMING.value:
+            # access: internal — ids only: they decide who may read the answer
+            documents = list(
+                (
+                    await db.execute(
+                        select(MessageProvenance.document_id).where(
+                            MessageProvenance.message_id == turn.message_id
+                        )
+                    )
+                ).scalars()
+            )
+    if row is None:  # deleted with its session
+        hub.turn_ended(turn)
+        return False
+    for data in (row.phases or [])[len(turn.phases) :]:
+        if data.get("phase") == "balthasar" and turn.document_ids is None:
+            if documents is None:
+                return True
+            await turn.set_context(tuple(documents), tuple(row.retrieved or ()))
+        await turn.publish("phase", data)
+    if documents is not None and turn.document_ids is None:
+        await turn.set_context(tuple(documents), tuple(row.retrieved or ()))
+    if turn.document_ids is not None and row.content != turn.text:
+        if not row.content.startswith(turn.text):
+            await turn.publish("reset", {})
+        if added := row.content[len(turn.text) :]:
+            await turn.publish("delta", {"text": added})
+    if row.status == MessageStatus.STREAMING.value:
+        return True
+    await turn.publish("closed", {"grounding": row.grounding})
+    if row.status == MessageStatus.COMPLETE.value:
+        await turn.publish("done", {})
+    elif row.status == MessageStatus.ERROR.value:
+        await turn.publish("error", {"kind": row.error_kind or "internal"})
+    if (room := hub.rooms.get(turn.session_id)) is not None:
+        room.followed = turn.message_id
+    # When listeners learn that the answer ended, the floor is free.
+    await refresh_floor(turn.session_id, turn.clock)
+    turn.finish()
+    hub.turn_ended(turn)
+    return False
+
+
+async def _remote_suggestions(session_id: uuid.UUID, message_id: uuid.UUID) -> None:
+    room = hub.rooms.get(session_id)
+    if room is None or not room.subscribers:
+        return
+    async with get_sessionmaker()() as db:
+        row = (
+            await db.execute(
+                select(Message.suggestions, ChatSession)
+                .join(ChatSession, ChatSession.id == Message.session_id)
+                .where(Message.id == message_id, Message.session_id == session_id)
+            )
+        ).first()
+        asker = (await store.answer_askers(db, [message_id])).get(message_id)
+        # access: internal — ids only: they decide who may read the suggestions
+        documents = (
+            await db.execute(
+                select(MessageProvenance.document_id).where(
+                    MessageProvenance.message_id == message_id
+                )
+            )
+        ).scalars()
+        ids = tuple(documents)
+    if row is None or not row.suggestions or asker is None:
+        return
+    answer = LiveTurn(
+        hub=hub,
+        session_id=session_id,
+        message_id=message_id,
+        asker_id=asker,
+        owner_id=row.ChatSession.owner_id,
+        clock=room.clock(),
+        document_ids=ids,
+        mirror=True,
+    )
+    await answer.suggest(row.suggestions)
+
+
+async def stop_answer(message_id: uuid.UUID) -> bool:
+    """Stop a running answer wherever it runs, and wait (bounded) for it to be closed.
+    False when no process runs it."""
+    if await manager.stop(message_id):
+        return True
+    if not bus.active:
+        return False
+
+    async def running() -> bool:
+        async with get_sessionmaker()() as db:
+            found = await db.execute(
+                select(LiveAnswer.message_id)
+                .join(Message, Message.id == LiveAnswer.message_id)
+                .join(ApiInstance, ApiInstance.id == LiveAnswer.instance_id)
+                .where(
+                    LiveAnswer.message_id == message_id,
+                    Message.status == MessageStatus.STREAMING.value,
+                    fresh_instance(),
+                )
+            )
+            return found.first() is not None
+
+    if not await running():
+        return False
+    bus.send("stop", m=message_id)
+    with anyio.move_on_after(STOP_WAIT_SECONDS):
+        while True:
+            if not await running():
+                break
+            await asyncio.sleep(REMOTE_STOP_POLL_SECONDS)
+    return True
+
+
+async def stop_answers_of(user_id: uuid.UUID, now: datetime) -> None:
+    """Stop every answer running for ``user_id``; the ones a crashed process left are
+    closed once they are stale."""
+    async with get_sessionmaker()() as db:
+        ids = await store.user_streaming(db, user_id)
+    for message_id in ids:
+        await stop_answer(message_id)
+    async with get_sessionmaker()() as db:
+        cutoff = now - timedelta(seconds=get_settings().chat_stream_stale_seconds)
+        await store.expire_stale(db, now=now, cutoff=cutoff)
+        await db.commit()
+
+
+async def _on_message(kind: str, data: dict[str, Any]) -> None:
+    """What another process reports. Ids only: everything shown is read again here."""
+    session_id = uuid.UUID(data["s"]) if "s" in data else None
+    if kind == "session" and session_id is not None:
+        members = bool(data["members"])
+        hub.session_changed(session_id, members=members, relay=False)
+        if members:
+            await enforce_asker(session_id)
+    elif kind == "deleted" and session_id is not None:
+        hub.session_deleted(session_id, relay=False)
+    elif kind == "user":
+        hub.recheck_user(uuid.UUID(data["u"]), relay=False)
+    elif kind == "all":
+        hub.recheck_all(relay=False)
+    elif kind == "answers":
+        hub.recheck_answers(relay=False)
+    elif kind == "floor" and session_id is not None:
+        await sync_floor(session_id)
+    elif kind == "presence" and session_id is not None:
+        await sync_presence(session_id)
+    elif kind == "answer" and session_id is not None:
+        await sync_answer(session_id, uuid.UUID(data["m"]))
+    elif kind == "suggestions" and session_id is not None:
+        await _remote_suggestions(session_id, uuid.UUID(data["m"]))
+    elif kind == "stop":
+        # Not awaited: closing the answer takes a while, and other messages wait.
+        hub.spawn(manager.stop(uuid.UUID(data["m"])))
+    elif kind == "notifications" and data["c"] in notification_stream.CHANGES:
+        notification_stream.hub.publish(
+            uuid.UUID(data["u"]), data["c"], [uuid.UUID(i) for i in data["ids"]]
+        )
+    elif kind == "evaluation":
+        notification_stream.hub.run_progressed(uuid.UUID(data["r"]))
+    elif kind == "left":
+        for room_id in list(hub.rooms):
+            await sync_presence(room_id)
+
+
+async def _on_resync() -> None:
+    """Messages may have been missed: everything shown here is read and checked again."""
+    hub.recheck_all(relay=False)
+    notification_stream.hub.resync()
+    for session_id in list(hub.rooms):
+        try:
+            await share_presence(session_id)
+            await sync_floor(session_id)
+            await sync_presence(session_id)
+            await sync_answer(session_id)
+        except Exception as exc:
+            log.warning("A session could not be read again: %s", type(exc).__name__)
+
+
+async def _on_beat() -> None:
+    """Follow the answers of other processes even without news (theirs may be gone), and
+    drop what nobody needs any more."""
+    now = SystemClock().now()
+    async with get_sessionmaker()() as db:
+        cutoff = now - timedelta(seconds=get_settings().chat_stream_stale_seconds)
+        await store.expire_stale(db, now=now, cutoff=cutoff)
+        await db.execute(
+            delete(LiveAnswer).where(
+                ~exists().where(
+                    Message.id == LiveAnswer.message_id,
+                    Message.status == MessageStatus.STREAMING.value,
+                )
+            )
+        )
+        await db.execute(
+            delete(LiveDraft).where(
+                ~exists().where(
+                    ChatSession.id == LiveDraft.session_id,
+                    ChatSession.floor_user_id == LiveDraft.author_id,
+                    ChatSession.floor_expires_at > now,
+                )
+            )
+        )
+        await db.commit()
+    for room in list(hub.rooms.values()):
+        await sync_presence(room.session_id)
+        if room.turn is None or room.turn.mirror:
+            await sync_answer(room.session_id)
+
+
+def connections() -> int:
+    """Live streams this process has open: of sessions and of notifications."""
+    watching = sum(len(room.subscribers) for room in hub.rooms.values())
+    return watching + notification_stream.hub.count()
+
+
+bus.connections = connections
+bus.on_message = _on_message
+bus.on_resync = _on_resync
+bus.on_beat = _on_beat

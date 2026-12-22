@@ -91,7 +91,10 @@ def compute_state(user: User, mfa_required: bool) -> LoginState:
 async def get_user_by_username(
     db: AsyncSession, username: str, *, for_update: bool = False
 ) -> User | None:
-    stmt = select(User).where(func.lower(User.username) == username.strip().lower())
+    """The account with that name; a deleted one has none."""
+    stmt = select(User).where(
+        func.lower(User.username) == username.strip().lower(), User.deleted_at.is_(None)
+    )
     if for_update:
         stmt = stmt.with_for_update()
     return (await db.execute(stmt)).scalar_one_or_none()
@@ -107,6 +110,13 @@ async def get_role(db: AsyncSession, role_id: uuid.UUID) -> Role:
 async def lock_user_row(db: AsyncSession, user: User) -> None:
     """Reload ``user`` under a row lock, serializing concurrent auth updates."""
     await db.refresh(user, with_for_update=True)
+
+
+def _still_open(user: User) -> None:
+    """401 when the account was closed while the request waited for its (locked) row:
+    nothing is written on it, and its login sessions may be gone."""
+    if not user.is_active or user.deleted_at is not None:
+        raise AuthServiceError(401, "not_authenticated", "Not authenticated")
 
 
 # --- login sessions ------------------------------------------------------------------
@@ -322,6 +332,7 @@ async def verify_current_password(
     """
     ok = await security.verify_password_async(user.password_hash, password)
     await lock_user_row(db, user)
+    _still_open(user)
     if not ok:
         await register_wrong_current_password(db, user, now)
         raise AuthServiceError(status_code, code, message, persist=True)
@@ -493,6 +504,44 @@ async def require_fresh_totp(db: AsyncSession, user: User, code: str | None, now
         raise AuthServiceError(403, "invalid_mfa_code", "The code is not valid", persist=True)
 
 
+async def confirm_identity(
+    db: AsyncSession,
+    user: User,
+    login_session: LoginSession,
+    *,
+    mfa_required: bool,
+    mfa_code: str | None,
+    current_password: str | None,
+    now: datetime,
+) -> None:
+    """The signed-in ``user`` proves who they are again before a sensitive action: a fresh
+    TOTP code when MFA applies to them, the current password otherwise. Leaves the user row
+    locked. Raises ``AuthServiceError``; the caller commits when it says ``persist``."""
+    with_code = user.mfa_enabled or mfa_required
+    if with_code:
+        await lock_user_row(db, user)
+    else:
+        if not current_password:
+            raise AuthServiceError(403, "invalid_password", "Enter your current password")
+        await verify_current_password(
+            db,
+            user,
+            current_password,
+            now,
+            code="invalid_password",
+            message="Current password is not correct",
+            status_code=403,
+        )
+    # A password reset (or the like) may have been committed while this request waited: its
+    # sessions are revoked, and it must not act any more.
+    _still_open(user)
+    await db.refresh(login_session)
+    if user.must_change_password or not session_is_valid(login_session, now):
+        raise AuthServiceError(401, "not_authenticated", "Not authenticated")
+    if with_code or user.mfa_enabled:
+        await require_fresh_totp(db, user, mfa_code, now)
+
+
 async def complete_mfa_login(
     db: AsyncSession,
     pending: LoginSession,
@@ -607,6 +656,7 @@ async def confirm_mfa_enrollment(
 ) -> list[str]:
     """Enable MFA with the first valid code. Returns the plaintext recovery codes once."""
     await lock_user_row(db, user)
+    _still_open(user)
     if user.mfa_enabled:
         raise AuthServiceError(409, "mfa_already_enabled", "MFA is already enabled")
     if user.totp_secret_encrypted is None:

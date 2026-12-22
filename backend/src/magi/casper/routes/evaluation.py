@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, instance_settings, permissions
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
+from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_account, require
 from magi.casper.models import User
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import StrictModel
@@ -149,6 +149,13 @@ class ResultOut(BaseModel):
     coverage_reason: str | None = None
 
 
+class StepOut(BaseModel):
+    key: Literal["search", "answer", "judge", "save"]
+    status: evaluation.StepStatus
+    done: int
+    total: int
+
+
 class RunOut(BaseModel):
     id: uuid.UUID
     label: str | None
@@ -161,9 +168,11 @@ class RunOut(BaseModel):
     started_at: datetime
     finished_at: datetime | None
     started_by: str | None
+    started_by_deleted: bool
     settings: dict[str, Any]
     metrics: dict[str, Any] | None
     error: str | None
+    steps: list[StepOut]
     results: list[ResultOut] | None = None
 
 
@@ -255,6 +264,7 @@ async def import_cases(request: Request, ctx: Manager, db: DbSession, clock: Clo
         raise api_error(status.HTTP_413_CONTENT_TOO_LARGE, CODE_TOO_LARGE, "The file is too large")
     try:
         bodies = await evaluation.parse_cases(raw)
+        await hold_account(db, ctx)
         await evaluation.check_references(
             db,
             [c for b in bodies for c in b.collection_ids],
@@ -287,6 +297,7 @@ async def case_from_feedback(
     basis = await feedback_queries.answer_basis(db, viewer, body.feedback_id)
     if basis is None:
         raise api_error(status.HTTP_404_NOT_FOUND, CODE_FEEDBACK_NOT_FOUND, "Feedback not found")
+    await hold_account(db, ctx)
     # Ids only, never text; shown to every auditor only when the session is shared.
     audit.record(
         db,
@@ -324,6 +335,7 @@ async def case_from_feedback(
 
 @router.post("/cases", status_code=status.HTTP_201_CREATED)
 async def create_case(body: CaseCreate, ctx: Manager, db: DbSession, clock: ClockDep) -> CaseOut:
+    await hold_account(db, ctx)
     try:
         await evaluation.check_references(db, body.collection_ids, body.expected_document_ids)
     except EvaluationError as exc:
@@ -360,6 +372,7 @@ async def get_case(case_id: uuid.UUID, ctx: Reader, db: DbSession) -> CaseOut:
 async def update_case(
     case_id: uuid.UUID, body: CasePatch, ctx: Manager, db: DbSession, clock: ClockDep
 ) -> CaseOut:
+    await hold_account(db, ctx)
     row = await _get_case(db, case_id, lock=True)
     changes = {name: getattr(body, name) for name in body.model_fields_set}
     if any(v is None for v in changes.values()):
@@ -423,6 +436,7 @@ async def update_case(
 
 @router.delete("/cases/{case_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_case(case_id: uuid.UUID, ctx: Manager, db: DbSession, clock: ClockDep) -> Response:
+    await hold_account(db, ctx)
     row = await _get_case(db, case_id, lock=True)
     await db.execute(delete(EvalCase).where(EvalCase.id == row.id))
     audit.record(
@@ -456,7 +470,7 @@ def _answer_out(result: EvalResult, live: Set[uuid.UUID]) -> dict[str, Any]:
 
 
 async def _run_out(
-    db: AsyncSession, rows: list[tuple[EvalRun, str | None]], *, with_results: bool
+    db: AsyncSession, rows: list[tuple[EvalRun, str | None, bool]], *, with_results: bool
 ) -> list[RunOut]:
     results: dict[uuid.UUID, list[EvalResult]] = {}
     titles: dict[uuid.UUID, str] = {}
@@ -464,7 +478,7 @@ async def _run_out(
         found = (
             await db.execute(
                 select(EvalResult)
-                .where(EvalResult.run_id.in_([r.id for r, _ in rows]))
+                .where(EvalResult.run_id.in_([r.id for r, _, _ in rows]))
                 .order_by(EvalResult.run_id, EvalResult.position)
             )
         ).scalars()
@@ -491,7 +505,7 @@ async def _run_out(
                 ).all()
             }
     out: list[RunOut] = []
-    for run, starter in rows:
+    for run, starter, starter_deleted in rows:
         items: list[ResultOut] | None = None
         if with_results:
             items = [
@@ -529,9 +543,14 @@ async def _run_out(
                 started_at=run.started_at,
                 finished_at=run.finished_at,
                 started_by=starter,
+                started_by_deleted=starter_deleted,
                 settings=dict(run.settings),
                 metrics=run.metrics,
                 error=run.error,
+                steps=[
+                    StepOut.model_validate(s, from_attributes=True)
+                    for s in evaluation.run_steps(run)
+                ],
                 results=items,
             )
         )
@@ -539,7 +558,9 @@ async def _run_out(
 
 
 def _runs_select() -> Any:
-    return select(EvalRun, User.display_name).outerjoin(User, User.id == EvalRun.started_by)
+    return select(EvalRun, User.display_name, User.deleted_at.is_not(None)).outerjoin(
+        User, User.id == EvalRun.started_by
+    )
 
 
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
@@ -558,6 +579,8 @@ async def create_run(body: RunCreate, ctx: Manager, db: DbSession, clock: ClockD
         )
     except EvaluationError as exc:
         raise _error(exc) from None
+    # Not before: planning the run may contact the provider.
+    await hold_account(db, ctx)
     audit.record(
         db,
         ctx.user,
@@ -569,7 +592,7 @@ async def create_run(body: RunCreate, ctx: Manager, db: DbSession, clock: ClockD
     )
     await db.commit()
     evaluation.manager.start(run.id, case_ids)
-    return (await _run_out(db, [(run, ctx.user.display_name)], with_results=False))[0]
+    return (await _run_out(db, [(run, ctx.user.display_name, False)], with_results=False))[0]
 
 
 @router.get("/runs")
@@ -588,7 +611,7 @@ async def list_runs(ctx: Reader, db: DbSession, page: Pagination) -> RunList:
     if settings.eval_judge_provider and settings.eval_judge_model:
         judge = JudgeOut(provider_id=settings.eval_judge_provider, model=settings.eval_judge_model)
     return RunList(
-        items=await _run_out(db, [(r, n) for r, n in rows], with_results=False),
+        items=await _run_out(db, [(r, n, gone) for r, n, gone in rows], with_results=False),
         total=int(total),
         judge=judge,
     )
@@ -599,4 +622,4 @@ async def get_run(run_id: uuid.UUID, ctx: Reader, db: DbSession) -> RunOut:
     row = (await db.execute(_runs_select().where(EvalRun.id == run_id))).one_or_none()
     if row is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "eval_run_not_found", "Run not found")
-    return (await _run_out(db, [(row[0], row[1])], with_results=True))[0]
+    return (await _run_out(db, [(row[0], row[1], row[2])], with_results=True))[0]

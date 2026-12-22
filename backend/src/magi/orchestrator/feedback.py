@@ -27,6 +27,7 @@ from magi.casper.models import (
     MessageStatus,
     User,
 )
+from magi.melchior.search import _like_pattern
 from magi.orchestrator.models import SessionCollection
 from magi.orchestrator.queries import Viewer, answer_not_withheld
 
@@ -55,6 +56,8 @@ class FeedbackFilters:
     rating: str | None = None
     reason: str | None = None
     provider: str | None = None
+    # Part of the comment left with the rating.
+    text: str | None = None
     since: datetime | None = None
     # Exclusive upper bound.
     until: datetime | None = None
@@ -79,6 +82,8 @@ def _conditions(filters: FeedbackFilters) -> list[ColumnElement[bool]]:
         found.append(AnswerFeedback.reasons.contains([filters.reason]))
     if filters.provider is not None:
         found.append(Message.provider == filters.provider)
+    if filters.text is not None:
+        found.append(AnswerFeedback.note.ilike(_like_pattern(filters.text), escape="\\"))
     if filters.since is not None:
         found.append(AnswerFeedback.created_at >= filters.since)
     if filters.until is not None:

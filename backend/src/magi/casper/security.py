@@ -16,9 +16,10 @@ import pyotp
 from anyio import CapacityLimiter
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from pydantic import SecretStr
 
 from magi.config import get_settings
 
@@ -154,21 +155,31 @@ def hash_token(token: str) -> str:
 # --- secret encryption ---------------------------------------------------------------
 
 
-def _derive_key(info: bytes) -> bytes:
-    master = get_settings().secret_key.get_secret_value().encode("utf-8")
+def _derive_key(master: SecretStr, info: bytes) -> bytes:
     hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info)
-    return base64.urlsafe_b64encode(hkdf.derive(master))
+    return base64.urlsafe_b64encode(hkdf.derive(master.get_secret_value().encode("utf-8")))
 
 
-def fernet_for(info: bytes) -> Fernet:
-    """Fernet keyed from ``MAGI_SECRET_KEY`` with a purpose-specific HKDF label."""
+def _keyed(info: bytes) -> MultiFernet:
+    """Writes with ``MAGI_SECRET_KEY``; reads with it, then with
+    ``MAGI_SECRET_KEY_PREVIOUS`` when that is set (key rotation)."""
+    settings = get_settings()
+    masters = [settings.secret_key]
+    if settings.secret_key_previous is not None:
+        masters.append(settings.secret_key_previous)
+    return MultiFernet([Fernet(_derive_key(m, info)) for m in masters])
+
+
+def fernet_for(info: bytes) -> MultiFernet:
+    """Encryption keyed from ``MAGI_SECRET_KEY`` with a purpose-specific HKDF label.
+    What it encrypts and is stored must be re-encrypted by ``casper.key_rotation``."""
     if info == _HKDF_INFO_TOTP:
         raise ValueError("The TOTP label is reserved")
-    return Fernet(_derive_key(info))
+    return _keyed(info)
 
 
-def _totp_fernet() -> Fernet:
-    return Fernet(_derive_key(_HKDF_INFO_TOTP))
+def _totp_fernet() -> MultiFernet:
+    return _keyed(_HKDF_INFO_TOTP)
 
 
 def encrypt_totp_secret(secret: str) -> str:
@@ -184,6 +195,11 @@ def decrypt_totp_secret(token: str) -> str:
         return _totp_fernet().decrypt(token.encode("ascii")).decode("ascii")
     except InvalidToken as exc:
         raise SecretDecryptionError("Stored TOTP secret cannot be decrypted") from exc
+
+
+def rotate_totp_secret(token: str) -> str:
+    """The same secret encrypted with the current ``MAGI_SECRET_KEY``."""
+    return encrypt_totp_secret(decrypt_totp_secret(token))
 
 
 # --- TOTP ----------------------------------------------------------------------------

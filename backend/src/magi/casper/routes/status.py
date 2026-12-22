@@ -1,6 +1,7 @@
 """``GET /status``: the three modules and one verdict, for any full session.
 ``GET /status/history``: their changes of state, for whoever gets the details."""
 
+import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -11,7 +12,9 @@ from sqlalchemy import func, select
 from magi import status as system_status
 from magi import status_history
 from magi.casper import live, permissions
+from magi.casper.bus import bus, fresh_instance
 from magi.casper.deps import AuthContext, DbSession, require_any
+from magi.casper.live_models import ApiInstance
 from magi.casper.models import StatusEvent
 from magi.casper.routes.common import date_bound
 
@@ -66,6 +69,11 @@ class StatusOut(BaseModel):
     critical: bool
     checked_at: datetime
     detailed: bool
+    # The process that answered, the API processes running and the live streams open
+    # across them. With the details only.
+    instance_id: uuid.UUID | None = None
+    processes: int | None = None
+    live_connections: int | None = None
     casper: ModuleOut
     melchior: ModuleOut
     balthasar: ModuleOut
@@ -94,6 +102,18 @@ async def get_status(ctx: Member, db: DbSession) -> StatusOut:
         out.melchior.details = out.melchior.details | await system_status.caller_numbers(
             db, ctx.user.id
         )
+    if detailed and snapshot.casper.status != "down":
+        others, streams = (
+            await db.execute(
+                select(func.count(), func.coalesce(func.sum(ApiInstance.connections), 0)).where(
+                    ApiInstance.id != bus.id, fresh_instance()
+                )
+            )
+        ).one()
+        out.instance_id = bus.id
+        out.processes = others + 1
+        # This process counted now, the others at their last heartbeat.
+        out.live_connections = int(streams) + live.connections()
     if detailed and out.casper.details is not None:
         out.casper.details = out.casper.details | {
             "answers_in_progress": live.manager.active,

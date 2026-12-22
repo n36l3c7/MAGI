@@ -27,8 +27,14 @@ from sqlalchemy.orm import aliased
 
 from magi.casper import audit, comments, notify, permissions
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
-from magi.casper.models import User
+from magi.casper.deps import (
+    AuthContext,
+    DbSession,
+    api_error,
+    hold_account,
+    require,
+    require_any,
+)
 from magi.casper.routes.common import Pagination
 from magi.casper.routes.documents import (
     Reader,
@@ -41,6 +47,7 @@ from magi.casper.routes.documents import (
 from magi.casper.schemas import Page, StrictModel
 from magi.melchior import access
 from magi.melchior.models import Document, DocumentComment, DocumentVersion
+from magi.orchestrator import store
 
 router = APIRouter(tags=["comments"])
 
@@ -103,6 +110,7 @@ class CommentPatch(StrictModel):
 class MentionOut(BaseModel):
     user_id: uuid.UUID
     display_name: str
+    deleted: bool = False
 
 
 class MentionableOut(BaseModel):
@@ -121,6 +129,7 @@ class CommentOut(BaseModel):
     deleted: bool
     author_id: uuid.UUID | None
     author_display_name: str | None
+    author_deleted: bool
     own: bool
     body: str
     anchor: Anchor | None
@@ -130,6 +139,7 @@ class CommentOut(BaseModel):
     # Threads only: replies are never resolved.
     resolved_at: datetime | None
     resolved_by_name: str | None
+    resolved_by_deleted: bool
     can_edit: bool
     can_delete: bool
     can_resolve: bool
@@ -158,23 +168,26 @@ def _readable(ctx: AuthContext) -> Any:
     return access.comment_open_to(ctx.user.id, include_shared=_include_shared(ctx))
 
 
-async def _names(db: DbSession, rows: list[DocumentComment]) -> dict[uuid.UUID, str]:
-    """Display name of everybody the comments refer to."""
+async def _names(
+    db: DbSession, rows: list[DocumentComment]
+) -> dict[uuid.UUID | None, store.Person]:
+    """Everybody the comments refer to."""
     ids = {r.author_id for r in rows} | {m for r in rows for m in r.mentions}
     ids |= {r.resolved_by for r in rows if r.resolved_by is not None}
-    found = await db.execute(select(User.id, User.display_name).where(User.id.in_(ids)))
-    return {uid: name for uid, name in found.all()}
+    return await store.people_of(db, ids)
 
 
 def _fields(
     row: DocumentComment,
     doc: Document,
     ctx: AuthContext,
-    names: dict[uuid.UUID, str],
+    names: dict[uuid.UUID | None, store.Person],
 ) -> dict[str, Any]:
     gone = row.deleted_at is not None
     own = row.author_id == ctx.user.id and not gone
     moderator = ctx.has(permissions.COMMENTS_MODERATE)
+    author = names[row.author_id]
+    resolver = names.get(row.resolved_by)
     return {
         "id": row.id,
         "document_id": row.document_id,
@@ -183,17 +196,23 @@ def _fields(
         "private": row.written_while_personal,
         "deleted": gone,
         "author_id": None if gone else row.author_id,
-        "author_display_name": None if gone else names[row.author_id],
+        "author_display_name": None if gone else author.display_name,
+        "author_deleted": not gone and author.deleted,
         "own": own,
         "body": "" if gone else row.body,
         "anchor": None if gone else row.anchor,
         "mentions": []
         if gone
-        else [MentionOut(user_id=m, display_name=names[m]) for m in row.mentions if m in names],
+        else [
+            MentionOut(user_id=m, display_name=names[m].display_name, deleted=names[m].deleted)
+            for m in row.mentions
+            if m in names
+        ],
         "created_at": row.created_at,
         "edited_at": row.edited_at,
         "resolved_at": row.resolved_at,
-        "resolved_by_name": names[row.resolved_by] if row.resolved_by in names else None,
+        "resolved_by_name": resolver.display_name if resolver is not None else None,
+        "resolved_by_deleted": resolver is not None and resolver.deleted,
         "can_edit": own and ctx.has(permissions.COMMENTS_WRITE),
         "can_delete": not gone and (own or moderator),
         "can_resolve": not gone and row.parent_id is None and _may_resolve(row, doc, ctx),
@@ -216,6 +235,7 @@ async def _load_comment(
     db: DbSession, ctx: AuthContext, comment_id: uuid.UUID
 ) -> tuple[DocumentComment, Document]:
     """A live comment the caller may read, locked; else 404."""
+    await hold_account(db, ctx)
     found = (
         await db.execute(
             select(DocumentComment, Document)

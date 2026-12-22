@@ -1,6 +1,7 @@
 """Live channel of a user's own notifications (``GET /notifications/stream``).
 
-Like ``magi.casper.live``, it lives in the memory of the one API process. Whoever adds,
+Like ``magi.casper.live``, each process serves its own streams and tells the others which
+ids changed (``magi.casper.bus``). Whoever adds,
 reads or deletes notifications calls ``note`` in the same transaction; the ids reach the
 open streams of their owner, and nobody else's, once that transaction is committed
 (a rollback drops them). A frame holds ids and the unread count, never a title: what a
@@ -9,7 +10,7 @@ notification shows is still computed by ``GET /notifications`` with the reader's
 Before every frame, and on every heartbeat, the stream reads its login (or key) and the
 unread count again: a revoked one gets ``revoked`` and ends. The heartbeat also catches
 what ``note`` cannot see (rows deleted with their session or document, changes made by
-another process): the count is sent whenever it moved.
+a command line): the count is sent whenever it moved.
 """
 
 import asyncio
@@ -24,7 +25,8 @@ from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, SessionTransaction
 
-from magi.casper import standing
+from magi.casper import permissions, standing
+from magi.casper.bus import bus
 from magi.casper.clock import Clock
 from magi.casper.notification_models import Notification
 from magi.casper.sse import Emit, sse_comment, sse_event
@@ -37,6 +39,9 @@ Change = Literal["created", "read", "deleted"]
 CHANGES: tuple[Change, ...] = ("created", "read", "deleted")
 # Ids waiting for one stream; beyond this only the unread count is sent.
 MAX_PENDING_IDS = 1000
+
+# Ids in one message to the other processes (a message holds less than 8000 bytes).
+RELAY_IDS = 100
 
 _PENDING = "magi.notification_changes"
 
@@ -57,6 +62,8 @@ class Subscriber:
     )
     # Too many ids were waiting: tell the client to read the list again.
     overflow: bool = False
+    # Evaluation runs that moved: sent only to who may read them.
+    runs: dict[uuid.UUID, None] = field(default_factory=dict)
     signal: asyncio.Event = field(default_factory=asyncio.Event)
     ended: bool = False
 
@@ -107,12 +114,28 @@ class Hub:
         for sub in self._streams.get(user_id, []):
             sub.add(change, ids)
 
+    def run_progressed(self, run_id: uuid.UUID) -> None:
+        for subs in self._streams.values():
+            for sub in subs:
+                sub.runs[run_id] = None
+                sub.signal.set()
+
+    def count(self) -> int:
+        return sum(len(subs) for subs in self._streams.values())
+
     def recheck(self, user_id: uuid.UUID | None = None) -> None:
         """Access of a user (or of everybody) changed: their streams check it now."""
         for owner, subs in self._streams.items():
             if user_id is None or owner == user_id:
                 for sub in subs:
                     sub.signal.set()
+
+    def resync(self) -> None:
+        """Changes may have been missed: every client reads its list again."""
+        for subs in self._streams.values():
+            for sub in subs:
+                sub.overflow = True
+                sub.signal.set()
 
     def close_all(self) -> None:
         for subs in self._streams.values():
@@ -125,6 +148,17 @@ class Hub:
 
 
 hub = Hub()
+
+
+def run_progressed(run_id: uuid.UUID) -> None:
+    """An evaluation run moved on: its id to the streams of this process and, through the
+    others, of theirs."""
+    hub.run_progressed(run_id)
+    bus.send("evaluation", r=run_id)
+
+
+# What reading a run needs (the routes of the evaluation).
+_RUN_READERS = frozenset({permissions.EVALUATION_READ, permissions.DOCUMENTS_READ_SHARED})
 
 
 # --- publishing after commit ----------------------------------------------------------
@@ -155,6 +189,13 @@ def _publish(session: Session) -> None:
         grouped.setdefault((item.user_id, item.change), []).append(item.id)
     for (user_id, change), ids in grouped.items():
         hub.publish(user_id, change, ids)
+        for start in range(0, len(ids), RELAY_IDS):
+            bus.send(
+                "notifications",
+                u=user_id,
+                c=change,
+                ids=[str(i) for i in ids[start : start + RELAY_IDS]],
+            )
 
 
 @event.listens_for(Session, "after_soft_rollback")
@@ -171,9 +212,9 @@ def _forget(session: Session, previous: SessionTransaction) -> None:
 # --- the stream -----------------------------------------------------------------------
 
 
-async def _unread(sub: Subscriber) -> int | None:
-    """The unread count, or None when the login or key is not valid any more (or that
-    cannot be told: fails closed)."""
+async def _unread(sub: Subscriber) -> tuple[int, frozenset[str]] | None:
+    """The unread count and the permissions in force, or None when the login or key is
+    not valid any more (or that cannot be told: fails closed)."""
     try:
         async with get_sessionmaker()() as db:
             granted = await standing.current_permissions(
@@ -190,7 +231,7 @@ async def _unread(sub: Subscriber) -> int | None:
                 .select_from(Notification)
                 .where(Notification.user_id == sub.user_id, Notification.read_at.is_(None))
             )
-            return int(count.scalar_one())
+            return int(count.scalar_one()), frozenset(granted)
     except Exception as exc:
         log.warning("Notification stream check failed: %s", type(exc).__name__)
         return None
@@ -207,10 +248,15 @@ async def pump(sub: Subscriber, emit: Emit) -> None:
             if sub.ended:
                 return
             overflow, changes = sub.take()
-            unread = await _unread(sub)
-            if unread is None:
+            moved, sub.runs = list(sub.runs), {}
+            found = await _unread(sub)
+            if found is None:
                 await emit(sse_event("revoked", {}))
                 return
+            unread, granted = found
+            if _RUN_READERS <= granted:
+                for run_id in moved:
+                    await emit(sse_event("evaluation.progress", {"run_id": str(run_id)}))
             if sent is None or overflow or (unread != sent and not changes):
                 await emit(sse_event("notifications.sync", {"unread": unread}))
             for change, ids in changes:

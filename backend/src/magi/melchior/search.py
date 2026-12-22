@@ -51,7 +51,9 @@ REASON_SEMANTIC = "semantic"
 REASON_ENTITY = "entity"
 REASONS = (REASON_EXACT, REASON_SEMANTIC, REASON_ENTITY)
 
+# What a search request of the API may ask for, and what the assembly of a context may.
 MAX_LIMIT = 50
+MAX_CONTEXT_LIMIT = 200
 SNIPPET_CHARS = 240
 MAX_LITERALS = 10
 MAX_TERMS = 20
@@ -458,7 +460,7 @@ async def search(
     ``query_vector`` is the query embedding computed beforehand, so the caller can run
     the model outside any database transaction."""
     settings = instance_settings.effective()
-    limit = max(1, min(request.limit, MAX_LIMIT))
+    limit = max(1, min(request.limit, MAX_CONTEXT_LIMIT))
     n = max(settings.search_branch_limit, limit)
     scope = _Scope(user_id, include_shared, request)
     analysis = analyze(request.query)

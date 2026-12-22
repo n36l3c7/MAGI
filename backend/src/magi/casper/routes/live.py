@@ -1,8 +1,8 @@
 """Live channel of a session: the event stream, the draft and the floor.
 
 Any reader of a session may listen; drafting needs the ``write`` level. The floor is
-checked and changed under the session row lock (``magi.casper.floor``); drafts stay in
-memory (``magi.casper.live``) and are never stored, logged or audited.
+checked and changed under the session row lock (``magi.casper.floor``); a draft is
+kept only while it is being typed (``magi.casper.live``), never logged or audited.
 
 An API key may read the event stream of a session its owner may read; the draft and floor
 routes refuse it (``magi.casper.api_keys``).
@@ -13,11 +13,11 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
-from pydantic import StringConstraints
+from pydantic import AfterValidator, StringConstraints
 
 from magi.casper import floor, instance_settings, live, permissions, session_access
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
-from magi.casper.schemas import MESSAGE_MAX_LENGTH, StrictModel
+from magi.casper.schemas import MESSAGE_MAX_LENGTH, StrictModel, no_nul
 from magi.casper.sse import Emit, EventStreamResponse
 from magi.orchestrator import store
 
@@ -42,7 +42,7 @@ AccessMark = Annotated[live.Mark, Depends(access_mark)]
 
 class DraftPut(StrictModel):
     # Empty clears the text but keeps the floor.
-    text: Annotated[str, StringConstraints(max_length=MESSAGE_MAX_LENGTH)]
+    text: Annotated[str, StringConstraints(max_length=MESSAGE_MAX_LENGTH), AfterValidator(no_nul)]
 
 
 def _streaming_conflict() -> Exception:
@@ -131,6 +131,7 @@ async def put_draft(
         state, _ = await floor.claim(db, chat, ctx.user.id, now, until=until)
     except floor.FloorTaken as exc:
         raise exc.http() from None
+    await live.save_draft(db, session_id, ctx.user.id, body.text)
     await db.commit()
     live.hub.floor_changed(session_id, state, clock)
     live.hub.set_draft(session_id, ctx.user.id, body.text)
@@ -145,6 +146,7 @@ async def delete_draft(
     hold of a streaming answer stays until the answer ends."""
     chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
     released = floor.release(chat, ctx.user.id, draft_hold_only=True)
+    await live.save_draft(db, session_id, ctx.user.id, "")
     await db.commit()
     live.hub.clear_draft(session_id, ctx.user.id)
     if released:
@@ -170,6 +172,7 @@ async def take_floor(
         raise _streaming_conflict()
     until = now + timedelta(seconds=instance_settings.effective().floor_idle_seconds)
     state, _ = await floor.claim(db, chat, ctx.user.id, now, until=until, force=True)
+    await live.drop_others_drafts(db, session_id, ctx.user.id)
     await db.commit()
     live.hub.floor_changed(session_id, state, clock)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

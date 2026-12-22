@@ -2,15 +2,33 @@
 
 A file lives at ``<data_dir>/originals/<aa>/<bb>/<sha256>``. The path is derived only
 from the SHA-256 of the bytes, never from anything the client sent.
+
+A file is removed only through ``file_removals``: asked for in the transaction that deletes
+its document, done after the commit and tried again (at start-up, then every hour) until it
+succeeds. While a backup reads the files none is removed (``REMOVALS_LOCK``).
 """
 
 import hashlib
+import logging
 import os
 import re
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 
+import anyio.to_thread
+from sqlalchemy import delete, exists, func, literal_column, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from magi.config import get_settings
+from magi.db import get_sessionmaker
+from magi.melchior.models import Document, FileRemoval
+
+log = logging.getLogger(__name__)
+
+# PostgreSQL advisory lock: shared by who removes a file, exclusive for a backup, which
+# needs every file its database dump refers to.
+REMOVALS_LOCK = "hashtextextended('magi.originals', 0)"
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
@@ -39,6 +57,77 @@ def resolve(stored_path: str) -> Path | None:
     root = _root()
     candidate = (root / stored_path).resolve()
     return candidate if candidate.is_relative_to(root) else None
+
+
+async def lock_path(db: AsyncSession, stored_path: str) -> None:
+    """Serialize storing a file for a new document with removing it, until the transaction
+    of ``db`` ends."""
+    await db.execute(
+        select(func.pg_advisory_xact_lock(func.hashtextextended(f"original:{stored_path}", 0)))
+    )
+
+
+def remove(stored_path: str) -> None:
+    """Delete a stored original, if it is there. Blocking: call from a worker thread."""
+    path = resolve(stored_path)
+    if path is not None:
+        path.unlink(missing_ok=True)
+
+
+async def ask_removal(db: AsyncSession, paths: Iterable[str]) -> None:
+    """Have the files removed after the transaction of ``db``, if nothing uses them then."""
+    db.add_all(FileRemoval(path=path) for path in sorted(set(paths)))
+    await db.flush()
+
+
+async def abandon(db: AsyncSession, stored_path: str) -> None:
+    """Undo the transaction of ``db``, which was to save the document of a file already
+    stored, and have the file removed if nothing uses it. Never raises."""
+    try:
+        await db.rollback()
+        await ask_removal(db, [stored_path])
+        await db.commit()
+    except Exception as exc:
+        log.warning("A stored file may have been left behind: %s", type(exc).__name__)
+
+
+async def run_removals() -> int:
+    """Remove the files waiting for it that no document uses (files are stored by content:
+    another document may have the same). One that cannot be removed now keeps its row and
+    does not hold up the others. Returns how many rows were worked off."""
+    async with get_sessionmaker()() as db:
+        waiting = list(
+            (await db.execute(select(FileRemoval.id).order_by(FileRemoval.id))).scalars()
+        )
+    done = 0
+    for removal_id in waiting:
+        try:
+            async with get_sessionmaker()() as db:
+                free = select(func.pg_try_advisory_xact_lock_shared(literal_column(REMOVALS_LOCK)))
+                if not (await db.execute(free)).scalar_one():
+                    log.info("A backup is running: files are removed later")
+                    break
+                path = (
+                    await db.execute(
+                        select(FileRemoval.path)
+                        .where(FileRemoval.id == removal_id)
+                        .with_for_update(skip_locked=True)
+                    )
+                ).scalar_one_or_none()
+                if path is None:  # another process has it
+                    continue
+                # An import of the same bytes must not rely on a file about to go.
+                await lock_path(db, path)
+                # access: internal — whether any document at all uses the file; only acted on
+                used = select(exists().where(Document.original_path == path))
+                if not (await db.execute(used)).scalar_one():
+                    await anyio.to_thread.run_sync(remove, path)
+                await db.execute(delete(FileRemoval).where(FileRemoval.id == removal_id))
+                await db.commit()
+                done += 1
+        except Exception as exc:
+            log.warning("An original file could not be removed yet: %s", type(exc).__name__)
+    return done
 
 
 def store(data: bytes) -> tuple[str, str]:

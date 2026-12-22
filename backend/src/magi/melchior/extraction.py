@@ -25,12 +25,15 @@ from pypdf import PdfReader
 from magi.melchior.formats import FormatError, StructuredImport, detect_and_parse
 from magi.melchior.formats.base import (
     FORMAT_IOC_LIST,
+    FORMAT_STIX,
+    Markings,
     Notice,
     marked_tlp,
-    marked_tlp_in_json,
     notice,
-    stricter,
+    read_markings,
+    read_markings_in_json,
 )
+from magi.melchior.formats.stix import without_unused_markings
 
 log = logging.getLogger(__name__)
 
@@ -111,9 +114,11 @@ class Extracted:
     ocr: dict[str, Any] | None = None
     structured: StructuredImport | None = None
     warnings: tuple[Notice, ...] = ()
-    # The strictest ``TLP:...`` written anywhere in the file's text (untrusted: see the
-    # import route for what it may do).
+    # The strictest ``TLP:...`` marking of the file's text (untrusted: see the import
+    # route for what it may do), and the strictest one only mentioned in a sentence.
     text_tlp: str | None = None
+    tlp_mention: str | None = None
+    tlp_passage: str = ""
 
 
 def clean_filename(raw: str | None) -> str:
@@ -310,6 +315,7 @@ def _finish(
             note = f"{NO_TEXT_NOTE} {ocr_note or 'OCR found no text on the pages.'}"
         elif pdf is not None and pdf.ocr_partial and pdf.ocr_note:
             note = pdf.ocr_note
+    markings = read_markings(text)
     return Extracted(
         mime=mime,
         text=text,
@@ -319,7 +325,9 @@ def _finish(
         warnings=(notice("ocr_memory_limit", pages=pdf.ocr_memory_pages, limit_mb=memory_mb),)
         if pdf is not None and pdf.ocr_memory_pages
         else (),
-        text_tlp=marked_tlp(text),
+        text_tlp=markings.level,
+        tlp_mention=markings.mention,
+        tlp_passage=markings.passage,
     )
 
 
@@ -333,16 +341,23 @@ def _structured(filename: str, mime: str, data: bytes) -> Extracted:
             raise ExtractionError(exc.code, exc.message) from None
         if parsed is not None:
             # The original text, not the rendering: that leaves things out.
-            text_tlp = marked_tlp(text)
-            if parsed.format != FORMAT_IOC_LIST:
-                text_tlp = stricter(text_tlp, marked_tlp_in_json(json.loads(text)))
+            if parsed.format == FORMAT_IOC_LIST:
+                # A list of indicators has no sentences: any marking counts.
+                markings = Markings(level=marked_tlp(text))
+            else:
+                decoded = json.loads(text)
+                if parsed.format == FORMAT_STIX:
+                    decoded = without_unused_markings(decoded)
+                markings = read_markings_in_json(decoded)
             return Extracted(
                 mime=mime,
                 text=normalize_text(parsed.markdown),
                 text_source="structured",
                 structured=parsed,
                 warnings=tuple(parsed.warnings),
-                text_tlp=text_tlp,
+                text_tlp=markings.level,
+                tlp_mention=markings.mention,
+                tlp_passage=markings.passage,
             )
     if mime in _STRUCTURED_ONLY:
         raise ExtractionError(

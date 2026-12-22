@@ -11,15 +11,16 @@ import json
 import re
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
-from contextlib import aclosing
-from datetime import datetime
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import aclosing, asynccontextmanager
+from datetime import datetime, timedelta
 from typing import Any
 
 import anyio
+from sqlalchemy import delete, func, insert
 
 from magi.balthasar.dispatch import dispatch
-from magi.balthasar.models import UsageEvent, UsagePurpose
+from magi.balthasar.models import ModelCallInFlight, UsageEvent, UsagePurpose
 from magi.balthasar.registry import ProviderLease
 from magi.balthasar.types import (
     ChatRequest,
@@ -32,6 +33,10 @@ from magi.balthasar.types import (
 from magi.casper import budget
 from magi.db import get_sessionmaker
 from magi.orchestrator import prompt
+
+# A call still marked in flight this long after its time ran out belongs to a process that
+# died.
+_IN_FLIGHT_GRACE = timedelta(minutes=1)
 
 _FENCE = re.compile(r"\A```[a-zA-Z]*\s*\n(.*)\n?```\Z", re.DOTALL)
 
@@ -76,6 +81,36 @@ async def _record(
         await db.commit()
 
 
+@asynccontextmanager
+async def _in_flight(
+    provider_id: str, request: ChatRequest, purpose: UsagePurpose, timeout_seconds: float
+) -> AsyncIterator[None]:
+    """Count the call in the budget's worst case, for every process, while it runs."""
+    async with get_sessionmaker()() as db:
+        call_id = (
+            await db.execute(
+                insert(ModelCallInFlight)
+                .values(
+                    provider_id=provider_id,
+                    model=request.model,
+                    purpose=purpose.value,
+                    max_tokens=request.max_tokens,
+                    expires_at=func.now() + timedelta(seconds=timeout_seconds) + _IN_FLIGHT_GRACE,
+                )
+                .returning(ModelCallInFlight.id)
+            )
+        ).scalar_one()
+        await db.execute(delete(ModelCallInFlight).where(ModelCallInFlight.expires_at < func.now()))
+        await db.commit()
+    try:
+        yield
+    finally:
+        with anyio.CancelScope(shield=True):
+            async with get_sessionmaker()() as db:
+                await db.execute(delete(ModelCallInFlight).where(ModelCallInFlight.id == call_id))
+                await db.commit()
+
+
 async def complete(
     lease: ProviderLease,
     request: ChatRequest,
@@ -93,6 +128,30 @@ async def complete(
     ``ProviderError`` on failure (a timeout included)."""
     provider_id = lease.config.id
     await budget.enforce(provider_id, now)
+    # Counted from here on: its own check above does not count it.
+    async with _in_flight(provider_id, request, purpose, timeout_seconds):
+        return await _send(
+            lease,
+            request,
+            items,
+            purpose=purpose,
+            user_id=user_id,
+            now=now,
+            timeout_seconds=timeout_seconds,
+        )
+
+
+async def _send(
+    lease: ProviderLease,
+    request: ChatRequest,
+    items: Callable[[], Awaitable[Sequence[ContextItem]]],
+    *,
+    purpose: UsagePurpose,
+    user_id: uuid.UUID | None,
+    now: datetime,
+    timeout_seconds: float,
+) -> str:
+    provider_id = lease.config.id
     checked = await items()
     parts: list[str] = []
     usage: Usage | None = None

@@ -2,6 +2,7 @@
 
 import enum
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
@@ -9,18 +10,22 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     DateTime,
     ForeignKey,
     Identity,
     Index,
     Integer,
+    SQLColumnExpression,
     String,
     Text,
     UniqueConstraint,
     func,
+    or_,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR, UUID, array
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from magi.balthasar.models import ProviderRow  # noqa: F401  (registers "providers")
@@ -122,6 +127,9 @@ class User(Base):
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Deleted account (``magi.casper.user_deletion``): the row stays as a tombstone, inactive
+    # and without name or credentials, for what still refers to it. Never usable again.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     role: Mapped[Role] = relationship(lazy="raise")
 
@@ -288,6 +296,38 @@ class ChatSession(Base):
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the session of a deleted user passed to its present owner.
+    owner_transferred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Whose personal documents were acknowledged when the session was shared. NULL: the
+    # owner's, as long as that is who shared it. Empty: nobody's (the owner was deleted).
+    acknowledged_author_ids: Mapped[list[uuid.UUID] | None] = mapped_column(
+        ARRAY(UUID(as_uuid=True))
+    )
+
+    @hybrid_property
+    def acknowledged_authors(self) -> Sequence[uuid.UUID]:
+        """An answer is not withheld from a reader because of personal documents of these
+        users: they accepted it when they shared the session. What a deleted owner accepted
+        ends with their account, and a new owner has accepted nothing yet."""
+        if self.acknowledged_author_ids is None:
+            return (self.owner_id,)
+        return tuple(self.acknowledged_author_ids)
+
+    @acknowledged_authors.inplace.expression
+    @classmethod
+    def _acknowledged_authors_sql(cls) -> ColumnElement[Sequence[uuid.UUID]]:
+        return func.coalesce(cls.acknowledged_author_ids, array([cls.owner_id]))
+
+    def owned_at(self, created_at: datetime) -> bool:
+        """Whether an answer created then was asked under the present owner. One from before
+        the transfer stays, for the new owner, what it was for the participant they were:
+        taking over a session shows them nothing that was withheld."""
+        return self.owner_transferred_at is None or created_at > self.owner_transferred_at
+
+    @classmethod
+    def owned_at_sql(cls, created_at: SQLColumnExpression[datetime]) -> ColumnElement[bool]:
+        """``owned_at`` in SQL."""
+        return or_(cls.owner_transferred_at.is_(None), created_at > cls.owner_transferred_at)
 
 
 class SessionTemplate(Base):
@@ -426,8 +466,8 @@ class Message(Base):
     )
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False)
-    # Who asked: set on user messages (the session owner or a participant). Users are
-    # deactivated, never deleted, so who asked is never lost.
+    # Who asked: set on user messages (the session owner or a participant). A
+    # deleted user keeps a row, so who asked is never taken for somebody else.
     author_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT")
     )

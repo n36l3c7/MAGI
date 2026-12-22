@@ -10,7 +10,15 @@ from sqlalchemy.exc import IntegrityError
 from magi.casper import accounts, audit, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
-from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
+from magi.casper.deps import (
+    AuthContext,
+    DbSession,
+    api_error,
+    hold_account,
+    hold_managers,
+    require,
+    require_any,
+)
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination, raise_service_error
 from magi.casper.schemas import Page, PermissionOut, RoleBriefOut, RoleCreate, RoleOut, RoleUpdate
@@ -37,7 +45,11 @@ def _name_taken() -> Exception:
 
 
 async def _user_count(db: DbSession, role_id: uuid.UUID) -> int:
-    stmt = select(func.count()).select_from(User).where(User.role_id == role_id)
+    stmt = (
+        select(func.count())
+        .select_from(User)
+        .where(User.role_id == role_id, User.deleted_at.is_(None))
+    )
     return int((await db.execute(stmt)).scalar_one())
 
 
@@ -60,6 +72,16 @@ def _within(ctx: AuthContext, required: list[str]) -> None:
         accounts.ensure_within(ctx.permissions, required)
     except AuthServiceError as exc:
         raise_service_error(exc)
+
+
+def _check_deleters(wanted: list[str]) -> None:
+    """Deleting starts from the user list, which only holders of ``users.manage`` see."""
+    if permissions.USERS_DELETE in wanted and permissions.USERS_MANAGE not in wanted:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "delete_requires_manage",
+            "A role with users.delete also needs users.manage",
+        )
 
 
 def _check_admin_locked(role: Role, new_permissions: list[str]) -> None:
@@ -88,7 +110,12 @@ async def list_roles(
     """Full roles (permissions, member counts) for ``roles.manage``; id, name, description
     and ``is_system`` only for holders of ``users.manage`` alone."""
     total = int((await db.execute(select(func.count()).select_from(Role))).scalar_one())
-    counts = select(User.role_id, func.count().label("n")).group_by(User.role_id).subquery()
+    counts = (
+        select(User.role_id, func.count().label("n"))
+        .where(User.deleted_at.is_(None))  # as in ``_user_count``
+        .group_by(User.role_id)
+        .subquery()
+    )
     rows = (
         await db.execute(
             select(Role, func.coalesce(counts.c.n, 0))
@@ -123,7 +150,9 @@ async def list_roles(
 
 @router.post("/roles", status_code=status.HTTP_201_CREATED)
 async def create_role(body: RoleCreate, ctx: Manager, db: DbSession) -> RoleOut:
+    _check_deleters(body.permissions)
     _within(ctx, body.permissions)
+    await hold_account(db, ctx)
     role = Role(
         name=body.name,
         description=body.description,
@@ -157,7 +186,9 @@ async def get_role(role_id: uuid.UUID, _: Manager, db: DbSession) -> RoleOut:
 
 @router.patch("/roles/{role_id}")
 async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: DbSession) -> RoleOut:
-    holders = await accounts.lock_managers(db)
+    if body.permissions is not None:
+        _check_deleters(body.permissions)
+    holders = await hold_managers(db, ctx)
     role = (
         await db.execute(select(Role).where(Role.id == role_id).with_for_update())
     ).scalar_one_or_none()
@@ -215,7 +246,7 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
 
 @router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_role(role_id: uuid.UUID, ctx: Manager, db: DbSession) -> Response:
-    holders = await accounts.lock_managers(db)
+    holders = await hold_managers(db, ctx)
     role = (
         await db.execute(select(Role).where(Role.id == role_id).with_for_update())
     ).scalar_one_or_none()

@@ -7,6 +7,7 @@ counts are bounded, and nothing is ever fetched. Parsers are pure functions of t
 
 import re
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -86,6 +87,9 @@ WARNINGS: dict[str, str] = {
         "The text is marked TLP:{file}: a marking in the text can raise the level but not "
         "lower it below the default"
     ),
+    "tlp_mention_found": (
+        "The text mentions TLP:{level} inside a sentence, which does not set the level: {passage}"
+    ),
     "ocr_memory_limit": (
         "OCR ran out of its {limit_mb} MB of memory on {pages} page(s), which were not read"
     ),
@@ -135,20 +139,123 @@ def marked_tlp(text: str) -> str | None:
     return found
 
 
-def marked_tlp_in_json(data: Any) -> str | None:
-    """``marked_tlp`` over every string of a decoded JSON document (escapes undone)."""
-    strings: list[str] = []
+# --- markings that set a level, and mere mentions --------------------------------------
+#
+# A marking in free text counts when it stands alone: its line holds nothing else (but
+# decoration and words like "Classification"), or opens with it and says very little more,
+# or it is set apart on one of the first or last lines or in the front matter, where
+# headers and footers are. A marking inside a sentence is only reported.
+
+EDGE_LINES = 5
+PASSAGE_CHARS = 160
+# A line longer than this is prose, whatever it holds.
+_MARKING_LINE_CHARS = 200
+_EDGE_WORDS = 6
+_OPENING_WORDS = 3
+_LABEL_WORDS = frozenset(
+    "classification classificazione classified classificato confidential confidenziale "
+    "distribution distribuzione level livello light marcatura marking protocol riservato "
+    "sensitivity strictly tlp traffic".split()
+)
+_WORD = re.compile(r"[^\W_]+")
+_DECORATION = " \t\r*_`~#>\"'\u00ad\u200b\u200c\u200d\u2060\ufeff"
+_BEFORE = frozenset("|,;:.!?()[]{}<>/\\-=+\u00b7\u2022\u2013\u2014")
+_AFTER = _BEFORE - frozenset(".!?")
+
+
+@dataclass(frozen=True, slots=True)
+class Markings:
+    # The strictest marking that stands alone: it may raise a document's level.
+    level: str | None = None
+    # The strictest one written inside a sentence, and where: it changes nothing.
+    mention: str | None = None
+    passage: str = ""
+
+    def merge(self, other: "Markings") -> "Markings":
+        worst = stricter(self.mention, other.mention)
+        return Markings(
+            stricter(self.level, other.level),
+            worst,
+            self.passage if worst == self.mention else other.passage,
+        )
+
+
+def _name(match: re.Match[str]) -> str:
+    name = "amber_strict" if match.group(1) else match.group(2).lower()
+    return "clear" if name == "white" else name
+
+
+def _stands_alone(line: str, start: int, end: int, *, edge: bool) -> bool:
+    """Whether the marking at ``line[start:end]`` is a label and not part of a sentence."""
+    if len(line) > _MARKING_LINE_CHARS:
+        return False
+    words = [w for w in _WORD.findall(_TLP_MARKING.sub(" ", line)) if w.lower() not in _LABEL_WORDS]
+    if not words:
+        return True
+    before = line[:start].rstrip(_DECORATION)
+    after = line[end:].lstrip(_DECORATION)
+    if (
+        not before.strip("([{|-")
+        and len(words) <= _OPENING_WORDS
+        and not line.rstrip(_DECORATION).endswith((".", "!", "?"))
+    ):
+        return True
+    set_apart = not before or before[-1] in _BEFORE or not after or after[0] in _AFTER
+    return edge and set_apart and len(words) <= _EDGE_WORDS
+
+
+def read_markings(text: str) -> Markings:
+    """The ``TLP:...`` markings of a text, told apart from mentions in its sentences."""
+    matches = list(_TLP_MARKING.finditer(text))
+    if not matches:
+        return Markings()
+    lines = text.split("\n")
+    starts = [0]
+    for line in lines[:-1]:
+        starts.append(starts[-1] + len(line) + 1)
+    filled = [i for i, line in enumerate(lines) if line.strip()]
+    edges = {*filled[:EDGE_LINES], *filled[-EDGE_LINES:]}
+    if filled and lines[filled[0]].strip() == "---":
+        for i in filled[1:]:
+            edges.add(i)
+            if lines[i].strip() == "---":
+                break
+        else:
+            edges = {*filled[:EDGE_LINES], *filled[-EDGE_LINES:]}
+    found = Markings()
+    for match in matches:
+        first = bisect_right(starts, match.start()) - 1
+        last = bisect_right(starts, match.end() - 1) - 1
+        begin, stop = starts[first], starts[last] + len(lines[last])
+        level = _name(match)
+        alone = stop - begin <= _MARKING_LINE_CHARS and _stands_alone(
+            text[begin:stop],
+            match.start() - begin,
+            match.end() - begin,
+            edge=first in edges or last in edges,
+        )
+        if alone:
+            found = found.merge(Markings(level=level))
+        elif found.mention is None or stricter(found.mention, level) != found.mention:
+            left = max(begin, match.start() - PASSAGE_CHARS // 3)
+            passage = clean(text[left : min(stop, left + PASSAGE_CHARS)], PASSAGE_CHARS)
+            found = found.merge(Markings(mention=level, passage=passage))
+    return found
+
+
+def read_markings_in_json(data: Any) -> Markings:
+    """``read_markings`` over every string of a decoded JSON document, each on its own."""
+    found = Markings()
     stack = [data]
     while stack:
         node = stack.pop()
         if isinstance(node, str):
-            strings.append(node)
+            found = found.merge(read_markings(node))
         elif isinstance(node, dict):
-            stack.extend(node.keys())
-            stack.extend(node.values())
+            stack.extend(reversed([x for item in node.items() for x in item]))
         elif isinstance(node, list):
-            stack.extend(node)
-    return marked_tlp("\0".join(strings))  # no marking spans two strings
+            stack.extend(reversed(node))
+    return found
 
 
 def tlp_label(name: str) -> str:

@@ -8,12 +8,12 @@ viewer may see the session at all.
 """
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from sqlalchemy import Select, and_, distinct, exists, func, not_, or_, select, union
+from sqlalchemy import Select, and_, any_, distinct, exists, func, not_, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -193,20 +193,20 @@ async def answers_with_unreadable_sources(
     message_ids: Sequence[uuid.UUID],
     viewer: Viewer,
     *,
-    acknowledged_author: uuid.UUID | None = None,
+    acknowledged_authors: Collection[uuid.UUID] = (),
 ) -> set[uuid.UUID]:
     """Of ``message_ids``, the answers whose provenance closure (their own context and
     the history they were built on, see ``provenance_of``) holds at least one document
     ``viewer`` may not read, in one query. Personal documents of
-    ``acknowledged_author`` (the owner of a shared session, who acknowledged them when
-    sharing) do not count."""
+    ``acknowledged_authors`` (``ChatSession.acknowledged_authors``: they acknowledged them
+    when sharing the session) do not count."""
     if not message_ids:
         return set()
     rows = _provenance_rows(message_ids)
     found = await db.execute(
         select(rows.c.message_id)
         .join(Document, Document.id == rows.c.document_id)
-        .where(_hidden(viewer, acknowledged_author))
+        .where(_hidden(viewer, acknowledged_authors))
         .distinct()
     )
     return set(found.scalars())
@@ -220,10 +220,11 @@ async def withheld_answers(
     answers = [m.id for m in messages if m.role == "assistant"]
     if chat.owner_id != viewer.user_id:
         # An answer built from material this reader may not read is withheld, except
-        # for the owner's personal documents (acknowledged when the session was
-        # shared); so is an answer still streaming (its sources are not saved yet).
+        # for the personal documents acknowledged when the session was shared (the
+        # owner's, see ``ChatSession.acknowledged_authors``); so is an answer still
+        # streaming (its sources are not saved yet).
         withheld = await answers_with_unreadable_sources(
-            db, answers, viewer, acknowledged_author=chat.owner_id
+            db, answers, viewer, acknowledged_authors=chat.acknowledged_authors
         )
         withheld |= {
             m.id
@@ -234,13 +235,20 @@ async def withheld_answers(
     # The owner reads their own answers as before. An answer a participant asked may
     # hold material the owner may not read (shared documents without
     # ``documents.read_shared``): the same rule as for any other reader. An answer
-    # whose asker is unknown is not taken for the owner's. A narrower key of the owner is
-    # checked on every answer.
+    # whose asker is unknown is not taken for the owner's, nor is one from before they
+    # became the owner. A narrower key of the owner is checked on every answer.
     others = answers
     if not viewer.narrowed:
         askers = await store.answer_askers(db, answers)
-        others = [a for a in answers if askers.get(a) != chat.owner_id]
-    withheld = await answers_with_unreadable_sources(db, others, viewer)
+        others = [
+            m.id
+            for m in messages
+            if m.role == "assistant"
+            and (askers.get(m.id) != chat.owner_id or not chat.owned_at(m.created_at))
+        ]
+    withheld = await answers_with_unreadable_sources(
+        db, others, viewer, acknowledged_authors=chat.acknowledged_authors
+    )
     withheld |= {
         m.id for m in messages if m.id in others and m.status == MessageStatus.STREAMING.value
     }
@@ -254,10 +262,10 @@ def answer_not_withheld(viewer: Viewer) -> ColumnElement[bool]:
     readable = _readable(viewer)
     is_owner = ChatSession.owner_id == viewer.user_id
     acknowledged = and_(
-        Document.author_id == ChatSession.owner_id,
+        Document.author_id == any_(ChatSession.acknowledged_authors),
         Document.visibility == DocumentVisibility.PERSONAL.value,
     )
-    hidden = and_(not_(readable), or_(is_owner, not_(acknowledged)))
+    hidden = and_(not_(readable), not_(acknowledged))
     item = aliased(MessageContextItem)
     unreadable_provenance = or_(
         exists(
@@ -285,20 +293,21 @@ def answer_not_withheld(viewer: Viewer) -> ColumnElement[bool]:
     )
     withheld = or_(Message.status == MessageStatus.STREAMING.value, unreadable_provenance)
     if not viewer.narrowed:
-        withheld = and_(not_(and_(is_owner, asked_by_owner)), withheld)
+        own = and_(is_owner, asked_by_owner, ChatSession.owned_at_sql(Message.created_at))
+        withheld = and_(not_(own), withheld)
     return not_(withheld)
 
 
-def _hidden(viewer: Viewer, acknowledged_author: uuid.UUID | None) -> ColumnElement[bool]:
+def _hidden(viewer: Viewer, acknowledged_authors: Collection[uuid.UUID]) -> ColumnElement[bool]:
     """Documents ``viewer`` may not read, except personal documents of
-    ``acknowledged_author``: the rule that withholds an answer."""
+    ``acknowledged_authors``: the rule that withholds an answer."""
     hidden = not_(_readable(viewer))
-    if acknowledged_author is not None:
+    if acknowledged_authors:
         hidden = and_(
             hidden,
             not_(
                 and_(
-                    Document.author_id == acknowledged_author,
+                    Document.author_id.in_(acknowledged_authors),
                     Document.visibility == DocumentVisibility.PERSONAL.value,
                 )
             ),
@@ -311,7 +320,7 @@ async def documents_hidden_from(
     document_ids: Sequence[uuid.UUID],
     viewer: Viewer,
     *,
-    acknowledged_author: uuid.UUID | None = None,
+    acknowledged_authors: Collection[uuid.UUID] = (),
 ) -> bool:
     """Whether at least one of ``document_ids`` (the provenance of an answer still being
     written) is a document ``viewer`` may not read: the same rule as
@@ -320,7 +329,7 @@ async def documents_hidden_from(
         return False
     found = await db.execute(
         select(Document.id)
-        .where(Document.id.in_(list(document_ids)), _hidden(viewer, acknowledged_author))
+        .where(Document.id.in_(list(document_ids)), _hidden(viewer, acknowledged_authors))
         .limit(1)
     )
     return found.first() is not None

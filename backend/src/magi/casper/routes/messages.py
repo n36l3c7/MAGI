@@ -4,8 +4,8 @@ Reading follows the session rule (``magi.casper.session_access``). Asking needs 
 ``write`` level (the owner, or a participant with ``sessions.collaborate``) and the
 floor: retrieval then acts with the identity and permissions of whoever asks. The answer
 runs on the server (``magi.casper.live``): the asker's stream is one more listener, and
-closing it does not stop the answer; only ``stop`` does. The request's database session
-is closed before streaming starts.
+closing it does not stop the answer; only ``stop`` does (wherever the answer runs). The
+request's database session is closed before streaming starts.
 """
 
 import uuid
@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 
 from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
 from magi.casper import budget, floor, instance_settings, live, permissions, session_access
-from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
+from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_account, require
 from magi.casper.models import Message, MessageStatus, SessionVisibility, User
 from magi.casper.routes.common import Pagination
 from magi.casper.routes.live import AccessMark
@@ -63,7 +63,7 @@ async def list_messages(
     ).scalar_one()
     rows = (
         await db.execute(
-            select(Message, User.display_name)
+            select(Message, User.display_name, User.deleted_at)
             .outerjoin(User, User.id == Message.author_id)
             .where(Message.session_id == session_id)
             .order_by(Message.seq)
@@ -71,8 +71,12 @@ async def list_messages(
             .offset(page.offset)
         )
     ).all()
-    messages = [m for m, _ in rows]
-    authors = {m.id: name for m, name in rows}
+    messages = [m for m, _, _ in rows]
+    authors = {m.id: (name, gone is not None) for m, name, gone in rows}
+    # The question of the first answer may be on the page before.
+    askers = await store.answer_askers(db, [m.id for m in messages if m.role == "assistant"])
+    askers |= {m.id: m.author_id for m in messages if m.role == "user"}
+    people = await store.people_of(db, askers.values())
     viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     answers = [m.id for m in messages if m.role == "assistant"]
     # Citations come back filtered for the caller in SQL: a personal source of the
@@ -89,7 +93,11 @@ async def list_messages(
 
     def out(m: Message) -> MessageOut:
         base = MessageOut.model_validate(m).model_copy(
-            update={"author_display_name": authors.get(m.id)}
+            update={
+                "author_display_name": authors[m.id][0],
+                "author_deleted": authors[m.id][1],
+                "asked_by": live.asked_by(askers.get(m.id), people.get(askers.get(m.id))),
+            }
         )
         if m.id in redacted:
             # Nothing that tells the size, timing or ending of the withheld text.
@@ -162,6 +170,8 @@ async def post_message(
     settings = instance_settings.effective()
     lease: ProviderLease | None = None
     try:
+        # Serializes concurrent starts of the same user across sessions (the cap below).
+        await hold_account(db, ctx, alone=True)
         found = await session_access.load(db, ctx, session_id, lock=True)
         session_access.require_write(found)
         chat = found.chat
@@ -190,9 +200,7 @@ async def post_message(
             cutoff=now - timedelta(seconds=settings.chat_stream_stale_seconds),
             session_id=chat.id,
         )
-        # One streaming answer per session and a cap per asking user. The user row lock
-        # serializes concurrent starts of the same user across sessions.
-        await db.execute(select(User.id).where(User.id == ctx.user.id).with_for_update())
+        # One streaming answer per session and a cap per asking user.
         if await store.count_user_streaming(db, ctx.user.id) >= settings.chat_max_streams_per_user:
             raise api_error(
                 status.HTTP_429_TOO_MANY_REQUESTS,
@@ -217,15 +225,22 @@ async def post_message(
             raise exc.http() from None
         question = await db.get(Message, opened.user_message_id)
         assert question is not None  # noqa: S101 - flushed by open_turn
-        message = live.message_payload(
-            MessageOut.model_validate(question).model_copy(
-                update={"author_display_name": ctx.user.display_name}
-            )
+        message = live.question_payload(question, store.Person(ctx.user.display_name))
+        people = await store.people_of(db, [m.author_id for m in previous])
+        await live.save_started(
+            db,
+            message_id=opened.assistant_message_id,
+            session_id=chat.id,
+            asker_id=ctx.user.id,
+            owner_id=chat.owner_id,
+            api_key_id=None if ctx.api_key is None else ctx.api_key.id,
         )
         await db.commit()
         turn_input = TurnInput(
             session_id=chat.id,
             owner_id=chat.owner_id,
+            acknowledged_authors=chat.acknowledged_authors,
+            owner_since=chat.owner_transferred_at,
             # Retrieval acts as whoever asks, with their own permissions.
             asker_id=ctx.user.id,
             include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED),
@@ -234,13 +249,24 @@ async def post_message(
             max_tokens=settings.chat_max_tokens,
             question=body.content,
             question_message_id=opened.user_message_id,
-            previous=[PastMessage(m.id, m.role, m.content, m.status) for m in previous],
+            previous=[
+                PastMessage(
+                    m.id,
+                    m.role,
+                    m.content,
+                    m.status,
+                    people.get(m.author_id, store.Person()).display_name,
+                    m.seq,
+                )
+                for m in previous
+            ],
             # Read under the session row lock, which sharing also takes: a session cannot
             # become shared while this answer streams (sharing waits, then refuses).
             session_shared=chat.visibility == SessionVisibility.SHARED.value,
             model_knowledge=chat.model_knowledge,
             suggestions=settings.suggestions_enabled and chat.suggestions_enabled,
             instructions=chat.instructions or "",
+            asker_name=ctx.user.display_name,
             api_key=ctx.key_ref,
         )
     except BaseException:
@@ -264,6 +290,8 @@ async def post_message(
         session_id=session_id,
         message_id=opened.assistant_message_id,
         asker_id=ctx.user.id,
+        asker_name=ctx.user.display_name,
+        started_at=now,
         owner_id=turn_input.owner_id,
         clock=clock,
         api_key_id=None if ctx.api_key is None else ctx.api_key.id,
@@ -282,12 +310,15 @@ async def post_message(
     )
     answer.direct.append(mine)
     try:
+        # An answer of another process that ended just now is closed for the listeners first.
+        await live.sync_answer(session_id)
         live.hub.turn_started(answer, message, held)
         live.manager.start(turn, answer)
     except BaseException:
         if not live.manager.running(turn.message_id):
             live.hub.turn_ended(answer)
             await abort_turn(turn)
+            await answer.retire()
         raise
 
     async def stream(emit: Emit) -> None:
@@ -325,6 +356,6 @@ async def stop_message(
                 )
     finally:
         await db.close()
-    if not await live.manager.stop(message_id):
+    if not await live.stop_answer(message_id):
         raise api_error(status.HTTP_409_CONFLICT, CODE_NOT_STREAMING, "The answer is not running")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

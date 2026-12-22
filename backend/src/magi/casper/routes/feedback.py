@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from magi.casper import audit, notify, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, require
+from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_account, require
 from magi.casper.models import (
     FEEDBACK_NOTE_MAX_CHARS,
     AnswerFeedback,
@@ -126,6 +126,7 @@ async def put_feedback(
     db: DbSession,
     clock: ClockDep,
 ) -> MyFeedbackOut:
+    await hold_account(db, ctx)
     message, chat = await _readable_answer(db, ctx, session_id, message_id)
     now = clock.now()
     note = body.note if body.note and body.note.strip() else None
@@ -177,6 +178,7 @@ async def put_feedback(
 async def delete_feedback(
     session_id: uuid.UUID, message_id: uuid.UUID, ctx: Member, db: DbSession, clock: ClockDep
 ) -> Response:
+    await hold_account(db, ctx)
     message, chat = await _readable_answer(db, ctx, session_id, message_id)
     removed = await db.execute(
         delete(AnswerFeedback).where(
@@ -208,12 +210,14 @@ async def list_feedback(
     provider: Annotated[str | None, Query(max_length=64)] = None,
     from_: Annotated[str | None, Query(alias="from", max_length=40)] = None,
     to: Annotated[str | None, Query(max_length=40)] = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
 ) -> FeedbackListOut:
     viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     filters = feedback_queries.FeedbackFilters(
         rating=rating,
         reason=reason,
         provider=provider,
+        text=(q or "").strip() or None,
         since=_bound(from_, upper=False),
         until=_bound(to, upper=True),
     )

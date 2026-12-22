@@ -71,11 +71,17 @@ def create(
     if head is None:
         raise BackupError("The database has not been migrated: nothing to back up")
     try:
-        # Dump first: originals are only ever added, so every file the dump refers to
-        # is still there when the files are read.
-        with tempfile.TemporaryDirectory(prefix="magi-backup-") as work:
+        # No original is removed until the files are read. Only those a document used before
+        # or after the dump are taken, so every file the dump refers to is there, and none of
+        # a document deleted earlier.
+        with (
+            database.originals_kept(),
+            tempfile.TemporaryDirectory(prefix="magi-backup-") as work,
+        ):
             dump = Path(work) / archive.DUMP
+            originals = database.original_paths()
             database.dump(program, dump)
+            originals |= database.original_paths()
             # mkstemp creates the file readable by its owner only.
             fd, partial = tempfile.mkstemp(dir=out.parent, prefix=".magi-backup-")
             try:
@@ -84,6 +90,7 @@ def create(
                         handle,
                         dump=dump,
                         data_dir=data_dir,
+                        originals=originals,
                         alembic_head=head,
                         passphrase=passphrase,
                     )

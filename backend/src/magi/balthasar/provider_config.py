@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken, MultiFernet
 from pydantic import SecretStr
 
 from magi.balthasar import provider_settings
@@ -35,7 +35,7 @@ ENV_BASE_URLS: dict[str, Callable[[Settings], SecretStr | None]] = {
 }
 
 
-def _fernet(provider_id: str) -> Fernet:
+def _fernet(provider_id: str) -> MultiFernet:
     return security.fernet_for(_HKDF_INFO_PREFIX + provider_id.encode("utf-8"))
 
 

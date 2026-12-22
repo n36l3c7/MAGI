@@ -45,12 +45,13 @@ class NotificationKind(enum.StrEnum):
     SHARE_REQUEST_CREATED = "share_request.created"
     SHARE_REQUEST_DECIDED = "share_request.decided"
     DOCUMENT_REVIEW_DUE = "document.review_due"
+    SESSION_OWNER_CHANGED = "session.owner_changed"
 
 
-# Switches that are not kinds and are off until the user turns them on. This one adds the
-# sessions opened to the whole team to ``session.invited``.
+# Switches that are not kinds. This one leaves the sessions opened to the whole team out of
+# ``session.invited``.
 PREF_TEAM_SHARED = "session.team_shared"
-OPT_IN_PREFERENCES: tuple[str, ...] = (PREF_TEAM_SHARED,)
+EXTRA_PREFERENCES: tuple[str, ...] = (PREF_TEAM_SHARED,)
 
 
 def _kind_check(table: str, *extra: str) -> CheckConstraint:
@@ -106,11 +107,10 @@ class Notification(Base):
 
 
 class NotificationPreference(Base):
-    """A user's switch for one kind. No row: the kind is enabled (an opt-in switch,
-    ``OPT_IN_PREFERENCES``, is off)."""
+    """A user's switch for one kind. No row: it is enabled."""
 
     __tablename__ = "notification_preferences"
-    __table_args__ = (_kind_check("notification_preferences", *OPT_IN_PREFERENCES),)
+    __table_args__ = (_kind_check("notification_preferences", *EXTRA_PREFERENCES),)
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True

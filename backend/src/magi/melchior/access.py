@@ -45,6 +45,18 @@ def visible_to(
     return and_(Document.deleted_at.is_(None), own)
 
 
+def emptied_document() -> ColumnElement[bool]:
+    """A personal document kept only as a reference (see ``magi.casper.user_deletion``): on a
+    document of a deleted user, nothing else has this shape."""
+    return and_(
+        Document.visibility == DocumentVisibility.PERSONAL.value,
+        Document.deleted_at.is_not(None),
+        Document.current_version_id.is_(None),
+        Document.original_path.is_(None),
+        Document.title == "",
+    )
+
+
 def readable_by_account() -> ColumnElement[bool]:
     """``visible_to`` for the accounts of a query instead of one caller: the active
     ``User`` (joined to their ``Role``) may read ``Document`` with the permissions they

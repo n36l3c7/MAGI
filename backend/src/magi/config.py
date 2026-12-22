@@ -40,10 +40,13 @@ def _off_or_at_least_5(value: float) -> float:
     return value
 
 
+OCR_MEMORY_MIN_MB = 256
+
+
 def _off_or_at_least_256(value: int) -> int:
     """0 (no limit) or enough memory for the OCR programs to start."""
-    if 0 < value < 256:
-        raise ValueError("must be 0 (no limit) or at least 256 MB")
+    if 0 < value < OCR_MEMORY_MIN_MB:
+        raise ValueError(f"must be 0 (no limit) or at least {OCR_MEMORY_MIN_MB} MB")
     return value
 
 
@@ -52,6 +55,11 @@ class Settings(BaseSettings):
 
     database_url: str
     secret_key: SecretStr = Field(validation_alias="MAGI_SECRET_KEY")
+    # The key before the last change: stored secrets are still read with it, never
+    # written, until ``python -m magi.cli rotate-secret-key`` has run.
+    secret_key_previous: SecretStr | None = Field(
+        default=None, validation_alias="MAGI_SECRET_KEY_PREVIOUS"
+    )
     # "production" (default) or "development" (local plain-HTTP work only).
     environment: str = Field(default="production", validation_alias="MAGI_ENVIRONMENT")
 
@@ -155,10 +163,10 @@ class Settings(BaseSettings):
     # Chunks retrieved for a question, and best chunks of a pinned document too large
     # to be sent whole.
     context_retrieved_limit: int = Field(
-        default=20, ge=1, le=50, validation_alias="MAGI_CONTEXT_RETRIEVED_LIMIT"
+        default=20, ge=1, le=200, validation_alias="MAGI_CONTEXT_RETRIEVED_LIMIT"
     )
     context_pinned_chunks: int = Field(
-        default=8, ge=1, le=50, validation_alias="MAGI_CONTEXT_PINNED_CHUNKS"
+        default=8, ge=1, le=200, validation_alias="MAGI_CONTEXT_PINNED_CHUNKS"
     )
     # Documents that may be pinned to one session.
     session_max_pinned: int = Field(
@@ -357,6 +365,22 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"MAGI_SECRET_KEY must be at least {SECRET_KEY_MIN_LENGTH} characters; "
                 + _SECRET_KEY_HINT
+            )
+        return value
+
+    @field_validator("secret_key_previous", mode="before")
+    @classmethod
+    def _blank_previous_key(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("secret_key_previous")
+    @classmethod
+    def _check_previous_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value().strip()) < SECRET_KEY_MIN_LENGTH:
+            raise ValueError(
+                f"MAGI_SECRET_KEY_PREVIOUS must be at least {SECRET_KEY_MIN_LENGTH} characters"
             )
         return value
 

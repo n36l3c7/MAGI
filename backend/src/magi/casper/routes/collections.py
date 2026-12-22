@@ -13,13 +13,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, Field, StringConstraints, model_validator
-from sqlalchemy import exists, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, not_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, require, require_any
+from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require, require_any
+from magi.casper.models import User
 from magi.casper.schemas import StrictModel
 from magi.melchior import access, review, service
 from magi.melchior.models import Collection, Document
@@ -151,6 +152,37 @@ async def _inheriting_documents(db: AsyncSession, collection_id: uuid.UUID) -> i
     )
 
 
+def _emptied() -> ColumnElement[bool]:
+    return and_(
+        access.emptied_document(),
+        Document.author_id.in_(select(User.id).where(User.deleted_at.is_not(None))),
+    )
+
+
+async def _move_emptied(db: AsyncSession, row: Collection, target: Collection) -> None:
+    """The emptied documents of deleted users exist only so that the answers made from them
+    stay withheld from whom they are: they move to ``target``, and keep the providers they
+    had, so that nothing reaches a provider it could not reach before."""
+    # access: internal — ids and provider lists of emptied documents; nothing leaves
+    found = await db.execute(
+        select(Document.id, Document.allowed_providers).where(
+            Document.collection_id == row.id, _emptied()
+        )
+    )
+    for doc_id, own in found.all():
+        kept = [p for p in row.allowed_providers if own is None or p in own]
+        # access: internal — moves an emptied document
+        await db.execute(
+            update(Document)
+            .where(Document.id == doc_id)
+            .values(
+                collection_id=target.id,
+                allowed_providers=[] if row.archived_at is not None else kept,
+                updated_at=Document.updated_at,
+            )
+        )
+
+
 async def _count(db: DbSession, ctx: AuthContext, collection_id: uuid.UUID) -> int:
     include_shared = ctx.has(permissions.DOCUMENTS_READ_SHARED)
     return (
@@ -180,6 +212,7 @@ async def list_collections(ctx: Member, db: DbSession) -> list[CollectionOut]:
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_collection(body: CollectionCreate, ctx: Manager, db: DbSession) -> CollectionOut:
+    await hold_account(db, ctx)
     try:
         providers = await service.validate_provider_ids(db, body.allowed_providers)
     except service.MelchiorError as exc:
@@ -215,6 +248,7 @@ async def create_collection(body: CollectionCreate, ctx: Manager, db: DbSession)
 async def update_collection(
     collection_id: uuid.UUID, body: CollectionPatch, ctx: Manager, db: DbSession
 ) -> CollectionOut:
+    await hold_account(db, ctx)
     if body.archived:
         rows = await _lock_all(db)
         row = next((r for r in rows if r.id == collection_id), None)
@@ -290,7 +324,9 @@ async def update_collection(
 @router.delete("/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_collection(collection_id: uuid.UUID, ctx: Manager, db: DbSession) -> Response:
     """Only an empty collection (no document at all, soft-deleted ones included) can be
-    deleted, and never the last active one."""
+    deleted, and never the last active one. What is left of the documents of deleted users
+    does not count: see ``_move_emptied``."""
+    await hold_account(db, ctx)
     rows = await _lock_all(db)
     row = next((r for r in rows if r.id == collection_id), None)
     if row is None:
@@ -298,7 +334,7 @@ async def delete_collection(collection_id: uuid.UUID, ctx: Manager, db: DbSessio
     # access: internal — an emptiness check over every document; only a yes/no leaves,
     # as a 409 that names no document
     holds_documents = (
-        await db.execute(select(exists().where(Document.collection_id == row.id)))
+        await db.execute(select(exists().where(Document.collection_id == row.id, not_(_emptied()))))
     ).scalar_one()
     if holds_documents:
         raise api_error(
@@ -317,6 +353,7 @@ async def delete_collection(collection_id: uuid.UUID, ctx: Manager, db: DbSessio
             "collection_in_use",
             "Sessions still search this collection; remove it from their selection first",
         )
+    await _move_emptied(db, row, next(r for r in rows if r is not row and r.archived_at is None))
     audit.record(
         db,
         ctx.user,

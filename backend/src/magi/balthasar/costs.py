@@ -16,13 +16,14 @@ Months are calendar months in UTC.
 
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
-from magi.balthasar.models import ModelPrice, UsageEvent
+from magi.balthasar.models import ModelCallInFlight, ModelPrice, UsageEvent
 from magi.casper.models import Message, MessageStatus
 
 TOKENS_PER_UNIT = 1_000_000
@@ -81,29 +82,40 @@ async def month_to_date_cost(db: AsyncSession, provider_id: str, now: datetime) 
 async def in_flight_worst_case(
     db: AsyncSession, provider_id: str, now: datetime, max_tokens: int
 ) -> Decimal:
-    """The most the provider's answers still streaming can add to the ledger in output:
-    for each, ``max_tokens`` at the output price in force ``now`` for its model
-    (unknown price: 0). Their input tokens are not known before they close."""
-    price = aliased(ModelPrice)
-    output_price = (
-        select(price.output_per_million)
-        .where(
-            price.provider_id == Message.provider,
-            price.model == Message.model,
-            price.valid_from <= now,
+    """The most the provider's calls in flight can add to the ledger in output, whatever
+    their purpose: the answers still streaming, ``max_tokens`` each, and the calls around
+    them, each with its own limit, at the output price in force ``now`` for the model
+    (unknown price: 0). Their input tokens are not known before they end."""
+
+    def output_price(model: Any) -> ColumnElement[Decimal]:
+        price = aliased(ModelPrice)
+        found = (
+            select(price.output_per_million)
+            .where(price.provider_id == provider_id, price.model == model, price.valid_from <= now)
+            .order_by(price.valid_from.desc())
+            .limit(1)
+            .scalar_subquery()
         )
-        .order_by(price.valid_from.desc())
-        .limit(1)
-        .correlate(Message)
+        return func.coalesce(found, 0)
+
+    answers = (
+        select(func.sum(output_price(Message.model) * max_tokens))
+        .where(
+            Message.role == "assistant",
+            Message.status == MessageStatus.STREAMING.value,
+            Message.provider == provider_id,
+        )
+        .scalar_subquery()
+    )
+    around = (
+        select(func.sum(output_price(ModelCallInFlight.model) * ModelCallInFlight.max_tokens))
+        .where(
+            ModelCallInFlight.provider_id == provider_id,
+            ModelCallInFlight.expires_at > func.now(),
+        )
         .scalar_subquery()
     )
     total = (
-        await db.execute(
-            select(func.sum(func.coalesce(output_price, 0))).where(
-                Message.role == "assistant",
-                Message.status == MessageStatus.STREAMING.value,
-                Message.provider == provider_id,
-            )
-        )
+        await db.execute(select(func.coalesce(answers, 0) + func.coalesce(around, 0)))
     ).scalar_one()
-    return Decimal(total or 0) * max_tokens / TOKENS_PER_UNIT
+    return Decimal(total) / TOKENS_PER_UNIT

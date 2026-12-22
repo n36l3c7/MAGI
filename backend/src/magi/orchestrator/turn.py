@@ -56,7 +56,8 @@ ERROR_MESSAGES: dict[str, str] = {
 
 class TurnSink(Protocol):
     """Receives the events of a turn: ``phase``, ``delta``, ``reset``, ``done`` and
-    ``error`` with today's payloads, ``closed`` (``{"grounding"}``) once the answer row
+    ``error`` with today's payloads, ``saved`` (``{}``) once the text so far is written,
+    ``closed`` (``{"grounding"}``) once the answer row
     is closed, whatever the outcome, and the assembled context before generation."""
 
     async def publish(self, event: str, data: dict[str, Any]) -> None: ...
@@ -127,11 +128,13 @@ async def _write_partial(turn: Turn, progress: _Progress) -> None:
         await db.commit()
 
 
-def _record_extras(db: AsyncSession, turn: Turn, progress: _Progress, asker: User | None) -> None:
+async def _record_extras(
+    db: AsyncSession, turn: Turn, progress: _Progress, asker: User | None
+) -> None:
     if progress.saved:
         return
     if progress.dispatched and progress.context is not None:
-        pipeline.add_context(db, progress.context, turn.message_id, progress.cited)
+        await pipeline.add_context(db, progress.context, turn.message_id, progress.cited)
     if progress.blocked is not None:
         audit.record(
             db,
@@ -188,7 +191,7 @@ async def _close(
         if extras:
             # The event's actor is whoever asked: their request was blocked.
             asker = await db.get(User, turn.input.asker_id) if progress.blocked else None
-            _record_extras(db, turn, progress, asker)
+            await _record_extras(db, turn, progress, asker)
         await db.commit()
         if extras:
             progress.saved = True
@@ -309,11 +312,13 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress:
                 await send("delta", {"text": text})
                 if time.monotonic() - progress.last_persist >= PERSIST_INTERVAL_SECONDS:
                     await _write_partial(turn, progress)
+                    await send("saved", {})
             elif isinstance(event, TextReset):
                 # What was streamed so far was reasoning: nothing of it is kept.
                 progress.parts.clear()
                 await send("reset", {})
                 await _write_partial(turn, progress)
+                await send("saved", {})
             elif isinstance(event, Usage):
                 progress.usage = event
             elif isinstance(event, Done):

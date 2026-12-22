@@ -26,6 +26,7 @@ Token counts include the heading path, because that is what gets embedded
 import hashlib
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -193,6 +194,62 @@ def _sections(blocks: list[_Block]) -> list[_Section]:
     if current.units:
         sections.append(current)
     return sections
+
+
+# --- heading ids ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Heading:
+    id: str
+    level: int
+    title: str
+    # As in ``Chunk.heading_path``.
+    path: str
+    # 1-based line of the content.
+    line: int
+
+
+def heading_id(path: str) -> str:
+    """The id of the section at ``path``: the same for as long as its headings are."""
+    return "h-" + hashlib.sha256(path.encode()).hexdigest()[:12] if path else ""
+
+
+def headings(content: str) -> list[Heading]:
+    """The headings the chunks are filed under, with their ids. A path met again gets
+    ``-2``, ``-3``; a search result points at the first one."""
+    found: list[Heading] = []
+    stack: list[tuple[int, str]] = []
+    seen: Counter[str] = Counter()
+    lines = content.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    fence = ""
+    for number, line in enumerate(lines, start=1):
+        if fence:
+            closing = _FENCE.match(line)
+            if (
+                closing
+                and closing.group(1)[0] == fence[0]
+                and len(closing.group(1)) >= len(fence)
+                and not line.strip()[len(closing.group(1)) :].strip()
+            ):
+                fence = ""
+            continue
+        if opening := _FENCE.match(line):
+            fence = opening.group(1)
+            continue
+        if not (match := _HEADING.match(line)):
+            continue
+        level, title = len(match.group(1)), " ".join((match.group(2) or "").split())
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        stack.append((level, title))
+        path = HEADING_SEPARATOR.join(t for _, t in stack if t)[:MAX_HEADING_PATH_CHARS]
+        if not path:
+            continue
+        seen[path] += 1
+        ident = heading_id(path) + (f"-{seen[path]}" if seen[path] > 1 else "")
+        found.append(Heading(ident, level, title, path, number))
+    return found
 
 
 # --- splitting -----------------------------------------------------------------------
