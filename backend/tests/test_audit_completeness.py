@@ -25,6 +25,8 @@ from magi.casper import deps
 from magi.casper.clock import FakeClock
 from magi.casper.models import AuditEvent, Message, MessageStatus, User
 from magi.main import create_app
+from magi.orchestrator.models import MessageStep, SessionToolApproval, ToolCallRecord
+from magi.orchestrator.tools import fingerprint
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.helpers import role_id
@@ -636,7 +638,98 @@ async def _activate(env: Env) -> httpx.Response:
     return await env.c.post(f"{path}/activate")
 
 
+async def _waiting_call(e: Env, **values: Any) -> tuple[str, str]:
+    """A session with an answer whose write tool waits for a confirmation."""
+    sid, mid = await _answer(e)
+    now = e.clock.now()
+    await e.db.execute(
+        update(Message).where(Message.id == uuid.UUID(mid)).values(status="streaming")
+    )
+    e.db.add(
+        MessageStep(message_id=uuid.UUID(mid), step=1, status="complete", started_at=now, text="")
+    )
+    await e.db.flush()
+    waiting = {"kind": "write", "status": "awaiting_confirmation", **values}
+    call = ToolCallRecord(
+        message_id=uuid.UUID(mid),
+        step=1,
+        ordinal=1,
+        tool="isolate_host",
+        title="Isolate",
+        arguments={},
+        arguments_hash=fingerprint({}),
+        fingerprint="0" * 64,
+        requested_at=now,
+        expires_at=now + timedelta(hours=1),
+        **waiting,
+    )
+    e.db.add(call)
+    await e.db.commit()
+    return sid, str(call.id)
+
+
+async def _decide_call(e: Env) -> httpx.Response:
+    sid, cid = await _waiting_call(e)
+    return await e.c.post(
+        f"{API}/sessions/{sid}/tool-calls/{cid}/decision",
+        json={"decision": "deny", "arguments_hash": fingerprint({})},
+    )
+
+
+async def _answer_call(e: Env) -> httpx.Response:
+    question = {"question": "Which?", "options": []}
+    sid, cid = await _waiting_call(
+        e, kind="interaction", status="awaiting_answer", question=question
+    )
+    return await e.c.post(f"{API}/sessions/{sid}/tool-calls/{cid}/answer", json={"text": "SECRET"})
+
+
+async def _set_verdict(e: Env) -> httpx.Response:
+    body = {"verdict": "false_positive", "severity": "low"}
+    return await e.c.put(f"{API}/sessions/{await e.session()}/verdict", json=body)
+
+
+async def _update_source(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/tools/sources/builtin", json={"enabled": False})
+
+
+async def _revoke_approval(e: Env) -> httpx.Response:
+    sid = await e.session()
+    e.db.add(
+        SessionToolApproval(
+            session_id=uuid.UUID(sid),
+            tool="isolate_host",
+            title="Isolate",
+            fingerprint="0" * 64,
+            approved_by=e.admin.id,
+            approved_at=e.clock.now(),
+        )
+    )
+    await e.db.commit()
+    return await e.c.delete(f"{API}/sessions/{sid}/tool-approvals/isolate_host")
+
+
+async def _update_tool(e: Env) -> httpx.Response:
+    return await e.c.patch(f"{API}/tools/ask_user", json={"enabled": False})
+
+
+async def _continue_answer(e: Env) -> httpx.Response:
+    sid, mid = await _answer(e)
+    await e.db.execute(
+        update(Message).where(Message.id == uuid.UUID(mid)).values(limit_reached="steps")
+    )
+    await e.db.commit()
+    return await e.c.post(f"{API}/sessions/{sid}/messages/{mid}/continue")
+
+
 RECIPES: dict[str, Recipe] = {
+    "POST /api/v1/sessions/{session_id}/tool-calls/{call_id}/decision": _decide_call,
+    "DELETE /api/v1/sessions/{session_id}/tool-approvals/{tool}": _revoke_approval,
+    "PATCH /api/v1/tools/{name}": _update_tool,
+    "PATCH /api/v1/tools/sources/{source}": _update_source,
+    "POST /api/v1/sessions/{session_id}/tool-calls/{call_id}/answer": _answer_call,
+    "PUT /api/v1/sessions/{session_id}/verdict": _set_verdict,
+    "POST /api/v1/sessions/{session_id}/messages/{message_id}/continue": _continue_answer,
     "POST /api/v1/sessions/{session_id}/attachments": _upload_attachment,
     "PATCH /api/v1/sessions/{session_id}/attachments/{attachment_id}": _mark_attachment,
     "DELETE /api/v1/sessions/{session_id}/attachments/{attachment_id}": _delete_attachment,

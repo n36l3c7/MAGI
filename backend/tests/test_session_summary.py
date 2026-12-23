@@ -141,7 +141,8 @@ async def test_older_turns_are_replaced_by_a_stored_summary(
     assert parts["summary"] == summary_cost(SUMMARY) and parts["history_pairs"] == 1
     assert parts["dropped"]["history_budget"] == 0
     assert parts["total"] == sum(
-        parts[k] for k in ("instructions", "pinned", "retrieved", "summary", "history", "question")
+        parts[k]
+        for k in ("instructions", "pinned", "retrieved", "summary", "history", "question", "tools")
     )
     assert parts["summary"] + parts["history"] <= 700
     shown = ctx["summary"]

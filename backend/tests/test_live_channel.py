@@ -374,6 +374,8 @@ async def test_late_joiners_get_a_snapshot_or_the_withholding(
                 "phases": [*before, {"phase": "balthasar", "retrieved_count": 1}],
                 "retrieved_count": 1,
                 "text": "ANSWERCANARY one ",
+                "steps": [],
+                "limit": None,
             }
         ]
         # Connection frames in order: presence, floor, (no draft), the answer.

@@ -351,10 +351,10 @@ async def test_text_and_images_reach_the_model(
     assert [a["id"] for a in question["attachments"]] == [pic, note]
     assert answer["attachments"] == []
     saved = (await c.get(f"{API}/messages/{answer['id']}/context")).json()
-    assert saved["prompt_version"] == "8"
+    assert saved["prompt_version"] == "9"
     assert saved["composition"]["attachments"] > 0
     parts = saved["composition"]
-    names = ("instructions", "pinned", "retrieved", "history", "question", "attachments")
+    names = ("instructions", "pinned", "retrieved", "history", "question", "attachments", "tools")
     assert parts["total"] == sum(parts[n] for n in names)
     assert {(a["id"], a["status"], a["current"]) for a in saved["attachments"]} == {
         (pic, "sent", True),

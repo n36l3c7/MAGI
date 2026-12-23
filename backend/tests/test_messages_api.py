@@ -103,6 +103,9 @@ async def test_stream_and_persist(
         "citations": [],
         "attachments": [],
         "grounding": "none",
+        "steps": 1,
+        "tools": "available",
+        "limit_reached": None,
         "context": {
             "total_tokens": events[-1][1]["context"]["total_tokens"],
             "items": 0,

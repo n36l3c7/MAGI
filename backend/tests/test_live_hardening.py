@@ -450,14 +450,14 @@ async def test_second_barrier_refuses_an_asker_removed_before_sending(
     await invite(owner, sid, member, "write")
     original = pipeline.second_barrier
 
-    async def removed_meanwhile(inp: Any, assembly: Any) -> Any:
+    async def removed_meanwhile(inp: Any, assembly: Any, *behind: Any) -> Any:
         # Lowered to read straight in the database: no route hook, only the barrier.
         await db_session.execute(
             text("UPDATE session_members SET level = 'read' WHERE user_id = :u"),
             {"u": member.id},
         )
         await db_session.commit()
-        return await original(inp, assembly)
+        return await original(inp, assembly, *behind)
 
     monkeypatch.setattr(pipeline, "second_barrier", removed_meanwhile)
     r = await (await client_for(member)).post(

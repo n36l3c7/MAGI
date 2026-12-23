@@ -98,7 +98,7 @@ async def test_hostile_payloads_in_title_heading_body_and_tags_stay_inside_their
         turn = request.messages[-1].content
         where = f"payload #{i}"
         # The system prompt is the fixed one; nothing document-derived is in it.
-        assert request.system in (prompt.system_prompt(True), prompt.system_prompt(False)), where
+        assert request.system in [prompt.system_prompt(m, tools=True) for m in (True, False)], where
         assert marker not in str(request.system), where
         # Exactly one reference block, well formed, labels issued by the server.
         labels, _, question = strict_parse(turn)

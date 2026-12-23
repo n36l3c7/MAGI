@@ -147,6 +147,15 @@ async def test_scope_shared_lists_readable_sessions_of_others(
 # --- outsiders and participants ------------------------------------------------------
 
 _BODIES: dict[tuple[str, str], Any] = {
+    ("POST", "/api/v1/sessions/{session_id}/tool-calls/{call_id}/decision"): {
+        "decision": "once",
+        "arguments_hash": "0" * 64,
+    },
+    ("POST", "/api/v1/sessions/{session_id}/tool-calls/{call_id}/answer"): {"text": "x"},
+    ("PUT", "/api/v1/sessions/{session_id}/verdict"): {
+        "verdict": "undetermined",
+        "severity": "low",
+    },
     ("POST", f"{API}/sessions/{{session_id}}/messages/{{message_id}}/edit"): {"content": "x"},
     ("POST", f"{API}/sessions/{{session_id}}/messages/{{message_id}}/compare"): {
         "provider": "local",
@@ -203,6 +212,8 @@ async def test_an_outsider_gets_404_on_every_session_route(
             .replace("{user_id}", str(peer.id))
             .replace("{document_id}", did)
             .replace("{number}", "1")
+            .replace("{step}", "1")
+            .replace("{call_id}", str(answer))
             .replace("{message_id}", str(answer))
             .replace("{attachment_id}", attached)
         )

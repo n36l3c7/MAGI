@@ -126,6 +126,7 @@ async def test_a_session_from_a_template(
             "summary",
             "history",
             "question",
+            "tools",
         )
     )
     created = await audit_events(db_session, "session_template.created")

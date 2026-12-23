@@ -140,7 +140,7 @@ async def test_full_pipeline(
     assert events[-1][0] == "done"
 
     request = fake_provider.requests[-1]
-    assert request.system == prompt.system_prompt(True)
+    assert request.system == prompt.system_prompt(True, tools=True)
     assert len(request.messages) == 1 and request.messages[0].role == "user"
     labels, bodies, question = strict_parse(sent_turn(fake_provider))
     assert question == ASKED + "How do I detect kerberoasting?"
@@ -216,7 +216,7 @@ async def test_no_material_still_answers(
     events = await ask(ac, sid, "Anything about quantum lasagna?")
     assert events[-1][0] == "done"
     request = fake_provider.requests[-1]
-    assert request.system == prompt.system_prompt(False)
+    assert request.system == prompt.system_prompt(False, tools=True)
     assert sent_turn(fake_provider) == ASKED + "Anything about quantum lasagna?"
     (ctx,) = await contexts(db_session, sid)
     assert await items_of(db_session, ctx.message_id) == []
@@ -578,11 +578,11 @@ async def test_second_barrier_blocks_changes_after_retrieval(
     sid = await new_session(ac)
     original = pipeline.second_barrier
 
-    async def changed_in_between(inp: Any, assembly: Any) -> Any:
+    async def changed_in_between(inp: Any, assembly: Any, *behind: Any) -> Any:
         assert did in {str(i.passage.document_id) for i in assembly.items}
         await mutate(db_session, cid, did, other.id)
         await db_session.commit()
-        return await original(inp, assembly)
+        return await original(inp, assembly, *behind)
 
     monkeypatch.setattr(pipeline, "second_barrier", changed_in_between)
     events = await ask(ac, sid, "kerberoasting detection")
