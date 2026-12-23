@@ -31,6 +31,7 @@ from magi.casper.models import (
 )
 from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
 from magi.config import Settings
+from magi.integrations.models import Integration, IntegrationSession
 from magi.melchior.models import DocumentVersion
 from magi.orchestrator import queries, store
 from magi.orchestrator.models import (
@@ -150,15 +151,16 @@ async def decide(
     call_id: uuid.UUID,
     decision: CallDecision,
     *,
-    user_id: uuid.UUID,
+    user_id: uuid.UUID | None,
     note: str | None,
     now: datetime,
 ) -> bool:
-    """Record what a person decided on a call that waits for a confirmation, or their reply
-    to a question. False: it does not wait any more (decided, expired, stopped)."""
+    """Record what a person decided on a call that waits for a confirmation, or the reply to a
+    question (``user_id`` None: of a playbook). False: it does not wait any more (decided,
+    expired, stopped)."""
     waiting_for = (
         CallStatus.AWAITING_ANSWER
-        if decision is CallDecision.ANSWER
+        if decision in (CallDecision.ANSWER, CallDecision.PLAYBOOK)
         else CallStatus.AWAITING_CONFIRMATION
     )
     status = CallStatus.DENIED if decision is CallDecision.DENY else CallStatus.APPROVED
@@ -439,11 +441,29 @@ async def _verdict_of_run(db: AsyncSession, message_id: uuid.UUID) -> SessionVer
     ).scalar_one_or_none()
 
 
-async def _autonomous(db: AsyncSession, session_id: uuid.UUID, granted: frozenset[str]) -> bool:
+async def _autonomous(
+    db: AsyncSession, session_id: uuid.UUID, granted: frozenset[str], unattended: bool
+) -> bool:
     """Whether an answer goes on by itself: the session is set so, its owner may set it so now,
     and so may who has the answer written (``granted``: what they hold now, narrowed to their
-    API key, which never carries it)."""
-    if permissions.SESSIONS_AUTONOMY not in granted:
+    API key, which never carries it). In a session of a playbook the integration says it for the
+    owner, and for the playbook that asks (``unattended``)."""
+    if not unattended and permissions.SESSIONS_AUTONOMY not in granted:
+        return False
+    by_integration = await db.execute(
+        select(Integration.id)
+        .join(IntegrationSession, IntegrationSession.integration_id == Integration.id)
+        .join(ChatSession, ChatSession.id == IntegrationSession.session_id)
+        .where(
+            ChatSession.id == session_id,
+            ChatSession.autonomy,
+            Integration.enabled,
+            Integration.allow_autonomy,
+        )
+    )
+    if by_integration.first() is not None:
+        return True
+    if unattended:
         return False
     owner = (
         await db.execute(
@@ -462,10 +482,12 @@ async def allowance(
     message_id: uuid.UUID,
     granted: frozenset[str],
     settings: Settings,
+    *,
+    unattended: bool = False,
 ) -> int:
     """The steps the answer ``message_id`` may take, by the settings, the rights and the
     verdict it set, as they are now."""
-    if not await _autonomous(db, session_id, granted):
+    if not await _autonomous(db, session_id, granted, unattended):
         return settings.tool_steps_manual
     verdict = await _verdict_of_run(db, message_id)
     if (

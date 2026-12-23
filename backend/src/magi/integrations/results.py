@@ -62,10 +62,11 @@ def _levels(value: Any) -> Iterator[str]:
         item = waiting.pop()
         if isinstance(item, dict):
             for key, inner in item.items():
-                name = key.lower()
-                if name == "tlp" or name.endswith("_tlp"):
-                    found = inner if isinstance(inner, list) else [inner]
-                    yield from (tlp_of(v) for v in found if isinstance(v, str) and v.strip())
+                # Whatever is called something with "tlp" states a level; one that is not
+                # understood (null, an object, a number, another word) is the strictest.
+                if "tlp" in key.lower():
+                    found = inner if isinstance(inner, list) and inner else [inner]
+                    yield from (tlp_of(v) if isinstance(v, str) else STRICTEST for v in found)
                 if isinstance(inner, (dict, list)):
                     waiting.append(inner)
         elif isinstance(item, list):
@@ -80,7 +81,7 @@ def found_tlp(value: Any) -> str | None:
 
 def states_own_tlp(value: Any) -> bool:
     """Whether the answer says at its top level which TLP it has."""
-    return isinstance(value, dict) and isinstance(value.get("tlp"), str) and bool(value["tlp"])
+    return isinstance(value, dict) and value.get("tlp") not in (None, "")
 
 
 def _short(value: Any, items: int, chars: int, depth: int = 0) -> Any:

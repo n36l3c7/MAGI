@@ -215,6 +215,12 @@ class _Rendered:
     truncated: bool = False
 
 
+def _target(tool: Tool | None) -> dict[str, str | None]:
+    """The request a call of ``tool`` is, for its record."""
+    method, template = (None, None) if tool is None or tool.http is None else tool.http
+    return {"http_method": method, "http_template": template}
+
+
 class ToolRunner:
     def __init__(
         self,
@@ -372,6 +378,7 @@ class ToolRunner:
                 destructive=tool.destructive,
                 arguments=arguments,
                 fingerprint=tool.fingerprint,
+                **_target(tool),
                 status=status.value,
                 requested_at=self.clock.now(),
                 **values,
@@ -429,6 +436,7 @@ class ToolRunner:
                     arguments=arguments,
                     arguments_hash=fingerprint(arguments),
                     fingerprint=tool.fingerprint if tool is not None else "",
+                    **_target(tool),
                     status=CallStatus.FAILED.value,
                     error=code,
                     result_text=text,
@@ -603,7 +611,7 @@ class ToolRunner:
             expires_at=self._expiry(),
         )
         row, name = await self._wait(call_id, tool, CallStatus.AWAITING_ANSWER)
-        if row.decision != CallDecision.ANSWER.value:
+        if row.decision not in (CallDecision.ANSWER.value, CallDecision.PLAYBOOK.value):
             message = "Nobody replied in time. Go on without the reply, and say what is missing."
             text = prompt.tool_result(tool.name, message, error="true")
             async with get_sessionmaker()() as db:
@@ -618,10 +626,13 @@ class ToolRunner:
                 await db.commit()
             await self.send("run", {})
             return text, True
-        reply = row.decision_note or ""
-        text = prompt.tool_result(
-            tool.name, prompt.escape_text(reply), replied_by=name or "unknown"
-        )
+        reply = prompt.escape_text(row.decision_note or "")
+        if row.decision == CallDecision.PLAYBOOK.value:
+            text = prompt.tool_result(tool.name, reply, answered_by="playbook")
+        else:
+            text = prompt.tool_result(
+                tool.name, reply, answered_by="person", replied_by=name or "unknown"
+            )
         await self._finish(call_id, tool, CallStatus.DONE, text, summary="Answered")
         await self.send("run", {})
         return text, False
@@ -636,6 +647,10 @@ class ToolRunner:
             now = self.clock.now()
             if runs.is_safe(tool, (await runs.tool_settings(db)).get(tool.name)):
                 return {"decision": CallDecision.SAFE.value, "decided_at": now}
+            if self.inp.unattended:
+                # An approval was given for what people ask in the session, not for what a
+                # playbook makes of it with nobody there.
+                return None
             known = await runs.approval_of(db, self.inp.session_id, tool)
         if known is None:
             return None
@@ -697,6 +712,7 @@ class ToolRunner:
                     "permission": tool.permission,
                     "destructive": tool.destructive,
                     "fingerprint": tool.fingerprint,
+                    **_target(tool),
                     "decision": None,
                     "decided_by": None,
                     "decided_at": None,

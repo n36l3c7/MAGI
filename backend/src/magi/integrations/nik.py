@@ -17,14 +17,14 @@ import time
 import uuid
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Final, Literal
 
 from cryptography.fernet import InvalidToken
 from pydantic import SecretStr
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -36,7 +36,7 @@ from magi.casper.security import SecretDecryptionError
 from magi.db import get_sessionmaker
 from magi.integrations import client, openapi, results
 from magi.integrations.client import Answer, BadArgument, ClientError, Connection
-from magi.integrations.models import NIK, Integration, IntegrationSnapshot
+from magi.integrations.models import NIK, Integration, IntegrationSession, IntegrationSnapshot
 from magi.integrations.openapi import Catalogue, Operation
 from magi.orchestrator.calls import clean_text
 from magi.orchestrator.models import ToolCallRecord, ToolKind, ToolSetting
@@ -210,6 +210,8 @@ class Refreshed:
     added: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
     changed: tuple[str, ...] = ()
+    # Of the changed ones, those that were on: they are off until somebody looks at them.
+    needs_review: tuple[str, ...] = ()
 
     @property
     def details(self) -> dict[str, object]:
@@ -222,6 +224,7 @@ class Refreshed:
                     ("added", self.added),
                     ("removed", self.removed),
                     ("changed", self.changed),
+                    ("needs_review", self.needs_review),
                 )
             },
         }
@@ -235,6 +238,37 @@ def _difference(before: Catalogue | None, after: Catalogue) -> Refreshed:
         removed=tuple(n for n in old if n not in after.by_name),
         changed=tuple(n for n, o in after.by_name.items() if n in old and old[n] != o),
     )
+
+
+def _defined(operation: Operation) -> Operation:
+    """What an administrator agreed to by switching an operation on: all of it but its tags. The
+    version of the API is not part of it: it makes approvals and safe marks lapse
+    (``Tool.fingerprint``), and says nothing of the operation."""
+    return replace(operation, tags=())
+
+
+async def _to_review(
+    db: AsyncSession, old: Catalogue, new: Catalogue, now: datetime
+) -> tuple[str, ...]:
+    """Switch off the operations that are not what they were, and say so on their settings, which
+    stay: what an administrator made stricter is still stricter when it is on again."""
+    changed = [
+        name
+        for name, o in old.by_name.items()
+        if (now_is := new.by_name.get(name)) is not None and _defined(now_is) != _defined(o)
+    ]
+    rows = await db.execute(
+        select(ToolSetting)
+        .where(ToolSetting.name.in_(changed), ToolSetting.enabled)
+        .order_by(ToolSetting.name)
+        .with_for_update()
+    )
+    found = list(rows.scalars())
+    for setting in found:
+        setting.enabled, setting.needs_review = False, True
+        setting.safe_fingerprint = None
+        setting.updated_at, setting.updated_by = now, None
+    return tuple(setting.name for setting in found)
 
 
 async def drop_settings(db: AsyncSession, names: Sequence[str] | None = None) -> None:
@@ -298,16 +332,18 @@ async def refresh(
     old = None if before is None else before[1]
     difference = _difference(old, found)
     # A name that went, or that is now the name of something else, is a new operation when it is
-    # seen again: off.
-    if old is not None and (
-        other := [
-            name
-            for name, o in old.by_name.items()
-            if (now_is := found.by_name.get(name)) is None
-            or (now_is.method, now_is.template) != (o.method, o.template)
-        ]
-    ):
+    # seen again: off. So is everything when there is nothing to compare with.
+    if old is None:
+        await drop_settings(db)
+    elif other := [
+        name
+        for name, o in old.by_name.items()
+        if (now_is := found.by_name.get(name)) is None
+        or (now_is.method, now_is.template) != (o.method, o.template)
+    ]:
         await drop_settings(db, other)
+    if old is not None:
+        difference = replace(difference, needs_review=await _to_review(db, old, found, now))
     if changed or actor is not None:
         audit.record(
             db,
@@ -383,6 +419,7 @@ def tools_of(
                 destructive=operation.destructive,
                 implementation=f"{operation.method} {operation.template} "
                 f"v{found.version} at {origin}",
+                http=(operation.method, operation.template),
                 declared=operation.pinned,
             )
         )
@@ -435,11 +472,11 @@ def build_request(operation: Operation, found: Catalogue, arguments: Mapping[str
         if value is None:
             raise BadArgument(f"{name}: missing")
         path = path.replace("{" + name + "}", client.path_segment(name, value))
-    if found.another_route(operation, path):
-        raise BadArgument("a value given is the name of another operation")
+    if not openapi.fits(operation, path) or found.another_route(operation, path):
+        raise BadArgument("a value given would lead to another operation")
     query: list[tuple[str, str]] = []
-    for name in operation.in_query:
-        value = arguments.get(name)
+    for argument, name in operation.in_query:
+        value = arguments.get(argument)
         for item in value if isinstance(value, list) else [value]:
             if item is not None:
                 query.append((name, client.plain(item)))
@@ -499,6 +536,15 @@ async def _call(
             headers["If-Match"] = client.if_match(str(tag))
     except BadArgument as exc:
         raise ToolFailed("invalid_arguments", f"Not carried out. {exc}.") from None
+    async with get_sessionmaker()() as db:
+        # Before it is sent, so that it is known also when the answer is lost.
+        # access: internal — the call that runs, about itself
+        await db.execute(
+            update(ToolCallRecord)
+            .where(ToolCallRecord.id == ctx.call_id)
+            .values(http_path=request.path)
+        )
+        await db.commit()
     if operation.method == "POST":
         headers["Idempotency-Key"] = f"magi-{ctx.call_id}"
     try:
@@ -754,15 +800,55 @@ async def _listed_users(to: Connection, deadline: float) -> dict[str, AccountSta
 class Incident:
     tlp: str
     number: str | None
+    severity: str | None
     assignee: str | None
     url: str | None
 
 
-async def read_incident(to: Connection, incident_id: str) -> Incident | None:
+# Before each step of an answer: not longer than this.
+INCIDENT_SECONDS: Final = 10.0
+
+
+async def tlp_of_session(session_id: uuid.UUID) -> str | None:
+    """The TLP of the incident a session is about, read in Nik now; None for any other session.
+    What is stored with the session is only ever raised. An incident that cannot be read (Nik does
+    not answer, is switched off or gone) counts as the strictest, for as long as it cannot."""
+    async with get_sessionmaker()() as db:
+        link = await db.get(IntegrationSession, session_id)
+        if link is None:
+            return None
+        row = await load(db)
+        if row is None or row.id != link.integration_id or not row.enabled:
+            return results.STRICTEST
+        incident_id, stored, severity = link.incident_id, link.tlp, link.incident_severity
+        known = results.strictest(stored, row.tlp)
+        try:
+            to = connection(row)
+        except ClientError:
+            return results.STRICTEST
+    found = await read_incident(to, incident_id, INCIDENT_SECONDS)
+    if found is None:
+        return results.STRICTEST
+    level = results.strictest(known, found.tlp)
+    if level == stored and found.severity == severity:
+        return level
+    async with get_sessionmaker()() as db:
+        # It may have been raised further meanwhile.
+        link = await db.get(IntegrationSession, session_id, with_for_update=True)
+        if link is not None:
+            level = link.tlp = results.strictest(link.tlp, level)
+            link.incident_severity = found.severity
+        await db.commit()
+    return level
+
+
+async def read_incident(
+    to: Connection, incident_id: str, seconds: float = ADMIN_SECONDS
+) -> Incident | None:
     """What MAGI needs of an incident; None when it cannot be read or states no TLP."""
     try:
         path = f"/api/incidents/{client.path_segment('incident_id', incident_id)}"
-        answer = await client.request(to, "GET", path, seconds=ADMIN_SECONDS)
+        answer = await client.request(to, "GET", path, seconds=seconds)
     except (BadArgument, ClientError):
         return None
     _, value = results.parse(answer.text)
@@ -775,6 +861,7 @@ async def read_incident(to: Connection, incident_id: str) -> Incident | None:
     return Incident(
         tlp=results.found_tlp(value) or results.STRICTEST,
         number=number or None,
+        severity=_name_of(value.get("severity"))[:50] or None,
         assignee=_name_of(assignee) or None,
         url=_screen(to.origin, value, incident=True),
     )

@@ -285,11 +285,20 @@ def _retry_after(value: str | None) -> float | None:
     return max(0.0, (moment - datetime.now(UTC)).total_seconds())
 
 
-def _shown(value: str | None, limit: int = 200) -> str | None:
-    """A header as a short line of printable ASCII."""
+def _written(secret: str) -> re.Pattern[str]:
+    """``secret`` in any way an answer can quote it: as it is, or with some of its characters
+    escaped as in JSON or in an address."""
+    return re.compile(
+        "".join(rf"(?:\\?{re.escape(ch)}|(?i:%{ord(ch):02x}|\\u{ord(ch):04x}))" for ch in secret)
+    )
+
+
+def _shown(value: str | None, secret: re.Pattern[str], limit: int = 200) -> str | None:
+    """A header as a short line of printable ASCII, without the key."""
     if not value:
         return None
-    return "".join(ch for ch in value if " " <= ch <= "~")[:limit] or None
+    text = "".join(ch for ch in value if " " <= ch <= "~")
+    return secret.sub(REMOVED, text)[:limit] or None
 
 
 async def request(
@@ -395,13 +404,14 @@ async def _read(response: httpx2.Response, max_bytes: int, secret: str, deadline
     )
     encoded = response.headers.get("Content-Encoding", "identity").strip().lower() != "identity"
     has_none = response.status_code == 204 or size == 0
+    key = _written(secret)
     base = Answer(
         status=response.status_code,
         text="",
-        content_type=_shown(kind, 100) or "",
+        content_type=_shown(kind, key, 100) or "",
         size=size,
-        etag=_shown(response.headers.get("ETag")),
-        total=_shown(response.headers.get("X-Total-Count"), 20),
+        etag=_shown(response.headers.get("ETag"), key),
+        total=_shown(response.headers.get("X-Total-Count"), key, 20),
     )
     if has_none:
         return base
@@ -419,5 +429,5 @@ async def _read(response: httpx2.Response, max_bytes: int, secret: str, deadline
                     break
     except (httpx2.HTTPError, TimeoutError, OSError):
         lost = True
-    text = b"".join(parts).decode("utf-8", "replace").replace(secret, REMOVED)
+    text = key.sub(REMOVED, b"".join(parts).decode("utf-8", "replace"))
     return replace(base, text=text, truncated=truncated, lost=lost)

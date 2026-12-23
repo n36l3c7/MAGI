@@ -413,7 +413,7 @@ async def _prepare(turn: Turn, send: Send, progress: _Progress) -> PreparedConte
             "phase": "melchior",
             "warnings": list(warnings),
             # A shared session never uses personal documents.
-            "personal_sources_disabled": inp.session_shared,
+            "personal_sources_disabled": not inp.own_personal,
         },
     )
     room = await pipeline.context_budget(turn.lease, inp.model, inp.max_tokens)
@@ -610,7 +610,14 @@ async def _limit(
         return RunLimit.TIME
     async with get_sessionmaker()() as db:
         _, granted = await pipeline.as_of_now(db, turn.input)
-        allowed = await runs.allowance(db, turn.session_id, turn.message_id, granted, settings)
+        allowed = await runs.allowance(
+            db,
+            turn.session_id,
+            turn.message_id,
+            granted,
+            settings,
+            unattended=turn.input.unattended,
+        )
     if turn.input.max_steps is not None:
         allowed = min(allowed, turn.input.max_steps)
     return RunLimit.STEPS if step >= allowed else None

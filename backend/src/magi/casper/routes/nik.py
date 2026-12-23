@@ -2,9 +2,10 @@
 
 Only the API key of the service user of the integration is let in, with the scope
 ``integrations.nik.sessions``. That scope is all such a key needs: what it starts then runs with
-the rights the service user has now (``api_keys.acting_permissions``), and ends when the key is
-revoked. Nothing here returns what the service user could not read, and nothing here confirms a
-call that changes something: that takes a person signed in to MAGI.
+the rights the service user has now, of those in ``permissions.PLAYBOOK_PERMISSIONS`` alone
+(``api_keys.acting_permissions``), and ends when the key is revoked or serves no more. Nothing
+here returns what the service user could not read, and nothing here confirms a call that changes
+something: that takes a person signed in to MAGI.
 
 Whatever Nik sends (title, question) is text of an incident: quoted in the question, and under the
 TLP of the incident, which the model of the session must be admitted for.
@@ -45,7 +46,7 @@ from magi.integrations.models import IntegrationSession as Link
 from magi.integrations.nik import AccountState, Incident
 from magi.melchior import access
 from magi.melchior.models import Collection
-from magi.orchestrator import queries
+from magi.orchestrator import export, queries
 from magi.orchestrator import runs as run_state
 from magi.orchestrator.models import WAITING, SessionCollection, ToolCallRecord, ToolKind
 from magi.orchestrator.queries import Viewer
@@ -97,7 +98,8 @@ def _limited(limiter: RateLimiter, key: uuid.UUID, now: datetime) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Caller:
-    # With the permissions of the service user, not only the scope of the key.
+    # With what the runs of playbooks need of the permissions of the service user, not only the
+    # scope of the key.
     ctx: AuthContext
     row: Integration
 
@@ -117,7 +119,7 @@ async def _service_user(
     _limited(requests, ctx.api_key.id, ctx.now)
     acting = replace(
         ctx,
-        permissions=permissions.effective(ctx.role.permissions),
+        permissions=permissions.for_playbooks(ctx.role.permissions),
         acting=permissions.NIK_SESSIONS,
     )
     return Caller(acting, row)
@@ -234,14 +236,15 @@ class StartBody(_Request):
         None
     )
     title: Line = ""
-    # MAGI goes on by itself, as far as the service user may let it.
+    # MAGI goes on by itself, if the integration allows it.
     autonomy: bool = False
     # None: those of the integration.
     provider: Annotated[str, Field(max_length=64)] | None = None
     model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
     # Ids or names. None or empty: all the service user may read.
     collections: Annotated[list[Line], Field(max_length=50)] | None = None
-    # What MAGI reads from the incident itself, for when it cannot. The TLP only adds.
+    # The TLP can only make it stricter than what MAGI reads from the incident. The other two are
+    # used when it cannot read it.
     tlp: Annotated[str, Field(max_length=32)] | None = None
     assignee: Annotated[str, Field(max_length=150)] | None = None
     incident_url: Annotated[str, Field(max_length=2000)] | None = None
@@ -253,7 +256,7 @@ class RunStartedOut(BaseModel):
     session_url: str
     # False: a retry, which returns what the first request started.
     created: bool
-    # Whether the answer goes on by itself: asked for, and allowed to the service user.
+    # Whether the answer goes on by itself: asked for, and allowed by the integration.
     autonomy: bool
 
 
@@ -422,9 +425,12 @@ async def _create(
     # Both end the transaction: other systems are asked with none open.
     await chat_sessions.validate_selection(db, provider, model)
     incident = await _incident(row, body.incident_id)
-    # What is not known counts as the strictest.
-    known = [body.tlp and results.tlp_of(body.tlp), incident and incident.tlp]
-    tlp = results.strictest(row.tlp, *(known if any(known) else [results.STRICTEST]))
+    # An incident that cannot be read counts as the strictest; what the playbook says only adds.
+    tlp = results.strictest(
+        row.tlp,
+        results.STRICTEST if incident is None else incident.tlp,
+        None if body.tlp is None else results.tlp_of(body.tlp),
+    )
     await _checked_provider(db, caller, provider, tlp, body.incident_id)
     number = str(body.incident_number) if body.incident_number not in (None, "") else None
     if incident is not None and incident.number is not None:
@@ -451,7 +457,7 @@ async def _create(
         team_access=TeamAccess.NONE.value,
         model_knowledge=instance_settings.effective().model_knowledge_default,
         suggestions_enabled=False,
-        autonomy=body.autonomy and ctx.has(permissions.SESSIONS_AUTONOMY),
+        autonomy=body.autonomy and row.allow_autonomy,
     )
     db.add(chat)
     await db.flush()
@@ -464,6 +470,7 @@ async def _create(
             incident_id=body.incident_id,
             number=number,
             url=url,
+            severity=None if incident is None else incident.severity,
             tlp=tlp,
             now=ctx.now,
         )
@@ -559,7 +566,10 @@ async def ask_question(
     autonomy = chat.autonomy
     link = await db.get(Link, session_id)
     assert link is not None  # noqa: S101 - joined just above
-    text = playbooks.question_text(link.incident_number, link.incident_id, "", body.question)
+    provider, incident_id = chat.provider, link.incident_id
+    text = playbooks.question_text(link.incident_number, incident_id, "", body.question)
+    await db.commit()
+    tlp = await nik.tlp_of_session(session_id) or results.STRICTEST
     key = playbooks.request_key(body.playbook_run_id, body.playbook_step_id)
     request_hash = fingerprint(body.model_dump(mode="json"))
     await hold_account(db, ctx)
@@ -567,8 +577,9 @@ async def ask_question(
     run = await playbooks.find_question(db, session_id, key)
     if run is not None:
         _same(run, request_hash)
-    else:
-        await _checked_provider(db, caller, chat.provider, link.tlp, link.incident_id)
+    if run is None or run.message_id is None:
+        await _checked_provider(db, caller, provider, tlp, incident_id)
+    if run is None:
         run = IntegrationRun(
             integration_id=caller.row.id,
             session_id=session_id,
@@ -585,7 +596,7 @@ async def ask_question(
             AuditAction.INTEGRATION_RUN_STARTED,
             AuditTarget.SESSION,
             session_id,
-            {"integration": caller.row.kind, "incident_id": link.incident_id},
+            {"integration": caller.row.kind, "incident_id": incident_id},
             at=ctx.now,
             personal=False,
         )
@@ -626,6 +637,9 @@ class RunOut(BaseModel):
     # Markdown, once the run is done. None also when the service user may not read it.
     answer: str | None = None
     withheld: bool = False
+    # The stricter of the incident's and of everything the answer was built from: what is made
+    # of it in Nik has to have it.
+    tlp: Literal["clear", "green", "amber", "amber_strict", "red"]
     # Those of the session now.
     verdict: Literal["false_positive", "undetermined", "true_positive"] | None = None
     verdict_confidence: int | None = None
@@ -667,6 +681,7 @@ async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: u
     if row is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "run_not_found", "Run not found")
     message, chat = row
+    link = await db.get(Link, chat.id)
     viewer = Viewer(
         ctx.user.id,
         ctx.has(permissions.DOCUMENTS_READ_SHARED),
@@ -682,6 +697,7 @@ async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: u
         status=_ENDED.get(message.status, "running"),
         started_at=message.created_at,
         completed_at=message.completed_at,
+        tlp=results.STRICTEST,  # type: ignore[arg-type]  # one of them
     )
     running = message.status == MessageStatus.STREAMING.value
     if not running and await queries.withheld_answers(db, chat, viewer, [message]):
@@ -708,11 +724,14 @@ async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: u
                     expires_at=call.expires_at,
                 )
             )
+    behind = await export.tlp_of_answer(db, message.id, viewer)
+    of_incident = results.STRICTEST if link is None else link.tlp
     verdict = (await run_state.readable_verdicts(db, [chat.id], viewer)).get(chat.id)
     steps, _ = (await run_state.sizes(db, [message.id])).get(message.id, (0, 0))
     return out.model_copy(
         update={
             "status": "waiting" if waiting else out.status,
+            "tlp": results.strictest(of_incident, behind),
             "answer": message.content if out.status == "done" else None,
             "verdict": None if verdict is None else verdict.verdict,
             "verdict_confidence": None if verdict is None else verdict.confidence,
@@ -763,8 +782,8 @@ class AnswerBody(runs.ReplyBody):
 async def answer_run(
     run_id: uuid.UUID, body: AnswerBody, caller: Playbook, request: Request, db: DbSession
 ) -> RunOut:
-    """Reply to a question of the model, in the name of the service user. A confirmation is never
-    given here."""
+    """Reply to a question of the model: recorded as the reply of a playbook, not of a person, and
+    untrusted but for the choice of an option. A confirmation is never given here."""
     out = await _run_out(db, caller, request, run_id)
     asked = [p.call_id for p in out.pending if p.kind == "answer"]
     if body.call_id is not None:
@@ -774,5 +793,5 @@ async def answer_run(
             status.HTTP_409_CONFLICT, "no_question", "No such question waits for a reply"
         )
     reply = runs.ReplyBody(option=body.option, text=body.text)
-    await runs.answer_question(out.session_id, asked[0], reply, caller.ctx, db)
+    await runs.record_reply(db, caller.ctx, out.session_id, asked[0], reply, by_playbook=True)
     return await _run_out(db, caller, request, run_id)

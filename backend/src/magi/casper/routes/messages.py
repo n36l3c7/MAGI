@@ -62,6 +62,7 @@ from magi.casper.schemas import (
     VariantOut,
 )
 from magi.casper.sse import Emit, EventStreamResponse
+from magi.integrations.models import IntegrationSession
 from magi.orchestrator import attachments as sending
 from magi.orchestrator import feedback, runs, store
 from magi.orchestrator.pipeline import PastMessage, TurnInput, reads_images
@@ -786,6 +787,7 @@ async def _begin(
         )
         if ask.on_opened is not None:
             await ask.on_opened(db, opened.assistant_message_id)
+        of_playbook = await db.get(IntegrationSession, chat.id) is not None
         await db.commit()
         turn_input = TurnInput(
             session_id=chat.id,
@@ -828,6 +830,7 @@ async def _begin(
             asker_name=author.display_name,
             api_key=ctx.key_ref,
             max_steps=ask.max_steps,
+            of_playbook=of_playbook,
         )
     except BaseException:
         if lease is not None:

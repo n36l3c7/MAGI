@@ -116,6 +116,12 @@ KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
     INTEGRATIONS_MANAGE,
 }
 
+# All that the run of a playbook may do, whatever else its service user holds. What lets it go on
+# by itself is not here: that is a setting of the integration.
+PLAYBOOK_PERMISSIONS: Final[frozenset[str]] = frozenset(
+    {SESSIONS_USE, DOCUMENTS_READ_SHARED, NIK_USE, NIK_WRITE, NIK_SESSIONS}
+)
+
 
 def is_known(permission: str) -> bool:
     return permission in ALL_PERMISSIONS
@@ -140,3 +146,8 @@ def through_key(owner: Iterable[str], scopes: Iterable[str] | None) -> frozenset
     """Permissions of a request made with an API key: the owner's current ones that a key
     may carry and that are in ``scopes``. No scopes, no permissions."""
     return for_keys(owner) & frozenset(scopes or ())
+
+
+def for_playbooks(owner: Iterable[str]) -> frozenset[str]:
+    """What the runs of playbooks may do for the service user who holds ``owner``."""
+    return effective(owner) & PLAYBOOK_PERMISSIONS

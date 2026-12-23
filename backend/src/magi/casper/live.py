@@ -1430,7 +1430,7 @@ async def _may_ask(db: AsyncSession, turn: "LiveTurn") -> bool:
             return False
         granted = caller.permissions
         if turn.acting is not None:
-            granted = api_keys.acting_permissions(caller, turn.acting) or frozenset()
+            granted = await api_keys.acting_permissions(db, caller, turn.acting) or frozenset()
     else:
         row = (
             await db.execute(

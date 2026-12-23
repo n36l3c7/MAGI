@@ -27,7 +27,6 @@ from magi.casper.api_keys import KeyRef
 from magi.casper.models import ChatSession, Message, Role, SessionVisibility, User
 from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
 from magi.db import get_sessionmaker
-from magi.integrations.models import IntegrationSession
 from magi.melchior import access, rerank
 from magi.melchior.embedding import EmbeddingModelMismatch, get_runner, verify_model
 from magi.melchior.models import (
@@ -146,10 +145,19 @@ class TurnInput:
     reasoning: bool = False
     # Fewer steps than the settings allow, asked for with the question.
     max_steps: int | None = None
+    # The session is one a playbook started, whoever asks.
+    of_playbook: bool = False
+
+    @property
+    def unattended(self) -> bool:
+        """A playbook asks: nobody has chosen to be here, nor may be looking."""
+        return self.api_key is not None and self.api_key.acting is not None
 
     @property
     def own_personal(self) -> bool:
-        return not self.session_shared
+        """Whether the asker's personal documents may be used. Never where others read the
+        answers: a shared session, and one of the integration, whoever its service user is."""
+        return not (self.session_shared or self.of_playbook or self.unattended)
 
     @property
     def asked_by_owner(self) -> bool:
@@ -351,7 +359,7 @@ async def _current_permissions(
         caller = await api_keys.current(db, api_key.id, datetime.now(UTC))
         if caller is None or api_key.acting is None:
             return None if caller is None else caller.permissions
-        return api_keys.acting_permissions(caller, api_key.acting)
+        return await api_keys.acting_permissions(db, caller, api_key.acting)
     row = (
         await db.execute(
             select(Role.permissions)
@@ -848,7 +856,7 @@ async def retrieve(
         missing = [d for d in pinned_ids if d not in wholes]
         if inp.asked_by_owner:
             personal = 0
-            if missing and inp.session_shared:
+            if missing and not inp.own_personal:
                 # The owner's personal pins are kept but ignored while the session is
                 # shared.
                 # access: own — a count of the asking owner's own personal pins
@@ -936,19 +944,11 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
 # --- second barrier ------------------------------------------------------------------
 
 
-async def _of_the_incident(db: AsyncSession, inp: TurnInput) -> list[ContextItem]:
-    """A session about an incident of another system: its questions hold text of the incident,
-    whose TLP is checked like that of any material."""
-    row = (
-        await db.execute(
-            select(
-                IntegrationSession.kind, access.tlp_allows(inp.provider_id, IntegrationSession.tlp)
-            ).where(IntegrationSession.session_id == inp.session_id)
-        )
-    ).one_or_none()
-    if row is None:
-        return []
-    return [ContextItem(f"incident:{row[0]}", frozenset({inp.provider_id} if row[1] else ()))]
+async def _tlp_of_incident(session_id: uuid.UUID) -> str | None:
+    """Asked for in the other system now. The source of its tools needs this module."""
+    from magi.integrations import nik
+
+    return await nik.tlp_of_session(session_id)
 
 
 async def second_barrier(
@@ -1035,8 +1035,18 @@ async def barrier(
     level with ``sessions.collaborate``), read fresh, and the API key they asked with must
     still be valid: ``AskerRevoked`` otherwise."""
     doc_ids = set(document_ids)
+    # A session about an incident of another system: its questions hold text of the incident,
+    # whose TLP is checked like that of any material. No transaction is open meanwhile.
+    incident = await _tlp_of_incident(inp.session_id)
+    items: list[ContextItem] = []
     async with get_sessionmaker()() as db:
         granted = await _require_asker(db, inp)
+        if incident is not None:
+            admitted_now = access.tlp_allows(inp.provider_id, literal(incident))
+            passes = (await db.execute(select(admitted_now))).scalar_one()
+            items.append(
+                ContextItem("incident:nik", frozenset({inp.provider_id} if passes else ()))
+            )
         history = await _history_documents(db, answer_ids)
         for ids in history.values():
             doc_ids |= ids
@@ -1044,7 +1054,6 @@ async def barrier(
         for ids in (await attachments.provenance_of(db, answer_ids)).values():
             file_ids |= ids
         admitted = await attachments.allowed(db, inp.session_id, file_ids, inp.provider_id)
-        items = await _of_the_incident(db, inp)
         items += [
             ContextItem(
                 "attachments",
@@ -1078,7 +1087,7 @@ async def barrier(
             inp.asker_id,
             include_shared,
             doc_ids,
-            include_own_personal=not (shared_now or inp.session_shared),
+            include_own_personal=inp.own_personal and not shared_now,
         )
     for doc_id in sorted(doc_ids, key=str):
         entry = docs.get(doc_id)

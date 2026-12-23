@@ -41,6 +41,7 @@ from magi.casper.schemas import (
     UserOut,
 )
 from magi.config import get_settings
+from magi.integrations import nik
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -160,8 +161,9 @@ async def logout(ctx: CurrentLogin, db: DbSession) -> Response:
 
 
 @router.get("/me")
-async def me(ctx: SelfService) -> MeResponse:
+async def me(ctx: SelfService, db: DbSession) -> MeResponse:
     settings = instance_settings.effective()
+    linked = await nik.load(db) if ctx.state == LoginState.FULL else None
     return MeResponse(
         user=UserOut.model_validate(ctx.user),
         role=RoleRef.model_validate(ctx.role),
@@ -178,6 +180,7 @@ async def me(ctx: SelfService) -> MeResponse:
         tool_steps_default=settings.tool_steps_default,
         tool_steps_investigation=settings.tool_steps_investigation,
         verdict_confidence_floor=settings.verdict_confidence_floor,
+        nik_origin=linked.base_url if linked is not None and linked.enabled else None,
         session=SessionInfo(
             state=ctx.state,
             restriction=ctx.restriction,

@@ -155,6 +155,9 @@ class Tool:
     # What carries the call out, in a form of the source's own (method, address, version):
     # an approval does not outlive a change of it.
     implementation: str = ""
+    # Shown to who confirms a call: method and path, for a tool that is one request to another
+    # system. Part of ``implementation`` too.
+    http: tuple[str, str] | None = None
     # False: not declared to the model, only reached through the source's ``call_operation``.
     declared: bool = True
     # ``find`` or ``call``: one of the two doors to the tools that are not declared

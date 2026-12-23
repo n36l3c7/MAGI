@@ -1,6 +1,7 @@
 """Sessions started by a playbook of Nik: who takes part, what is asked, under which TLP."""
 
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 
 from sqlalchemy import ColumnElement, any_, func, literal, not_, or_, select
@@ -31,7 +32,21 @@ def question_text(number: str | None, incident_id: str, title: str, question: st
     head = f"Question of a Nik playbook about incident {clean_text(named, one_line=True)}."
     lines = [f"Title: {clean_text(title, one_line=True)}", ""] if title.strip() else []
     lines += clean_text(question).splitlines()
-    return "\n\n".join([head, PREAMBLE, "\n".join(f"> {line}".rstrip() for line in lines)])
+    return "\n\n".join([head, PREAMBLE, _quoted(lines)])
+
+
+def _quoted(lines: Sequence[str], mark: str = ">") -> str:
+    return "\n".join(f"{mark} {line}".rstrip() for line in lines)
+
+
+def reply_text(option: str | None, text: str | None) -> str:
+    """The reply of a playbook to a question of the model. An option is a choice among those the
+    model offered; whatever else the playbook sends is quoted, line by line, with a mark that the
+    fence of tool results leaves as it is (``prompt.TOOLS_NOTE``)."""
+    parts = [] if option is None else [f"Chosen option: {clean_text(option, one_line=True)}"]
+    if text:
+        parts.append(_quoted(clean_text(text).splitlines(), "|"))
+    return "\n".join(parts)
 
 
 def request_key(run_id: str, step_id: str) -> str:
@@ -77,18 +92,20 @@ async def answer_of(run_row_id: uuid.UUID) -> uuid.UUID | None:
 
 async def people_for(db: AsyncSession, row: Integration, assignee: str | None) -> list[uuid.UUID]:
     """Who takes part in a session about an incident, by the rule of the integration: whoever is
-    its assignee in Nik, and the holders of ``integrations.nik.sessions.follow``."""
+    its assignee in Nik, if they may use Nik from here (``integrations.nik.use``), and the holders
+    of ``integrations.nik.sessions.follow``."""
     wanted: list[ColumnElement[bool]] = []
     if row.add_assignee and assignee:
         name = assignee.strip().lower()
         mapped = select(IntegrationAccount.user_id).where(
             IntegrationAccount.integration_id == row.id
         )
-        wanted += [
+        named = or_(
             User.id.in_(mapped.where(func.lower(IntegrationAccount.external_username) == name)),
             # Without a name of their own there, theirs is the same.
             (func.lower(User.username) == name) & not_(User.id.in_(mapped)),
-        ]
+        )
+        wanted.append(named & (literal(permissions.NIK_USE) == any_(Role.permissions)))
     if row.add_followers:
         wanted.append(literal(permissions.NIK_SESSIONS_FOLLOW) == any_(Role.permissions))
     if not wanted:
@@ -115,6 +132,7 @@ def link(
     incident_id: str,
     number: str | None,
     url: str | None,
+    severity: str | None,
     tlp: str,
     now: datetime,
 ) -> IntegrationSession:
@@ -125,6 +143,7 @@ def link(
         incident_id=incident_id,
         incident_number=number,
         incident_url=url,
+        incident_severity=severity,
         tlp=tlp,
         created_at=now,
     )
