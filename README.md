@@ -915,6 +915,52 @@ it: `regenerated_by` names them on the answer. The answer is theirs for everythi
 is prepared with their permissions and preferences, counts in their usage, and only they see its
 full saved prompt. An edited question is a new one, of whoever wrote it.
 
+### Tools and steps
+
+The model can look further by itself while it answers. An answer is then a run of steps: one
+call to the model each, with the results of the tools it asked for added to the next one. The
+last step writes the answer. The built-in tools are:
+
+| Tool | What it does |
+|---|---|
+| `search_knowledge` | the search of a question, with other words |
+| `read_document` | a section, or a range of characters, of one document |
+| `lookup_entity` | the documents that mention an IP address, a hash, a CVE and so on |
+| `ask_user` | a question with two to four options; the run waits for the reply |
+| `set_verdict` | verdict, confidence and severity of the incident, kept with their history |
+
+- **Rights.** Tools work as the person who has the answer written, with the visibility rules,
+  the collections and the exclusions of the session and the AT Field of an ordinary question.
+  What a tool finds becomes a source of the answer: whoever may not read it gets the answer,
+  its steps and its events withheld.
+- **AT Field.** A tool whose results may not go to the provider is not offered to it. Every
+  result is checked when it arrives and again before each call to the model.
+- **Confirmations.** A tool that changes something outside MAGI waits until a participant with
+  write level and `sessions.tools.approve` allows it: once, or for the rest of the session. An
+  API key never can. What runs is exactly what was shown: a tool that changed meanwhile asks
+  again. An approval for the session is deleted when who gave it leaves the session or loses the
+  right to give it. Holders of `settings.manage` can switch tools off, or mark a write tool as
+  safe so that it does not ask; the mark is lost when the tool changes. What cannot be undone is
+  confirmed call by call. No built-in tool changes anything outside MAGI.
+- **Effect not known.** A write that began and whose end could not be recorded is said to be so,
+  to the model and to people. That very call is not made again unless a person confirms it.
+- **Who sees a call.** Its arguments and its result are for who holds the permission of the tool
+  and may read the documents behind it.
+- **Tools of other sources.** They are off until an administrator switches them on, one by one or
+  a whole source at once. An administrator can make them stricter than declared, never less.
+- **Limits.** Steps, minutes, size of the context, tokens of all the steps together, time spent
+  waiting for people, the monthly budget, and the same call made three times; at most five
+  questions to people. The answer says which limit ended it and can be continued. Steps are few
+  unless the owner turns autonomy on for the session; it counts while both the owner and who asks
+  hold `sessions.autonomy`, and never for questions asked with an API key.
+- **Verdict.** Only the answer that sets a verdict of true positive, of high or critical severity
+  and sure enough (`MAGI_VERDICT_CONFIDENCE_FLOOR`), may take more steps. Anybody who may write in
+  the session can correct the verdict: theirs stands against the answer being written.
+- **Waiting.** An answer that waits for a person still runs: it holds the session, counts among
+  the running answers of who asked, and can be stopped. A restart of the server closes it.
+- **Models.** A model that cannot call tools answers without them, and the answer says so. Tools
+  are left out also when declaring them would take over a quarter of the context.
+
 ## Sources and citations
 
 All of these need `sessions.use`; changes belong to the session owner. A private session
@@ -1514,6 +1560,25 @@ Migration 0025 adds folders. `alembic downgrade 0024` drops them; the documents 
 collections. Migration 0026 adds the record of pending deletions. `alembic downgrade 0025` is
 refused while the material of a deleted user is still kept, because the older version would
 delete it and could not give the account back: restore those users or purge them first.
+
+Upgrading to 0.22.0 (migration 0027) changes what operators and members see in several places:
+
+- **Tools.** The model can search again, read documents, look up indicators, ask a question and
+  record a verdict while it answers; see "Tools and steps". An answer may now take several calls
+  to the provider, up to `MAGI_TOOL_STEPS_MANUAL` (default 5) in ordinary sessions: check the
+  budgets. Usage and cost of an answer are the sum of its steps. `MAGI_TOOL_STEPS_MANUAL` and the
+  other limits are in `env.example` and in the settings; a tool can be switched off for everybody.
+- **Permissions.** `sessions.autonomy` and `sessions.tools.approve` are new and given to the
+  default `editor` and `admin` roles. Custom roles do not get them: add them where needed. API
+  keys never carry them.
+- **Prompt.** Questions are sent with a new prompt (`PROMPT_VERSION` 9): results of tools are
+  marked as reference material, like documents.
+- **API.** The stream of an answer has new events and may stay open while it waits for a person;
+  clients must ignore events they do not know.
+
+Migration 0027 adds the steps and calls of the answers, the settings of the tools, approvals and
+verdicts. `alembic downgrade 0026` drops them: the answers stay, but without the restrictions
+that came from the results of tools and not from documents.
 
 ## Layout
 

@@ -19,8 +19,8 @@ of the application is in `GET /health`.
   `Authorization: Bearer <token>`.
 - **Personal API key:** `Authorization: Bearer magi_<id>_<secret>`. A key has its own scopes,
   narrowed to what its owner holds, and never carries `users.manage`, `users.delete`,
-  `roles.manage`, `providers.manage`, `settings.manage`, `collections.manage` or
-  `audit.read`. Some routes refuse any key (`403 not_allowed_with_api_key`): the "Key" column.
+  `roles.manage`, `providers.manage`, `settings.manage`, `collections.manage`, `audit.read`,
+  `sessions.autonomy` or `sessions.tools.approve`. Some routes refuse any key (`403 not_allowed_with_api_key`): the "Key" column.
 
 A login may answer a `state` other than `full`: with `mfa_pending` only
 `/auth/mfa/verify` and logout work; while a password change or an MFA enrolment is required
@@ -105,9 +105,15 @@ the current state again; there is no `Last-Event-ID` replay.
 
 | Route | Events |
 |---|---|
-| `POST .../messages`, `.../regenerate`, `.../edit`, `.../compare` | `phase`, `delta`, `reset`, `done`, `error` |
-| `GET /api/v1/sessions/{session_id}/events` | `presence`, `floor`, `draft`, `session`, `message`, `answer.started`, `answer.phase`, `answer.delta`, `answer.reset`, `answer.snapshot`, `answer.withheld`, `answer.suggestions`, `answer.error`, `answer.done`, `revoked` |
+| `POST .../messages`, `.../regenerate`, `.../edit`, `.../compare`, `.../continue` | `phase`, `delta`, `reset`, `step`, `tool_call`, `tool_result`, `confirmation_wanted`, `confirmation_decided`, `question`, `question_answered`, `verdict`, `limit`, `done`, `error` |
+| `GET /api/v1/sessions/{session_id}/events` | `presence`, `floor`, `draft`, `session`, `message`, `answer.started`, `answer.phase`, `answer.delta`, `answer.reset`, `answer.step`, `answer.tool_call`, `answer.tool_result`, `answer.confirmation_wanted`, `answer.confirmation_decided`, `answer.question`, `answer.question_answered`, `answer.verdict`, `answer.limit`, `answer.snapshot`, `answer.withheld`, `answer.suggestions`, `answer.error`, `answer.done`, `revoked` |
 | `GET /api/v1/notifications/stream` | `notifications.sync`, `notifications.created`, `notifications.read`, `notifications.deleted`, `evaluation.progress`, `revoked` |
+
+An answer that uses tools is a run of steps, one model call each. `reset` starts the text
+again: what the last step writes is the answer. The events about calls carry the call as
+`.../steps` shows it to that reader, without its result; a run that waits for a person keeps
+its stream open. `verdict` says with `current` whether that verdict stands. A confirmation may
+be wanted twice for one call: the tool changed after the first.
 
 Closing the connection of an asking request does not stop the answer: use `.../stop`.
 
@@ -141,7 +147,7 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/auth/login` | public | no | Sign in with username and password. |
 | POST | `/api/v1/auth/mfa/verify` | pending MFA | no | Complete a login with a code or a recovery code. |
 | POST | `/api/v1/auth/logout` | login session | no | End the current login session. |
-| GET | `/api/v1/auth/me` | signed in (restricted too) | no | The caller, their permissions and restrictions. |
+| GET | `/api/v1/auth/me` | signed in (restricted too) | no | The caller, their permissions and restrictions, and the instance settings the application needs (steps of an answer included). |
 | PUT | `/api/v1/auth/me/instructions` | signed in | no | Set one's personal instructions. |
 | PUT | `/api/v1/auth/me/preferences` | signed in | no | Set one's preferences. |
 | POST | `/api/v1/auth/password` | signed in (restricted too) | no | Change one's password. |
@@ -204,12 +210,12 @@ whether a personal API key may call the route (its scopes still apply).
 
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
-| GET | `/api/v1/sessions` | sessions.use | yes | Sessions the caller may read. |
+| GET | `/api/v1/sessions` | sessions.use | yes | Sessions the caller may read, each with the verdict that stands (null when its answer is withheld from the caller). |
 | POST | `/api/v1/sessions` | sessions.use | yes | Create a session. |
 | GET | `/api/v1/sessions/ownerless` | users.delete | no | Sessions of deleted users nobody took over (no content). |
 | GET | `/api/v1/sessions/search` | sessions.use | yes | Search questions and answers. |
-| GET | `/api/v1/sessions/{session_id}` | sessions.use | yes | One session. |
-| PATCH | `/api/v1/sessions/{session_id}` | sessions.use | yes | Change title, model, sharing, archive. |
+| GET | `/api/v1/sessions/{session_id}` | sessions.use | yes | One session, with its verdict like the list. |
+| PATCH | `/api/v1/sessions/{session_id}` | sessions.use | yes | Change title, model, sharing, archive, autonomy (turning it on needs sessions.autonomy). |
 | DELETE | `/api/v1/sessions/{session_id}` | sessions.use | yes | Delete (owner; ownerless ones need users.delete). |
 | GET | `/api/v1/sessions/{session_id}/members` | sessions.use | yes | Members. |
 | PUT | `/api/v1/sessions/{session_id}/members/{user_id}` | sessions.use | yes | Invite or change a level (owner). |
@@ -249,10 +255,34 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/sessions/{session_id}/messages/{message_id}/compare` | sessions.use | yes | Ask another model too (SSE). |
 | POST | `/api/v1/sessions/{session_id}/messages/{message_id}/activate` | sessions.use | yes | Continue from a variant. |
 | POST | `/api/v1/sessions/{session_id}/messages/{message_id}/stop` | sessions.use | yes | Stop a running answer. |
+| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/continue` | sessions.use | yes | Go on from an answer a limit ended (SSE). |
+| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/steps` | sessions.use | yes | Steps of an answer, with its tool calls and results. |
+| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/steps/{step}/context` | sessions.use | yes | What the model was sent for one step. |
 | PUT | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Rate an answer. |
 | DELETE | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Withdraw the rating. |
 | GET | `/api/v1/messages/{message_id}/context` | sessions.use | yes | The context an answer was built from. |
 | GET | `/api/v1/messages/{message_id}/entities` | sessions.use | yes | Entities of an answer found in its sources. |
+
+### Tools
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/tool-calls/pending` | sessions.use | yes | Calls that wait for the caller: confirmations and questions. |
+| POST | `/api/v1/sessions/{session_id}/tool-calls/{call_id}/decision` | sessions.tools.approve | no | Allow a write call once or for the session, or refuse it. A destructive one only once (`422 destructive_tool`). |
+| POST | `/api/v1/sessions/{session_id}/tool-calls/{call_id}/answer` | sessions.use | yes | Reply to a question of the model. |
+| GET | `/api/v1/sessions/{session_id}/tool-approvals` | sessions.use | yes | Tools approved for the session. |
+| DELETE | `/api/v1/sessions/{session_id}/tool-approvals/{tool}` | sessions.use | no | Ask again before each call (write level). |
+| GET | `/api/v1/sessions/{session_id}/verdict` | sessions.use | yes | Verdict of the session and its history, of the model and of people. |
+| PUT | `/api/v1/sessions/{session_id}/verdict` | sessions.use | no | Set or correct the verdict (write level). |
+| GET | `/api/v1/tools` | settings.manage | no | Every tool, its source, and how it is set. |
+| PATCH | `/api/v1/tools/{name}` | settings.manage | no | Enable a tool, mark a write tool as safe, or make it stricter than declared. |
+| PATCH | `/api/v1/tools/sources/{source}` | settings.manage | no | Enable or disable every tool a source offers now. |
+
+The arguments and the result of a call are shown only to who holds the permission of its tool
+and may read every document behind it: `withheld` otherwise. A withheld call can not be decided
+(`403 tool_call_withheld`). Each document of a call comes with the `version` that was read (`id`
+and `number`), null when it is not known. `effect_unknown` is the status of a write that began and whose end
+is not known: it is never made again without a person.
 
 ### Attachments
 
