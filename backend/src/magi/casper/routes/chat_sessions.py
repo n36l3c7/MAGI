@@ -62,6 +62,7 @@ from magi.casper.schemas import (
 )
 from magi.casper.session_access import Level, effective_level, raw_level, require_owner
 from magi.config import get_settings
+from magi.integrations import nik
 from magi.integrations.models import IntegrationSession
 from magi.melchior import storage
 from magi.orchestrator import runs, session_search, store
@@ -143,7 +144,7 @@ def _out(
                 kind=incident.kind,  # type: ignore[arg-type]  # of the integrations there are
                 incident_id=incident.incident_id,
                 incident_number=incident.incident_number,
-                incident_url=incident.incident_url,
+                incident_url=_incident_url(incident),
             )
         ),
         incident=(
@@ -153,7 +154,7 @@ def _out(
                 number=incident.incident_number,
                 severity=incident.incident_severity,
                 tlp=incident.tlp,
-                web_url=incident.incident_url,
+                web_url=_incident_url(incident),
             )
         ),
         labels=[SessionLabelOut(id=i, name=n) for i, n in mine.labels],
@@ -167,6 +168,11 @@ def _out(
     )
 
 
+def _incident_url(incident: IntegrationSession) -> str | None:
+    """None when the Nik it is on is no longer the one of the integration."""
+    return None if incident.integration_id is None else incident.incident_url
+
+
 async def _incidents(
     db: AsyncSession, session_ids: Sequence[uuid.UUID]
 ) -> dict[uuid.UUID, IntegrationSession]:
@@ -177,6 +183,16 @@ async def _incidents(
         select(IntegrationSession).where(IntegrationSession.session_id.in_(session_ids))
     )
     return {row.session_id: row for row in rows.scalars()}
+
+
+async def incident_tlp(db: AsyncSession, ctx: AuthContext, session_id: uuid.UUID) -> str | None:
+    """The TLP of the incident a session the caller may read is about, asked for in Nik now; None
+    for any other session. Call it first: no transaction is open while Nik answers, so whoever
+    calls it loads the session, and what the caller may do, after it."""
+    found = await session_access.load(db, ctx, session_id)
+    db.expunge(found.chat)
+    await db.commit()
+    return await nik.tlp_of_session(session_id)
 
 
 def private(chat: ChatSession) -> bool:

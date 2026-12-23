@@ -23,7 +23,7 @@ from magi.casper import audit, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.routes import documents
-from magi.casper.routes.chat_sessions import private
+from magi.casper.routes.chat_sessions import incident_tlp, private
 from magi.melchior import service
 from magi.melchior.export import DocumentExport, render_document
 from magi.melchior.models import Collection, DocumentVersion
@@ -81,6 +81,7 @@ async def _export(
 ) -> Response:
     if format_ not in _SUFFIXES:
         raise api_error(422, CODE_UNSUPPORTED_FORMAT, "Only markdown and docx are supported")
+    incident = await incident_tlp(db, ctx, session_id)
     found = await session_access.load(db, ctx, session_id)
     chat = found.chat
     viewer = Viewer(
@@ -96,6 +97,7 @@ async def _export(
             exported_at=ctx.now,
             with_sources=sources,
             answer_id=answer_id,
+            incident=incident,
         )
     except session_export.NoSuchAnswer:
         raise api_error(
@@ -174,10 +176,11 @@ class ExportMetaOut(BaseModel):
 async def export_session_meta(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ExportMetaOut:
     """What the print page needs to show the export's banner: the same TLP, computed by
     the same function and for the same reader as the Markdown file."""
+    incident = await incident_tlp(db, ctx, session_id)
     found = await session_access.load(db, ctx, session_id)
     viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     try:
-        tlp, withheld = await session_export.header_tlp(db, found.chat, viewer)
+        tlp, withheld = await session_export.header_tlp(db, found.chat, viewer, incident=incident)
     except session_export.TooLarge:
         raise api_error(
             status.HTTP_413_CONTENT_TOO_LARGE, "export_too_large", "The session is too long"

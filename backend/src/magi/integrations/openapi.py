@@ -152,18 +152,30 @@ def _words(text: str) -> list[str]:
     return [w.lower() for w in _WORD.findall(text)]
 
 
-def _has_excluded(words: list[str]) -> bool:
-    return any(map(EXCLUDED.fullmatch, words)) or any(
-        pair in _PAIRS for pair in zip(words, words[1:], strict=False)
+def _readings(text: str) -> tuple[list[str], list[str]]:
+    """The words of ``text`` whatever its case, and with a new one at each change of case too:
+    ``uSERS`` is one word, ``apiKeys`` two."""
+    return re.findall(r"[a-z0-9]+", text.lower()), _words(text)
+
+
+def _has_excluded(text: str) -> bool:
+    return any(
+        any(map(EXCLUDED.fullmatch, words))
+        or any(pair in _PAIRS for pair in zip(words, words[1:], strict=False))
+        for words in _readings(text)
     )
 
 
 def _only_excluded(text: str) -> bool:
     """Whether ``text`` says nothing but excluded words ("users", "API keys", "second-factor")."""
-    words = [w for w in _words(text) if w not in ("api", "and")]
-    return bool(words) and (
-        all(map(EXCLUDED.fullmatch, words)) or (len(words) == 2 and (words[0], words[1]) in _PAIRS)
-    )
+    for reading in _readings(text):
+        words = [w for w in reading if w not in ("api", "and")]
+        if words and (
+            all(map(EXCLUDED.fullmatch, words))
+            or (len(words) == 2 and (words[0], words[1]) in _PAIRS)
+        ):
+            return True
+    return False
 
 
 def _in_branch(segments: list[str]) -> bool:
@@ -176,11 +188,10 @@ def _in_branch(segments: list[str]) -> bool:
 
 def is_excluded(template: str, tags: tuple[str, ...], hint: Mapping[str, Any]) -> bool:
     for segment in template.split("/")[2:]:
-        words = _words(segment)
         if segment.startswith("{"):
-            if any(map(_SECRETS.fullmatch, words)):
+            if any(_SECRETS.fullmatch(w) for words in _readings(segment) for w in words):
                 return True
-        elif _has_excluded(words):
+        elif _has_excluded(segment):
             return True
     if _in_branch(_segments(template)) or any(map(_only_excluded, tags)):
         return True
