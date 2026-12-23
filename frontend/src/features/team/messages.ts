@@ -10,6 +10,8 @@ export const TEAM_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.passwordPolicy]: 'team.errors.passwordPolicy',
   [ErrorCode.network]: 'common.networkError',
   username_taken: 'team.errors.usernameTaken',
+  retention_over: 'team.errors.retentionOver',
+  user_deletion_not_found: 'team.errors.deletionNotFound',
   unknown_role: 'team.errors.unknownRole',
   role_in_use: 'team.errors.roleInUse',
   role_name_taken: 'team.errors.roleNameTaken',

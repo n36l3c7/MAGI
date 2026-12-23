@@ -3,6 +3,7 @@ import { PERMISSIONS } from '../../api/types';
 import { EmptyState, PageHeader, PageLayout, Tabs, type TabItem } from '../../components';
 import { t } from '../../i18n';
 import { AuditTab } from './AuditTab';
+import { DeletedUsersTab } from './DeletedUsersTab';
 import { MembersTab } from './MembersTab';
 import { OwnerlessTab } from './OwnerlessTab';
 import { RolesTab } from './RolesTab';
@@ -14,6 +15,7 @@ export function TeamPage() {
   const items: TabItem[] = [];
   if (has(PERMISSIONS.usersManage)) {
     items.push({ id: 'members', label: t('team.tabs.members'), content: <MembersTab /> });
+    items.push({ id: 'deleted', label: t('team.tabs.deleted'), content: <DeletedUsersTab /> });
   }
   if (has(PERMISSIONS.rolesManage)) {
     items.push({ id: 'roles', label: t('team.tabs.roles'), content: <RolesTab /> });

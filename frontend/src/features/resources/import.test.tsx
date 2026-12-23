@@ -55,7 +55,7 @@ describe('import', () => {
     await user.click(screen.getByRole('button', { name: 'Importa' }));
     const note = await screen.findByRole('note');
     expect(note).toHaveTextContent('non è stato trovato testo estraibile');
-    expect(note).toHaveTextContent('L’OCR non è supportato');
+    expect(note).toHaveTextContent('senza testo riconosciuto');
   });
 
   it('refuses a file over the limit before uploading it', async () => {
@@ -127,5 +127,24 @@ describe('import', () => {
     const heading = await screen.findByRole('heading', { name: 'Non puoi importare file' });
     expect(heading).toBeInTheDocument();
     expect(within(heading.closest('section')!).getByRole('link')).toBeInTheDocument();
+  });
+
+  it('takes images, and says when no text was recognised', async () => {
+    const { user } = renderResources('/risorse/importa', undefined, ({ state }) => {
+      state.importWarnings = [
+        { code: 'image_no_text', message: 'No text was read', params: { reason: 'OCR is off.' } },
+      ];
+    });
+    const input = await screen.findByLabelText('Oppure scegli un file dal computer');
+    for (const ext of ['.png', '.jpg', '.jpeg', '.gif', '.webp']) {
+      expect(input.getAttribute('accept')?.split(',')).toContain(ext);
+    }
+    const zone = screen.getByText('Trascina qui un file').closest('div')!;
+    fireEvent.drop(zone, { dataTransfer: { files: [file('foto.png', 'x', 'image/png')] } });
+    expect(await screen.findByText(/foto\.png/)).toBeInTheDocument();
+    expect(screen.queryByText(/Formato non accettato/)).not.toBeInTheDocument();
+    await chooseOption(user, screen.getByLabelText('Collezione'), 'Tecnologie');
+    await user.click(screen.getByRole('button', { name: 'Importa' }));
+    expect(await screen.findByText(/non è stato riconosciuto testo/)).toBeInTheDocument();
   });
 });

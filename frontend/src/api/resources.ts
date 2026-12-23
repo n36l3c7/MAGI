@@ -2,6 +2,7 @@
  * Thin typed functions over the REST resources. They return the parsed body and throw
  * ApiError; caching and invalidation are left to the caller (see `queryKeys`).
  */
+import { allPages } from './allPages';
 import { api, baseHeaders, buildUrl, failureFromResponse, request } from './client';
 import { ApiError, ErrorCode, networkError } from './errors';
 import type {
@@ -16,6 +17,11 @@ import type {
   CollectionPatch,
   CollectionSelection,
   ContentSaved,
+  DeletedItem,
+  Folder,
+  FolderList,
+  UserDeletion,
+  UserRestore,
   DeletionPreview,
   DocumentCreate,
   DocumentDetail,
@@ -132,6 +138,17 @@ export const collectionsApi = {
   create: (body: CollectionCreate) => api.post<Collection>('/collections', body),
   update: (id: Uuid, body: CollectionPatch) => api.patch<Collection>(`/collections/${id}`, body),
   remove: (id: Uuid) => api.delete(`/collections/${id}`),
+};
+
+// --- folders ----------------------------------------------------------------------------
+export const foldersApi = {
+  list: (collectionId: Uuid, o?: Signal) =>
+    api.get<FolderList>(`/collections/${collectionId}/folders`, undefined, withSignal(o)),
+  create: (collectionId: Uuid, body: { name: string; parent_id?: Uuid | null }) =>
+    api.post<Folder>(`/collections/${collectionId}/folders`, body),
+  update: (id: Uuid, body: { name?: string; parent_id?: Uuid | null }) =>
+    api.patch<Folder>(`/folders/${id}`, body),
+  remove: (id: Uuid) => api.delete(`/folders/${id}`),
 };
 
 // --- documents --------------------------------------------------------------------------
@@ -280,6 +297,15 @@ export const usersApi = {
     api.get<DeletionPreview>(`/users/${id}/deletion-preview`, undefined, withSignal(o)),
   remove: (id: Uuid, body: IdentityConfirmation) =>
     request<void>(`/users/${id}`, { method: 'DELETE', body }),
+  /** Deleted accounts whose personal material is still kept. */
+  deletions: (params: PageParams = {}, o?: Signal) =>
+    api.get<Page<UserDeletion>>('/users/deletions', { ...params }, withSignal(o)),
+  /** Audited by the server at every call. */
+  deletionItems: (id: Uuid, params: PageParams = {}, o?: Signal) =>
+    api.get<Page<DeletedItem>>(`/users/deletions/${id}/items`, { ...params }, withSignal(o)),
+  restore: (id: Uuid, body: UserRestore) => api.post<User>(`/users/deletions/${id}/restore`, body),
+  purge: (id: Uuid, body: IdentityConfirmation) =>
+    request<void>(`/users/deletions/${id}`, { method: 'DELETE', body }),
 };
 
 export const rolesApi = {
@@ -361,8 +387,9 @@ export interface CasesImported {
 }
 
 export const evaluationApi = {
+  /** Every case: the server answers in pages. */
   cases: (o?: Signal) =>
-    api.get<{ items: EvalCase[]; total: number }>('/evaluation/cases', undefined, withSignal(o)),
+    allPages<EvalCase>((params) => api.get('/evaluation/cases', { ...params }, withSignal(o))),
   createCase: (body: EvalCaseBody) => api.post<EvalCase>('/evaluation/cases', body),
   updateCase: (id: Uuid, body: Partial<EvalCaseBody>) =>
     api.patch<EvalCase>(`/evaluation/cases/${id}`, body),

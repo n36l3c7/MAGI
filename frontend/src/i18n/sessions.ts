@@ -576,7 +576,7 @@ export const sessionsStrings = {
     openName: 'Apri {name}',
     downloadName: 'Scarica {name}',
     save: 'Salva come documento',
-    saveImage: 'Salva come documento (non disponibile per le immagini)',
+    folderField: 'Cartella (facoltativa)',
     copyName: 'Copia nome',
     actions: 'Azioni per {name}',
     menu: 'Azioni sull’allegato',

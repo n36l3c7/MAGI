@@ -1,5 +1,5 @@
 import type { DocumentDetail, DocumentVersionDetail, Entity, SearchHit } from '../../api/types';
-import type { Collection } from '../../api/types';
+import type { Collection, Folder } from '../../api/types';
 import { makeProvider } from '../fixtures';
 
 export const ME = '11111111-1111-4111-8111-111111111111';
@@ -64,6 +64,19 @@ export function makeCollections(): Collection[] {
       ...base,
     },
   ];
+}
+
+export function makeFolder(overrides: Partial<Folder> & Pick<Folder, 'id' | 'name'>): Folder {
+  return {
+    collection_id: C1,
+    parent_id: null,
+    depth: 1,
+    document_count: 0,
+    total_document_count: 0,
+    created_at: '2026-03-01T10:00:00Z',
+    updated_at: '2026-03-02T10:00:00Z',
+    ...overrides,
+  };
 }
 
 type DocOverrides = Partial<DocumentDetail> & Pick<DocumentDetail, 'id' | 'title'>;

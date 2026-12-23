@@ -172,6 +172,7 @@ export const governanceStrings = {
       history_summary_enabled: 'Riassumi i turni vecchi nelle sessioni lunghe',
       currency: 'Valuta dei costi',
       api_key_max_days: 'Durata massima delle chiavi API (giorni)',
+      deleted_user_days: 'Conservazione del materiale degli utenti eliminati (giorni)',
       sharing_review_required: 'Revisione prima di condividere',
     },
     descriptions: {
@@ -229,6 +230,8 @@ export const governanceStrings = {
         'Se attivo, le sessioni lunghe fanno una chiamata in più, a pagamento, al modello della sessione; se disattivo, i turni vecchi escono dal contesto.',
       currency: 'Codice della valuta dei prezzi: tre lettere maiuscole, per esempio EUR.',
       api_key_max_days: 'Dopo quanti giorni una chiave API scade al massimo.',
+      deleted_user_days:
+        'Per quanti giorni il materiale personale di un utente eliminato resta ripristinabile; 0 non conserva nulla.',
       sharing_review_required:
         'Un documento personale diventa condiviso solo dopo l’approvazione di un’altra persona.',
     },

@@ -20,6 +20,8 @@ export const queryKeys = {
   collections: ['collections'] as const,
   documents: ['documents'] as const,
   documentList: (params: DocumentListParams) => ['documents', 'list', params] as const,
+  /** Under `documents`: a change of a document refreshes the counts of the folders. */
+  folders: (collectionId: Uuid) => ['documents', 'folders', collectionId] as const,
   document: (id: Uuid) => ['documents', 'detail', id] as const,
   documentVersions: (id: Uuid, params?: PageParams) =>
     ['documents', 'detail', id, 'versions', params ?? {}] as const,

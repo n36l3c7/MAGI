@@ -7,6 +7,7 @@ import { t } from '../../i18n';
 import { useDocumentExport } from '../export/useDocumentExport';
 import { useMarkReviewed } from '../reviews/useMarkReviewed';
 import { documentCapabilities } from './capabilities';
+import { MoveDialog } from './folders/MoveDialog';
 import { resourcePaths } from './paths';
 import { TrashDialog } from './TrashDialog';
 
@@ -21,6 +22,7 @@ export function useDocumentMenu() {
   const exporter = useDocumentExport();
   const [trashing, setTrashing] = useState<DocumentSummary | null>(null);
   const review = useMarkReviewed();
+  const [moving, setMoving] = useState<DocumentSummary | null>(null);
 
   const open = (doc: DocumentSummary, tab?: string) =>
     void navigate(resourcePaths.document(doc.id, tab));
@@ -58,6 +60,7 @@ export function useDocumentMenu() {
         },
         { id: 'meta', label: t('resources.menu.editMeta'), onSelect: () => open(doc, 'meta') },
         { id: 'move', label: t('resources.menu.move'), onSelect: () => open(doc, 'meta') },
+        { id: 'folder', label: t('resources.folders.move'), onSelect: () => setMoving(doc) },
         { id: 'reviewed', label: t('teamwork.review.mark'), onSelect: () => review.mutate(doc) },
       );
     }
@@ -78,6 +81,18 @@ export function useDocumentMenu() {
     <>
       <ContextMenu menu={menu} label={t('resources.menu.document')} items={items} />
       {trashing ? <TrashDialog doc={trashing} onClose={() => setTrashing(null)} /> : null}
+      {moving ? (
+        <MoveDialog
+          collectionId={moving.collection_id}
+          item={{
+            kind: 'document',
+            id: moving.id,
+            name: moving.title,
+            parentId: moving.folder_id ?? null,
+          }}
+          onClose={() => setMoving(null)}
+        />
+      ) : null}
     </>
   );
 

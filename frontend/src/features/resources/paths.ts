@@ -9,4 +9,7 @@ export const resourcePaths = {
   review: (id: string) => `/risorse/revisioni/${id}`,
   document: (id: string, tab?: string) => `/risorse/documenti/${id}${tab ? `?tab=${tab}` : ''}`,
   collection: (id: string) => `/risorse?c=${encodeURIComponent(id)}`,
+  folder: (collectionId: string, folderId: string | null) =>
+    `/risorse?c=${encodeURIComponent(collectionId)}` +
+    (folderId ? `&f=${encodeURIComponent(folderId)}` : ''),
 } as const;

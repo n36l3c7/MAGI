@@ -35,6 +35,9 @@ export function useExplorerParams() {
     };
   }, [params]);
 
+  /** The open folder of the selected collection; empty at its top. */
+  const folder = filters.collection ? (params.get('f') ?? '') : '';
+
   const sort = useMemo<SortState>(() => {
     const key = params.get('sort');
     if (!key || !SORT_FIELDS.includes(key as DocumentSortField)) return DEFAULT_SORT;
@@ -79,7 +82,8 @@ export function useExplorerParams() {
         title: 'title',
         review: 'review',
       };
-      update({ [keys[name]]: value ?? '' });
+      // A folder belongs to one collection: choosing another one leaves it.
+      update({ [keys[name]]: value ?? '', ...(name === 'collection' ? { f: null } : {}) });
     },
     [update],
   );
@@ -121,6 +125,7 @@ export function useExplorerParams() {
 
   return {
     filters,
+    folder,
     sort,
     offset: page,
     search,

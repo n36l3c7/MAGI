@@ -13,10 +13,21 @@ import {
 } from '../../../api/types';
 import { Button, Dialog, FormError, Select, Spinner, TextField } from '../../../components';
 import { t } from '../../../i18n';
-import { apiErrorText } from '../errors';
+import { folderOptions } from '../../resources/folders/folderOptions';
+import { useFolders } from '../../resources/folders/useFolders';
+import { errorCode, RESOURCE_ERROR_CODES, resourceErrorMessage } from '../../resources/messages';
+import { apiErrorText, SESSION_ERROR_CODES } from '../errors';
 import { resourceDocumentPath } from '../links';
 import { useCollections } from '../queries';
 import styles from './attachments.module.css';
+
+/** The save is an import: its refusals are explained by the texts of the Resources section. */
+function saveErrorText(error: unknown): string {
+  const code = errorCode(error) ?? '';
+  return !(code in SESSION_ERROR_CODES) && code in RESOURCE_ERROR_CODES
+    ? resourceErrorMessage(error)
+    : apiErrorText(error);
+}
 
 interface Props {
   sessionId: Uuid;
@@ -51,6 +62,8 @@ function SaveForm({
   const collections = useCollections();
   const [title, setTitle] = useState(attachment.filename.slice(0, 300));
   const [collectionId, setCollectionId] = useState('');
+  const [folderId, setFolderId] = useState('');
+  const folders = useFolders(collectionId || null);
   const [docType, setDocType] = useState<DocType>('other');
   const [tlp, setTlp] = useState<Tlp>(attachment.tlp);
   const [visibility, setVisibility] = useState<DocumentVisibility>('personal');
@@ -59,6 +72,7 @@ function SaveForm({
     mutationFn: () =>
       attachmentsApi.saveAsDocument(sessionId, attachment.id, {
         collection_id: collectionId,
+        ...(folderId ? { folder_id: folderId } : {}),
         ...(title.trim() ? { title: title.trim() } : {}),
         doc_type: docType,
         tlp,
@@ -105,12 +119,24 @@ function SaveForm({
           label={t('sessions.attachments.collectionField')}
           value={collectionId}
           placeholder={t('sessions.attachments.collectionPlaceholder')}
-          onValueChange={setCollectionId}
+          onValueChange={(value) => {
+            setCollectionId(value);
+            setFolderId('');
+          }}
           options={collections.data
             .filter((c) => !c.archived_at)
             .map((c) => ({ value: c.id, label: c.name }))}
         />
       )}
+      {folders.data?.items.length ? (
+        <Select
+          label={t('sessions.attachments.folderField')}
+          value={folderId}
+          placeholder={t('resources.folders.topLevel')}
+          onValueChange={setFolderId}
+          options={folderOptions(folders.data.items)}
+        />
+      ) : null}
       <TextField
         label={t('sessions.attachments.titleField')}
         value={title}
@@ -147,7 +173,7 @@ function SaveForm({
         value={tags}
         onChange={(event) => setTags(event.target.value)}
       />
-      <FormError>{save.isError ? apiErrorText(save.error) : null}</FormError>
+      <FormError>{save.isError ? saveErrorText(save.error) : null}</FormError>
       <div className={styles.buttons}>
         <Button onClick={onClose}>{t('common.cancel')}</Button>
         <Button type="submit" variant="primary" disabled={!collectionId} loading={save.isPending}>
