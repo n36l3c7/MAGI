@@ -1,18 +1,21 @@
 import type { Person, ToolCall } from '../../../api/tools';
 import { it, t } from '../../../i18n';
+import { nikCodeLabel } from '../../integrations/errors';
 import { formatStamp } from '../stamps';
 
 const NAMES: Readonly<Record<string, string>> = it.tools.names;
 const ERRORS: Readonly<Record<string, string>> = it.tools.callErrors;
 
 /** The Italian name of a tool; one without a label keeps its title, then its name. */
-export const toolLabel = (tool: string, title = ''): string => NAMES[tool] ?? (title || tool);
+export const toolLabel = (tool: string, title = ''): string =>
+  // The title of a Nik operation comes from Nik: it says where it is from.
+  NAMES[tool] ?? (tool.startsWith('nik__') && title ? `Nik · ${title}` : title || tool);
 
 export const callStatusLabel = (status: ToolCall['status']): string =>
   t(`tools.statuses.${status}`);
 
 export const callErrorLabel = (code: string): string =>
-  ERRORS[code] ?? t('tools.callErrors.other', { code });
+  ERRORS[code] ?? nikCodeLabel(code) ?? t('tools.callErrors.other', { code });
 
 export const personLabel = (person: Person | null): string | null =>
   person === null

@@ -3,6 +3,7 @@ import { RequireRoute } from '../../app/guards';
 import { paths } from '../../app/paths';
 import { t } from '../../i18n';
 import { ConsumiTab, SettingsTab } from '../governance';
+import { IntegrationsTab } from '../integrations/IntegrationsTab';
 import { EvaluationTab, FeedbackTab } from '../quality';
 import { StatusBoard } from './StatusPage';
 import { StatusFrame } from './StatusFrame';
@@ -59,6 +60,16 @@ export function StatusPage() {
           <RequireRoute path={paths.statusTools}>
             <StatusFrame active="tools" intro={t('tools.admin.intro')}>
               <ToolsTab />
+            </StatusFrame>
+          </RequireRoute>
+        }
+      />
+      <Route
+        path="integrazioni"
+        element={
+          <RequireRoute path={paths.statusIntegrations}>
+            <StatusFrame active="integrations" intro={t('integrations.intro')}>
+              <IntegrationsTab />
             </StatusFrame>
           </RequireRoute>
         }

@@ -6,6 +6,8 @@ export const toolsStrings = {
     lookup_entity: 'Cerca un indicatore',
     ask_user: 'Domanda a una persona',
     set_verdict: 'Imposta il verdetto',
+    nik__find_operation: 'Nik · Cerca un’operazione',
+    nik__call_operation: 'Nik · Esegui un’operazione',
   },
   descriptions: {
     search_knowledge: 'Cerca nei documenti del team, per significato e per corrispondenza esatta.',
@@ -13,6 +15,8 @@ export const toolsStrings = {
     lookup_entity: 'Elenca i documenti che citano un indicatore.',
     ask_user: 'Chiede a chi è nella sessione e aspetta la risposta.',
     set_verdict: 'Registra il verdetto sull’alert o sull’incidente.',
+    nik__find_operation: 'Cerca tra le operazioni di Nik attive.',
+    nik__call_operation: 'Esegue un’operazione di Nik trovata con la ricerca.',
   },
   kinds: { read: 'lettura', write: 'scrittura', interaction: 'interazione' },
   statuses: {
@@ -57,6 +61,7 @@ export const toolsStrings = {
     safe: 'Eseguito senza conferma: strumento sicuro',
     remembered: 'Approvato in precedenza per questa sessione',
     answer: 'Risposta data',
+    playbook: 'Risposta del playbook',
   },
   decidedBy: '{decision} · da {name} · {time}',
   decidedAt: '{decision} · {time}',
@@ -131,6 +136,7 @@ export const toolsStrings = {
     answered: 'Risposto da {name} alle {time}',
     answeredAnonymous: 'Risposta data',
     expired: 'Domanda scaduta senza risposta.',
+    byPlaybook: 'Risposta del playbook · {time}',
     menu: 'Azioni sulla domanda',
     copy: 'Copia domanda',
     badge: 'Domanda in attesa',
@@ -221,6 +227,8 @@ export const toolsStrings = {
     unmarkDestructive: 'Non più distruttivo',
     noSafeDestructive: 'Distruttivo: chiede sempre conferma.',
     builtin: 'Strumenti di MAGI',
+    nikSummary: '{operations} operazioni di Nik, scelte una per una nell’integrazione.',
+    nikLink: 'Apri Integrazioni',
     source: 'Sorgente {source}',
     externalNote:
       'Gli strumenti di una sorgente esterna nascono disattivati, anche quelli aggiunti in seguito.',

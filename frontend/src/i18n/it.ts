@@ -1,6 +1,7 @@
 import { apiKeysStrings } from './apikeys';
 import { exportStrings } from './exports';
 import { governanceStrings } from './governance';
+import { integrationsStrings } from './integrations';
 import { modelsStrings } from './models';
 import { notificationsStrings } from './notifications';
 import { entitiesStrings } from './entities';
@@ -154,6 +155,7 @@ export const it = {
   notifications: notificationsStrings,
   teamwork: teamworkStrings,
   tools: toolsStrings,
+  integrations: integrationsStrings,
   sessionSearch: sessionSearchStrings,
   auth: {
     errors: {

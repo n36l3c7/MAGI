@@ -1,7 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type HTMLAttributes } from 'react';
+import { Link } from 'react-router-dom';
+import { usePermissions } from '../../api/auth';
+import { nikApi } from '../../api/integrations';
 import { queryKeys } from '../../api/keys';
 import { toolsApi, type Tool } from '../../api/tools';
+import { PERMISSIONS } from '../../api/types';
+import { paths } from '../../app/paths';
 import {
   Button,
   ConfirmDialog,
@@ -18,9 +23,12 @@ import {
 import { it, t } from '../../i18n';
 import { copyText, governanceErrorText } from '../governance/errors';
 import { toolLabel } from '../sessions/tools/labels';
+import { DestructiveMark, SafeMark, useToolMarks } from './toolMarks';
 import styles from './StatusPage.module.css';
 
 const BUILTIN = 'builtin';
+/** Its operations are chosen in Integrazioni. */
+const NIK = 'nik';
 const DESCRIPTIONS: Readonly<Record<string, string>> = it.tools.descriptions;
 
 /** What models may call: switched on or off, and which write tools run without asking. */
@@ -28,32 +36,14 @@ export function ToolsTab() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const menu = useContextMenu<Tool>();
-  const [marking, setMarking] = useState<Tool | null>(null);
+  const marks = useToolMarks();
+  const { update } = marks;
   const [enabling, setEnabling] = useState<string | null>(null);
   const query = useQuery({
     queryKey: queryKeys.tools,
     queryFn: ({ signal }) => toolsApi.list({ signal }),
     retry: false,
   });
-  const update = useMutation({
-    mutationFn: ({
-      name,
-      ...body
-    }: {
-      name: string;
-      enabled?: boolean;
-      safe?: boolean;
-      destructive?: boolean;
-    }) => toolsApi.update(name, body),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.tools }),
-  });
-
-  // Removing the confirmation is asked first; asking again is not.
-  const setSafe = (tool: Tool, safe: boolean) => {
-    if (safe) setMarking(tool);
-    else update.mutate({ name: tool.name, safe: false });
-  };
-
   if (query.isPending) return <RouteProgress section={t('tools.admin.tab')} />;
   if (query.isError) {
     return (
@@ -72,32 +62,13 @@ export function ToolsTab() {
       label: t(tool.enabled ? 'tools.admin.disable' : 'tools.admin.enable'),
       onSelect: () => update.mutate({ name: tool.name, enabled: !tool.enabled }),
     },
-    ...(tool.kind !== 'interaction' && !tool.declared_destructive
-      ? [
-          {
-            id: 'destructive',
-            label: t(
-              tool.destructive ? 'tools.admin.unmarkDestructive' : 'tools.admin.markDestructive',
-            ),
-            onSelect: () => update.mutate({ name: tool.name, destructive: !tool.destructive }),
-          },
-        ]
-      : []),
+    ...marks.menuItems(tool),
     ...(tool.source !== BUILTIN
       ? [
           {
             id: 'enable-source',
             label: t('tools.admin.enableSource'),
             onSelect: () => setEnabling(tool.source),
-          },
-        ]
-      : []),
-    ...(tool.kind === 'write' && !tool.destructive
-      ? [
-          {
-            id: 'safe',
-            label: t(tool.safe ? 'tools.admin.unmarkSafe' : 'tools.admin.markSafe'),
-            onSelect: () => setSafe(tool, !tool.safe),
           },
         ]
       : []),
@@ -147,44 +118,12 @@ export function ToolsTab() {
     {
       key: 'destructive',
       header: t('tools.admin.destructive'),
-      render: (tool) =>
-        tool.kind === 'interaction' ? (
-          '—'
-        ) : (
-          <Switch
-            label={
-              <span className="sr-only">
-                {t('tools.admin.destructiveFor', { name: tool.name })}
-              </span>
-            }
-            checked={tool.destructive}
-            disabled={tool.declared_destructive}
-            onChange={(event) =>
-              update.mutate({ name: tool.name, destructive: event.target.checked })
-            }
-          />
-        ),
+      render: (tool) => <DestructiveMark tool={tool} marks={marks} />,
     },
     {
       key: 'safe',
       header: t('tools.admin.safe'),
-      render: (tool) =>
-        tool.kind === 'write' ? (
-          <>
-            <Switch
-              label={
-                <span className="sr-only">{t('tools.admin.safeFor', { name: tool.name })}</span>
-              }
-              checked={tool.safe && !tool.destructive}
-              disabled={tool.destructive}
-              onChange={(event) => setSafe(tool, event.target.checked)}
-            />
-            {tool.destructive ? <p>{t('tools.admin.noSafeDestructive')}</p> : null}
-            {tool.safe_outdated ? <p>{t('tools.admin.safeOutdated')}</p> : null}
-          </>
-        ) : (
-          '—'
-        ),
+      render: (tool) => <SafeMark tool={tool} marks={marks} />,
     },
   ];
 
@@ -193,14 +132,15 @@ export function ToolsTab() {
     tabIndex: 0,
   });
 
-  const sources = [...new Set(query.data.map((tool) => tool.source))];
+  const listed = query.data.filter((tool) => tool.source !== NIK);
+  const sources = [...new Set(listed.map((tool) => tool.source))];
   const sourceName = (source: string) =>
     source === BUILTIN ? t('tools.admin.builtin') : t('tools.admin.source', { source });
 
   return (
     <div className={styles.tools}>
       <FormError>{update.isError ? governanceErrorText(update.error) : null}</FormError>
-      {query.data.length === 0 ? <p>{t('tools.admin.empty')}</p> : null}
+      {listed.length === 0 ? <p>{t('tools.admin.empty')}</p> : null}
       {sources.map((source) => (
         <section key={source} aria-label={sourceName(source)}>
           <h3>{sourceName(source)}</h3>
@@ -215,13 +155,14 @@ export function ToolsTab() {
           <DataTable
             caption={`${t('tools.admin.caption')}: ${sourceName(source)}`}
             columns={columns}
-            rows={query.data.filter((tool) => tool.source === source)}
+            rows={listed.filter((tool) => tool.source === source)}
             getRowKey={(tool) => tool.name}
             getRowProps={rowProps}
             empty={t('tools.admin.empty')}
           />
         </section>
       ))}
+      <NikSource />
       <ContextMenu menu={menu} label={t('tools.admin.menu')} items={items} />
       {enabling !== null ? (
         <ConfirmDialog
@@ -238,21 +179,31 @@ export function ToolsTab() {
           <p>{t('tools.admin.enableSourceBody')}</p>
         </ConfirmDialog>
       ) : null}
-      {marking ? (
-        <ConfirmDialog
-          title={t('tools.admin.safeTitle', { name: toolLabel(marking.name, marking.title) })}
-          objectName={marking.name}
-          confirmLabel={t('tools.admin.safeConfirm')}
-          danger
-          onClose={() => setMarking(null)}
-          onConfirm={async () => {
-            await update.mutateAsync({ name: marking.name, safe: true });
-          }}
-          errorMessage={governanceErrorText}
-        >
-          <p>{t('tools.admin.safeBody')}</p>
-        </ConfirmDialog>
-      ) : null}
+      {marks.dialog}
     </div>
+  );
+}
+
+/** One row for the tools of Nik, for those who can open Integrazioni. */
+function NikSource() {
+  const { has } = usePermissions();
+  const manages = has(PERMISSIONS.integrationsManage);
+  const query = useQuery({
+    queryKey: queryKeys.nik,
+    queryFn: ({ signal }) => nikApi.get({ signal }),
+    enabled: manages,
+    retry: false,
+  });
+  const catalogue = query.data?.catalogue;
+  if (!manages || !catalogue) return null;
+  const name = t('tools.admin.source', { source: NIK });
+  return (
+    <section aria-label={name}>
+      <h3>{name}</h3>
+      <p>
+        {t('tools.admin.nikSummary', { operations: catalogue.operations })}{' '}
+        <Link to={paths.statusIntegrations}>{t('tools.admin.nikLink')}</Link>
+      </p>
+    </section>
   );
 }

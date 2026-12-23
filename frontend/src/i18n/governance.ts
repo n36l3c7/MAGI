@@ -173,6 +173,7 @@ export const governanceStrings = {
       currency: 'Valuta dei costi',
       api_key_max_days: 'Durata massima delle chiavi API (giorni)',
       deleted_user_days: 'Conservazione del materiale degli utenti eliminati (giorni)',
+      public_url: 'Indirizzo pubblico di MAGI',
       sharing_review_required: 'Revisione prima di condividere',
       tool_steps_manual: 'Passi per domanda senza autonomia',
       tool_steps_default: 'Passi per domanda con autonomia',
@@ -242,6 +243,8 @@ export const governanceStrings = {
         'Se attivo, le sessioni lunghe fanno una chiamata in più, a pagamento, al modello della sessione; se disattivo, i turni vecchi escono dal contesto.',
       currency: 'Codice della valuta dei prezzi: tre lettere maiuscole, per esempio EUR.',
       api_key_max_days: 'Dopo quanti giorni una chiave API scade al massimo.',
+      public_url:
+        'L’indirizzo con cui gli altri sistemi raggiungono MAGI, per i collegamenti che dà.',
       deleted_user_days:
         'Per quanti giorni il materiale personale di un utente eliminato resta ripristinabile; 0 non conserva nulla.',
       sharing_review_required:

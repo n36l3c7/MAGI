@@ -116,6 +116,19 @@ export function notificationText(item: NotificationItem): string {
         { document: theDocument, date },
       );
     }
+    case 'run.confirmation_wanted':
+      return t('notifications.sentences.confirmationWanted', { session: inSession });
+    case 'run.answer_wanted':
+      return t('notifications.sentences.answerWanted', { session: inSession });
+    case 'run.finished':
+      return t(
+        p.status === 'error'
+          ? 'notifications.sentences.playbookFailed'
+          : p.status === 'cancelled'
+            ? 'notifications.sentences.playbookStopped'
+            : 'notifications.sentences.playbookDone',
+        { session: inSession },
+      );
     default:
       return t('notifications.generic');
   }

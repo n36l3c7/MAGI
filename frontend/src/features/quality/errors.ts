@@ -17,6 +17,7 @@ export const QUALITY_ERROR_CODES: Record<string, StringKey> = {
   eval_case_not_found: 'quality.errors.eval_case_not_found',
   eval_run_not_found: 'quality.errors.eval_run_not_found',
   feedback_not_found: 'quality.errors.feedback_not_found',
+  incident_session: 'integrations.codes.incident_session',
   unknown_provider: 'quality.errors.unknown_provider',
   payload_too_large: 'quality.errors.payload_too_large',
   unsupported_media_type: 'quality.errors.unsupported_media_type',

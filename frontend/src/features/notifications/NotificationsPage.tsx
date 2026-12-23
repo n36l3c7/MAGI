@@ -44,7 +44,10 @@ type KindKey =
   | 'provider_down'
   | 'evaluation_run_finished'
   | 'budget_warning'
-  | 'api_key_expiring';
+  | 'api_key_expiring'
+  | 'run_confirmation_wanted'
+  | 'run_answer_wanted'
+  | 'run_finished';
 type Filter = 'all' | 'unread';
 
 const failure = (error: unknown) =>
