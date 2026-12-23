@@ -328,6 +328,8 @@ class ChatSession(Base):
     answer_language: Mapped[str | None] = mapped_column(String(8))
     # Whether a model that can reason is asked to, before it answers.
     reasoning: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # Whether an answer may go on by itself for more steps (``tool_steps_default``).
+    autonomy: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     # Copied from the template the session was created from, whatever happens to it later.
     instructions: Mapped[str | None] = mapped_column(Text)
     template_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -477,6 +479,20 @@ def _in(column: str, enum_type: type[enum.StrEnum]) -> str:
     return f"{column} IN ({', '.join(repr(m.value) for m in enum_type)})"
 
 
+class RunLimit(enum.StrEnum):
+    """What ended an answer that was still using tools."""
+
+    STEPS = "steps"
+    TIME = "time"
+    CONTEXT = "context"
+    LOOP = "loop"
+    BUDGET = "budget"
+    # Tokens of all its steps together.
+    TOKENS = "tokens"
+    # The time it may spend waiting for people.
+    WAITING = "waiting"
+
+
 class Message(Base):
     """One turn of a chat session. At most one ``streaming`` message per session."""
 
@@ -488,6 +504,13 @@ class Message(Base):
             "status IN ('complete', 'streaming', 'error', 'cancelled')", name="ck_messages_status"
         ),
         CheckConstraint(_in("grounding", Grounding), name="ck_messages_grounding"),
+        CheckConstraint("tools IN ('available', 'unsupported')", name="ck_messages_tools"),
+        CheckConstraint(_in("limit_reached", RunLimit), name="ck_messages_limit_reached"),
+        Index(
+            "ix_messages_continues_id",
+            "continues_id",
+            postgresql_where=text("continues_id IS NOT NULL"),
+        ),
         Index(
             "uq_messages_one_streaming",
             "session_id",
@@ -567,6 +590,16 @@ class Message(Base):
     # been; the documents behind it do not become readable to anybody.
     acknowledged_author_ids: Mapped[list[uuid.UUID] | None] = mapped_column(
         ARRAY(UUID(as_uuid=True))
+    )
+    # Answers: whether tools were offered to the model, or it cannot use them. NULL: there
+    # was none to offer, and on answers older than the column.
+    tools: Mapped[str | None] = mapped_column(String(16))
+    # Answers: the limit that ended the run before the model had finished.
+    limit_reached: Mapped[str | None] = mapped_column(String(16))
+    # Answers: the answer, ended by a limit, that this one goes on from.
+    continues_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("messages.id", ondelete="SET NULL", name="fk_messages_continues_id"),
     )
     # The variant the session goes on from: the only one that enters the history, the
     # summary, the searches, the counts and the export.

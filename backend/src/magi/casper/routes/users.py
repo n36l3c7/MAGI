@@ -41,6 +41,8 @@ from magi.casper.schemas import (
     UserUpdate,
 )
 from magi.config import get_settings
+from magi.orchestrator import runs
+from magi.orchestrator.models import SessionToolApproval
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -374,6 +376,10 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
     if deactivated:
         audit.record(
             db, ctx.user, AuditAction.USER_DEACTIVATED, AuditTarget.USER, user.id, at=ctx.now
+        )
+    if new_role is not None or deactivated:
+        await runs.drop_lost_approvals(
+            db, SessionToolApproval.approved_by == user.id, actor=ctx.user, now=ctx.now
         )
     await db.commit()
     if new_role is not None or deactivated:

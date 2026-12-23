@@ -9,6 +9,8 @@ from typing import Final
 
 SESSIONS_USE: Final = "sessions.use"
 SESSIONS_COLLABORATE: Final = "sessions.collaborate"
+SESSIONS_AUTONOMY: Final = "sessions.autonomy"
+SESSIONS_TOOLS_APPROVE: Final = "sessions.tools.approve"
 DOCUMENTS_READ_SHARED: Final = "documents.read_shared"
 DOCUMENTS_WRITE_OWN: Final = "documents.write_own"
 DOCUMENTS_EDIT_SHARED: Final = "documents.edit_shared"
@@ -34,6 +36,8 @@ TEMPLATES_MANAGE: Final = "templates.manage"
 PERMISSIONS: Final[dict[str, str]] = {
     SESSIONS_USE: "Create and use chat sessions",
     SESSIONS_COLLABORATE: "Ask questions in sessions shared with write access",
+    SESSIONS_AUTONOMY: "Let the answers of own sessions go on by themselves for more steps",
+    SESSIONS_TOOLS_APPROVE: "Confirm tool calls that change something, where they can write",
     DOCUMENTS_READ_SHARED: "Read shared documents",
     DOCUMENTS_WRITE_OWN: "Create and edit own documents",
     DOCUMENTS_EDIT_SHARED: "Edit shared documents",
@@ -70,6 +74,8 @@ READER_PERMISSIONS: Final[frozenset[str]] = frozenset(
     }
 )
 EDITOR_PERMISSIONS: Final[frozenset[str]] = READER_PERMISSIONS | {
+    SESSIONS_AUTONOMY,
+    SESSIONS_TOOLS_APPROVE,
     DOCUMENTS_EDIT_SHARED,
     DOCUMENTS_SHARE_OWN,
     ENTITIES_EDIT,
@@ -83,7 +89,7 @@ ADMIN_LOCKED_PERMISSIONS: Final[frozenset[str]] = frozenset({USERS_MANAGE, ROLES
 
 # What a personal API key may ever carry, whatever its owner holds. Reviewing discloses
 # someone else's personal document and moderating removes other people's words: both are
-# left to a person who is signed in.
+# left to a person who is signed in, and so is deciding what a run may do.
 KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
     USERS_MANAGE,
     USERS_DELETE,
@@ -94,6 +100,8 @@ KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
     AUDIT_READ,
     DOCUMENTS_REVIEW,
     COMMENTS_MODERATE,
+    SESSIONS_AUTONOMY,
+    SESSIONS_TOOLS_APPROVE,
 }
 
 

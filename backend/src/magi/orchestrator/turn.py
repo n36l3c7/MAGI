@@ -1,5 +1,14 @@
 """Run one chat turn: build the context, stream the answer, persist both.
 
+An answer is one step or more. A step is one model call; when it ends with tool calls, they
+are carried out (``tool_runner``) and their results are sent with everything before them, in
+the next step. Each step is announced (``phase`` ``balthasar`` with its number, then
+``tools`` while its calls run) and starts the text again: the answer is the text of the last
+one. Before each step the access of the asker, the budget of the provider and the AT Field
+of all the material are checked again. A limit (steps, time, context, a loop) closes the run
+with one more step in which the model may not call tools; a budget that runs out ends it.
+What a step was sent is the saved context, plus what is stored with the steps before it.
+
 A turn runs on its own, not tied to the request that asked: events go to a ``TurnSink``
 (the live hub), which fans them out to whoever is listening. Phases are streamed as they
 start: ``melchior`` (search), ``at_field`` (collections left out for this provider;
@@ -18,7 +27,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import anyio
@@ -27,17 +36,44 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.balthasar import catalog, costs
 from magi.balthasar.at_field import ATFieldViolation
 from magi.balthasar.dispatch import dispatch
-from magi.balthasar.registry import ProviderLease
-from magi.balthasar.types import ChatRequest, Done, ProviderError, TextDelta, TextReset, Usage
-from magi.casper import audit, instance_settings
+from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
+from magi.balthasar.types import (
+    TOOLS_UNSUPPORTED,
+    ChatMessage,
+    ChatRequest,
+    ContextItem,
+    Done,
+    ModelInfo,
+    ProviderError,
+    ProviderPayload,
+    TextDelta,
+    TextReset,
+    ToolCall,
+    Usage,
+)
+from magi.casper import audit, budget, instance_settings
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
-from magi.casper.models import Grounding, MessageStatus, User
+from magi.casper.models import Grounding, MessageStatus, RunLimit, User
 from magi.db import get_sessionmaker
-from magi.orchestrator import attachments, pipeline, prompt, queries, store, summary
+from magi.orchestrator import (
+    attachments,
+    pipeline,
+    prompt,
+    queries,
+    runs,
+    store,
+    summary,
+    tool_provenance,
+    tool_runner,
+)
 from magi.orchestrator.context import FileStatus
 from magi.orchestrator.grounding import grounding_of
+from magi.orchestrator.history import estimate_tokens
+from magi.orchestrator.models import StepStatus
 from magi.orchestrator.pipeline import PreparedContext, TurnInput
+from magi.orchestrator.tool_runner import ToolRunner
+from magi.orchestrator.tools import Tool
 
 log = logging.getLogger(__name__)
 
@@ -53,13 +89,28 @@ ERROR_MESSAGES: dict[str, str] = {
     "at_field": "Some material may not be sent to this provider",
     "access_revoked": "You can no longer ask questions in this session",
     "internal": "The answer could not be completed",
+    "budget_exceeded": "The monthly budget of this provider is exhausted",
+    "no_answer": "The model ended without an answer",
+}
+
+# Less room than this for tool results closes the run.
+MIN_RESULTS_TOKENS = 500
+_CLOSING = " Do not call any more tools: answer now with what you have, and say what is missing."
+NOTICES: dict[RunLimit, str] = {
+    RunLimit.STEPS: "The limit of steps of this answer is reached." + _CLOSING,
+    RunLimit.TIME: "The time limit of this answer is reached." + _CLOSING,
+    RunLimit.CONTEXT: "There is no more room for the results of tools." + _CLOSING,
+    RunLimit.LOOP: "The same call was repeated with the same arguments." + _CLOSING,
+    RunLimit.TOKENS: "The limit of tokens of this answer is reached." + _CLOSING,
+    RunLimit.WAITING: "This answer has waited for people as long as it may." + _CLOSING,
 }
 
 
 class TurnSink(Protocol):
     """Receives the events of a turn: ``phase``, ``delta``, ``reset``, ``done`` and
     ``error`` with today's payloads, ``saved`` (``{}``) once the text so far is written,
-    ``closed`` (``{"grounding"}``) once the answer row
+    ``run`` (``{}``) once the state of the steps and of their tool calls changed (it is in the
+    database, with the documents behind it), ``closed`` (``{"grounding"}``) once the answer row
     is closed, whatever the outcome, and the assembled context before generation."""
 
     async def publish(self, event: str, data: dict[str, Any]) -> None: ...
@@ -92,12 +143,34 @@ class FinishedAnswer:
     has_material: bool
     # Closure of attachments of the answer (``PreparedContext.attachments``).
     attachments: frozenset[uuid.UUID] = frozenset()
+    # Tool results with restrictions of their own behind it.
+    calls: frozenset[uuid.UUID] = frozenset()
+
+
+def _sum(*values: int | None) -> int | None:
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
 
 
 @dataclass
 class _Progress:
+    # The text of the current step.
     parts: list[str] = field(default_factory=list)
-    usage: Usage | None = None
+    # What the current step used; ``spent``: the steps before it.
+    step_usage: Usage | None = None
+    spent: list[Usage] = field(default_factory=list)
+    # Tokens of the steps so far, input and output: estimated for a provider that does not say.
+    tokens: int = 0
+    # The row of the usage ledger, once a step was accounted.
+    usage_event: uuid.UUID | None = None
+    step: int = 0
+    # The tool calls of the current step.
+    calls: list[ToolCall] = field(default_factory=list)
+    payload: ProviderPayload | None = None
+    # ``available`` or ``unsupported`` once tools were declared, or could not be.
+    tools: str | None = None
+    limit: RunLimit | None = None
+    runner: ToolRunner | None = None
     stop_reason: str | None = None
     last_persist: float = field(default_factory=time.monotonic)
     context: PreparedContext | None = None
@@ -122,12 +195,25 @@ class _Progress:
     def text(self) -> str:
         return "".join(self.parts)
 
+    @property
+    def usage(self) -> Usage | None:
+        """All the steps together."""
+        used = [*self.spent, *([self.step_usage] if self.step_usage is not None else [])]
+        if len(used) < 2:
+            return used[0] if used else None
+        return Usage(
+            input_tokens=_sum(*(u.input_tokens for u in used)),
+            output_tokens=_sum(*(u.output_tokens for u in used)),
+            reasoning_tokens=_sum(*(u.reasoning_tokens for u in used)),
+        )
+
 
 async def _write_provenance(turn: Turn, prepared: PreparedContext) -> None:
     """Record the provenance closure before any text exists (fails the turn otherwise)."""
     async with get_sessionmaker()() as db:
         pipeline.add_provenance(db, turn.message_id, prepared.provenance)
         attachments.add_provenance(db, turn.message_id, prepared.attachments)
+        await tool_provenance.add(db, turn.message_id, prepared.past_calls)
         await db.commit()
 
 
@@ -210,7 +296,11 @@ async def _close(
             reasoning_tokens=None if minimal or not usage else usage.reasoning_tokens,
             error_kind=(error_kind[:32] if error_kind else None) if minimal else error_kind,
             grounding=progress.grounding,
+            tools=progress.tools,
+            limit_reached=None if progress.limit is None else progress.limit.value,
+            usage_event=progress.usage_event,
         )
+        await _close_steps(db, turn, progress, status, error_kind, minimal=minimal)
         if extras:
             # The event's actor is whoever asked: their request was blocked.
             asker = await db.get(User, turn.input.asker_id) if progress.blocked else None
@@ -218,6 +308,41 @@ async def _close(
         await db.commit()
         if extras:
             progress.saved = True
+
+
+_STEP_STATUS = {
+    MessageStatus.COMPLETE: StepStatus.COMPLETE,
+    MessageStatus.CANCELLED: StepStatus.CANCELLED,
+}
+
+
+async def _close_steps(
+    db: AsyncSession,
+    turn: Turn,
+    progress: _Progress,
+    status: MessageStatus,
+    error_kind: str | None,
+    *,
+    minimal: bool,
+) -> None:
+    """The last step ends with the answer, and nothing of the run stays open."""
+    step_status = _STEP_STATUS.get(status, StepStatus.ERROR)
+    now = turn.clock.now()
+    usage = None if minimal else progress.step_usage
+    await runs.end_step(
+        db,
+        turn.message_id,
+        progress.step,
+        step_status,
+        text=progress.text.replace("\x00", "") if minimal else progress.text,
+        stop_reason=None if minimal else progress.stop_reason,
+        error_kind=(error_kind[:32] if error_kind else None),
+        input_tokens=None if usage is None else usage.input_tokens,
+        output_tokens=None if usage is None else usage.output_tokens,
+        reasoning_tokens=None if usage is None else usage.reasoning_tokens,
+        completed_at=now,
+    )
+    await store.close_run(db, [turn.message_id], step_status, now, error=error_kind)
 
 
 async def _finalize(
@@ -291,8 +416,10 @@ async def _prepare(turn: Turn, send: Send, progress: _Progress) -> PreparedConte
             "personal_sources_disabled": inp.session_shared,
         },
     )
-    budget = await pipeline.context_budget(turn.lease, inp.model, inp.max_tokens)
+    room = await pipeline.context_budget(turn.lease, inp.model, inp.max_tokens)
+    tools, tool_tokens = await _offer(turn, progress, room)
     retrieval = await pipeline.retrieve(inp, query, vector, warnings)
+    retrieval.tools, retrieval.tool_tokens = tools, tool_tokens
     await send(
         "phase",
         {
@@ -302,64 +429,292 @@ async def _prepare(turn: Turn, send: Send, progress: _Progress) -> PreparedConte
             "retrieved_count": len(retrieval.retrieved),
         },
     )
-    assembly = pipeline.assemble(inp, retrieval, budget)
+    assembly = pipeline.assemble(inp, retrieval, room)
     async with anyio.create_task_group() as tg:
         # A model may be writing the summary: the answer row must not look abandoned.
         tg.start_soon(_heartbeat, turn, progress)
         assembly = await summary.extend(
-            inp, retrieval, assembly, turn.lease, budget, turn.clock.now()
+            inp, retrieval, assembly, turn.lease, room, turn.clock.now()
         )
         tg.cancel_scope.cancel()
     return PreparedContext(inp, retrieval, assembly)
 
 
-async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress: _Progress) -> None:
-    """Phase ``balthasar``: second barrier, then stream the answer. Raises on failure."""
-    inp, assembly = turn.input, prepared.assembly
-    messages = await attachments.with_images(assembly.messages, assembly.images)
-    reasoning = False
-    if inp.reasoning:
-        info = await catalog.describe(
-            turn.lease.config, inp.model, seconds=pipeline.MODEL_INFO_TIMEOUT_SECONDS
-        )
-        reasoning = info is not None and info.reasoning is True
-    # Last before sending: what is read here must be as fresh as it can be.
-    items = await pipeline.second_barrier(inp, assembly)
-    request = ChatRequest(
-        model=inp.model,
-        system=assembly.system,
-        messages=messages,
-        max_tokens=inp.max_tokens,
-        reasoning=reasoning,
-    )
-    progress.context = prepared
-    progress.dispatched = True
+async def _offer(turn: Turn, progress: _Progress, room: int) -> tuple[tuple[Tool, ...], int]:
+    """The tools to declare, and the tokens they take. None for a model that cannot use
+    them, nor when they would take too much of a small context."""
+    info = await _model_info(turn)
+    if info is not None and info.tools is False:
+        progress.tools = "unsupported"
+        return (), 0
     try:
-        async for event in dispatch(turn.lease.provider, turn.provider_id, request, items):
-            if isinstance(event, TextDelta):
-                text = event.text.replace("\x00", "")
-                if not text:
-                    continue
-                progress.parts.append(text)
-                await send("delta", {"text": text})
-                if time.monotonic() - progress.last_persist >= PERSIST_INTERVAL_SECONDS:
-                    await _write_partial(turn, progress)
-                    await send("saved", {})
-            elif isinstance(event, TextReset):
-                # What was streamed so far was reasoning: nothing of it is kept.
-                progress.parts.clear()
-                await send("reset", {})
+        tools = await tool_runner.offer(turn.input)
+    except Exception as exc:
+        log.warning("No tools for an answer: %s", type(exc).__name__)
+        return (), 0
+    tokens = tool_runner.declaration_tokens(tools)
+    if not tools or tokens > room * tool_runner.MAX_TOOLS_SHARE:
+        return (), 0
+    progress.tools = "available"
+    return tools, tokens
+
+
+async def _model_info(turn: Turn) -> ModelInfo | None:
+    return await catalog.describe(
+        turn.lease.config, turn.input.model, seconds=pipeline.MODEL_INFO_TIMEOUT_SECONDS
+    )
+
+
+async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress: _Progress) -> None:
+    """The steps of the answer. Raises on failure."""
+    inp = turn.input
+    info = await _model_info(turn)
+    reasoning = inp.reasoning and info is not None and info.reasoning is True
+    settings = instance_settings.effective()
+    # How much the context may grow with the results of tools.
+    most = max(settings.run_context_token_budget, prepared.assembly.budget)
+    if info is not None and info.context_window:
+        most = min(most, info.context_window - inp.max_tokens - settings.context_safety_margin)
+    runner = progress.runner = ToolRunner(
+        inp, turn.message_id, prepared.retrieval.tools, prepared.assembly.items, turn.clock, send
+    )
+    started = time.monotonic()
+    base = await attachments.with_images(prepared.assembly.messages, prepared.assembly.images)
+    # What the steps so far added: only ever appended to.
+    added: list[ChatMessage] = []
+    step = 1
+    while True:
+        limit: RunLimit | None = None
+        if step > 1:
+            runner.room = most - int(prepared.assembly.composition["total"]) - _tokens(added)
+            active = time.monotonic() - started - runner.paused
+            limit = await _limit(turn, runner, step, active, progress.tokens)
+            await budget.enforce(turn.provider_id, turn.clock.now())
+        notice = "" if limit is None else prompt.run_notice(NOTICES[limit])
+        if notice:
+            added[-1] = replace(added[-1], content=notice)
+        choice = "none" if limit is not None else "auto"
+        await _begin_step(turn, progress, step, choice, notice, limit)
+        if step > 1:
+            await send("reset", {})
+            await send("phase", {"phase": "balthasar", "step": step})
+        await send("run", {})
+        request = ChatRequest(
+            model=inp.model,
+            system=prepared.assembly.system,
+            messages=[*base, *added],
+            max_tokens=inp.max_tokens,
+            reasoning=reasoning,
+            tools=tuple(tool.spec for tool in prepared.retrieval.tools),
+            tool_choice="none" if limit is not None else "auto",
+        )
+        # Last before sending: what is read here must be as fresh as it can be.
+        items = await pipeline.second_barrier(
+            inp, prepared.assembly, runner.documents, runner.calls
+        )
+        progress.context = prepared
+        progress.dispatched = True
+        try:
+            await _stream(turn, request, items, send, progress)
+        except ATFieldViolation as exc:
+            # Raised before anything of this step was sent.
+            progress.dispatched = step > 1
+            progress.blocked = exc
+            raise
+        except ProviderError as exc:
+            if exc.code != TOOLS_UNSUPPORTED or step > 1 or not request.tools or progress.text:
+                raise
+            # The same context without the tools: what they took is kept free, so nothing
+            # enters that the provenance does not know.
+            progress.tools = "unsupported"
+            prepared.retrieval.tools = ()
+            prepared.assembly = pipeline.assemble(inp, prepared.retrieval, prepared.assembly.budget)
+            runner.items = prepared.assembly.items
+            request = replace(request, system=prepared.assembly.system, tools=())
+            items = await pipeline.second_barrier(inp, prepared.assembly)
+            await _stream(turn, request, items, send, progress)
+        progress.tokens += _used(request, progress)
+        calls = progress.calls if progress.stop_reason == "tool_use" else []
+        if not calls or limit is not None or not request.tools:
+            if step > 1 and not progress.text.strip():
+                raise NoAnswer
+            return
+        await _end_step(turn, progress, step)
+        await send("run", {})
+        await send("phase", {"phase": "tools", "step": step})
+        spent = [ChatMessage("assistant", progress.text, tool_calls=tuple(calls))]
+        spent[0] = replace(spent[0], payload=progress.payload)
+        runner.room = (
+            most - int(prepared.assembly.composition["total"]) - _tokens(added) - _tokens(spent)
+        )
+        paused = runner.paused
+        results = await runner.run(step, calls)
+        if runner.blocked:
+            _report_blocked(prepared, runner.blocked)
+        added += [*spent, ChatMessage("user", "", tool_results=tuple(results))]
+        prepared.assembly.composition["tool_results"] = _tokens(added)
+        if runner.paused > paused:
+            await _renew_lease(turn)
+        step += 1
+
+
+class NoAnswer(Exception):
+    """The last step of a run ended without a text."""
+
+
+def _tokens(messages: list[ChatMessage]) -> int:
+    return sum(
+        estimate_tokens(m.content)
+        + sum(estimate_tokens(str(c.arguments)) for c in m.tool_calls)
+        + sum(estimate_tokens(r.content) for r in m.tool_results)
+        for m in messages
+    )
+
+
+def _used(request: ChatRequest, progress: _Progress) -> int:
+    """Input and output tokens of the step that just ended."""
+    usage = progress.step_usage
+    sent = None if usage is None else usage.input_tokens
+    written = None if usage is None else usage.output_tokens
+    if sent is None:
+        sent = estimate_tokens(request.system or "") + _tokens(list(request.messages))
+    if written is None:
+        written = estimate_tokens(progress.text)
+        written += sum(estimate_tokens(str(c.arguments)) for c in progress.calls)
+    return sent + written
+
+
+def _report_blocked(prepared: PreparedContext, blocked: dict[str, str]) -> None:
+    """Results the provider may not receive are in the AT Field report of the answer."""
+    known = {e.get("id") for e in prepared.retrieval.at_field_excluded}
+    prepared.retrieval.at_field_excluded += [
+        e for e in pipeline.tool_entries(blocked) if e["id"] not in known
+    ]
+
+
+async def _limit(
+    turn: Turn, runner: ToolRunner, step: int, active: float, spent: int
+) -> RunLimit | None:
+    """The limit that makes ``step`` the last one. ``active``: seconds of work so far;
+    ``spent``: tokens."""
+    settings = instance_settings.effective()
+    if runner.looping:
+        return RunLimit.LOOP
+    if runner.waited_out:
+        return RunLimit.WAITING
+    if spent >= settings.run_token_budget:
+        return RunLimit.TOKENS
+    if runner.room < MIN_RESULTS_TOKENS:
+        return RunLimit.CONTEXT
+    if active >= settings.run_max_minutes * 60:
+        return RunLimit.TIME
+    async with get_sessionmaker()() as db:
+        _, granted = await pipeline.as_of_now(db, turn.input)
+        allowed = await runs.allowance(db, turn.session_id, turn.message_id, granted, settings)
+    return RunLimit.STEPS if step >= allowed else None
+
+
+async def _begin_step(
+    turn: Turn, progress: _Progress, step: int, choice: str, notice: str, limit: RunLimit | None
+) -> None:
+    if progress.step_usage is not None:
+        progress.spent.append(progress.step_usage)
+    progress.step, progress.step_usage, progress.stop_reason = step, None, None
+    progress.payload = None
+    progress.parts.clear()
+    if limit is not None:
+        progress.limit = limit
+    async with get_sessionmaker()() as db:
+        await runs.begin_step(
+            db,
+            turn.message_id,
+            step,
+            tool_choice=choice,
+            notice=notice,
+            limit=limit,
+            now=turn.clock.now(),
+        )
+        await db.commit()
+
+
+async def _end_step(turn: Turn, progress: _Progress, step: int) -> None:
+    """A step that called tools is over: its text and what it used are saved, and count for
+    the budget at once."""
+    usage, total = progress.step_usage, progress.usage
+    async with get_sessionmaker()() as db:
+        await runs.end_step(
+            db,
+            turn.message_id,
+            step,
+            StepStatus.COMPLETE,
+            text=progress.text,
+            stop_reason=progress.stop_reason,
+            input_tokens=None if usage is None else usage.input_tokens,
+            output_tokens=None if usage is None else usage.output_tokens,
+            reasoning_tokens=None if usage is None else usage.reasoning_tokens,
+            completed_at=turn.clock.now(),
+        )
+        event = progress.usage_event
+        if total is not None:
+            event = await store.account(
+                db,
+                turn.message_id,
+                event,
+                input_tokens=total.input_tokens,
+                output_tokens=total.output_tokens,
+                reasoning_tokens=total.reasoning_tokens,
+            )
+        await store.save_partial(db, turn.message_id, progress.text, turn.clock.now())
+        await db.commit()
+    progress.usage_event = event
+
+
+async def _renew_lease(turn: Turn) -> None:
+    """After a wait for people, which may take hours, the provider is asked for again: it may
+    have been changed or switched off."""
+    try:
+        async with get_sessionmaker()() as db:
+            config = await registry.load(db, turn.provider_id)
+        renewed = await registry.acquire(config)
+    except ProviderUnavailable:
+        raise ProviderError("unavailable", "The provider is not available any more") from None
+    before, turn.lease = turn.lease, renewed
+    with anyio.CancelScope(shield=True):
+        await before.release()
+
+
+async def _stream(
+    turn: Turn,
+    request: ChatRequest,
+    items: list[ContextItem],
+    send: Send,
+    progress: _Progress,
+) -> None:
+    """One model call: its text goes out as it comes, its tool calls are kept."""
+    progress.calls = []
+    async for event in dispatch(turn.lease.provider, turn.provider_id, request, items):
+        if isinstance(event, TextDelta):
+            text = event.text.replace("\x00", "")
+            if not text:
+                continue
+            progress.parts.append(text)
+            await send("delta", {"text": text})
+            if time.monotonic() - progress.last_persist >= PERSIST_INTERVAL_SECONDS:
                 await _write_partial(turn, progress)
                 await send("saved", {})
-            elif isinstance(event, Usage):
-                progress.usage = event
-            elif isinstance(event, Done):
-                progress.stop_reason = event.stop_reason
-    except ATFieldViolation as exc:
-        # Raised before anything was sent.
-        progress.dispatched = False
-        progress.blocked = exc
-        raise
+        elif isinstance(event, TextReset):
+            # What was streamed so far was reasoning: nothing of it is kept.
+            progress.parts.clear()
+            await send("reset", {})
+            await _write_partial(turn, progress)
+            await send("saved", {})
+        elif isinstance(event, ToolCall):
+            progress.calls.append(event)
+        elif isinstance(event, Usage):
+            progress.step_usage = event
+        elif isinstance(event, Done):
+            progress.stop_reason = event.stop_reason
+            progress.payload = event.payload
 
 
 def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
@@ -392,6 +747,9 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
             else []
         ),
         "grounding": progress.grounding,
+        "steps": progress.step,
+        "tools": progress.tools,
+        "limit_reached": None if progress.limit is None else progress.limit.value,
         "context": {
             "total_tokens": assembly.composition["total"] if assembly else 0,
             "items": len(assembly.items) if assembly else 0,
@@ -481,6 +839,11 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
                     failure = "at_field"
                 except pipeline.AskerRevoked:
                     failure = "access_revoked"
+                except budget.BudgetExceeded:
+                    failure = "budget_exceeded"
+                    progress.limit = RunLimit.BUDGET
+                except NoAnswer:
+                    failure = "no_answer"
                 except Exception as exc:
                     log.error("Chat turn failed: %s", type(exc).__name__)
                     failure = "internal"
@@ -492,11 +855,13 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
             closed = await _finalize(turn, progress, MessageStatus.COMPLETE)
             await _announce_closed(send, progress)
             if closed is MessageStatus.COMPLETE:
+                runner = progress.runner
                 turn.finished = FinishedAnswer(
                     progress.text,
-                    prepared.provenance,
+                    prepared.provenance | (runner.documents if runner is not None else set()),
                     bool(prepared.assembly.items),
                     prepared.attachments,
+                    prepared.past_calls | (runner.calls if runner is not None else set()),
                 )
                 await _read_cost(turn, progress)
                 await _read_sources(turn, progress)

@@ -161,18 +161,23 @@ async def logout(ctx: CurrentLogin, db: DbSession) -> Response:
 
 @router.get("/me")
 async def me(ctx: SelfService) -> MeResponse:
+    settings = instance_settings.effective()
     return MeResponse(
         user=UserOut.model_validate(ctx.user),
         role=RoleRef.model_validate(ctx.role),
         permissions=sorted(ctx.permissions),
         capabilities=Capabilities.of(ctx.permissions),
         mfa_required=ctx.mfa_required,
-        model_knowledge_default=instance_settings.effective().model_knowledge_default,
-        suggestions_enabled=instance_settings.effective().suggestions_enabled,
+        model_knowledge_default=settings.model_knowledge_default,
+        suggestions_enabled=settings.suggestions_enabled,
         answer_language=ctx.user.answer_language,  # type: ignore[arg-type]
-        answer_language_default=instance_settings.effective().answer_language,
+        answer_language_default=settings.answer_language,
         personal_instructions=ctx.user.personal_instructions,
-        sharing_review_required=instance_settings.effective().sharing_review_required,
+        sharing_review_required=settings.sharing_review_required,
+        tool_steps_manual=settings.tool_steps_manual,
+        tool_steps_default=settings.tool_steps_default,
+        tool_steps_investigation=settings.tool_steps_investigation,
+        verdict_confidence_floor=settings.verdict_confidence_floor,
         session=SessionInfo(
             state=ctx.state,
             restriction=ctx.restriction,

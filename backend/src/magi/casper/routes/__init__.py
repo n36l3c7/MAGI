@@ -22,6 +22,7 @@ from magi.casper.routes import (
     notifications,
     providers,
     roles,
+    runs,
     search,
     session_labels,
     session_templates,
@@ -51,6 +52,7 @@ api_router.include_router(exports.router)
 api_router.include_router(live.router)
 api_router.include_router(notifications.router)
 api_router.include_router(sources.router)
+api_router.include_router(runs.router)
 api_router.include_router(providers.router)
 api_router.include_router(collections.router)
 api_router.include_router(folders.router)

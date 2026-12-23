@@ -83,7 +83,9 @@ async def _export(
         raise api_error(422, CODE_UNSUPPORTED_FORMAT, "Only markdown and docx are supported")
     found = await session_access.load(db, ctx, session_id)
     chat = found.chat
-    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
+    viewer = Viewer(
+        ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed, ctx.permissions
+    )
     try:
         collected = await session_export.collect(
             db,

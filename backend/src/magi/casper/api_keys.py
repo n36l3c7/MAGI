@@ -11,7 +11,8 @@
 - Every key is revoked when the owner's password changes or is reset, their MFA is reset
   or the account is deactivated (``auth_service.revoke_user_keys``).
 - A key cannot call the routes in ``_EXCLUDED_PATHS`` (accounts, passwords, MFA, keys,
-  drafts and the floor of a session) nor change notifications:
+  drafts and the floor of a session, decisions on tool calls) nor change notifications,
+  tools, or the tools approved for a session and its verdict:
   ``deps.guard_api_key_routes`` refuses them for the whole API. Reading the live stream of
   a session (``GET /sessions/{id}/events``) and asking a question are allowed: those
   streams check the key again like a login.
@@ -56,6 +57,7 @@ _EXCLUDED_PATHS = re.compile(
     r"|users/deletions"
     r"|users/[^/]+/(?:api-keys|reset-password|reset-mfa|deletion-preview)"
     r"|sessions/[^/]+/(?:draft|floor)"
+    r"|sessions/[^/]+/tool-calls/[^/]+/decision"
     r")(?:/|$)"
 )
 
@@ -63,7 +65,10 @@ _EXCLUDED_PATHS = re.compile(
 # ``DELETE /users/{id}``.
 _USER_PATH = re.compile(r"/api/v1/users/[^/]+/?")
 # Notifications are the owner's own state: a key reads them and changes nothing.
-_READ_ONLY_PATHS = re.compile(r"/api/v1/notifications(?:/|$)")
+# What a session or a tool may do without asking is changed by people, and so is a verdict.
+_READ_ONLY_PATHS = re.compile(
+    r"/api/v1/(?:notifications|tools|sessions/[^/]+/(?:tool-approvals|verdict))(?:/|$)"
+)
 
 
 def looks_like_key(token: str) -> bool:

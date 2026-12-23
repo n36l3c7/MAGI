@@ -96,6 +96,8 @@ class Item:
     passage: Passage
     content: str
     token_count: int
+    # The first step of the answer whose request holds it (later than 1: found by a tool).
+    step: int = 1
 
 
 class FileStatus(enum.StrEnum):
@@ -357,6 +359,8 @@ def assemble(
     max_images: int = 0,
     answer_language: str = "auto",
     personal_instructions: str = "",
+    tools: bool = False,
+    tool_tokens: int = 0,
 ) -> Assembly:
     """Fill ``budget`` tokens. ``dropped`` carries counts decided earlier (pinned
     documents no longer available, history pairs refused by the AT Field).
@@ -364,7 +368,8 @@ def assemble(
     shape the system prompt, and so do ``template_instructions`` (the session's own).
     ``answer_language`` and ``personal_instructions`` are those of this turn's asker.
     ``asker`` is the display name put before the question. ``files`` are the attachments of
-    the question; ``history_files`` those of older questions, by answer."""
+    the question; ``history_files`` those of older questions, by answer. ``tools``: tools are
+    declared with the request; ``tool_tokens``: what they take, kept free either way."""
     drops: dict[str, int] = {
         DROP_PINNED_UNAVAILABLE: 0,
         DROP_PINNED_PERSONAL: 0,
@@ -394,7 +399,7 @@ def assemble(
     preferences_note = prompt.preferences_note(personal_instructions)
     preferences_tokens = estimate(preferences_note) if preferences_note else 0
     used = instructions + template_tokens + block_overhead + question_tokens + note_tokens
-    used += preferences_tokens
+    used += preferences_tokens + tool_tokens
 
     placed = _Files(budget, max_images, estimate)
     current_files, current_images = placed.place(files, max(0, budget - used), current=True)
@@ -522,6 +527,7 @@ def assemble(
         instructions=template_instructions,
         language=answer_language,
         preferences=personal_instructions,
+        tools=tools,
     )
     turn = prompt.user_turn(
         sources,
@@ -553,6 +559,7 @@ def assemble(
     if current_images:
         images[len(history)] = current_images
     attachment_tokens = placed.tokens + (note_tokens if placed.sent else 0)
+    declared = tool_tokens if tools else 0
 
     # The summary's own note counts as part of the summary, that of the files as theirs.
     plain_system = prompt.system_prompt(
@@ -568,10 +575,12 @@ def assemble(
         "history": history_tokens,
         "question": question_tokens,
         **({"attachments": attachment_tokens} if attachment_tokens else {}),
+        **({"tools": declared} if declared else {}),
         # For the asker alone: ``queries.viewer_composition`` leaves it out.
         **({"personal_instructions": preferences_tokens} if preferences_tokens else {}),
         "total": instructions_tokens
         + preferences_tokens
+        + declared
         + attachment_tokens
         + template_tokens
         + part_tokens[ItemOrigin.PINNED.value]

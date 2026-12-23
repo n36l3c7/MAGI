@@ -145,6 +145,12 @@ class MeResponse(BaseModel):
     answer_language: Literal["auto", "it", "en"] | None
     answer_language_default: Literal["auto", "it", "en"]
     personal_instructions: str
+    # How many steps an answer may take: in ordinary sessions, with autonomy, and with it once
+    # the answer set a grave verdict at least this sure (percent).
+    tool_steps_manual: int
+    tool_steps_default: int
+    tool_steps_investigation: int
+    verdict_confidence_floor: int
 
 
 class PasswordChangeRequest(BaseModel):
@@ -410,6 +416,8 @@ class ChatSessionUpdate(StrictModel):
     # Null: back to each asker's preference, then the instance setting.
     answer_language: AnswerLanguage | None = None
     reasoning: ReasoningMode | None = None
+    # Answers may go on by themselves for more steps. Needs ``sessions.autonomy``.
+    autonomy: bool | None = None
     # Needed to share a session whose answers used documents that are still personal.
     acknowledge_personal_sources: bool = False
 
@@ -424,6 +432,13 @@ class ChatSessionUpdate(StrictModel):
 
 
 SessionLevel = Literal["owner", "write", "read"]
+
+
+class SessionVerdictBrief(BaseModel):
+    verdict: Literal["false_positive", "undetermined", "true_positive"]
+    confidence: int
+    severity: Literal["low", "medium", "high", "critical"]
+    set_by: Literal["model", "person"]
 
 
 class ChatSessionOut(BaseModel):
@@ -447,6 +462,10 @@ class ChatSessionOut(BaseModel):
     # Null: each asker's preference, then the instance setting.
     answer_language: AnswerLanguage | None
     reasoning: ReasoningMode
+    # Answers may go on by themselves for more steps.
+    autonomy: bool
+    # The one that stands. Null: none, or set by an answer withheld from the caller.
+    verdict: SessionVerdictBrief | None
     # The caller's own: nobody sees another user's labels or pins.
     labels: list[SessionLabelOut]
     pinned: bool
@@ -679,6 +698,17 @@ class MessageOut(BaseModel):
     # Answers the caller may read: their own feedback and the counts of all feedback.
     my_feedback: MyFeedbackOut | None = None
     feedback_summary: FeedbackSummaryOut | None = None
+    # Answers: whether tools could be used, the limit that ended the run (it can be
+    # continued), and the answer it goes on from. None when withheld.
+    tools: Literal["available", "unsupported"] | None = None
+    limit_reached: (
+        Literal["steps", "time", "context", "loop", "budget", "tokens", "waiting"] | None
+    ) = None
+    continues_id: uuid.UUID | None = None
+    # Answers: how many steps they took (0: not recorded), and the calls the caller may see
+    # with ``.../steps``. 0 when withheld.
+    step_count: int = 0
+    tool_call_count: int = 0
     # Questions: the files they carry.
     attachments: list[AttachmentOut] = Field(default_factory=list)
     # The first question (or answer) of the turn when this one is a later variant of it.

@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any
 
 import google.auth as google_auth
@@ -26,6 +26,12 @@ from google.oauth2 import service_account
 
 from magi.balthasar import model_ids, provider_settings
 from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reason, provider_error
+from magi.balthasar.adapters._tools import (
+    SYNTHETIC_ID,
+    final_stop_reason,
+    refusal_of_tools,
+    tool_call,
+)
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.types import (
     ChatMessage,
@@ -36,8 +42,12 @@ from magi.balthasar.types import (
     Provider,
     ProviderError,
     ProviderHealth,
+    ProviderPayload,
     StreamEvent,
     TextDelta,
+    ToolCall,
+    ToolResult,
+    ToolSpec,
     Usage,
 )
 
@@ -96,6 +106,8 @@ _FINISH_REASONS = {
 
 
 STREAM_HEADER = "x-magi-stream"
+# The documented value for a call that did not come from the API and so has no signature.
+SKIP_SIGNATURE = b"skip_thought_signature_validator"
 
 
 class _TrackingClient(httpx2.AsyncClient):
@@ -177,20 +189,83 @@ def to_contents(messages: list[ChatMessage]) -> list[types.Content]:
             turns[-1][1].append(message)
         else:
             turns.append((role, [message]))
+    return [types.Content(role=role, parts=_parts(merged)) for role, merged in turns]
+
+
+def _image_parts(messages: list[ChatMessage]) -> list[types.Part]:
     return [
-        types.Content(
-            role=role,
-            parts=[
-                *(
-                    types.Part(inline_data=types.Blob(mime_type=i.media_type, data=i.data))
-                    for m in merged
-                    for i in m.images
-                ),
-                types.Part(text="\n\n".join(m.content for m in merged)),
-            ],
-        )
-        for role, merged in turns
+        types.Part(inline_data=types.Blob(mime_type=i.media_type, data=i.data))
+        for m in messages
+        for i in m.images
     ]
+
+
+def _parts(merged: list[ChatMessage]) -> list[types.Part]:
+    if not any(m.tool_calls or m.tool_results or m.payload for m in merged):
+        return [*_image_parts(merged), types.Part(text="\n\n".join(m.content for m in merged))]
+    parts: list[types.Part] = []
+    for message in merged:
+        if message.payload is not None and message.payload.kind == KIND:
+            # As the API returned them: thought signatures stay on their own parts.
+            parts.extend(
+                types.Part.model_validate_json(json.dumps(p)) for p in message.payload.data
+            )
+            continue
+        parts.extend(_result_part(r) for r in message.tool_results)
+        parts.extend(_image_parts([message]))
+        if message.content:
+            parts.append(types.Part(text=message.content))
+        for index, call in enumerate(message.tool_calls):
+            parts.append(
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id=_own_id(call.id), name=call.name, args=call.arguments
+                    ),
+                    thought_signature=SKIP_SIGNATURE if index == 0 else None,
+                )
+            )
+    return parts
+
+
+def _own_id(call_id: str) -> str | None:
+    """The id to send back: none when MAGI made it up."""
+    return None if call_id.startswith(SYNTHETIC_ID) else call_id
+
+
+def _result_part(result: ToolResult) -> types.Part:
+    return types.Part(
+        function_response=types.FunctionResponse(
+            id=_own_id(result.call_id),
+            name=result.name,
+            response={"error" if result.is_error else "output": result.content},
+        )
+    )
+
+
+# Keywords that only identify a schema document; a declaration does not take them.
+_SCHEMA_IDENTITY = ("$schema", "$id")
+
+
+def to_tools(tools: Sequence[ToolSpec]) -> list[types.Tool]:
+    return [
+        types.Tool(
+            function_declarations=[
+                types.FunctionDeclaration(
+                    name=t.name,
+                    description=t.description,
+                    parameters_json_schema={
+                        k: v for k, v in t.parameters.items() if k not in _SCHEMA_IDENTITY
+                    },
+                )
+                for t in tools
+            ]
+        )
+    ]
+
+
+def _function_call(call: types.FunctionCall) -> ToolCall:
+    raw = json.dumps(call.args or {})
+    return tool_call(call.id or f"{SYNTHETIC_ID}{uuid.uuid4().hex}", call.name or "", raw)
 
 
 class _BoundedRequest:
@@ -326,12 +401,21 @@ class GeminiProvider:
         if request.reasoning:
             # Thought parts are not asked for, and those that come anyway are dropped.
             config_args["thinking_config"] = thinking_config(request.model)
+        if request.tools:
+            config_args["tools"] = to_tools(request.tools)
+            config_args["tool_config"] = types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(
+                    mode=types.FunctionCallingConfigMode(request.tool_choice.upper())
+                )
+            )
         config = types.GenerateContentConfig(**config_args)
 
         input_tokens: int | None = None
         output_tokens: int | None = None
         reasoning_tokens: int | None = None
         stop_reason: str | None = None
+        calls = 0
+        replay: list[dict[str, Any]] = []
         try:
             client = await self._api()
             chunks = await client.aio.models.generate_content_stream(
@@ -356,8 +440,17 @@ class GeminiProvider:
                         content = candidate.content
                         for part in (content.parts if content else None) or []:
                             # Thought summaries are reasoning, never part of the answer.
+                            if request.tools and (
+                                part.thought_signature
+                                or part.function_call
+                                or (part.text and not part.thought)
+                            ):
+                                replay.append(part.model_dump(mode="json", exclude_none=True))
                             if part.text and not part.thought:
                                 yield TextDelta(part.text)
+                            if part.function_call is not None and request.tools:
+                                calls += 1
+                                yield _function_call(part.function_call)
                         if candidate.finish_reason is not None:
                             reason = stop_reason_for(candidate.finish_reason)
                             if reason is not None:
@@ -368,12 +461,18 @@ class GeminiProvider:
                     await close()
         except Exception as exc:
             log.info("Gemini stream failed: %s", type(exc).__name__)
+            if request.tools and isinstance(exc, genai_errors.ClientError) and exc.code == 400:
+                if (refused := refusal_of_tools(exc.message)) is not None:
+                    raise refused from None
             raise map_error(exc) from None
         finally:
             await self._http.close_streams(stream_id)
         if input_tokens is not None or output_tokens is not None:
             yield Usage(input_tokens, output_tokens, reasoning_tokens)
-        yield Done(stop_reason)
+        yield Done(
+            final_stop_reason(stop_reason, calls, bool(request.tools)),
+            ProviderPayload(KIND, replay) if replay else None,
+        )
 
     async def health(self) -> ProviderHealth:
         try:
@@ -408,6 +507,8 @@ def _model_info(model: types.Model) -> ModelInfo | None:
         display_name=model.display_name or model_id,
         context_window=model.input_token_limit,
         reasoning=model.thinking if isinstance(model.thinking, bool) else None,
+        # The listing says nothing about tools; Gemini chat models take them.
+        tools=True if model_id.startswith(_CHAT_PREFIX) else None,
     )
 
 

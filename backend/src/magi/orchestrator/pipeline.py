@@ -11,9 +11,9 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, any_, case, exists, func, literal, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -39,7 +39,7 @@ from magi.melchior.models import (
     VersionChunk,
 )
 from magi.melchior.search import MAX_CONTEXT_LIMIT, SearchHit, SearchRequest, search
-from magi.orchestrator import attachments, context, prompt, store
+from magi.orchestrator import attachments, context, prompt, store, tool_provenance
 from magi.orchestrator.context import Assembly, AttachedFile, Passage, PinnedDocument
 from magi.orchestrator.history import Pair, collect_pairs, estimate_tokens
 from magi.orchestrator.models import (
@@ -60,6 +60,9 @@ from magi.orchestrator.queries import (
     visible_collection_ids,
 )
 
+if TYPE_CHECKING:
+    from magi.orchestrator.tools import Tool
+
 log = logging.getLogger(__name__)
 
 # Waiting longer than this for the provider's model list falls back to the configured cap.
@@ -73,6 +76,7 @@ _WORD = re.compile(r"\w+")
 # Reasons of AT Field exclusion entries.
 EXCLUDED_COLLECTION = "collection"
 EXCLUDED_TLP = "tlp"
+EXCLUDED_TOOL = "tool"
 # TLP levels, most restricted first (the order of the report).
 TLP_SEVERITY = (
     Tlp.RED.value,
@@ -172,6 +176,12 @@ class Retrieval:
     max_images: int = 0
     # Closure of attachments of each answer in ``pairs`` or in ``summary``.
     history_attachments: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
+    # The same for tool results with restrictions of their own (``tool_provenance``).
+    history_calls: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
+    # The tools declared to the model, and the tokens kept for them (also once it turned out
+    # that the model cannot use them: the rest of the context stays the same).
+    tools: tuple["Tool", ...] = ()
+    tool_tokens: int = 0
 
 
 class AskerRevoked(Exception):
@@ -202,6 +212,14 @@ class PreparedContext:
         ids = set(self.input.attachment_ids)
         for message_id in self.assembly.past_answer_ids:
             ids |= self.retrieval.history_attachments.get(message_id, set())
+        return frozenset(ids)
+
+    @property
+    def past_calls(self) -> frozenset[uuid.UUID]:
+        """The tool results with restrictions of their own behind the earlier answers sent."""
+        ids: set[uuid.UUID] = set()
+        for message_id in self.assembly.past_answer_ids:
+            ids |= self.retrieval.history_calls.get(message_id, set())
         return frozenset(ids)
 
 
@@ -638,6 +656,11 @@ class HistoryCheck:
     attachments: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
     # Attachments the provider may not receive, behind the refused ones.
     blocked: set[uuid.UUID] = field(default_factory=set)
+    # Tool results with restrictions of their own, behind the admitted ones.
+    calls: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
+    # The tools (title by name) whose result the provider may not receive, behind the
+    # refused ones.
+    blocked_tools: dict[str, str] = field(default_factory=dict)
 
 
 async def check_history(
@@ -699,12 +722,24 @@ async def check_history(
     for answer, ids in files.items():
         if ids & blocked:
             refused[answer] = context.DROP_HISTORY_ATTACHMENT
+    calls = await tool_provenance.of_answers(db, [a for a in answer_ids if a not in refused])
+    results = await tool_provenance.results(
+        db, {c for ids in calls.values() for c in ids}, inp.provider_id
+    )
+    blocked_tools: dict[str, str] = {}
+    for answer, ids in calls.items():
+        kept_out = [results[c] for c in ids if c in results and not results[c].allowed]
+        if kept_out or ids - results.keys():
+            refused[answer] = context.DROP_HISTORY_AT_FIELD
+            blocked_tools |= {r.tool: r.title for r in kept_out}
     admitted = [a for a in answer_ids if a not in refused]
     return HistoryCheck(
         refused,
         {a: set(used.get(a, ())) for a in admitted},
         {a: files[a] for a in admitted if a in files},
         blocked,
+        {a: calls[a] for a in admitted if a in calls},
+        blocked_tools,
     )
 
 
@@ -713,6 +748,7 @@ def apply_history(result: Retrieval, pairs: Sequence[Pair], check: HistoryCheck)
     result.pairs = [p for p in pairs if p.answer_id in check.provenance]
     result.history_provenance = dict(check.provenance)
     result.history_attachments = dict(check.attachments)
+    result.history_calls = dict(check.calls)
     for reason in (
         context.DROP_HISTORY_NO_CONTEXT,
         context.DROP_HISTORY_UNREADABLE,
@@ -839,6 +875,7 @@ async def retrieve(
         result.at_field_excluded += attachments.tlp_entries(
             await attachments.names(db, check.blocked)
         )
+        result.at_field_excluded += tool_entries(check.blocked_tools)
         loaded = await attachments.load(
             db,
             question_id=inp.question_message_id,
@@ -853,6 +890,15 @@ async def retrieve(
     ranked = await rerank.rerank(query, main_hits, settings.context_retrieved_limit)
     result.retrieved = passages(ranked.hits, texts)
     return result
+
+
+def tool_entries(blocked: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Entries of the AT Field report for tools whose results were left out: ``{"id":
+    "tool:<name>", "name": <title>, "reason": "tool"}``. For whoever asked alone."""
+    return [
+        {"id": f"tool:{name}", "name": title or name, "reason": EXCLUDED_TOOL}
+        for name, title in sorted(blocked.items())
+    ]
 
 
 def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
@@ -875,6 +921,8 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
         files=retrieval.files,
         history_files=retrieval.history_files,
         max_images=retrieval.max_images,
+        tools=bool(retrieval.tools),
+        tool_tokens=retrieval.tool_tokens,
     )
     assembly.composition["warnings"] = [w["code"] for w in retrieval.warnings]
     return assembly
@@ -883,14 +931,66 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
 # --- second barrier ------------------------------------------------------------------
 
 
-async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem]:
-    """``barrier`` for the answer itself: the reference items, the history pairs and the
-    answers behind the summary."""
+async def second_barrier(
+    inp: TurnInput,
+    assembly: Assembly,
+    document_ids: Iterable[uuid.UUID] = (),
+    call_ids: Iterable[uuid.UUID] = (),
+) -> list[ContextItem]:
+    """``barrier`` for a step of the answer itself: the reference items, the history pairs
+    and the answers behind the summary; and what its tools returned so far, by the documents
+    behind it and the calls."""
     return await barrier(
         inp,
-        {item.passage.document_id for item in assembly.items},
+        {item.passage.document_id for item in assembly.items} | set(document_ids),
         assembly.past_answer_ids,
         inp.attachment_ids,
+        call_ids,
+    )
+
+
+async def _require_asker(db: AsyncSession, inp: TurnInput) -> frozenset[str] | None:
+    """The asker's permissions now (None: the account is gone). ``AskerRevoked`` when the
+    key is not valid any more, or a participant may not ask in the session any more."""
+    granted = await _current_permissions(db, inp.asker_id, inp.api_key)
+    if inp.api_key is not None and granted is None:
+        raise AskerRevoked
+    if not inp.asked_by_owner:
+        await _require_write(db, inp, granted)
+    return granted
+
+
+async def _require_write(db: AsyncSession, inp: TurnInput, granted: frozenset[str] | None) -> None:
+    raw = (
+        await db.execute(
+            select(raw_level(inp.asker_id)).where(
+                ChatSession.id == inp.session_id, readable_by(inp.asker_id)
+            )
+        )
+    ).scalar_one_or_none()
+    level = Level.NONE if raw is None or granted is None else effective_level(raw, granted)
+    if not at_least(level, Level.WRITE):
+        raise AskerRevoked
+
+
+async def as_of_now(db: AsyncSession, inp: TurnInput) -> tuple[TurnInput, frozenset[str]]:
+    """``inp`` with the rights the asker has now, never wider than when they asked, and
+    their permissions: what a tool runs with. ``AskerRevoked`` when they (the owner too) may
+    not ask in the session any more."""
+    granted = await _require_asker(db, inp)
+    if granted is None or permissions.SESSIONS_USE not in granted:
+        raise AskerRevoked
+    await _require_write(db, inp, granted)
+    visibility = (
+        await db.execute(select(ChatSession.visibility).where(ChatSession.id == inp.session_id))
+    ).scalar_one_or_none()
+    return (
+        replace(
+            inp,
+            include_shared=inp.include_shared and permissions.DOCUMENTS_READ_SHARED in granted,
+            session_shared=inp.session_shared or visibility != SessionVisibility.PRIVATE.value,
+        ),
+        granted,
     )
 
 
@@ -899,13 +999,15 @@ async def barrier(
     document_ids: Iterable[uuid.UUID],
     answer_ids: Sequence[uuid.UUID],
     attachment_ids: Iterable[uuid.UUID] = (),
+    call_ids: Iterable[uuid.UUID] = (),
 ) -> list[ContextItem]:
     """Re-read, immediately before sending, every document whose material is in a request
     made for this turn (``document_ids``, and the provenance of ``answer_ids``): deleted,
     visible to the asker with their current permissions, and the effective allowed
     providers, and whether the session is shared now (then no personal document
     qualifies). The same goes for the attachments (``attachment_ids``, and those behind
-    ``answer_ids``): their TLP against the provider as it is now. Nothing carried from
+    ``answer_ids``) and for tool results with restrictions of their own (``call_ids``, and
+    those behind ``answer_ids``): their TLP against the provider as it is now. Nothing carried from
     retrieval is trusted. The result feeds the AT Field
     check inside ``dispatch``.
 
@@ -914,20 +1016,7 @@ async def barrier(
     still be valid: ``AskerRevoked`` otherwise."""
     doc_ids = set(document_ids)
     async with get_sessionmaker()() as db:
-        granted = await _current_permissions(db, inp.asker_id, inp.api_key)
-        if inp.api_key is not None and granted is None:
-            raise AskerRevoked
-        if not inp.asked_by_owner:
-            raw = (
-                await db.execute(
-                    select(raw_level(inp.asker_id)).where(
-                        ChatSession.id == inp.session_id, readable_by(inp.asker_id)
-                    )
-                )
-            ).scalar_one_or_none()
-            level = Level.NONE if raw is None or granted is None else effective_level(raw, granted)
-            if not at_least(level, Level.WRITE):
-                raise AskerRevoked
+        granted = await _require_asker(db, inp)
         history = await _history_documents(db, answer_ids)
         for ids in history.values():
             doc_ids |= ids
@@ -943,6 +1032,19 @@ async def barrier(
             )
             for file_id in sorted(file_ids, key=str)
         ]
+        calls = set(call_ids)
+        for ids in (await tool_provenance.of_answers(db, answer_ids)).values():
+            calls |= ids
+        results = await tool_provenance.results(db, calls, inp.provider_id)
+        for call_id in sorted(calls, key=str):
+            found = results.get(call_id)
+            passes = found is not None and found.allowed
+            items.append(
+                ContextItem(
+                    f"tool:{found.tool if found is not None else 'unknown'}",
+                    frozenset({inp.provider_id}) if passes else frozenset(),
+                )
+            )
         if not doc_ids:
             return items
         include_shared = granted is not None and permissions.DOCUMENTS_READ_SHARED in granted
@@ -1014,6 +1116,7 @@ async def add_context(
             system_prompt=assembly.system,
             user_turn=assembly.user_turn if kept == wanted else "",
             summary_id=summary_id,
+            tools=[tool.declaration() for tool in prepared.retrieval.tools],
         )
     )
     await attachments.save_statuses(
@@ -1036,6 +1139,7 @@ async def add_context(
             reasons=list(item.passage.reasons),
             scores=dict(item.passage.scores),
             cited=item.label in cited_set,
+            step=item.step,
         )
         for item in assembly.items
         if item.passage.document_id in kept

@@ -27,11 +27,12 @@ from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.models import Attachment, ChatSession, Message, MessageStatus, User
+from magi.casper.run_views import StepOut, ToolCallOut, steps_out
 from magi.melchior import access
 from magi.melchior.export import inline, iso, strictest_tlp, tlp_label
 from magi.melchior.models import Collection as DocumentCollection
 from magi.melchior.models import Document, DocumentVersion, Tlp
-from magi.orchestrator import attachments, queries
+from magi.orchestrator import attachments, queries, runs, tool_provenance
 from magi.orchestrator.models import MessageContextItem
 from magi.orchestrator.queries import SourceUsage, Viewer
 
@@ -75,6 +76,8 @@ class ExportMessage:
     # Names of the files a question carries. Never their content.
     attachments: list[str] = field(default_factory=list)
     sources: list[ExportSource] = field(default_factory=list)
+    # Of an answer that called tools.
+    steps: list[StepOut] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -119,8 +122,11 @@ async def _context_tlps(
     used = await queries.provenance_of(db, readable_answers)
     files = await attachments.provenance_of(db, readable_answers)
     levels = await attachments.tlps(db, {f for ids in files.values() for f in ids})
+    calls = await tool_provenance.of_answers(db, readable_answers)
+    results = await tool_provenance.results(db, {c for ids in calls.values() for c in ids}, "")
     return [
         *levels,
+        *(r.tlp for r in results.values() if r.tlp is not None),
         *(
             await db.execute(
                 select(Document.tlp)
@@ -248,6 +254,13 @@ async def collect(
         sources = by_message.get(item.message.id, [])
         sources.sort(key=lambda s: (int(s.label[1:]) if s.label[1:].isdigit() else 0, s.label))
         item.sources = sources
+    states = await runs.load(db, readable_answers)
+    shown = await steps_out(db, list(states.values()), viewer, results=False)
+    steps = {mid: found for mid, found in zip(states, shown, strict=True)}
+    for item in items:
+        found = steps.get(item.message.id, [])
+        if any(step.calls for step in found):
+            item.steps = found
 
     usage = None
     if with_sources and answer_id is None:
@@ -370,6 +383,45 @@ def _quote(text: str) -> list[str]:
     return [("> " + line).rstrip() for line in untrusted_markdown(text)] or [">"]
 
 
+_CALL_STATUS = {
+    "running": "running",
+    "awaiting_confirmation": "waiting for a confirmation",
+    "awaiting_answer": "waiting for a reply",
+    "approved": "approved",
+    "denied": "refused",
+    "done": "done",
+    "failed": "failed",
+    "cancelled": "not carried out",
+    "effect_unknown": "whether it had its effect is not known",
+}
+_DECISIONS = {
+    "once": "confirmed by",
+    "session": "confirmed for the session by",
+    "remembered": "confirmed for the session by",
+    "deny": "refused by",
+    "answer": "answered by",
+}
+
+
+def call_line(call: ToolCallOut) -> str:
+    """A tool call in one line of plain text: never its result."""
+    cut_off = call.error == "interrupted" and call.status == "cancelled"
+    status = "interrupted" if cut_off else _CALL_STATUS[call.status]
+    parts = [f"{call.title or call.tool}: {status}"]
+    if call.withheld:
+        parts.append("details withheld")
+    elif call.question is not None:
+        parts.append(call.question.question)
+    elif call.summary:
+        parts.append(call.summary)
+    by = _DECISIONS.get(call.decision or "")
+    if by is not None and call.decided_by is not None:
+        parts.append(f"{by} {call.decided_by.display_name or 'a deleted user'}")
+    elif call.decision == "expired":
+        parts.append("nobody decided in time")
+    return " · ".join(parts)
+
+
 def _source_line(s: ExportSource) -> str:
     parts = [
         f"**{inline(s.label)}**",
@@ -432,6 +484,13 @@ def render(export: SessionExport, *, with_sources: bool) -> str:
         label = GROUNDING_LABELS.get(m.grounding or "")
         if label:
             out += [f"_{label}_", ""]
+        if item.steps:
+            out += ["### Passi", ""]
+            out += [
+                f"- Passo {step.step} · {inline(call_line(call))}"
+                for step in item.steps
+                for call in step.calls
+            ] + [""]
         if with_sources and item.sources:
             out += ["### Fonti", ""] + [_source_line(s) for s in item.sources] + [""]
     if with_sources and export.usage:

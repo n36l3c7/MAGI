@@ -72,6 +72,20 @@ class AuditAction(enum.StrEnum):
     QUESTION_EDITED = "question.edited"
     ANSWER_COMPARED = "answer.compared"
     ANSWER_ACTIVATED = "answer.activated"
+    # A new allowance of steps after an answer that a limit ended.
+    ANSWER_CONTINUED = "answer.continued"
+    # Tool calls that change something: the decision (``expired``: nobody took it), then
+    # the call itself, as it starts and once its outcome is known.
+    TOOL_CALL_APPROVED = "tool_call.approved"
+    TOOL_CALL_DENIED = "tool_call.denied"
+    TOOL_CALL_EXECUTED = "tool_call.executed"
+    TOOL_CALL_FINISHED = "tool_call.finished"
+    # A question of the model: a reply, or none in time.
+    TOOL_CALL_ANSWERED = "tool_call.answered"
+    TOOL_CALL_UNANSWERED = "tool_call.unanswered"
+    TOOL_APPROVAL_REVOKED = "tool_approval.revoked"
+    TOOL_UPDATED = "tool.updated"
+    VERDICT_SET = "session.verdict_set"
     # The owner was deleted: ``to`` is who took the session over, null for nobody.
     SESSION_OWNER_CHANGED = "session.owner_changed"
     PROVIDER_UPDATED = "provider.updated"
@@ -145,6 +159,8 @@ class AuditTarget(enum.StrEnum):
     FOLDER = "folder"
     DOCUMENT = "document"
     MESSAGE = "message"
+    TOOL = "tool"
+    TOOL_CALL = "tool_call"
     EVALUATION_CASE = "evaluation_case"
     EVALUATION_RUN = "evaluation_run"
     API_KEY = "api_key"

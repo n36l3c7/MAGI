@@ -41,6 +41,9 @@ class Viewer:
     # The caller is an API key without ``documents.read_shared``: the owner's exemption (they
     # always read the answers to their own questions) does not apply.
     narrowed: bool = False
+    # What they hold now: decides which tool calls they see (``runs.may_see``). Not given:
+    # none of those that ask for a permission.
+    permissions: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,18 +391,20 @@ async def visible_collection_ids(
 async def personal_source_count(
     db: AsyncSession, session_id: uuid.UUID, owner_id: uuid.UUID
 ) -> int:
-    """Personal documents of the session owner held by the saved contexts of the
-    session, variants that are not active included: whoever joins can read them.
-    Documents of other authors that became personal since are not counted: their
-    existence is not the owner's to know."""
+    """Personal documents of the session owner behind the answers of the session
+    (``provenance_of``: those only a tool named included), variants that are not active
+    included: whoever joins can read them. Documents of other authors that became personal
+    since are not counted: their existence is not the owner's to know."""
+    answers = await db.execute(
+        select(Message.id).where(Message.session_id == session_id, Message.role == "assistant")
+    )
+    rows = _provenance_rows(list(answers.scalars()))
     return int(
         (
             await db.execute(
-                select(func.count(distinct(MessageContextItem.document_id)))
-                .join(Message, Message.id == MessageContextItem.message_id)
-                .join(Document, Document.id == MessageContextItem.document_id)
+                select(func.count(distinct(rows.c.document_id)))
+                .join(Document, Document.id == rows.c.document_id)
                 .where(
-                    Message.session_id == session_id,
                     access.readable_in_sessions(owner_id, include_shared=False),
                     Document.visibility == DocumentVisibility.PERSONAL.value,
                 )

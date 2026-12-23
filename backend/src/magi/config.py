@@ -183,6 +183,52 @@ class Settings(BaseSettings):
         default=6, ge=0, le=200, validation_alias="MAGI_CONTEXT_FOLLOWUP_WORDS"
     )
 
+    # Steps of an answer that uses tools (a step is one model call; the last one answers).
+    # ``manual``: sessions without autonomy. ``default``: sessions with it.
+    # ``investigation``: with it, once this very answer set a verdict of true positive, of high
+    # or critical severity and at least ``verdict_confidence_floor`` percent sure.
+    tool_steps_manual: int = Field(
+        default=5, ge=2, le=50, validation_alias="MAGI_TOOL_STEPS_MANUAL"
+    )
+    tool_steps_default: int = Field(
+        default=10, ge=2, le=200, validation_alias="MAGI_TOOL_STEPS_DEFAULT"
+    )
+    tool_steps_investigation: int = Field(
+        default=80, ge=2, le=500, validation_alias="MAGI_TOOL_STEPS_INVESTIGATION"
+    )
+    verdict_confidence_floor: int = Field(
+        default=70, ge=0, le=100, validation_alias="MAGI_VERDICT_CONFIDENCE_FLOOR"
+    )
+    # Longest work of one answer, the time spent waiting for people left out.
+    run_max_minutes: int = Field(default=60, ge=1, le=1440, validation_alias="MAGI_RUN_MAX_MINUTES")
+    # Tokens the context of an answer may grow to with the results of its tools (never more
+    # than the model's window, when the provider reports it).
+    run_context_token_budget: int = Field(
+        default=64_000, ge=1000, le=1_000_000, validation_alias="MAGI_RUN_CONTEXT_TOKEN_BUDGET"
+    )
+    # Tokens all the steps of an answer may use together, input and output.
+    run_token_budget: int = Field(
+        default=2_000_000, ge=1000, le=1_000_000_000, validation_alias="MAGI_RUN_TOKEN_BUDGET"
+    )
+    tool_calls_per_step: int = Field(
+        default=8, ge=1, le=32, validation_alias="MAGI_TOOL_CALLS_PER_STEP"
+    )
+    # A longer result is cut, and says so.
+    tool_result_max_chars: int = Field(
+        default=12_000, ge=500, le=200_000, validation_alias="MAGI_TOOL_RESULT_MAX_CHARS"
+    )
+    tool_timeout_seconds: float = Field(
+        default=60.0, gt=0, le=3600, validation_alias="MAGI_TOOL_TIMEOUT_SECONDS"
+    )
+    # A confirmation or a question nobody answered in this time counts as refused.
+    tool_confirmation_hours: int = Field(
+        default=24, ge=1, le=168, validation_alias="MAGI_TOOL_CONFIRMATION_HOURS"
+    )
+    # Hours one answer may wait for people, all its confirmations and questions together.
+    run_max_wait_hours: int = Field(
+        default=72, ge=1, le=720, validation_alias="MAGI_RUN_MAX_WAIT_HOURS"
+    )
+
     # Knowledge base: where original files are kept, and the upload size limit.
     data_dir: Path = Field(default=Path("./data"), validation_alias="MAGI_DATA_DIR")
     max_upload_mb: int = Field(default=50, ge=1, le=1024, validation_alias="MAGI_MAX_UPLOAD_MB")

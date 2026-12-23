@@ -22,6 +22,8 @@ from magi.casper.deps import (
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination, raise_service_error
 from magi.casper.schemas import Page, PermissionOut, RoleBriefOut, RoleCreate, RoleOut, RoleUpdate
+from magi.orchestrator import runs
+from magi.orchestrator.models import SessionToolApproval
 
 router = APIRouter(tags=["roles"])
 
@@ -237,6 +239,11 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
         audit.record(
             db, ctx.user, AuditAction.ROLE_UPDATED, AuditTarget.ROLE, role.id, details, at=ctx.now
         )
+        if "permissions" in changed:
+            held = select(User.id).where(User.role_id == role.id)
+            await runs.drop_lost_approvals(
+                db, SessionToolApproval.approved_by.in_(held), actor=ctx.user, now=ctx.now
+            )
         await db.commit()
         # Who may read or ask where may have changed for every holder of the role.
         live.hub.recheck_all()

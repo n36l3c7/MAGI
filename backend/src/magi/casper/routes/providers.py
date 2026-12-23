@@ -93,6 +93,8 @@ class ModelOut(BaseModel):
     # None: the provider does not say. An admin's override, when there is one.
     vision: bool | None = None
     reasoning: bool | None = None
+    # Whether it can call tools; None: not known, it is tried.
+    tools: bool | None = None
     # Added by hand: the provider may not list it.
     manual: bool = False
     # What an admin set over the provider's own answer; None: nothing.
@@ -133,6 +135,7 @@ def _model_out(model: catalog.Model) -> ModelOut:
         context_window=model.info.context_window,
         vision=model.info.vision,
         reasoning=model.info.reasoning,
+        tools=model.info.tools,
         manual=model.manual,
         vision_override=model.vision_override,
         reasoning_override=model.reasoning_override,

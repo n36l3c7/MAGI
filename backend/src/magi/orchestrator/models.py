@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 import magi.casper.models  # noqa: F401  (registers "sessions", "messages", "users")
 import magi.melchior.models  # noqa: F401  (registers "documents", "chunks", ...)
 from magi.db import Base
+from magi.melchior.models import Tlp
 
 
 class SourceState(enum.StrEnum):
@@ -122,6 +124,10 @@ class MessageContext(Base):
         ),
         index=True,
     )
+    # The tools declared to the model: [{name, description, parameters}].
+    tools: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -210,6 +216,9 @@ class MessageContextItem(Base):
         JSONB, nullable=False, server_default=text("'{}'::jsonb")
     )
     cited: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # The first step whose request held it: 1 for what the question itself found, the step
+    # after the tool call for what a tool found.
+    step: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
 
 
 class MessageProvenance(Base):
@@ -229,3 +238,271 @@ class MessageProvenance(Base):
         primary_key=True,
         index=True,
     )
+
+
+class StepStatus(enum.StrEnum):
+    RUNNING = "running"
+    COMPLETE = "complete"
+    ERROR = "error"
+    CANCELLED = "cancelled"
+
+
+class MessageStep(Base):
+    """One model call of an answer. What it was sent is the saved context of the answer,
+    then for each earlier step its ``text``, its calls and their ``result_text``, then
+    ``notice``: nothing else (``orchestrator.runs.appended``)."""
+
+    __tablename__ = "message_steps"
+    __table_args__ = (CheckConstraint(_in("status", StepStatus), name="ck_message_steps_status"),)
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    step: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    # ``none``: the tools were declared, but the model was told not to call them.
+    tool_choice: Mapped[str] = mapped_column(String(8), nullable=False, server_default="auto")
+    # What the server added after the results of the step before (which limit was reached).
+    notice: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    # What the model wrote. The text of the last step is the answer.
+    text: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    stop_reason: Mapped[str | None] = mapped_column(String(64))
+    error_kind: Mapped[str | None] = mapped_column(String(32))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    reasoning_tokens: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ToolKind(enum.StrEnum):
+    READ = "read"
+    # Changes something outside the session: needs a confirmation.
+    WRITE = "write"
+    # Of the session itself: a question to the people in it, its verdict.
+    INTERACTION = "interaction"
+
+
+class CallStatus(enum.StrEnum):
+    RUNNING = "running"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    AWAITING_ANSWER = "awaiting_answer"
+    # Confirmed, not started yet.
+    APPROVED = "approved"
+    DENIED = "denied"
+    DONE = "done"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    # A write that began, and nobody can say how it ended.
+    EFFECT_UNKNOWN = "effect_unknown"
+
+
+WAITING = (CallStatus.AWAITING_CONFIRMATION.value, CallStatus.AWAITING_ANSWER.value)
+OPEN = (CallStatus.RUNNING.value, CallStatus.APPROVED.value, *WAITING)
+
+
+class CallDecision(enum.StrEnum):
+    ONCE = "once"
+    SESSION = "session"
+    DENY = "deny"
+    # Nobody decided (or answered) in time.
+    EXPIRED = "expired"
+    # Not asked: the tool is marked safe, or was approved for the session before.
+    SAFE = "safe"
+    REMEMBERED = "remembered"
+    # The reply to a question.
+    ANSWER = "answer"
+
+
+class ToolCallRecord(Base):
+    """A tool call the model made, from its request to its result. The arguments never
+    change after the row is written: what is confirmed is what is executed."""
+
+    __tablename__ = "tool_calls"
+    __table_args__ = (
+        UniqueConstraint("message_id", "step", "ordinal", name="uq_tool_calls_position"),
+        CheckConstraint(_in("kind", ToolKind), name="ck_tool_calls_kind"),
+        CheckConstraint(_in("status", CallStatus), name="ck_tool_calls_status"),
+        CheckConstraint(_in("decision", CallDecision), name="ck_tool_calls_decision"),
+        CheckConstraint(_in("result_tlp", Tlp), name="ck_tool_calls_result_tlp"),
+        Index(
+            "ix_tool_calls_waiting",
+            "message_id",
+            postgresql_where=text("status IN ('awaiting_confirmation', 'awaiting_answer')"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False
+    )
+    # The step that asked for it, and its position among the calls of that step, from 1.
+    step: Mapped[int] = mapped_column(Integer, nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    tool: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Of the tool when it was called: who does not hold it is not shown the arguments and the
+    # result. Empty: there is no such tool.
+    permission: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    # Confirmed call by call only.
+    destructive: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    arguments: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
+    arguments_hash: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    # The definition of the tool (``Tool.fingerprint``) when it was called.
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, server_default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    # ``ask_user``: {question, options}.
+    question: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    summary: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    # Exactly what the model was given, fence and escapes included.
+    result_text: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    error: Mapped[str | None] = mapped_column(String(32))
+    # Restrictions of the result itself; those of the documents behind it are read from them.
+    result_tlp: Mapped[str | None] = mapped_column(String(16))
+    result_providers: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    # The result may not reach this provider: the model was told so, and the result was not
+    # kept.
+    at_field_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    decision: Mapped[str | None] = mapped_column(String(16))
+    # The note of a refusal, or the reply to a question.
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ToolCallDocument(Base):
+    """A document whose text is in the result of a call. Who may read the result is decided
+    on these rows; they are part of the answer's ``MessageProvenance`` too."""
+
+    __tablename__ = "tool_call_documents"
+
+    tool_call_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tool_calls.id", ondelete="CASCADE"), primary_key=True
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )
+    # The version that was read, for the link. None: not known, or gone.
+    version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("document_versions.id", ondelete="SET NULL"), index=True
+    )
+
+
+class MessageToolProvenance(Base):
+    """A call whose result has restrictions of its own (``result_tlp``,
+    ``result_providers``) and may have reached the model for an answer: one of its own calls,
+    or one behind an earlier answer sent with it. Which provider may receive the answer later
+    is decided on these rows as well."""
+
+    __tablename__ = "message_tool_provenance"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    tool_call_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tool_calls.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+
+
+class ToolSetting(Base):
+    """What an administrator set for a tool. No row: enabled if it is of MAGI itself, not safe,
+    as its source declares it."""
+
+    __tablename__ = "tool_settings"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # Stricter than its source says, never less: it writes, it cannot be undone.
+    force_write: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    force_destructive: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # Safe (no confirmation) as long as this is the definition of the tool
+    # (``Tool.fingerprint``): a tool that changed has to be marked again.
+    safe_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+
+class SessionToolApproval(Base):
+    """A tool approved for a session, by somebody who still may approve in it."""
+
+    __tablename__ = "session_tool_approvals"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    tool: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, server_default="")
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    approved_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    approved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class Verdict(enum.StrEnum):
+    FALSE_POSITIVE = "false_positive"
+    UNDETERMINED = "undetermined"
+    TRUE_POSITIVE = "true_positive"
+
+
+class Severity(enum.StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+
+class SessionVerdict(Base):
+    """A verdict on a session, of the model or of a person (no ``message_id``). Which one is the
+    session's: ``runs.current_verdict``. One of the model follows the answer that set it:
+    withheld from whoever may not read that answer."""
+
+    __tablename__ = "session_verdicts"
+    __table_args__ = (
+        CheckConstraint(_in("verdict", Verdict), name="ck_session_verdicts_verdict"),
+        CheckConstraint(_in("severity", Severity), name="ck_session_verdicts_severity"),
+        CheckConstraint("confidence BETWEEN 0 AND 100", name="ck_session_verdicts_confidence"),
+        CheckConstraint("(message_id IS NULL) = (step IS NULL)", name="ck_session_verdicts_origin"),
+        Index("ix_session_verdicts_session", "session_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()")
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE")
+    )
+    step: Mapped[int | None] = mapped_column(Integer)
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False)
+    confidence: Mapped[int] = mapped_column(Integer, nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Who set it, or whose run did.
+    set_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

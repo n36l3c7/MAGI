@@ -73,6 +73,7 @@ async def events(
             kind=live.Kind.EVENTS,
             level=found.level,
             include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED),
+            granted=ctx.permissions,
             mark=mark,
         )
         try:

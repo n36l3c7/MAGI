@@ -35,7 +35,7 @@ from magi.melchior.models import (
     DocumentVisibility,
     Tlp,
 )
-from magi.orchestrator import attachments, pipeline, queries, store, summary
+from magi.orchestrator import attachments, pipeline, queries, store, summary, tool_provenance
 from magi.orchestrator.models import (
     SessionCollection,
     SessionSource,
@@ -104,6 +104,8 @@ class ContextItemOut(BaseModel):
     reasons: list[str]
     scores: dict[str, Any]
     cited: bool
+    # The first step of the answer whose request held it (later than 1: found by a tool).
+    step: int = 1
     # State of the document's review now, not when the answer was written.
     review_overdue: bool
     last_reviewed_at: datetime | None
@@ -133,7 +135,7 @@ class AtFieldExcludedOut(BaseModel):
 
     id: str
     name: str
-    reason: Literal["collection", "tlp", "attachment_tlp"] = "collection"
+    reason: Literal["collection", "tlp", "attachment_tlp", "tool"] = "collection"
     tlp: str | None = None
     count: int | None = None
 
@@ -500,6 +502,19 @@ async def get_message_context(
         chat = (await session_access.load(db, ctx, session_id)).chat
     except HTTPException:
         raise not_found from None
+    return (await message_context_out(db, ctx, chat, message_id))[0]
+
+
+async def message_context_out(
+    db: AsyncSession,
+    ctx: AuthContext,
+    chat: ChatSession,
+    message_id: uuid.UUID,
+    *,
+    step: int | None = None,
+) -> tuple[MessageContextOut, list[dict[str, Any]]]:
+    """The saved context of an answer as the caller may see it, and the tools declared with
+    it. ``step``: with the sources that were in the request of that step only."""
     viewer = _viewer(ctx)
     view = await queries.message_context(db, message_id, viewer)
     if view is None:
@@ -553,7 +568,7 @@ async def get_message_context(
         ids = [uuid.UUID(e["id"]) for e in excluded]
         listed = await queries.visible_collection_ids(db, ids, viewer)
         excluded = [e for e in excluded if uuid.UUID(e["id"]) in listed]
-    return MessageContextOut(
+    out = MessageContextOut(
         message_id=saved.message_id,
         question_message_id=saved.question_message_id,
         provider=None if hidden else saved.provider,
@@ -593,11 +608,14 @@ async def get_message_context(
                 reasons=list(i.reasons),
                 scores=dict(i.scores),
                 cited=i.cited,
+                step=i.step,
                 **reviews.get(i.document_id, queries.NOT_REVIEWED).payload(ctx.now.date()),
             )
             for i in view.items
+            if step is None or i.step <= step
         ],
     )
+    return out, list(saved.tools)
 
 
 # --- entities of an answer -----------------------------------------------------------
@@ -783,6 +801,15 @@ async def _transcript(
     for level in await attachments.tlps(db, {f for ids in files.values() for f in ids}):
         if _TLP_ORDER.index(level) > _TLP_ORDER.index(tlp):
             tlp = level
+
+    calls = await tool_provenance.of_answers(db, kept_answers)
+    results = await tool_provenance.results(db, {c for ids in calls.values() for c in ids}, "")
+    for result in results.values():
+        if result.providers is not None:
+            named = set(result.providers)
+            providers = named if providers is None else providers & named
+        if result.tlp is not None and _TLP_ORDER.index(result.tlp) > _TLP_ORDER.index(tlp):
+            tlp = result.tlp
 
     cited = await queries.message_citations(db, kept_answers, viewer)
     lines = [f"# {_one_line(title)}", ""]
