@@ -43,13 +43,22 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from magi.balthasar.models import ProviderRow
 from magi.casper import instance_settings, notification_stream, permissions, session_access
-from magi.casper.models import ApiKey, ChatSession, Message, Role, SessionMember, User
+from magi.casper.models import (
+    ApiKey,
+    ChatSession,
+    MemberLevel,
+    Message,
+    Role,
+    SessionMember,
+    User,
+)
 from magi.casper.notification_models import (
     PREF_TEAM_SHARED,
     Notification,
     NotificationKind,
     NotificationPreference,
 )
+from magi.integrations.models import IntegrationRun
 from magi.melchior import access
 from magi.melchior.eval_models import EvalResult, EvalRun, EvalRunStatus
 from magi.melchior.models import Document, DocumentComment, ShareRequest
@@ -570,6 +579,60 @@ async def document_review_due(
             return
 
 
+def _people_of_run(message_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Select[Any]:
+    """Who may ask in the session of an answer that a playbook asked for; nobody for any other
+    answer, whose asker is there."""
+    return (
+        select(SessionMember.user_id)
+        .join(IntegrationRun, IntegrationRun.session_id == SessionMember.session_id)
+        .where(
+            IntegrationRun.message_id == message_id,
+            SessionMember.level == MemberLevel.WRITE.value,
+            *conditions,
+        )
+    )
+
+
+async def run_waits(
+    db: AsyncSession, *, session_id: uuid.UUID, message_id: uuid.UUID, for_answer: bool
+) -> None:
+    """A run a playbook started waits: for the reply to a question, or for a confirmation (then
+    only for who may give it)."""
+    await _emit(
+        db,
+        NotificationKind.RUN_ANSWER_WANTED
+        if for_answer
+        else NotificationKind.RUN_CONFIRMATION_WANTED,
+        _people_of_run(message_id),
+        permission=(permissions.SESSIONS_USE if for_answer else permissions.SESSIONS_TOOLS_APPROVE),
+        dedup="unread",
+        session_id=session_id,
+        message_id=message_id,
+    )
+
+
+async def run_finished(db: AsyncSession, *, message_id: uuid.UUID) -> None:
+    """A run a playbook started ended, in whatever way."""
+    row = (
+        await db.execute(
+            select(Message.session_id, Message.status)
+            .join(IntegrationRun, IntegrationRun.message_id == Message.id)
+            .where(Message.id == message_id)
+        )
+    ).one_or_none()
+    if row is not None:
+        await _emit(
+            db,
+            NotificationKind.RUN_FINISHED,
+            _people_of_run(message_id),
+            permission=permissions.SESSIONS_USE,
+            dedup="ever",
+            data={"status": row[1]},
+            session_id=row[0],
+            message_id=message_id,
+        )
+
+
 # --- reading -------------------------------------------------------------------------
 
 
@@ -775,6 +838,18 @@ async def render(
                 if isinstance(r.data.get(key), str):
                     params[key] = r.data[key]
             return Rendered(params, {"type": "session", "id": str(r.session_id)})
+        if kind in (
+            NotificationKind.RUN_CONFIRMATION_WANTED.value,
+            NotificationKind.RUN_ANSWER_WANTED.value,
+            NotificationKind.RUN_FINISHED.value,
+        ):
+            if r.session_id not in sessions:
+                return Rendered()
+            params = {"session_title": sessions[r.session_id]}
+            if isinstance(r.data.get("status"), str):
+                params["status"] = r.data["status"]
+            link = {"type": "session", "id": str(r.session_id), "message_id": str(r.message_id)}
+            return Rendered(params, link)
         if kind == NotificationKind.FEEDBACK_RECEIVED.value:
             if r.session_id not in sessions:
                 return Rendered()

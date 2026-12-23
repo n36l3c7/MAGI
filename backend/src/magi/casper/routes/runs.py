@@ -702,7 +702,7 @@ def _state(tool: Tool, setting: ToolSetting | None) -> dict[str, bool]:
     }
 
 
-async def _change_tool(
+async def change_tool(
     db: AsyncSession, ctx: AuthContext, tool: Tool, body: ToolPatch
 ) -> ToolSetting | None:
     """Apply and audit a change; the caller commits."""
@@ -710,6 +710,8 @@ async def _change_tool(
         await db.execute(select(ToolSetting).where(ToolSetting.name == tool.name).with_for_update())
     ).scalar_one_or_none()
     before = _state(tool, setting)
+    if tool.catalogue and body.model_fields_set - {"enabled"}:
+        raise _unprocessable("not_an_operation", "Set the operations it leads to instead")
     if body.force_write is not None and tool.kind is not ToolKind.READ:
         raise _unprocessable("not_a_read_tool", "Only a tool that reads can be made to ask")
     if body.destructive and tool.kind is ToolKind.INTERACTION:
@@ -765,7 +767,7 @@ async def update_tool(name: str, body: ToolPatch, ctx: Admin, db: DbSession) -> 
     tool = (await registry.collect(db, None)).get(name)
     if tool is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "tool_not_found", "Tool not found")
-    setting = await _change_tool(db, ctx, tool, body)
+    setting = await change_tool(db, ctx, tool, body)
     await db.commit()
     return await _tool_out(db, tool, setting)
 
@@ -784,7 +786,7 @@ async def update_source(source: str, body: SourcePatch, ctx: Admin, db: DbSessio
     # In one order, so that two of these never wait for each other.
     patch = ToolPatch(enabled=body.enabled)
     settings = {
-        t.name: await _change_tool(db, ctx, t, patch) for t in sorted(tools, key=lambda t: t.name)
+        t.name: await change_tool(db, ctx, t, patch) for t in sorted(tools, key=lambda t: t.name)
     }
     await db.commit()
     return [await _tool_out(db, tool, settings[tool.name]) for tool in tools]

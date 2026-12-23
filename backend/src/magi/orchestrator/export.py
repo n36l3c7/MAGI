@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.models import Attachment, ChatSession, Message, MessageStatus, User
 from magi.casper.run_views import StepOut, ToolCallOut, steps_out
+from magi.integrations.models import IntegrationSession
 from magi.melchior import access
 from magi.melchior.export import inline, iso, strictest_tlp, tlp_label
 from magi.melchior.models import Collection as DocumentCollection
@@ -103,10 +104,17 @@ async def _header(
     """The TLP of the exported ``messages``; None: they used neither documents nor files."""
     if withheld:
         return Tlp.RED.value
+    # The questions of a playbook hold text of its incident.
+    incident = await db.execute(
+        select(IntegrationSession.tlp).where(
+            IntegrationSession.session_id.in_({m.session_id for m in messages})
+        )
+    )
     answers = [m.id for m in messages if m.role == "assistant"]
     attached = await attachments.of_questions(db, [m.id for m in messages if m.role == "user"])
     return strictest_tlp(
         [
+            *incident.scalars(),
             *(a.tlp for group in attached.values() for a in group),
             *(await _context_tlps(db, answers, viewer) if answers else ()),
         ]

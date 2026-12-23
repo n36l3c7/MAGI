@@ -441,6 +441,16 @@ class SessionVerdictBrief(BaseModel):
     set_by: Literal["model", "person"]
 
 
+class SessionIncidentOut(BaseModel):
+    """The incident a session is about: a playbook of ``kind`` started it."""
+
+    kind: Literal["nik"]
+    incident_id: str
+    incident_number: str | None
+    # Its screen in the other system.
+    incident_url: str | None
+
+
 class ChatSessionOut(BaseModel):
     id: uuid.UUID
     owner_id: uuid.UUID
@@ -466,6 +476,8 @@ class ChatSessionOut(BaseModel):
     autonomy: bool
     # The one that stands. Null: none, or set by an answer withheld from the caller.
     verdict: SessionVerdictBrief | None
+    # Null: a person started it.
+    integration: SessionIncidentOut | None
     # The caller's own: nobody sees another user's labels or pins.
     labels: list[SessionLabelOut]
     pinned: bool

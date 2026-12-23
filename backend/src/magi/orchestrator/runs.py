@@ -224,8 +224,9 @@ async def tool_settings(db: AsyncSession) -> dict[str, ToolSetting]:
 
 
 def is_enabled(tool: Tool, setting: ToolSetting | None) -> bool:
-    """The tools of another source are off until somebody switches them on."""
-    return not tool.external if setting is None else setting.enabled
+    """The tools of another source are off until somebody switches them on; but for the doors to
+    them (``tools.catalogue``), which lead only to those that are on."""
+    return (not tool.external or bool(tool.catalogue)) if setting is None else setting.enabled
 
 
 def as_set(tool: Tool, setting: ToolSetting | None) -> Tool:

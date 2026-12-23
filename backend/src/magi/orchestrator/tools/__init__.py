@@ -79,6 +79,11 @@ class ToolFailed(Exception):
         self.providers = providers
 
 
+class EffectUnknown(ToolFailed):
+    """A ``write`` tool that cannot say whether something was changed. From one that reads it is
+    a failure like the others."""
+
+
 @dataclass(frozen=True, slots=True)
 class ToolContext:
     """What a handler works with. ``inp`` holds the rights the runner has now."""
@@ -118,6 +123,9 @@ class ToolOutput:
     # Restrictions of this result, where they differ from the tool's own.
     tlp: str | None = None
     providers: frozenset[str] | None = None
+    # Where people find it in the system it comes from: an address of that system, checked by
+    # the source.
+    web_url: str | None = None
 
 
 Handler = Callable[[ToolContext, dict[str, Any]], Awaitable[ToolOutput]]
@@ -133,7 +141,9 @@ class Tool:
     kind: ToolKind = ToolKind.WRITE
     # The permission the runner needs, and whoever reads the arguments and the result.
     permission: str
-    # None: only for ``ask_user``, which the loop itself carries out.
+    # More permissions the runner needs; who reads the call does not.
+    requires: frozenset[str] = frozenset()
+    # None: only for what the loop itself carries out (``ask_user``, ``catalogue``).
     handler: Handler | None
     title: str = ""
     # TLP of what it returns; None: that of the documents behind each result.
@@ -145,6 +155,11 @@ class Tool:
     # What carries the call out, in a form of the source's own (method, address, version):
     # an approval does not outlive a change of it.
     implementation: str = ""
+    # False: not declared to the model, only reached through the source's ``call_operation``.
+    declared: bool = True
+    # ``find`` or ``call``: one of the two doors to the tools that are not declared
+    # (``tools.catalogue``).
+    catalogue: str = ""
     # Who offers it: set by the registry, whatever the source wrote.
     source: str = ""
 
@@ -186,6 +201,7 @@ class Tool:
             "destructive": self.destructive,
             "source": self.source,
             "implementation": self.implementation,
+            **({"requires": sorted(self.requires)} if self.requires else {}),
         }
         return fingerprint(definition)
 
@@ -226,8 +242,12 @@ def _checked(source: str, tool: Tool) -> Tool:
         return replace(tool, source=BUILTIN)
     if not tool.name.startswith(source + SEPARATOR) or tool.name == source + SEPARATOR:
         raise ToolRefused("its name does not start with its source")
-    if tool.handler is None or tool.kind not in (ToolKind.READ, ToolKind.WRITE):
+    if tool.kind not in (ToolKind.READ, ToolKind.WRITE):
         raise ToolRefused("it is neither a read nor a write tool")
+    if (tool.handler is None) != bool(tool.catalogue):
+        raise ToolRefused("nothing carries it out")
+    if tool.catalogue and (tool.kind is not ToolKind.READ or not tool.declared):
+        raise ToolRefused("it is not a way to the other tools of its source")
     if tool.result_tlp not in TLP_SEVERITY or tool.allowed_providers is None:
         raise ToolRefused("the TLP or the providers of its results are not declared")
     if not tool.implementation:

@@ -11,8 +11,8 @@
 - Every key is revoked when the owner's password changes or is reset, their MFA is reset
   or the account is deactivated (``auth_service.revoke_user_keys``).
 - A key cannot call the routes in ``_EXCLUDED_PATHS`` (accounts, passwords, MFA, keys,
-  drafts and the floor of a session, decisions on tool calls) nor change notifications,
-  tools, or the tools approved for a session and its verdict:
+  drafts and the floor of a session, decisions on tool calls, the set-up of integrations)
+  nor change notifications, tools, or the tools approved for a session and its verdict:
   ``deps.guard_api_key_routes`` refuses them for the whole API. Reading the live stream of
   a session (``GET /sessions/{id}/events``) and asking a question are allowed: those
   streams check the key again like a login.
@@ -55,6 +55,8 @@ _EXCLUDED_PATHS = re.compile(
     r"/api/v1/(?:"
     r"auth|api-keys"
     r"|users/deletions"
+    # Of the integrations, only what the other system calls.
+    r"|integrations(?!/nik/(?:ping|sessions|runs)(?:/|$))"
     r"|users/[^/]+/(?:api-keys|reset-password|reset-mfa|deletion-preview)"
     r"|sessions/[^/]+/(?:draft|floor)"
     r"|sessions/[^/]+/tool-calls/[^/]+/decision"
@@ -134,6 +136,9 @@ class KeyRef:
 
     id: uuid.UUID
     public_id: str
+    # The work was started through a scope that stands for its owner's own rights
+    # (``acting_permissions``). None: the key's permissions, as everywhere else.
+    acting: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,6 +195,16 @@ async def current(db: AsyncSession, key_id: uuid.UUID, now: datetime) -> KeyCall
         )
     ).one_or_none()
     return None if row is None else await _caller(db, *row, now)
+
+
+def acting_permissions(caller: KeyCaller, scope: str) -> frozenset[str] | None:
+    """The permissions of what a key starts with ``scope`` and then goes on by itself: those of
+    its owner now, for as long as the key stands and carries the scope; None when it does not.
+    Only for the runs of playbooks (``magi.casper.routes.nik``): such a key can do one thing, ask
+    in the sessions of its owner, and what an answer may do there is what its owner may."""
+    if scope not in caller.permissions:
+        return None
+    return permissions.effective(caller.role.permissions)
 
 
 async def touch(db: AsyncSession, key: ApiKey, ip: str | None, now: datetime) -> bool:

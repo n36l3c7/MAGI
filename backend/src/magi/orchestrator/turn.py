@@ -611,6 +611,8 @@ async def _limit(
     async with get_sessionmaker()() as db:
         _, granted = await pipeline.as_of_now(db, turn.input)
         allowed = await runs.allowance(db, turn.session_id, turn.message_id, granted, settings)
+    if turn.input.max_steps is not None:
+        allowed = min(allowed, turn.input.max_steps)
     return RunLimit.STEPS if step >= allowed else None
 
 

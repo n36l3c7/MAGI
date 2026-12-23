@@ -32,6 +32,11 @@ COMMENTS_WRITE: Final = "comments.write"
 COMMENTS_MODERATE: Final = "comments.moderate"
 DOCUMENTS_REVIEW: Final = "documents.review"
 TEMPLATES_MANAGE: Final = "templates.manage"
+INTEGRATIONS_MANAGE: Final = "integrations.manage"
+NIK_USE: Final = "integrations.nik.use"
+NIK_WRITE: Final = "integrations.nik.write"
+NIK_SESSIONS: Final = "integrations.nik.sessions"
+NIK_SESSIONS_FOLLOW: Final = "integrations.nik.sessions.follow"
 
 PERMISSIONS: Final[dict[str, str]] = {
     SESSIONS_USE: "Create and use chat sessions",
@@ -59,6 +64,11 @@ PERMISSIONS: Final[dict[str, str]] = {
     COMMENTS_MODERATE: "Delete and resolve anyone's comments on documents they can read",
     DOCUMENTS_REVIEW: "Decide requests to share a document, reading the submitted version",
     TEMPLATES_MANAGE: "Create and edit session templates shared with the team",
+    INTEGRATIONS_MANAGE: "Connect other systems and choose which of their operations are tools",
+    NIK_USE: "Let answers read from Nik, and see what they read there",
+    NIK_WRITE: "Let answers change something in Nik, each time after a confirmation",
+    NIK_SESSIONS: "Start and follow sessions from a Nik playbook, with an API key",
+    NIK_SESSIONS_FOLLOW: "Take part in every session a Nik playbook starts",
 }
 
 ALL_PERMISSIONS: Final[frozenset[str]] = frozenset(PERMISSIONS)
@@ -81,6 +91,7 @@ EDITOR_PERMISSIONS: Final[frozenset[str]] = READER_PERMISSIONS | {
     ENTITIES_EDIT,
     EVALUATION_READ,
     TEMPLATES_MANAGE,
+    NIK_USE,
 }
 ADMIN_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS
 
@@ -102,6 +113,7 @@ KEY_ALLOWED_PERMISSIONS: Final[frozenset[str]] = ALL_PERMISSIONS - {
     COMMENTS_MODERATE,
     SESSIONS_AUTONOMY,
     SESSIONS_TOOLS_APPROVE,
+    INTEGRATIONS_MANAGE,
 }
 
 

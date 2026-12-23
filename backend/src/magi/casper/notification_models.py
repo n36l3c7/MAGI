@@ -46,6 +46,10 @@ class NotificationKind(enum.StrEnum):
     SHARE_REQUEST_DECIDED = "share_request.decided"
     DOCUMENT_REVIEW_DUE = "document.review_due"
     SESSION_OWNER_CHANGED = "session.owner_changed"
+    # Sessions started by a playbook: nobody is there to see the answer wait, or end.
+    RUN_CONFIRMATION_WANTED = "run.confirmation_wanted"
+    RUN_ANSWER_WANTED = "run.answer_wanted"
+    RUN_FINISHED = "run.finished"
 
 
 # Switches that are not kinds. This one leaves the sessions opened to the whole team out of

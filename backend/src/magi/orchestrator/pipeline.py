@@ -27,6 +27,7 @@ from magi.casper.api_keys import KeyRef
 from magi.casper.models import ChatSession, Message, Role, SessionVisibility, User
 from magi.casper.session_access import Level, at_least, effective_level, raw_level, readable_by
 from magi.db import get_sessionmaker
+from magi.integrations.models import IntegrationSession
 from magi.melchior import access, rerank
 from magi.melchior.embedding import EmbeddingModelMismatch, get_runner, verify_model
 from magi.melchior.models import (
@@ -143,6 +144,8 @@ class TurnInput:
     personal_instructions: str = ""
     # The session asks for reasoning (it is requested only from a model that can).
     reasoning: bool = False
+    # Fewer steps than the settings allow, asked for with the question.
+    max_steps: int | None = None
 
     @property
     def own_personal(self) -> bool:
@@ -346,7 +349,9 @@ async def _current_permissions(
     if the account is gone or disabled, or the key may not be used any more."""
     if api_key is not None:
         caller = await api_keys.current(db, api_key.id, datetime.now(UTC))
-        return None if caller is None else caller.permissions
+        if caller is None or api_key.acting is None:
+            return None if caller is None else caller.permissions
+        return api_keys.acting_permissions(caller, api_key.acting)
     row = (
         await db.execute(
             select(Role.permissions)
@@ -931,6 +936,21 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
 # --- second barrier ------------------------------------------------------------------
 
 
+async def _of_the_incident(db: AsyncSession, inp: TurnInput) -> list[ContextItem]:
+    """A session about an incident of another system: its questions hold text of the incident,
+    whose TLP is checked like that of any material."""
+    row = (
+        await db.execute(
+            select(
+                IntegrationSession.kind, access.tlp_allows(inp.provider_id, IntegrationSession.tlp)
+            ).where(IntegrationSession.session_id == inp.session_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return []
+    return [ContextItem(f"incident:{row[0]}", frozenset({inp.provider_id} if row[1] else ()))]
+
+
 async def second_barrier(
     inp: TurnInput,
     assembly: Assembly,
@@ -1024,7 +1044,8 @@ async def barrier(
         for ids in (await attachments.provenance_of(db, answer_ids)).values():
             file_ids |= ids
         admitted = await attachments.allowed(db, inp.session_id, file_ids, inp.provider_id)
-        items = [
+        items = await _of_the_incident(db, inp)
+        items += [
             ContextItem(
                 "attachments",
                 frozenset({inp.provider_id}) if file_id in admitted else frozenset(),

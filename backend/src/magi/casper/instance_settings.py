@@ -124,6 +124,7 @@ _READONLY_GROUPS: tuple[tuple[str, str], ...] = (
     ("environment", "security"),
     ("argon2_", "security"),
     ("trusted_proxies", "security"),
+    ("public_url", "security"),
     ("deleted_user_days", "security"),
     ("anthropic_", "providers"),
     ("openai_", "providers"),

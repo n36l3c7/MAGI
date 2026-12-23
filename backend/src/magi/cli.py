@@ -175,7 +175,11 @@ async def rotate_secret_key(db: AsyncSession) -> key_rotation.Rotated:
         AuditAction.ENCRYPTION_KEY_ROTATED,
         AuditTarget.SETTINGS,
         None,
-        {"providers": done.providers, "authenticators": done.authenticators},
+        {
+            "providers": done.providers,
+            "authenticators": done.authenticators,
+            "integrations": done.integrations,
+        },
         actor_username=CLI_ACTOR,
         at=datetime.now(UTC),
     )
@@ -534,8 +538,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             asyncio.run(_with_session(_rotate))
             print(
-                f"{rotated[0].providers} provider credential(s) and "
-                f"{rotated[0].authenticators} authenticator(s) encrypted with the new key. "
+                f"{rotated[0].providers} provider credential(s), "
+                f"{rotated[0].authenticators} authenticator(s) and "
+                f"{rotated[0].integrations} integration credential(s) encrypted with the new key. "
                 "MAGI_SECRET_KEY_PREVIOUS can be removed."
             )
         elif args.command == "reindex":

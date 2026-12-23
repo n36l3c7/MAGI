@@ -56,6 +56,8 @@ class AuthContext:
     mfa_required: bool
     via_cookie: bool
     now: datetime
+    # The scope through which a key acts with its owner's rights (``KeyRef.acting``).
+    acting: str | None = None
 
     @property
     def login_session(self) -> LoginSession:
@@ -68,7 +70,7 @@ class AuthContext:
     def key_ref(self) -> api_keys.KeyRef | None:
         if self.api_key is None:
             return None
-        return api_keys.KeyRef(self.api_key.id, self.api_key.public_id)
+        return api_keys.KeyRef(self.api_key.id, self.api_key.public_id, self.acting)
 
     @property
     def narrowed(self) -> bool:

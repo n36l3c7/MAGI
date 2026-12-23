@@ -48,7 +48,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.registry import registry
-from magi.casper import api_keys, floor, notification_stream, permissions, standing
+from magi.casper import api_keys, floor, notification_stream, notify, permissions, standing
 from magi.casper.bus import bus, fresh_instance
 from magi.casper.clock import Clock, SystemClock
 from magi.casper.floor import FREE, FloorState
@@ -485,8 +485,9 @@ class LiveTurn:
     terminal: tuple[str, dict[str, Any]] | None = None
     # Grounding of the closed answer, sent with ``answer.done`` to its readers only.
     grounding: str | None = None
-    # The API key the question was asked with, if any.
+    # The API key the question was asked with, if any, and ``KeyRef.acting``.
     api_key_id: uuid.UUID | None = None
+    acting: str | None = None
     # Document of every retrieved passage, once the context is assembled.
     retrieved: tuple[uuid.UUID, ...] = ()
     asker_name: str = ""
@@ -1428,6 +1429,8 @@ async def _may_ask(db: AsyncSession, turn: "LiveTurn") -> bool:
         if caller is None:
             return False
         granted = caller.permissions
+        if turn.acting is not None:
+            granted = api_keys.acting_permissions(caller, turn.acting) or frozenset()
     else:
         row = (
             await db.execute(
@@ -1511,6 +1514,16 @@ async def _suggest(turn: Turn, finished: FinishedAnswer, live: LiveTurn) -> None
         log.warning("Suggestions failed: %s", type(exc).__name__)
 
 
+async def _tell_finished(message_id: uuid.UUID) -> None:
+    """Notify the people of a session a playbook started that its answer ended."""
+    try:
+        async with get_sessionmaker()() as db:
+            await notify.run_finished(db, message_id=message_id)
+            await db.commit()
+    except Exception as exc:  # nobody awaits this task
+        log.warning("Notification of an ended run not recorded: %s", type(exc).__name__)
+
+
 class TurnManager:
     """Runs turns in the background of the process."""
 
@@ -1559,6 +1572,8 @@ class TurnManager:
             hub.turn_ended(live)
             self._running.pop(entry.turn.message_id, None)
             entry.done.set()
+            if live.acting is not None:  # a playbook asked: nobody was watching
+                hub.spawn(_tell_finished(live.message_id))
             await live.retire()
         finished = entry.turn.finished
         if finished is not None and finished.has_material and entry.turn.input.suggestions:
