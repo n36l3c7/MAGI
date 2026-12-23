@@ -356,7 +356,7 @@ def test_no_limiter_on_windows() -> None:
 
 
 def test_the_worker_is_given_the_memory_limit() -> None:
-    assert extraction.worker_command(10, 100, True, 5, 20.0, 512)[-1] == "512"
+    assert extraction.worker_command(10, 100, True, 5, 20.0, 512, 2048)[-2:] == ["512", "2048"]
 
 
 def test_an_unsupported_memory_limit_is_noted_once(

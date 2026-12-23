@@ -3,6 +3,7 @@
 import uuid
 from typing import Any
 
+import anyio
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
@@ -291,9 +292,13 @@ async def test_import_refuses_unsafe_or_invalid_files_and_changes_nothing(
         "two documents": b"cases: []\n---\ncases: []\n",
         "not utf-8": b"cases: []\n# \xff\xfe\n",
         "deep nesting": b"cases: " + b"[" * 100_000,
+        "deep nesting of mappings": b"cases: " + b"{a: " * 100_000,
+        "deep nesting in blocks": b"cases:\n" + b"- " * 100_000,
     }
     for label, content in cases.items():
-        r = await mgr.post(f"{CASES}/import", content=content, headers=YAML)
+        # Reading all of the nesting would take minutes.
+        with anyio.fail_after(10):
+            r = await mgr.post(f"{CASES}/import", content=content, headers=YAML)
         assert r.status_code == 422, (label, r.status_code, r.text[:200])
         assert (await mgr.get(CASES)).json()["total"] == 0, label
     # Codes: the YAML itself, an entry, a reference.

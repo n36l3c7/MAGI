@@ -787,6 +787,7 @@ async def test_a_running_answer_is_withheld_from_the_moment_of_the_transfer(
         assert r.status_code == 200, r.text
         # Ann had accepted that for those she shared with.
         early = await room.open(sid, await auth_headers(cid_user))
+        await wait_for(early, "answer.snapshot")
         assert b"FIRSTCANARY" in bytes(early.body)
         assert (await delete(boss, ann_user)).status_code == 204
         late = await room.open(sid, await auth_headers(cid_user))

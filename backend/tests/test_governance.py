@@ -685,15 +685,15 @@ async def test_hard_stop_counts_the_worst_case_of_answers_in_flight(
 async def test_hard_stop_counts_every_kind_of_call_in_flight(
     db_session: AsyncSession, fake_provider: FakeProvider
 ) -> None:
-    """Judge, summary, suggestions and evaluation answers waiting for the provider count
-    like the answers, until they end (well or badly) or expire."""
+    """Judge, summary, suggestions, evaluation answers and model checks waiting for the
+    provider count like the answers, until they end (well or badly) or expire."""
     await _price(db_session, T0 - timedelta(days=30), "0", "1000000")
     await _budget(db_session, "3000", hard_stop=True)
     now = T0 + timedelta(minutes=1)
     config = await registry.load(db_session, "claude")
     await db_session.commit()
     purposes = [p for p in UsagePurpose if p is not UsagePurpose.ANSWER]
-    assert len(purposes) == 4
+    assert len(purposes) == 5
 
     async def nothing() -> list[Any]:
         return []

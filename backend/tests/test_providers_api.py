@@ -186,14 +186,36 @@ async def test_health_not_checked_yet(
 async def test_models_listing(
     reader: User, client_for: ClientFor, fake_provider: FakeProvider, admin: User
 ) -> None:
-    fake_provider.models = [ModelInfo("m1", "Model 1", 8000), ModelInfo("m2", "Model 2")]
+    fake_provider.models = [
+        ModelInfo("m1", "Model 1", 8000, vision=True, reasoning=False),
+        ModelInfo("m2", "Model 2"),
+    ]
     await (await client_for(admin)).patch(f"{URL}/local", json={"base_url": "http://x:1"})
     c = await client_for(reader)
     r = await c.get(f"{URL}/local/models")
     assert r.status_code == 200
     assert r.json() == [
-        {"id": "m1", "display_name": "Model 1", "context_window": 8000},
-        {"id": "m2", "display_name": "Model 2", "context_window": None},
+        {
+            "id": "m1",
+            "display_name": "Model 1",
+            "context_window": 8000,
+            "vision": True,
+            "reasoning": False,
+            "manual": False,
+            "vision_override": None,
+            "reasoning_override": None,
+        },
+        # The provider does not say: unknown, not "no".
+        {
+            "id": "m2",
+            "display_name": "Model 2",
+            "context_window": None,
+            "vision": None,
+            "reasoning": None,
+            "manual": False,
+            "vision_override": None,
+            "reasoning_override": None,
+        },
     ]
     assert (await c.get(f"{URL}/nope/models")).status_code == 404
 
@@ -416,7 +438,13 @@ async def test_chat_through_the_local_adapter(
         events = parse_sse(r.content)
         assert [e for e, _ in events] == ["phase", "phase", "phase", "delta", "delta", "done"]
         assert "".join(d["text"] for e, d in events if e == "delta") == "Ciao mondo"
-        assert events[-1][1]["usage"] == {"input_tokens": 12, "output_tokens": 7}
+        assert events[-1][1]["usage"] == {
+            "input_tokens": 12,
+            "output_tokens": 7,
+            "reasoning_tokens": None,
+            "cost": None,
+            "currency": None,
+        }
         listing = (await c.get(f"/api/v1/sessions/{sid}/messages")).json()["items"]
         assert [(m["role"], m["status"], m["content"]) for m in listing] == [
             ("user", "complete", "Hello"),
@@ -449,7 +477,16 @@ async def test_chat_through_the_claude_adapter_with_a_key_set_by_the_api(
         assert (await c.patch(f"{URL}/claude", json={"api_key": SECRET})).status_code == 200
         models = await c.get(f"{URL}/claude/models")
         assert models.json() == [
-            {"id": "claude-x", "display_name": "Claude X", "context_window": 200000}
+            {
+                "id": "claude-x",
+                "display_name": "Claude X",
+                "context_window": 200000,
+                "vision": None,
+                "reasoning": None,
+                "manual": False,
+                "vision_override": None,
+                "reasoning_override": None,
+            }
         ]
         created = await c.post(
             "/api/v1/sessions", json={"title": "t", "provider": "claude", "model": "claude-x"}

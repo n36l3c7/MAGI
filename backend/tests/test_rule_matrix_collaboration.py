@@ -82,20 +82,26 @@ async def answer_of(db: AsyncSession, sid: str, nth: int = -1) -> str:
 
 @dataclass(frozen=True)
 class Spec:
-    kind: str  # collection | read | owner | write | draft_delete | events | stop | version
+    kind: str  # see ``expected``
     ok: int  # the status of the allowed call
     body: Any = None
 
 
 # The truth, read from the code: reads for every reader; PATCH, DELETE, members,
 # candidates, collections, sources, take-floor and save-as-document for the owner only;
-# posting and drafting for the write level; stopping for the asker or the owner.
+# posting, attaching, variants and drafting for the write level; stopping for the asker or
+# the owner.
 SPECS: dict[tuple[str, str], Spec] = {
     ("GET", "/api/v1/sessions"): Spec("collection", 200),
     ("POST", "/api/v1/sessions"): Spec("collection", 201),
     # Search over the sessions the caller may read: open to every member (the rules are
     # in the results, see test_session_search.py).
     ("GET", "/api/v1/sessions/search"): Spec("collection", 200),
+    # For whoever may delete users, whatever else they can read: ids and counts only.
+    ("GET", "/api/v1/sessions/ownerless"): Spec("deleter", 200),
+    ("PUT", "/api/v1/sessions/{session_id}/pin"): Spec("read", 204),
+    ("DELETE", "/api/v1/sessions/{session_id}/pin"): Spec("read", 204),
+    ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/export"): Spec("read", 200),
     ("GET", "/api/v1/sessions/{session_id}"): Spec("read", 200),
     ("PATCH", "/api/v1/sessions/{session_id}"): Spec("owner", 200, {"title": "renamed"}),
     ("DELETE", "/api/v1/sessions/{session_id}"): Spec("owner", 204),
@@ -117,6 +123,31 @@ SPECS: dict[tuple[str, str], Spec] = {
     ("POST", "/api/v1/sessions/{session_id}/messages"): Spec(
         "write", 200, {"content": "one more question"}
     ),
+    # Aimed at a turn that is no longer the last: allowed calls are told so, and refused
+    # ones are not (what an allowed call does is in test_variants.py).
+    ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/regenerate"): Spec(
+        "variant", 409
+    ),
+    ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/edit"): Spec(
+        "variant", 409, {"content": "a better question"}
+    ),
+    ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/compare"): Spec(
+        "variant", 409, {"provider": "local", "model": "m"}
+    ),
+    ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/activate"): Spec("variant", 409),
+    ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/variants"): Spec("read", 200),
+    ("POST", "/api/v1/sessions/{session_id}/attachments"): Spec("write", 201),
+    ("GET", "/api/v1/sessions/{session_id}/attachments"): Spec("read", 200),
+    # Sent with a question: whoever reads the session reads it, nobody marks it any more, and
+    # its owner removes it (as who uploaded it does: test_attachment_removal.py).
+    ("PATCH", "/api/v1/sessions/{session_id}/attachments/{attachment_id}"): Spec(
+        "sent", 409, {"tlp": "red"}
+    ),
+    ("DELETE", "/api/v1/sessions/{session_id}/attachments/{attachment_id}"): Spec("remove", 204),
+    ("GET", "/api/v1/sessions/{session_id}/attachments/{attachment_id}/content"): Spec("read", 200),
+    ("POST", "/api/v1/sessions/{session_id}/attachments/{attachment_id}/save-as-document"): Spec(
+        "read", 201
+    ),
     ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/stop"): Spec("stop", 409),
     ("PUT", "/api/v1/sessions/{session_id}/messages/{message_id}/feedback"): Spec(
         "feedback", 200, {"rating": "up"}
@@ -137,7 +168,10 @@ SPECS: dict[tuple[str, str], Spec] = {
     ),
 }
 # Never run for the owner: it would end the scene.
-SKIP_FOR_OWNER = {("DELETE", "/api/v1/sessions/{session_id}")}
+SKIP_FOR_OWNER = {
+    ("DELETE", "/api/v1/sessions/{session_id}"),
+    ("DELETE", "/api/v1/sessions/{session_id}/attachments/{attachment_id}"),
+}
 _METHOD_ORDER = {"GET": 0, "POST": 1, "PUT": 2, "PATCH": 3, "DELETE": 4}
 
 
@@ -167,6 +201,8 @@ class Sess:
     sid: str
     mid: str
     did: str
+    question: str
+    attachment: str
 
 
 @dataclass
@@ -188,8 +224,15 @@ async def _answered(
     if team:
         r = await owner.patch(f"{API}/sessions/{sid}", json={"team_access": team})
         assert r.status_code == 200, r.text
-    await ask(owner, sid, TOPIC)
-    return Sess(sid, await answer_of(db, sid), did)
+    r = await owner.post(f"{API}/sessions/{sid}/attachments", files={"file": ("a.txt", b"note")})
+    assert r.status_code == 201, r.text
+    attached = r.json()["id"]
+    r = await owner.post(
+        f"{API}/sessions/{sid}/messages", json={"content": TOPIC, "attachment_ids": [attached]}
+    )
+    assert r.status_code == 200 and "event: done" in r.text, r.text
+    asked = (await owner.get(f"{API}/sessions/{sid}/messages")).json()["items"][0]
+    return Sess(sid, await answer_of(db, sid), did, asked["id"], attached)
 
 
 @pytest.fixture
@@ -260,6 +303,9 @@ def expected(spec: Spec, name: str, template: str = "") -> tuple[int, str | None
         return 403, "permission_denied"
     if spec.kind == "collection":
         return spec.ok, None
+    if spec.kind == "deleter":
+        # The outsider is the only administrator of the scene.
+        return (spec.ok, None) if name == "outsider" else (403, "permission_denied")
     if actor.level == "none":
         return 404, "session_not_found"
     owner = actor.level == "owner"
@@ -270,6 +316,12 @@ def expected(spec: Spec, name: str, template: str = "") -> tuple[int, str | None
         return (spec.ok, None) if owner else (403, "not_session_owner")
     if spec.kind == "write":
         return (spec.ok, None) if writes else (403, "session_read_only")
+    if spec.kind == "variant":
+        return (spec.ok, "not_last_turn") if writes else (403, "session_read_only")
+    if spec.kind == "sent":
+        return spec.ok, "attachment_sent"
+    if spec.kind == "remove":
+        return (spec.ok, None) if owner else (403, "attachment_removal_not_allowed")
     if spec.kind == "stop":
         return (spec.ok, "not_streaming") if owner else (403, "stop_not_allowed")
     if spec.kind == "feedback":
@@ -287,7 +339,8 @@ def url_for(template: str, scene: Scene, name: str) -> str:
         return f"{template}?q=kerberoasting"
     return (
         template.replace("{session_id}", s.sid)
-        .replace("{message_id}", s.mid)
+        .replace("{message_id}", s.question if template.endswith("/edit") else s.mid)
+        .replace("{attachment_id}", s.attachment)
         .replace("{document_id}", s.did)
         .replace("{user_id}", str(scene.spare.id))
         .replace("{number}", "1")
@@ -345,7 +398,10 @@ async def _request(
         body = {"title": "Copy", "collection_id": scene.general}
     if method == "POST" and template == f"{API}/sessions":
         body = {"title": "mine", "provider": "local", "model": "m"}
-    r = await client.request(method, url, json=body)
+    if method == "POST" and template.endswith("/attachments"):
+        r = await client.post(url, files={"file": ("b.txt", b"another note")})
+    else:
+        r = await client.request(method, url, json=body)
     got = code(r)
     return r.status_code, got
 
@@ -441,7 +497,10 @@ async def test_refused_calls_change_nothing(scene: Scene) -> None:
                 "draft_delete",
                 "version",
                 "stop",
+                "sent",
                 "feedback",
+                # About no particular session; reads only.
+                "deleter",
             ):
                 continue
             body = spec.body

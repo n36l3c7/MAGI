@@ -55,6 +55,18 @@ async def _row_counts(url: URL) -> dict[str, int]:
         await engine.dispose()
 
 
+async def _unsent(url: URL) -> int:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                text("SELECT count(*) FROM attachments WHERE message_id IS NULL")
+            )
+            return int(rows.scalar_one())
+    finally:
+        await engine.dispose()
+
+
 async def _actions(url: URL) -> list[str]:
     engine = create_async_engine(url, poolclass=NullPool)
     try:
@@ -110,6 +122,13 @@ def test_backup_and_restore(
             f"SELECT c.id, u.id, 'backup-{tag}', 'imported', 'originals/aa/bb/file' "
             f"FROM collections c, users u "
             f"WHERE c.name = 'backup-{tag}' AND u.username = 'backup-{tag}'",
+            f"INSERT INTO sessions (owner_id, title, provider, model) "  # noqa: S608
+            f"SELECT id, 'backup-{tag}', 'local', 'm' FROM users WHERE username = 'backup-{tag}'",
+            # Never sent with a question: its row is in the dump, and must not come back.
+            f"INSERT INTO attachments (session_id, author_id, filename, media_type, kind, size, "  # noqa: S608
+            f"sha256, stored_path, extracted_text) SELECT s.id, s.owner_id, 'unsent-{tag}', "
+            f"'text/plain', 'file', 1, repeat('c', 64), 'originals/cc/dd/loose', 'UNSENT' "
+            f"FROM sessions s WHERE s.title = 'backup-{tag}'",
         )
     )
     monkeypatch.setattr(settings, "data_dir", source)
@@ -117,6 +136,9 @@ def test_backup_and_restore(
     archive_path = tmp_path / "b.enc"
     manifest = service.create(archive_path, passphrase=b"integration passphrase")
     counts = asyncio.run(_row_counts(test_database))
+    unsent = asyncio.run(_unsent(test_database))
+    assert unsent >= 1
+    counts["attachments"] -= unsent
 
     target = tmp_path / "target"
     monkeypatch.setattr(settings, "data_dir", target)
@@ -124,6 +146,7 @@ def test_backup_and_restore(
     assert database.is_empty()
     done = service.restore(archive_path, passphrase=b"integration passphrase")
     assert not done.needs_upgrade
+    assert asyncio.run(_unsent(second_database)) == 0
     # Same totals: the source got "backup.created" after the dump, the copy "backup.restored".
     assert asyncio.run(_row_counts(second_database)) == counts
     kept = _hashes(source)

@@ -79,7 +79,7 @@ def _routes(router: Any, base: str = "") -> list[tuple[str, APIRoute]]:
     found: list[tuple[str, APIRoute]] = []
     for route in router.routes:
         if isinstance(route, APIRoute):
-            found.append((base + route.path, route))
+            found.append((base + route.path_format, route))
         elif (inner := getattr(route, "original_router", None)) is not None:
             found.extend(_routes(inner, base + route.include_context.prefix))
     return found

@@ -147,7 +147,13 @@ async def test_scope_shared_lists_readable_sessions_of_others(
 # --- outsiders and participants ------------------------------------------------------
 
 _BODIES: dict[tuple[str, str], Any] = {
+    ("POST", f"{API}/sessions/{{session_id}}/messages/{{message_id}}/edit"): {"content": "x"},
+    ("POST", f"{API}/sessions/{{session_id}}/messages/{{message_id}}/compare"): {
+        "provider": "local",
+        "model": "m",
+    },
     ("PATCH", "/api/v1/sessions/{session_id}"): {"title": "hijack"},
+    ("PATCH", f"{API}/sessions/{{session_id}}/attachments/{{attachment_id}}"): {"tlp": "green"},
     ("PUT", "/api/v1/sessions/{session_id}/members/{user_id}"): {"level": "write"},
     ("PUT", "/api/v1/sessions/{session_id}/sources/{document_id}"): {"state": "none"},
     ("PUT", "/api/v1/sessions/{session_id}/collections"): {"collection_ids": []},
@@ -183,6 +189,10 @@ async def test_an_outsider_gets_404_on_every_session_route(
         )
     ).scalar_one()
     await db_session.commit()
+    files = {"file": ("TITLECANARY.txt", b"secret question")}
+    r = await owner.post(f"{API}/sessions/{sid}/attachments", files=files)
+    assert r.status_code == 201, r.text
+    attached = r.json()["id"]
     # An administrator holds every permission and still is an outsider here.
     outsider = await client_for(await make_user("boss", role="admin"))
     routes = session_routes()
@@ -194,6 +204,7 @@ async def test_an_outsider_gets_404_on_every_session_route(
             .replace("{document_id}", did)
             .replace("{number}", "1")
             .replace("{message_id}", str(answer))
+            .replace("{attachment_id}", attached)
         )
         body = _BODIES.get((method, path))
         if path.endswith("/save-as-document"):
