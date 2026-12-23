@@ -53,6 +53,15 @@ export const queryKeys = {
   sessionSummary: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'summary'] as const,
   sessionCollections: (sessionId: Uuid) =>
     ['sessions', 'detail', sessionId, 'collections'] as const,
+  steps: (sessionId: Uuid, messageId: Uuid, version: string | number = 'saved') =>
+    ['sessions', 'detail', sessionId, 'steps', messageId, version] as const,
+  stepContext: (sessionId: Uuid, messageId: Uuid, step: number) =>
+    ['sessions', 'detail', sessionId, 'steps', messageId, 'context', step] as const,
+  toolApprovals: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'tool-approvals'] as const,
+  verdict: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'verdict'] as const,
+  /** Outside `sessions`: polled on its own. */
+  pendingCalls: ['pending-tool-calls'] as const,
+  tools: ['tools'] as const,
   messageEntities: (messageId: Uuid) => ['messages', messageId, 'entities'] as const,
   messageContext: (messageId: Uuid) => ['messages', messageId, 'context'] as const,
   usedVersion: (sessionId: Uuid, documentId: Uuid, number: number) =>

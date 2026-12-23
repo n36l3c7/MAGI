@@ -18,10 +18,12 @@ import { formatNumber } from '../../lib/format';
 import { reviewNote } from '../reviews/reviewNote';
 import { apiErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
+import { toolLabel } from './tools/labels';
 import {
   attachmentExclusionText,
   isAttachmentExclusion,
   isTlpExclusion,
+  isToolExclusion,
   tlpExclusionText,
 } from './atField';
 import styles from './ContextView.module.css';
@@ -82,6 +84,8 @@ const PARTS = [
   'history',
   'question',
   'attachments',
+  'tools',
+  'tool_results',
 ] as const;
 type Part = (typeof PARTS)[number];
 
@@ -91,6 +95,8 @@ const OPTIONAL_PARTS: ReadonlySet<Part> = new Set([
   'template_instructions',
   'personal_instructions',
   'attachments',
+  'tools',
+  'tool_results',
 ]);
 
 interface PartRow {
@@ -103,7 +109,7 @@ function formatScore(value: unknown): string {
   return typeof value === 'number' ? value.toFixed(3) : String(value);
 }
 
-function ContextDetails({ context }: { context: MessageContext }) {
+export function ContextDetails({ context }: { context: MessageContext }) {
   const { composition } = context;
   // The summary is a part only when one was sent.
   const parts = PARTS.filter((key) => !OPTIONAL_PARTS.has(key) || (composition[key] ?? 0) > 0);
@@ -113,7 +119,10 @@ function ContextDetails({ context }: { context: MessageContext }) {
   const rows: PartRow[] = [
     ...parts.map((key) => ({
       key,
-      label: t(`sessions.context.parts.${key}`),
+      label:
+        key === 'tools' || key === 'tool_results'
+          ? t(`tools.context.parts.${key}`)
+          : t(`sessions.context.parts.${key}`),
       tokens: composition[key] ?? 0,
     })),
     { key: 'total', label: t('sessions.context.parts.total'), tokens: composition.total },
@@ -140,6 +149,7 @@ function ContextDetails({ context }: { context: MessageContext }) {
           {i.heading_path ? <span className={styles.section}>{i.heading_path}</span> : null}
           <span className={styles.section}>
             {t('sessions.reader.version', { number: i.version })}
+            {(i.step ?? 1) > 1 ? ` · ${t('tools.context.step', { number: i.step ?? 1 })}` : ''}
           </span>
           {i.review_overdue ? <Badge tone="solid">{reviewNote(i)}</Badge> : null}
           <details className={styles.details}>
@@ -272,7 +282,9 @@ function ContextDetails({ context }: { context: MessageContext }) {
                   ? tlpExclusionText(c)
                   : isAttachmentExclusion(c)
                     ? attachmentExclusionText(c)
-                    : c.name}
+                    : isToolExclusion(c)
+                      ? t('tools.context.toolExcluded', { name: toolLabel(c.id, c.name) })
+                      : c.name}
               </li>
             ))}
           </ul>

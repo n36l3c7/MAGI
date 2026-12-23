@@ -30,6 +30,12 @@ export const handlers = [
     HttpResponse.json({ due: 0, overdue: 0, none: 0 }),
   ),
   http.get('/api/v1/session-labels', () => HttpResponse.json([])),
+  // Wave 21: the badges of the sidebar, the verdict stamp and the approvals of a session.
+  http.get('/api/v1/tool-calls/pending', () => HttpResponse.json({ items: [] })),
+  http.get('/api/v1/sessions/:id/verdict', () =>
+    HttpResponse.json({ current: null, history: [], withheld: false }),
+  ),
+  http.get('/api/v1/sessions/:id/tool-approvals', () => HttpResponse.json([])),
   http.get('/api/v1/session-templates', () =>
     HttpResponse.json({ items: [], total: 0, limit: 50, offset: 0 }),
   ),

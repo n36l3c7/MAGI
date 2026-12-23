@@ -1,3 +1,4 @@
+import type { RunLimit, Step, ToolCall } from '../../api/tools';
 import type {
   AtFieldExcluded,
   Floor,
@@ -23,6 +24,10 @@ export interface LiveAnswer {
   retrieved: number | null;
   /** This reader may not see the answer: no text is ever shown. */
   withheld: boolean;
+  /** Steps and tool calls so far; empty until a tool is called. */
+  steps: Step[];
+  /** The limit the run was told to conclude at. */
+  limit: RunLimit | null;
   /** An `answer.error` code, or null. */
   errorKind: string | null;
   /** The answer ended (done or error); the saved message replaces it once reloaded. */
@@ -96,6 +101,8 @@ function freshAnswer(messageId: Uuid, askerId: Uuid | null): LiveAnswer {
     text: '',
     retrieved: null,
     withheld: false,
+    steps: [],
+    limit: null,
     errorKind: null,
     finished: false,
     grounding: null,
@@ -114,8 +121,55 @@ function startedOf(data: Record<string, unknown>): number | null {
 }
 
 function isPhase(value: unknown): value is StreamPhase {
-  return value === 'melchior' || value === 'at_field' || value === 'balthasar';
+  return value === 'melchior' || value === 'at_field' || value === 'tools' || value === 'balthasar';
 }
+
+const byNumber = (a: Step, b: Step) => a.step - b.step;
+const byOrdinal = (a: ToolCall, b: ToolCall) => a.ordinal - b.ordinal;
+
+/** A step event replaces the step; the calls told before stay. */
+function putStep(steps: Step[], step: Step): Step[] {
+  const known = steps.find((s) => s.step === step.step);
+  const next = { ...step, calls: step.calls ?? known?.calls ?? [] };
+  return [...steps.filter((s) => s.step !== step.step), next].sort(byNumber);
+}
+
+/** A call that was allowed (or asked already) waits for a new confirmation. */
+function askedAgain(known: ToolCall, call: ToolCall): boolean {
+  if (call.status !== 'awaiting_confirmation' || known.status === 'running') return false;
+  // Every asking has its own expiry.
+  return known.status !== 'awaiting_confirmation' || known.expires_at !== call.expires_at;
+}
+
+/** A call event holds the whole call: it replaces the one with the same id. */
+function putCall(steps: Step[], call: ToolCall): Step[] {
+  const step: Step = steps.find((s) => s.step === call.step) ?? {
+    step: call.step,
+    status: 'running',
+    text: '',
+    closing: false,
+    input_tokens: null,
+    output_tokens: null,
+    reasoning_tokens: null,
+    started_at: call.requested_at,
+    completed_at: null,
+    calls: [],
+  };
+  const known = step.calls.find((c) => c.id === call.id);
+  const asked = (known?.asked ?? 0) + (known && askedAgain(known, call) ? 1 : 0);
+  const next = asked > 0 ? { ...call, asked } : call;
+  const calls = [...step.calls.filter((c) => c.id !== call.id), next].sort(byOrdinal);
+  return putStep(steps, { ...step, calls });
+}
+
+const CALL_EVENTS = new Set([
+  'answer.tool_call',
+  'answer.confirmation_wanted',
+  'answer.confirmation_decided',
+  'answer.question',
+  'answer.question_answered',
+  'answer.tool_result',
+]);
 
 /** One `phase` event on top of what is known of the answer. */
 function applyPhase(current: LiveAnswer, data: Record<string, unknown>): LiveAnswer {
@@ -133,6 +187,8 @@ function applyPhase(current: LiveAnswer, data: Record<string, unknown>): LiveAns
       };
     case 'at_field':
       return { ...current, phase: 'at_field', excluded: event.excluded ?? [], retrieved };
+    case 'tools':
+      return { ...current, phase: 'tools' };
     case 'balthasar':
       return { ...current, phase: 'balthasar', retrieved };
     default:
@@ -161,7 +217,23 @@ function applyAnswerEvent(
   const messageId = str(data['message_id']);
   if (!messageId) return state;
   const current = answerFor(state, messageId);
+  if (CALL_EVENTS.has(name)) {
+    const call = data['call'] as ToolCall | undefined;
+    // A withheld answer never shows anything made from it, whatever arrives.
+    if (!call || current.withheld) return { ...state, live: current };
+    return { ...state, live: { ...current, steps: putCall(current.steps, call) } };
+  }
   switch (name) {
+    case 'answer.step': {
+      const step = data['step'] as Omit<Step, 'calls'> | undefined;
+      if (!step || current.withheld) return { ...state, live: current };
+      const calls = current.steps.find((s) => s.step === step.step)?.calls ?? [];
+      return { ...state, live: { ...current, steps: putStep(current.steps, { ...step, calls }) } };
+    }
+    case 'answer.limit': {
+      const limit = str(data['limit']) as RunLimit | null;
+      return { ...state, live: { ...current, limit } };
+    }
     case 'answer.started':
       return {
         ...state,
@@ -179,6 +251,8 @@ function applyAnswerEvent(
           startedAt: startedOf(data) ?? current.startedAt,
           retrieved: typeof count === 'number' ? count : replayed.retrieved,
           text: current.withheld ? '' : (str(data['text']) ?? ''),
+          steps: !current.withheld && Array.isArray(data['steps']) ? (data['steps'] as Step[]) : [],
+          limit: (str(data['limit']) as RunLimit | null) ?? null,
           withheld: current.withheld,
         },
       };
@@ -201,7 +275,10 @@ function applyAnswerEvent(
         ? replay(freshAnswer(messageId, str(data['asker_id'])), data)
         : current;
       const startedAt = startedOf(data) ?? current.startedAt;
-      return { ...state, live: { ...base, startedAt, withheld: true, text: '', retrieved: null } };
+      return {
+        ...state,
+        live: { ...base, startedAt, withheld: true, text: '', steps: [], retrieved: null },
+      };
     }
     case 'answer.error': {
       const errorKind = str(data['code']) ?? 'internal';

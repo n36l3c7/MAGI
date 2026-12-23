@@ -102,7 +102,7 @@ describe('session list', () => {
 
   it('renames a session', async () => {
     const { user, backend } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
-    await screen.findByRole('link', { name: 'Analisi del phishing' });
+    await (await table()).findByRole('link', { name: 'Analisi del phishing' });
     await user.click(
       screen.getByRole('button', { name: 'Azioni per la sessione «Analisi del phishing»' }),
     );
@@ -121,7 +121,7 @@ describe('session list', () => {
 
   it('archives and restores a session', async () => {
     const { user, backend } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
-    await screen.findByRole('link', { name: 'Analisi del phishing' });
+    await (await table()).findByRole('link', { name: 'Analisi del phishing' });
     await user.click(
       screen.getByRole('button', { name: 'Azioni per la sessione «Analisi del phishing»' }),
     );
@@ -138,7 +138,7 @@ describe('session list', () => {
 
   it('asks for confirmation before deleting', async () => {
     const { user, backend } = renderSessions('/sessioni', { backend: { sessions: sessions() } });
-    await screen.findByRole('link', { name: 'Analisi del phishing' });
+    await (await table()).findByRole('link', { name: 'Analisi del phishing' });
     await user.click(
       screen.getByRole('button', { name: 'Azioni per la sessione «Analisi del phishing»' }),
     );
@@ -166,6 +166,7 @@ describe('session list', () => {
       'Apri',
       'Fissa',
       'Etichette…',
+      'Imposta verdetto',
       'Rinomina',
       'Impostazioni sessione',
       'Condividi',

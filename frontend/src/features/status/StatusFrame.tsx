@@ -7,7 +7,7 @@ import { t } from '../../i18n';
 import type { ReactNode } from 'react';
 import styles from './StatusPage.module.css';
 
-export type StatusTab = 'board' | 'feedback' | 'evaluation' | 'usage' | 'settings';
+export type StatusTab = 'board' | 'feedback' | 'evaluation' | 'usage' | 'settings' | 'tools';
 
 const TAB_PATH: Record<StatusTab, string> = {
   board: paths.status,
@@ -15,6 +15,7 @@ const TAB_PATH: Record<StatusTab, string> = {
   evaluation: paths.statusEvaluation,
   usage: paths.statusUsage,
   settings: paths.statusSettings,
+  tools: paths.statusTools,
 };
 
 interface Props {
@@ -56,7 +57,10 @@ export function StatusFrame({ active, intro, actions, children }: Props) {
       ? [{ id: 'usage', label: t('governance.tabs.usage'), content }]
       : []),
     ...(has(PERMISSIONS.settingsManage)
-      ? [{ id: 'settings', label: t('governance.tabs.settings'), content }]
+      ? [
+          { id: 'settings', label: t('governance.tabs.settings'), content },
+          { id: 'tools', label: t('tools.admin.tab'), content },
+        ]
       : []),
   ];
   return (

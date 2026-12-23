@@ -5,18 +5,26 @@ import styles from './PhaseIndicator.module.css';
 import { cx } from './cx';
 
 export type PhaseState = 'idle' | 'active' | 'done';
-export type PhaseStates = Record<StreamPhase, PhaseState>;
+export type PhaseStates = Record<Exclude<StreamPhase, 'tools'>, PhaseState> & {
+  tools?: PhaseState;
+};
 
-const ORDER: readonly StreamPhase[] = ['melchior', 'at_field', 'balthasar'];
+/** The tool node appears between AT Field and Balthasar only once a run used a tool. */
+const ORDER: readonly StreamPhase[] = ['melchior', 'at_field', 'tools', 'balthasar'];
 
 /**
  * Maps the streaming progress to the state of each step. `current` is the last phase
  * event received (null before the first one); `finished` marks the end of the stream.
  */
-export function phaseStates(current: StreamPhase | null, finished = false): PhaseStates {
-  const at = current ? ORDER.indexOf(current) : -1;
+export function phaseStates(
+  current: StreamPhase | null,
+  finished = false,
+  usedTools = current === 'tools',
+): PhaseStates {
+  const order = usedTools ? ORDER : ORDER.filter((phase) => phase !== 'tools');
+  const at = current ? order.indexOf(current) : -1;
   const result = {} as PhaseStates;
-  ORDER.forEach((phase, index) => {
+  order.forEach((phase, index) => {
     if (finished || index < at) result[phase] = 'done';
     else if (index === at) result[phase] = 'active';
     else result[phase] = 'idle';
@@ -39,7 +47,7 @@ interface PhaseIndicatorProps {
 
 const HEX = '22,2 40,12 40,32 22,42 4,32 4,12';
 
-/** Melchior, AT Field, Balthasar: three linked hexagon nodes, each with a written state. */
+/** Melchior, AT Field, (tools,) Balthasar: linked hexagon nodes, each with a written state. */
 export function PhaseIndicator({
   states,
   className,
@@ -51,8 +59,9 @@ export function PhaseIndicator({
   return (
     <div className={cx(styles.wrap, className)}>
       <ol className={styles.list} aria-label={t('phases.label')}>
-        {ORDER.map((phase) => {
-          const state = outcome && states[phase] === 'active' ? outcome : states[phase];
+        {ORDER.filter((phase) => states[phase] !== undefined).map((phase) => {
+          const own = states[phase] ?? 'idle';
+          const state = outcome && own === 'active' ? outcome : own;
           const raised = phase === 'at_field' && excluded > 0;
           return (
             <li key={phase} className={cx(styles.step, styles[state])} data-state={state}>
@@ -75,7 +84,9 @@ export function PhaseIndicator({
                   />
                 ) : null}
               </span>
-              <span className={styles.name}>{t(`phases.${phase}`)}</span>
+              <span className={styles.name}>
+                {phase === 'tools' ? t('tools.phase') : t(`phases.${phase}`)}
+              </span>
               <span className={styles.state}>{t(`phases.${state}`)}</span>
               {figures?.[phase] ? <span className={styles.figure}>{figures[phase]}</span> : null}
             </li>

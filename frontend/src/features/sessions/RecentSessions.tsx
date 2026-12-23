@@ -2,13 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession, SessionListParams } from '../../api/types';
-import { ContextMenu, useContextMenu } from '../../components';
+import { Badge, ContextMenu, useContextMenu } from '../../components';
 import { paths } from '../../app/paths';
 import { t } from '../../i18n';
 import { SidebarSlot, SidebarSlotLink, SidebarSlotList } from '../shell/SidebarSlot';
 import { sessionPath } from './links';
 import { formatShortStamp } from './stamps';
 import styles from '../shell/Sidebar.module.css';
+import { usePendingBadges } from './tools/usePendingCalls';
 import { useSessionMenu } from './useSessionMenu';
 
 const RECENT = 8;
@@ -26,6 +27,7 @@ const PINNED: SessionListParams = { ...PARAMS, pinned: true, limit: 50 };
 export function RecentSessions() {
   const menu = useContextMenu<ChatSession>();
   const actions = useSessionMenu();
+  const pending = usePendingBadges();
   const recent = useQuery({
     queryKey: queryKeys.sessionList(PARAMS),
     queryFn: ({ signal }) => sessionsApi.list(PARAMS, { signal }),
@@ -41,6 +43,7 @@ export function RecentSessions() {
           {formatShortStamp(session.updated_at)}
         </span>
         <span>{session.title}</span>
+        {pending.has(session.id) ? <Badge tone="solid">{pending.get(session.id)}</Badge> : null}
       </SidebarSlotLink>
     </li>
   );

@@ -12,6 +12,7 @@ import { shellStrings } from './shell';
 import { statusStrings } from './status';
 import { teamStrings } from './team';
 import { teamworkStrings } from './teamwork';
+import { toolsStrings } from './tools';
 
 /** All user-visible strings, Italian. Technical names (MAGI, Casper, ...) stay as they are. */
 export const it = {
@@ -152,6 +153,7 @@ export const it = {
   exports: exportStrings,
   notifications: notificationsStrings,
   teamwork: teamworkStrings,
+  tools: toolsStrings,
   sessionSearch: sessionSearchStrings,
   auth: {
     errors: {

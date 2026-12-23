@@ -3,6 +3,8 @@
  * (`magi/casper/schemas.py` and the route modules). UUIDs and timestamps are strings.
  */
 
+import type { RunLimit, ToolsSupport, SessionVerdictSummary } from './tools';
+
 export type Uuid = string;
 export type IsoDateTime = string;
 
@@ -43,6 +45,8 @@ export const PERMISSIONS = {
   commentsModerate: 'comments.moderate',
   documentsReview: 'documents.review',
   templatesManage: 'templates.manage',
+  sessionsAutonomy: 'sessions.autonomy',
+  sessionsToolsApprove: 'sessions.tools.approve',
 } as const;
 
 export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -100,6 +104,12 @@ export interface Me {
   session: SessionInfo;
   /** The instance default of the model-knowledge switch for a new session. */
   model_knowledge_default: boolean;
+  /** Steps an answer may take, without and with autonomy, and after a grave verdict. */
+  tool_steps_manual?: number;
+  tool_steps_default?: number;
+  tool_steps_investigation?: number;
+  /** Percent: how sure a grave verdict must be to allow more steps. */
+  verdict_confidence_floor?: number;
   /** Whether the instance allows suggested follow-ups. */
   suggestions_enabled?: boolean;
   /** Sharing a personal document needs a review. Absent on a server that does not say. */
@@ -278,6 +288,8 @@ export interface ProviderModel {
   /** Reads images; null or absent: unknown, images are allowed. */
   vision?: boolean | null;
   reasoning?: boolean | null;
+  /** Can call tools; null: not known, it is tried. */
+  tools?: boolean | null;
   /** Added by hand: the provider may not list it. */
   manual?: boolean;
   /** What an administrator set over the provider's own answer; null: nothing. */
@@ -786,6 +798,10 @@ export interface ChatSession {
   /** Null: each asker's preference, then the instance setting. */
   answer_language?: AnswerLanguage | null;
   reasoning?: ReasoningMode;
+  /** Answers may go on by themselves for more steps. */
+  autonomy?: boolean;
+  /** Latest verdict in the session list; the header reads `/verdict`. */
+  verdict?: SessionVerdictSummary | null;
   /** The caller's own labels and pin: nobody else sees them. */
   labels?: SessionLabel[];
   pinned?: boolean;
@@ -852,6 +868,7 @@ export interface ChatSessionUpdate {
   archived?: boolean;
   answer_language?: AnswerLanguage | null;
   reasoning?: ReasoningMode;
+  autonomy?: boolean;
   /** Needed to share a session whose answers used documents that are still personal. */
   acknowledge_personal_sources?: boolean;
 }
@@ -1003,6 +1020,13 @@ export interface Message {
   suggestions?: string[];
   my_feedback?: MyFeedback | null;
   feedback_summary?: FeedbackCounts | null;
+  /** Answers: whether tools could be used; null when withheld or none were declared. */
+  tools?: ToolsSupport | null;
+  /** The limit that ended the run: it can be continued. */
+  limit_reached?: RunLimit | null;
+  continues_id?: Uuid | null;
+  step_count?: number;
+  tool_call_count?: number;
   /** Questions only. */
   attachments?: Attachment[];
   /** The first message of the turn this one is another variant of. */
@@ -1229,6 +1253,8 @@ export interface CollectionSelection {
 }
 
 export interface ContextItem {
+  /** Above 1: found by a tool, first sent with that step. */
+  step?: number;
   ordinal: number;
   label: string;
   /** `pinned` or `retrieved`. */
@@ -1250,7 +1276,7 @@ export interface AtFieldExcluded {
   id: string;
   name: string;
   /** Why it was left out: absent or `collection` for the collection's provider list. */
-  reason?: 'collection' | 'tlp' | 'attachment_tlp' | (string & {});
+  reason?: 'collection' | 'tlp' | 'attachment_tlp' | 'tool' | (string & {});
   /** TLP entries: the level and how many documents it leaves out (never a title). */
   tlp?: string;
   count?: number;
@@ -1270,6 +1296,9 @@ export interface ContextComposition {
   /** Only in the context shown to the asker. */
   personal_instructions?: number;
   attachments?: number;
+  /** Tokens of the tool declarations and of their results. */
+  tools?: number;
+  tool_results?: number;
   history_pairs?: number;
   dropped?: unknown;
   warnings?: string[];
@@ -1328,7 +1357,7 @@ export interface SaveAsDocumentBody {
 
 // --- streaming events -------------------------------------------------------------------
 
-export type StreamPhase = 'melchior' | 'at_field' | 'balthasar';
+export type StreamPhase = 'melchior' | 'at_field' | 'tools' | 'balthasar';
 
 export type PhaseEvent =
   | {
@@ -1337,7 +1366,8 @@ export type PhaseEvent =
       personal_sources_disabled: boolean;
     }
   | { phase: 'at_field'; excluded: AtFieldExcluded[]; retrieved_count?: number }
-  | { phase: 'balthasar'; retrieved_count?: number };
+  | { phase: 'balthasar'; retrieved_count?: number; step?: number }
+  | { phase: 'tools'; step: number };
 
 export interface DoneCitation {
   label: string;

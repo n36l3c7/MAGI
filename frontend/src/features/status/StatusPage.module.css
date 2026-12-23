@@ -187,3 +187,8 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+.tools {
+  display: grid;
+  gap: var(--space-4);
+}

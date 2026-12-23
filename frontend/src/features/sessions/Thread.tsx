@@ -1,9 +1,18 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
+import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
-import type { AttachmentStatus, ChatSession, FeedbackReason, Message, Uuid } from '../../api/types';
+import type { Step, ToolCall } from '../../api/tools';
+import {
+  PERMISSIONS,
+  type AttachmentStatus,
+  type ChatSession,
+  type FeedbackReason,
+  type Message,
+  type Uuid,
+} from '../../api/types';
 import { formatCost } from '../governance/usageFormat';
 import { CodeScopeContext, type CodeScope } from '../../components/code/staticCode';
 import { formatNumber } from '../../lib/format';
@@ -36,6 +45,7 @@ import {
   isAttachmentExclusion,
   isCollectionExclusion,
   isTlpExclusion,
+  isToolExclusion,
   tlpExclusionText,
 } from './atField';
 import { SentAttachments } from './attachments/SentAttachments';
@@ -47,6 +57,9 @@ import styles from './Thread.module.css';
 import { Suggestions } from './Suggestions';
 import { SummaryStrip, useSessionSummary } from './SummaryStrip';
 import type { LiveAnswer } from './liveState';
+import { ConfirmationCard, QuestionCard } from './tools/DecisionCards';
+import { toolLabel } from './tools/labels';
+import { StepsPanel } from './tools/StepsPanel';
 
 /** What the reader needs to open a source: any citation carries it. */
 export type OpenCitation = (citation: { documentId: string; version: number }) => void;
@@ -80,6 +93,8 @@ export interface TurnControls {
   onEdit: (question: Message) => void;
   onRegenerate: (answerId: Uuid) => void;
   onCompare: (answerId: Uuid) => void;
+  /** Goes on from an answer that a limit ended. */
+  onContinue: (answerId: Uuid) => void;
   onActivate: (answerId: Uuid) => void;
   /** The variant shown beside the active answer. */
   compareId: Uuid | null;
@@ -126,6 +141,25 @@ export function Thread({
   const atBottom = useRef(true);
   const copy = useCopy();
   const sources = useSources(session.id);
+  const { has } = usePermissions();
+  // Why a box of the running answer cannot be used by this reader; null when it can.
+  const cannotAnswer = session.archived_at
+    ? t('tools.confirm.archived')
+    : session.my_level === 'read'
+      ? t('tools.question.noLevel')
+      : null;
+  const cannotConfirm = session.archived_at
+    ? t('tools.confirm.archived')
+    : session.my_level === 'read'
+      ? t('tools.confirm.noLevel')
+      : has(PERMISSIONS.sessionsToolsApprove)
+        ? null
+        : t('tools.confirm.noPermission');
+  const liveAsker =
+    live?.askerId === meId
+      ? null
+      : (messages.find((m) => m.role === 'user' && m.author_id === live?.askerId)
+          ?.author_display_name ?? t('sessions.composer.someone'));
 
   const messageMenu = useContextMenu<MessageTarget>();
   const citationMenu = useContextMenu<CitationInfo>();
@@ -256,6 +290,15 @@ export function Thread({
         },
       );
     }
+    const onContinue = redo && answer.limit_reached ? () => turn.onContinue(answer.id) : undefined;
+    if (onContinue) {
+      items.push({
+        id: 'continue',
+        label: t('tools.limits.continue'),
+        separated: true,
+        onSelect: onContinue,
+      });
+    }
     const buttons = (
       <>
         {list.length > 1 ? (
@@ -285,7 +328,7 @@ export function Thread({
         ) : null}
       </>
     );
-    return { items, buttons };
+    return { items, buttons, onContinue };
   };
 
   const toggleUp = (id: string, rating: 'up' | 'down' | null) => {
@@ -383,7 +426,7 @@ export function Thread({
    * active one), or a column of the comparison.
    */
   const answerBubble = (answer: Message, place: { of?: Message; compare?: boolean }) => {
-    let controls: { items: MenuItem[]; buttons: ReactNode };
+    let controls: AnswerControls;
     if (place.compare) {
       const keep = () => (answer.active === false ? activate(answer.id) : turn.onCloseCompare());
       controls = {
@@ -408,6 +451,7 @@ export function Thread({
       <CodeScopeContext.Provider value={scopeOf(answer.id, false)}>
         <AssistantBubble
           key={answer.id}
+          sessionId={session.id}
           message={answer}
           menu={messageMenu}
           citationMenu={citationMenu}
@@ -512,6 +556,10 @@ export function Thread({
               model={turn.liveModel ?? session.model}
               modelKnowledge={session.model_knowledge}
               menu={messageMenu}
+              sessionId={session.id}
+              asker={liveAsker}
+              cannotConfirm={cannotConfirm}
+              cannotAnswer={cannotAnswer}
             />
           </li>
         </ol>
@@ -545,6 +593,13 @@ function askerName(message: Message, meId: string): string {
 }
 
 type MessageMenu = ReturnType<typeof useContextMenu<MessageTarget>>;
+
+interface AnswerControls {
+  items: MenuItem[];
+  buttons: ReactNode;
+  /** Set on the last answer when a limit ended it and the caller may go on. */
+  onContinue?: (() => void) | undefined;
+}
 
 function UserBubble({
   sessionId,
@@ -675,6 +730,7 @@ function Redacted() {
 }
 
 function AssistantBubble({
+  sessionId,
   message,
   menu,
   citationMenu,
@@ -691,6 +747,7 @@ function AssistantBubble({
   onSaveDown,
   onRemoveFeedback,
 }: {
+  sessionId: Uuid;
   message: Message;
   menu: MessageMenu;
   citationMenu: ReturnType<typeof useContextMenu<CitationInfo>>;
@@ -698,7 +755,7 @@ function AssistantBubble({
   onOpenContext: (messageId: string) => void;
   onExport: (messageId: string) => void;
   onCopy: (text: string) => void;
-  controls: { items: MenuItem[]; buttons: ReactNode };
+  controls: AnswerControls;
   /** Show the tokens of the answer (comparison). */
   usage: boolean;
   /** Feedback is for the answer the session goes on from. */
@@ -774,6 +831,11 @@ function AssistantBubble({
         at={message.created_at}
         redoneBy={message.regenerated_by}
       />
+      <StepsPanel
+        sessionId={sessionId}
+        messageId={message.id}
+        callCount={message.tool_call_count ?? 0}
+      />
       {message.content ? (
         <AnswerBody
           messageId={message.id}
@@ -789,6 +851,19 @@ function AssistantBubble({
         <p className={styles.status}>
           <Badge tone="muted">{status}</Badge>
         </p>
+      ) : null}
+      {message.tools === 'unsupported' ? (
+        <p className={styles.notice}>{t('tools.unsupported')}</p>
+      ) : null}
+      {message.limit_reached ? (
+        <div className={styles.limit}>
+          <span role="status">{t(`tools.limits.${message.limit_reached}`)}</span>
+          {controls.onContinue ? (
+            <Button size="sm" onClick={controls.onContinue}>
+              {t('tools.limits.continue')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {citations.length > 0 ? (
         <div className={styles.sourceFrame}>
@@ -884,7 +959,34 @@ function Barrier() {
   );
 }
 
-/** The three nodes with what the live events really carry, and the time spent watching. */
+/** The tools in use now, named once each. */
+function runningTools(steps: readonly Step[]): string {
+  const names = steps
+    .flatMap((s) => s.calls)
+    .filter((c) => c.status !== 'done' && c.status !== 'failed' && c.status !== 'denied')
+    .filter((c) => c.status !== 'cancelled' && c.status !== 'effect_unknown')
+    .map((c) => toolLabel(c.tool, c.title));
+  return [...new Set(names)].join(', ');
+}
+
+/** The boxes of the running answer: what waits for a person, and what was just decided. */
+function boxed(call: ToolCall): boolean {
+  if (call.kind === 'write') {
+    return (
+      call.status === 'awaiting_confirmation' ||
+      call.decision === 'once' ||
+      call.decision === 'session' ||
+      call.decision === 'deny' ||
+      call.decision === 'expired'
+    );
+  }
+  return (
+    call.status === 'awaiting_answer' ||
+    (call.tool === 'ask_user' && (call.decision === 'answer' || call.decision === 'expired'))
+  );
+}
+
+/** The nodes with what the live events really carry, and the time spent watching. */
 function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
   // The server says when the answer started, so a late reader counts from there too.
   // Without it, known only for an answer seen from its start.
@@ -902,7 +1004,12 @@ function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
   const tlpDocuments = live.excluded
     .filter(isTlpExclusion)
     .reduce((sum, c) => sum + (c.count ?? 0), 0);
-  const figures: { melchior?: string; at_field?: string; balthasar?: string } = {};
+  const figures: {
+    melchior?: string;
+    at_field?: string;
+    tools?: string;
+    balthasar?: string;
+  } = {};
   if (live.retrieved !== null) {
     figures.melchior =
       live.retrieved === 1
@@ -918,10 +1025,17 @@ function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
     figures.at_field = t('phases.tlpDocuments', { count: tlpDocuments });
   }
   if (live.phase === 'balthasar') figures.balthasar = model;
+  const inUse = runningTools(live.steps);
+  if (live.phase === 'tools' && inUse) figures.tools = inUse;
+  const usedTools = live.phase === 'tools' || live.steps.some((s) => s.calls.length > 0);
 
   return (
     <PhaseIndicator
-      states={phaseStates(live.phase, live.finished && !live.errorKind && !live.cancelled)}
+      states={phaseStates(
+        live.phase,
+        live.finished && !live.errorKind && !live.cancelled,
+        usedTools,
+      )}
       figures={figures}
       excluded={collections}
       {...(live.errorKind ? { outcome: 'error' as const } : {})}
@@ -963,6 +1077,13 @@ function AtFieldLines({ excluded }: { excluded: LiveAnswer['excluded'] }) {
           </AtFieldMark>
         </p>
       ))}
+      {excluded.filter(isToolExclusion).map((c) => (
+        <p key={c.id} className={styles.atField}>
+          <AtFieldMark rings={1} state="raised">
+            {t('tools.context.toolExcluded', { name: toolLabel(c.id, c.name) })}
+          </AtFieldMark>
+        </p>
+      ))}
       {excluded.filter(isAttachmentExclusion).map((c) => (
         <p key={c.id} className={styles.atField}>
           <AtFieldMark rings={1} state="raised">
@@ -991,7 +1112,16 @@ function LiveAnswerView({
   model,
   modelKnowledge,
   menu,
+  sessionId,
+  asker,
+  cannotConfirm,
+  cannotAnswer,
 }: {
+  sessionId: Uuid;
+  /** Who asked, or null when it is the reader. */
+  asker: string | null;
+  cannotConfirm: string | null;
+  cannotAnswer: string | null;
   scope: CodeScope | null;
   live: LiveAnswer | null;
   waiting: boolean;
@@ -1045,6 +1175,35 @@ function LiveAnswerView({
               ))}
             </ul>
           ) : null}
+          <StepsPanel
+            key={live.messageId}
+            sessionId={sessionId}
+            messageId={live.messageId}
+            live={{ steps: live.steps, running: !live.finished }}
+          />
+          {live.steps
+            .flatMap((s) => s.calls)
+            .filter(boxed)
+            .map((call) =>
+              call.kind === 'write' ? (
+                <ConfirmationCard
+                  // A request asked again starts afresh.
+                  key={`${call.id}:${call.asked ?? 0}`}
+                  sessionId={sessionId}
+                  call={call}
+                  blocked={cannotConfirm}
+                  model={model}
+                  asker={asker}
+                />
+              ) : (
+                <QuestionCard
+                  key={call.id}
+                  sessionId={sessionId}
+                  call={call}
+                  blocked={cannotAnswer}
+                />
+              ),
+            )}
           {live.text === '' && !live.finished ? <Waiting /> : null}
         </article>
       ) : waiting ? (
