@@ -4,7 +4,9 @@ The official OpenAI adapter reuses this class with a fixed base URL.
 """
 
 import base64
+import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Final
 from urllib.parse import urlsplit, urlunsplit
@@ -15,6 +17,12 @@ from openai import AsyncOpenAI
 
 from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reason, provider_error
 from magi.balthasar.adapters._reasoning import ReasoningStripper
+from magi.balthasar.adapters._tools import (
+    SYNTHETIC_ID,
+    final_stop_reason,
+    refusal_of_tools,
+    tool_call,
+)
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.types import (
     ChatMessage,
@@ -28,6 +36,7 @@ from magi.balthasar.types import (
     StreamEvent,
     TextDelta,
     TextReset,
+    ToolCall,
     Usage,
 )
 
@@ -83,6 +92,73 @@ def to_content(message: ChatMessage) -> str | list[dict[str, object]]:
     return [*parts, {"type": "text", "text": message.content}]
 
 
+def to_messages(message: ChatMessage) -> list[dict[str, object]]:
+    """One message of the conversation; each tool result is a message of its own."""
+    if message.tool_calls:
+        return [
+            {
+                "role": "assistant",
+                "content": message.content or None,
+                "tool_calls": [
+                    {
+                        "id": c.id,
+                        "type": "function",
+                        "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+                    }
+                    for c in message.tool_calls
+                ],
+            }
+        ]
+    if not message.tool_results:
+        return [{"role": message.role, "content": to_content(message)}]
+    # There is no error flag in this API: the text says it.
+    out: list[dict[str, object]] = [
+        {
+            "role": "tool",
+            "tool_call_id": r.call_id,
+            "content": f"Error: {r.content}" if r.is_error else r.content,
+        }
+        for r in message.tool_results
+    ]
+    if message.content or message.images:
+        out.append({"role": message.role, "content": to_content(message)})
+    return out
+
+
+class _Calls:
+    """The tool calls of one answer, put together from their fragments."""
+
+    def __init__(self) -> None:
+        self._calls: list[dict[str, str]] = []
+        self._by_index: dict[object, dict[str, str]] = {}
+
+    def add(self, fragment: Any) -> None:
+        call = self._by_index.get(fragment.index)
+        # Some servers give every call the same index: a new id is a new call.
+        if call is None or (fragment.id and call["id"] and fragment.id != call["id"]):
+            call = {"id": "", "name": "", "arguments": ""}
+            self._calls.append(call)
+            self._by_index[fragment.index] = call
+        if fragment.id:
+            call["id"] = fragment.id
+        if fragment.function is not None:
+            if fragment.function.name:
+                call["name"] = fragment.function.name
+            if fragment.function.arguments:
+                call["arguments"] += fragment.function.arguments
+
+    def finish(self) -> list[ToolCall]:
+        out: list[ToolCall] = []
+        seen: set[str] = set()
+        for call in self._calls:
+            call_id = call["id"]
+            if not call_id or call_id in seen:
+                call_id = f"{SYNTHETIC_ID}{uuid.uuid4().hex}"
+            seen.add(call_id)
+            out.append(tool_call(call_id, call["name"], call["arguments"]))
+        return out
+
+
 class OpenAICompatibleProvider:
     """Reusable for any server speaking the chat completions API.
 
@@ -102,6 +178,10 @@ class OpenAICompatibleProvider:
     def accepts_model(model_id: str) -> bool:
         return True
 
+    @staticmethod
+    def tool_support(model_id: str) -> bool | None:
+        return None  # local servers do not say, and it depends on the model
+
     def __init__(
         self, config: ResolvedProvider, *, transport: httpx2.AsyncBaseTransport | None = None
     ) -> None:
@@ -120,7 +200,7 @@ class OpenAICompatibleProvider:
     async def list_models(self) -> list[ModelInfo]:
         try:
             return [
-                ModelInfo(id=m.id, display_name=m.id)
+                ModelInfo(id=m.id, display_name=m.id, tools=self.tool_support(m.id))
                 async for m in self._client.models.list()
                 if self.accepts_model(m.id)
             ]
@@ -132,7 +212,8 @@ class OpenAICompatibleProvider:
         messages: list[dict[str, object]] = []
         if request.system:
             messages.append({"role": "system", "content": request.system})
-        messages.extend({"role": m.role, "content": to_content(m)} for m in request.messages)
+        for message in request.messages:
+            messages.extend(to_messages(message))
         params: dict[str, object] = {
             "model": request.model,
             "messages": messages,
@@ -142,7 +223,22 @@ class OpenAICompatibleProvider:
         }
         if request.temperature is not None:
             params["temperature"] = request.temperature
+        # Local servers may ignore ``tool_choice``, so "none" leaves the tools out there.
+        if request.tools and not (self.kind == KIND and request.tool_choice == "none"):
+            params["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t.name,
+                        "description": t.description,
+                        "parameters": dict(t.parameters),
+                    },
+                }
+                for t in request.tools
+            ]
+            params["tool_choice"] = request.tool_choice
 
+        calls = _Calls()
         usage: Usage | None = None
         finish_reason: str | None = None
         # Reasoning text is never passed on: a server asked to reason is always filtered.
@@ -160,6 +256,9 @@ class OpenAICompatibleProvider:
                             details.reasoning_tokens if details else None,
                         )
                     for choice in chunk.choices:
+                        if request.tools:
+                            for fragment in choice.delta.tool_calls or []:
+                                calls.add(fragment)
                         if choice.delta.content:
                             if stripper is None:
                                 yield TextDelta(choice.delta.content)
@@ -173,14 +272,37 @@ class OpenAICompatibleProvider:
                             finish_reason = choice.finish_reason
         except Exception as exc:
             log.info("Stream failed: %s", type(exc).__name__)
+            if "tools" in params and isinstance(exc, openai.APIStatusError):
+                if exc.status_code in (400, 422):
+                    if (refused := refusal_of_tools(exc.body)) is not None:
+                        raise refused from None
             raise map_error(exc) from None
         if stripper is not None and (tail := stripper.finish()):
             yield TextDelta(tail)
+        made = calls.finish()
+        for call in made:
+            yield call
         if usage is not None:
             yield usage
-        yield Done(normalize_stop_reason(finish_reason))
+        yield Done(
+            final_stop_reason(normalize_stop_reason(finish_reason), len(made), bool(request.tools))
+        )
 
     async def _open(self, params: dict[str, object], reasoning: bool = False) -> Any:
+        """Open the stream. Newer hosted reasoning models refuse tools on this API unless
+        reasoning is switched off: they are then asked again that way."""
+        try:
+            return await self._open_as_asked(params, reasoning)
+        except openai.BadRequestError as exc:
+            if (
+                self.kind == KIND
+                or "tools" not in params
+                or "reasoning_effort" not in str(exc.body)
+            ):
+                raise
+        return await self._client.chat.completions.create(**params, **NO_REASONING)  # type: ignore[call-overload]
+
+    async def _open_as_asked(self, params: dict[str, object], reasoning: bool) -> Any:
         """Open the stream. With ``reasoning`` ask for it; else with ``strip_reasoning``
         ask for none. On a rejection (400 or 422) ask again without the option."""
         if reasoning:

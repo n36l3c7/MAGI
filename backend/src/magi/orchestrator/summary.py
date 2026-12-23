@@ -162,6 +162,7 @@ async def _find_stored(
             check.refused.update(more.refused)
             check.provenance.update(more.provenance)
             check.attachments.update(more.attachments)
+            check.calls.update(more.calls)
         for found in page:
             older = {p.answer_id for p in admitted if p.seq <= found.up_to_seq}
             if found.answer_ids and older <= found.answer_ids <= check.provenance.keys():
@@ -250,6 +251,7 @@ async def extend(
         retrieval.pairs,
         retrieval.history_provenance,
         retrieval.history_attachments,
+        retrieval.history_calls,
         dict(retrieval.dropped),
     )
     try:
@@ -286,6 +288,7 @@ async def extend(
             retrieval.pairs,
             retrieval.history_provenance,
             retrieval.history_attachments,
+            retrieval.history_calls,
             retrieval.dropped,
         ) = before
         return assembly

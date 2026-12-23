@@ -1,6 +1,7 @@
 """Claude adapter on the official ``anthropic`` SDK (async streaming)."""
 
 import base64
+import json
 import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Any
@@ -10,6 +11,7 @@ import httpx2
 from anthropic import AsyncAnthropic
 
 from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reason, provider_error
+from magi.balthasar.adapters._tools import final_stop_reason, refusal_of_tools, tool_call
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.types import (
     ChatMessage,
@@ -21,8 +23,10 @@ from magi.balthasar.types import (
     ProviderError,
     ProviderErrorKind,
     ProviderHealth,
+    ProviderPayload,
     StreamEvent,
     TextDelta,
+    ToolCall,
     Usage,
 )
 
@@ -89,6 +93,104 @@ def to_content(message: ChatMessage) -> str | list[dict[str, object]]:
     return [*blocks, {"type": "text", "text": message.content}]
 
 
+def to_message(message: ChatMessage) -> dict[str, object]:
+    """One message of the request, with its tool calls or results."""
+    if message.payload is not None and message.payload.kind == KIND:
+        # As the API returned it: thinking blocks must come back unchanged, in order.
+        return {"role": message.role, "content": message.payload.data}
+    content: object
+    if message.tool_calls:
+        text = [{"type": "text", "text": message.content}] if message.content else []
+        content = [
+            *text,
+            *(
+                {"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments}
+                for c in message.tool_calls
+            ),
+        ]
+    elif message.tool_results:
+        blocks: list[dict[str, object]] = []
+        for result in message.tool_results:
+            block: dict[str, object] = {
+                "type": "tool_result",
+                "tool_use_id": result.call_id,
+                "content": result.content,
+            }
+            if result.is_error:
+                block["is_error"] = True
+            blocks.append(block)
+        rest = to_content(message)
+        if isinstance(rest, list):
+            blocks.extend(rest)
+        elif rest:
+            blocks.append({"type": "text", "text": rest})
+        content = blocks
+    else:
+        content = to_content(message)
+    return {"role": message.role, "content": content}
+
+
+class _Turn:
+    """The content blocks of a streamed answer, rebuilt as the API would return them."""
+
+    def __init__(self) -> None:
+        self.blocks: dict[int, dict[str, Any]] = {}
+        self._arguments: dict[int, str] = {}
+        self.calls = 0
+
+    def start(self, index: int, block: Any) -> None:
+        if block.type == "text":
+            self.blocks[index] = {"type": "text", "text": block.text}
+        elif block.type == "thinking":
+            self.blocks[index] = {
+                "type": "thinking",
+                "thinking": block.thinking,
+                "signature": block.signature,
+            }
+        elif block.type == "redacted_thinking":
+            self.blocks[index] = {"type": "redacted_thinking", "data": block.data}
+        elif block.type == "tool_use":
+            self.blocks[index] = {
+                "type": "tool_use",
+                "id": block.id,
+                "name": block.name,
+                "input": block.input,
+            }
+            self._arguments[index] = ""
+
+    def delta(self, index: int, delta: Any) -> None:
+        block = self.blocks.get(index)
+        if block is None:
+            return
+        if delta.type == "text_delta":
+            block["text"] += delta.text
+        elif delta.type == "thinking_delta":
+            block["thinking"] += delta.thinking
+        elif delta.type == "signature_delta":
+            block["signature"] = delta.signature
+        elif delta.type == "input_json_delta":
+            self._arguments[index] += delta.partial_json
+
+    def stop(self, index: int) -> ToolCall | None:
+        """The call a block that just ended holds, if it is one."""
+        block = self.blocks.get(index)
+        if block is None or block["type"] != "tool_use":
+            return None
+        raw = self._arguments.pop(index, "") or json.dumps(block["input"])
+        call = tool_call(block["id"], block["name"], raw)
+        block["input"] = call.arguments
+        self.calls += 1
+        return call
+
+    def payload(self) -> ProviderPayload | None:
+        blocks = [
+            block
+            for _, block in sorted(self.blocks.items())
+            if block["type"] != "text" or block["text"]  # the API refuses empty text
+        ]
+        return ProviderPayload(KIND, blocks) if blocks else None
+
+
 def _supports(capabilities: object, name: str) -> bool | None:
     """None when the listing does not say: responses are not validated by the client."""
     supported = getattr(getattr(capabilities, name, None), "supported", None)
@@ -125,6 +227,9 @@ class ClaudeProvider:
                         context_window=m.max_input_tokens,
                         vision=_supports(m.capabilities, "image_input"),
                         reasoning=_supports(m.capabilities, "thinking"),
+                        # The listing says nothing about tools; every model it offers
+                        # takes them.
+                        tools=True,
                     )
                 )
         except Exception as exc:
@@ -136,8 +241,14 @@ class ClaudeProvider:
         params: dict[str, object] = {
             "model": request.model,
             "max_tokens": request.max_tokens,
-            "messages": [{"role": m.role, "content": to_content(m)} for m in request.messages],
+            "messages": [to_message(m) for m in request.messages],
         }
+        if request.tools:
+            params["tools"] = [
+                {"name": t.name, "description": t.description, "input_schema": dict(t.parameters)}
+                for t in request.tools
+            ]
+            params["tool_choice"] = {"type": request.tool_choice}
         if request.system:
             params["system"] = request.system
         if request.temperature is not None:
@@ -149,6 +260,7 @@ class ClaudeProvider:
         output_tokens: int | None = None
         reasoning_tokens: int | None = None
         stop_reason: str | None = None
+        turn = _Turn() if request.tools else None
         try:
             raw = await self._open(params, request)
             async with raw:
@@ -156,7 +268,14 @@ class ClaudeProvider:
                     if event.type == "message_start":
                         input_tokens = event.message.usage.input_tokens
                         output_tokens = event.message.usage.output_tokens
+                    elif event.type == "content_block_start" and turn is not None:
+                        turn.start(event.index, event.content_block)
+                    elif event.type == "content_block_stop" and turn is not None:
+                        if (call := turn.stop(event.index)) is not None:
+                            yield call
                     elif event.type == "content_block_delta":
+                        if turn is not None:
+                            turn.delta(event.index, event.delta)
                         if event.delta.type == "text_delta" and event.delta.text:
                             yield TextDelta(event.delta.text)
                     elif event.type == "message_delta":
@@ -171,17 +290,25 @@ class ClaudeProvider:
                             reasoning_tokens = thought
         except Exception as exc:
             log.info("Claude stream failed: %s", type(exc).__name__)
+            if request.tools and isinstance(exc, anthropic.BadRequestError):
+                if (refused := refusal_of_tools(exc.body)) is not None:
+                    raise refused from None
             raise map_error(exc) from None
         if input_tokens is not None or output_tokens is not None:
             yield Usage(input_tokens, output_tokens, reasoning_tokens)
-        yield Done(normalize_stop_reason(stop_reason))
+        reason = normalize_stop_reason(stop_reason)
+        if turn is None:
+            yield Done(reason)
+        else:
+            yield Done(final_stop_reason(reason, turn.calls, True), turn.payload())
 
     async def _open(self, params: dict[str, object], request: ChatRequest) -> Any:
         """Open the stream. With reasoning, ask for adaptive thinking; a model that
         rejects it (400) takes a budget out of ``max_tokens`` instead, and one that takes
         neither answers without being asked to think. Without reasoning, thinking is
         switched off explicitly, because recent models think by default; a model that
-        rejects that value (400) is asked plainly. Thinking blocks are never read, and
+        rejects that value (400) is asked plainly. Thinking blocks are only carried back
+        with tool results, never read, and
         sampling parameters do not go with thinking."""
         create = self._client.messages.create
         if not request.reasoning:

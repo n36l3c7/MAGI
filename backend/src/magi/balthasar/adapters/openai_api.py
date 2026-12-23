@@ -37,6 +37,10 @@ _NOT_CHAT = (
 )
 
 
+# Chat models that do not take function tools.
+_NO_TOOLS = ("chatgpt-", "o1-mini", "o1-preview")
+
+
 def is_chat_model(model_id: str) -> bool:
     name = model_id.lower()
     return name.startswith(_CHAT_PREFIXES) and not any(word in name for word in _NOT_CHAT)
@@ -58,6 +62,11 @@ class OpenAIProvider(OpenAICompatibleProvider):
     @staticmethod
     def accepts_model(model_id: str) -> bool:
         return is_chat_model(model_id)
+
+    @staticmethod
+    def tool_support(model_id: str) -> bool | None:
+        # The listing says nothing: every chat model but a few old ones takes tools.
+        return not model_id.lower().startswith(_NO_TOOLS)
 
 
 def factory(

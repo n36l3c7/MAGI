@@ -130,12 +130,16 @@ from magi.melchior.models import (
     ShareRequestStatus,
     VersionChunk,
 )
+from magi.orchestrator import runs
 from magi.orchestrator.models import (
     MessageContext,
     MessageContextItem,
     MessageProvenance,
     SessionSource,
     SessionSummary,
+    SessionToolApproval,
+    ToolCallDocument,
+    ToolCallRecord,
 )
 from magi.orchestrator.prompt import ASKER_TAG, PREFERENCES_TAG, SUMMARY_TAG
 from magi.orchestrator.store import count_user_streaming
@@ -213,6 +217,9 @@ async def close_account(db: AsyncSession, user: User, actor: User, now: datetime
         audit.record(db, actor, AuditAction.USER_DEACTIVATED, AuditTarget.USER, user.id, at=now)
     await auth_service.revoke_user_sessions(db, user.id, now)
     await auth_service.revoke_user_keys(db, user.id, actor, now, reason="account_deleted")
+    await runs.drop_lost_approvals(
+        db, SessionToolApproval.approved_by == user.id, actor=actor, now=now
+    )
 
 
 @dataclass(frozen=True)
@@ -802,6 +809,8 @@ async def _hand_over(
     # What the old owner accepted ends here, heir or not. Never NULL, which would say that
     # the owner accepted.
     chat.acknowledged_author_ids = []
+    # Nor do answers go on by themselves because they wanted so: the new owner decides.
+    chat.autonomy = False
     if heir is None:
         if chat.archived_at is not None:
             return False
@@ -876,6 +885,16 @@ async def _forget_name(db: AsyncSession, user: User, kept: Sequence[uuid.UUID]) 
             user_turn=func.regexp_replace(
                 MessageContext.user_turn, f"<{ASKER_TAG}>[^<]*</{ASKER_TAG}>\n", ""
             )
+        )
+    )
+    # What they decided or replied was given to the model with their name.
+    here = select(Message.id).where(elsewhere)
+    # access: internal — erases a name, nothing is read
+    await db.execute(
+        update(ToolCallRecord)
+        .where(ToolCallRecord.decided_by == user.id, ToolCallRecord.message_id.in_(here))
+        .values(
+            result_text=func.regexp_replace(ToolCallRecord.result_text, ' replied_by="[^"]*"', "")
         )
     )
     # Their personal instructions, which only they could read, go from the prompts too: of
@@ -1071,6 +1090,15 @@ async def _empty_documents(db: AsyncSession, ids: set[uuid.UUID], now: datetime)
         update(MessageContextItem)
         .where(MessageContextItem.document_id.in_(ids))
         .values(title="", heading_path="", content="", reasons=[], scores={})
+    )
+    # What tools returned holds copies too. (What the model wrote stays, like its answers.)
+    # access: internal — documents of the user being deleted, by id; nothing is read
+    behind = select(ToolCallDocument.tool_call_id).where(ToolCallDocument.document_id.in_(ids))
+    # access: internal — erases text, nothing is read
+    await db.execute(
+        update(ToolCallRecord)
+        .where(ToolCallRecord.id.in_(behind))
+        .values(result_text="", summary="")
     )
 
 

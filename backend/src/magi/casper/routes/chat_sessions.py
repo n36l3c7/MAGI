@@ -54,13 +54,20 @@ from magi.casper.schemas import (
     SessionMemberPut,
     SessionSearchHitOut,
     SessionSearchOut,
+    SessionVerdictBrief,
     TemplateAppliedOut,
 )
 from magi.casper.session_access import Level, effective_level, raw_level, require_owner
 from magi.config import get_settings
 from magi.melchior import storage
-from magi.orchestrator import session_search, store
-from magi.orchestrator.models import SessionCollection, SessionSource, SourceState
+from magi.orchestrator import runs, session_search, store
+from magi.orchestrator.models import (
+    SessionCollection,
+    SessionSource,
+    SessionToolApproval,
+    SessionVerdict,
+    SourceState,
+)
 from magi.orchestrator.queries import Viewer, personal_source_count
 
 router = APIRouter(prefix="/sessions", tags=["sessions"])
@@ -80,6 +87,21 @@ SEARCH_MAX_LIMIT = 50
 CODE_WITHOUT_REASONING = "model_without_reasoning"
 
 
+def _viewer(ctx: AuthContext) -> Viewer:
+    return Viewer(
+        ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed, ctx.permissions
+    )
+
+
+def _brief(verdict: SessionVerdict) -> SessionVerdictBrief:
+    return SessionVerdictBrief(
+        verdict=verdict.verdict,  # type: ignore[arg-type]  # database checked, like severity
+        confidence=verdict.confidence,
+        severity=verdict.severity,  # type: ignore[arg-type]
+        set_by="person" if verdict.message_id is None else "model",
+    )
+
+
 def _out(
     chat: ChatSession,
     owner_name: str,
@@ -88,6 +110,7 @@ def _out(
     owner_deleted: bool = False,
     mine: session_labels.Mine = session_labels.NOTHING,
     files: attachments.Counts | None = None,
+    verdict: SessionVerdict | None = None,
 ) -> ChatSessionOut:
     return ChatSessionOut(
         id=chat.id,
@@ -106,6 +129,8 @@ def _out(
         instructions=chat.instructions,
         answer_language=chat.answer_language,  # type: ignore[arg-type]  # database checked
         reasoning="on" if chat.reasoning else "off",
+        autonomy=chat.autonomy,
+        verdict=None if verdict is None else _brief(verdict),
         labels=[SessionLabelOut(id=i, name=n) for i, n in mine.labels],
         pinned=mine.pinned,
         created_at=chat.created_at,
@@ -193,6 +218,13 @@ async def _sync_visibility(
     )
 
 
+async def _drop_lost_approvals(db: AsyncSession, ctx: AuthContext, chat: ChatSession) -> None:
+    """Whoever may not approve in the session any more leaves no approval behind."""
+    await runs.drop_lost_approvals(
+        db, SessionToolApproval.session_id == chat.id, actor=ctx.user, now=ctx.now
+    )
+
+
 def _audit_membership(
     db: AsyncSession,
     ctx: AuthContext,
@@ -270,8 +302,7 @@ async def list_sessions(
     me = ctx.user.id
     conditions: list[object] = [session_access.readable_by(me)]
     if q and (text := q.strip()):
-        viewer = Viewer(me, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
-        conditions.append(session_search.matching_sessions(viewer, text))
+        conditions.append(session_search.matching_sessions(_viewer(ctx), text))
     if scope == "mine":
         conditions.append(session_access.owned_by(me))
     elif scope == "shared":
@@ -301,7 +332,9 @@ async def list_sessions(
             .offset(page.offset)
         )
     ).all()
-    mine = await session_labels.of_sessions(db, me, [chat.id for chat, *_ in rows])
+    ids = [chat.id for chat, *_ in rows]
+    mine = await session_labels.of_sessions(db, me, ids)
+    verdicts = await runs.readable_verdicts(db, ids, _viewer(ctx))
     return Page(
         items=[
             _out(
@@ -310,6 +343,7 @@ async def list_sessions(
                 effective_level(raw, ctx.permissions),
                 owner_deleted=gone is not None,
                 mine=mine.get(chat.id, session_labels.NOTHING),
+                verdict=verdicts.get(chat.id),
             )
             for chat, name, raw, gone in rows
         ],
@@ -528,6 +562,7 @@ async def search_sessions(
 async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ChatSessionOut:
     found = await session_access.load(db, ctx, session_id)
     mine = await session_labels.of_sessions(db, ctx.user.id, [session_id])
+    verdicts = await runs.readable_verdicts(db, [session_id], _viewer(ctx))
     return _out(
         found.chat,
         found.owner_name,
@@ -535,6 +570,7 @@ async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Chat
         owner_deleted=found.owner_deleted,
         mine=mine.get(session_id, session_labels.NOTHING),
         files=await attachments.count_sent(db, session_id),
+        verdict=verdicts.get(session_id),
     )
 
 
@@ -560,6 +596,11 @@ async def update_session(
     found = await session_access.load(db, ctx, session_id, lock=True)
     chat = found.chat
     require_owner(chat, ctx)
+    autonomy_changed = body.autonomy is not None and body.autonomy != chat.autonomy
+    if autonomy_changed and body.autonomy and not ctx.has(permissions.SESSIONS_AUTONOMY):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN, "permission_denied", "You do not have this permission"
+        )
 
     # Sharing wanted after this request. ``visibility`` is the legacy switch.
     team_access = chat.team_access
@@ -625,6 +666,9 @@ async def update_session(
     if wanted != chat.reasoning:
         chat.reasoning = wanted
         updated.append("reasoning")
+    if autonomy_changed:
+        chat.autonomy = bool(body.autonomy)
+        updated.append("autonomy")
     if "archived" in fields and body.archived is not None:
         if body.archived and chat.archived_at is None:
             chat.archived_at = ctx.now
@@ -654,6 +698,7 @@ async def update_session(
                     else {}
                 ),
                 **({"reasoning": chat.reasoning} if "reasoning" in updated else {}),
+                **({"autonomy": chat.autonomy} if autonomy_changed else {}),
             },
             at=ctx.now,
             personal=private(chat),
@@ -692,6 +737,7 @@ async def update_session(
             )
     if sharing_changed:
         await live.drop_lost_drafts(db, chat)
+        await _drop_lost_approvals(db, ctx, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
     if sharing_changed:
         await attachments.drop_unreachable(db, chat, ctx.user, ctx.now)
@@ -705,12 +751,14 @@ async def update_session(
         await live.enforce_asker(chat.id)
     await db.refresh(chat)
     mine = await session_labels.of_sessions(db, ctx.user.id, [chat.id])
+    verdicts = await runs.readable_verdicts(db, [chat.id], _viewer(ctx))
     return _out(
         chat,
         found.owner_name,
         found.level,
         mine=mine.get(chat.id, session_labels.NOTHING),
         files=await attachments.count_sent(db, chat.id),
+        verdict=verdicts.get(chat.id),
     )
 
 
@@ -847,6 +895,7 @@ async def put_member(
             db, session_id=chat.id, user_id=user_id, actor_id=ctx.user.id, level=body.level
         )
     await live.drop_lost_drafts(db, chat)
+    await _drop_lost_approvals(db, ctx, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
     out = SessionMemberOut(
         user_id=user_id,
@@ -884,6 +933,7 @@ async def delete_member(
         {"user_id": str(user_id), "level": level},
     )
     await live.drop_lost_drafts(db, chat)
+    await _drop_lost_approvals(db, ctx, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=False)
     await attachments.drop_unreachable(db, chat, ctx.user, ctx.now)
     await db.commit()

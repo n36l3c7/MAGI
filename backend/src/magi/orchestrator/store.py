@@ -12,14 +12,31 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, func, insert, select, update
+from sqlalchemy import ColumnElement, Select, and_, case, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from magi.balthasar.models import UsageEvent
-from magi.casper.models import ChatSession, Message, MessageAttachment, MessageStatus, User
+from magi.casper import audit
+from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.models import (
+    ChatSession,
+    Message,
+    MessageAttachment,
+    MessageStatus,
+    SessionVisibility,
+    User,
+)
 from magi.orchestrator.history import estimate_tokens
+from magi.orchestrator.models import (
+    OPEN,
+    CallStatus,
+    MessageStep,
+    StepStatus,
+    ToolCallRecord,
+    ToolKind,
+)
 
 STREAMING_INDEX = "uq_messages_one_streaming"
 ERROR_INTERRUPTED = "interrupted"
@@ -55,8 +72,80 @@ async def expire_stale(
     )
     if session_id is not None:
         stmt = stmt.where(Message.session_id == session_id)
-    result = await db.execute(stmt)
-    return int(result.rowcount)  # type: ignore[attr-defined]
+    closed = list((await db.execute(stmt.returning(Message.id))).scalars())
+    if closed:
+        await close_run(db, closed, StepStatus.ERROR, now, error=ERROR_INTERRUPTED)
+    return len(closed)
+
+
+async def close_run(
+    db: AsyncSession,
+    message_ids: Sequence[uuid.UUID],
+    status: StepStatus,
+    now: datetime,
+    *,
+    error: str | None = None,
+) -> None:
+    """Close what is left open of answers that ended: the step being written, and every call
+    that waits or runs. In the transaction that closes the answers. Whether a write that was
+    running had its effect is not known: ``effect_unknown``."""
+    ids = list(message_ids)
+    await db.execute(
+        update(MessageStep)
+        .where(MessageStep.message_id.in_(ids), MessageStep.status == StepStatus.RUNNING.value)
+        .values(status=status.value, error_kind=error, completed_at=now)
+    )
+    started = ToolCallRecord.status == CallStatus.RUNNING.value
+    rows = await db.execute(
+        # access: internal — closes the calls of ended answers; nothing of a result is read
+        update(ToolCallRecord)
+        .where(ToolCallRecord.message_id.in_(ids), ToolCallRecord.status.in_(OPEN))
+        .values(
+            status=case(
+                (
+                    and_(started, ToolCallRecord.kind == ToolKind.WRITE.value),
+                    CallStatus.EFFECT_UNKNOWN.value,
+                ),
+                else_=CallStatus.CANCELLED.value,
+            ),
+            error=case((started, ERROR_INTERRUPTED), else_=None),
+            completed_at=now,
+        )
+        .returning(
+            ToolCallRecord.id,
+            ToolCallRecord.message_id,
+            ToolCallRecord.tool,
+            ToolCallRecord.kind,
+            ToolCallRecord.error,
+        )
+    )
+    for call_id, message_id, tool, kind, was_running in rows.all():
+        if kind != ToolKind.WRITE.value or was_running is None:
+            continue
+        chat = (
+            await db.execute(
+                select(ChatSession.id, ChatSession.visibility)
+                .join(Message, Message.session_id == ChatSession.id)
+                .where(Message.id == message_id)
+            )
+        ).one()
+        asker = (await answer_askers(db, [message_id])).get(message_id)
+        audit.record(
+            db,
+            None if asker is None else await db.get(User, asker),
+            AuditAction.TOOL_CALL_FINISHED,
+            AuditTarget.TOOL_CALL,
+            call_id,
+            {
+                "session_id": str(chat.id),
+                "message_id": str(message_id),
+                "tool": tool,
+                "status": CallStatus.EFFECT_UNKNOWN.value,
+                "error": ERROR_INTERRUPTED,
+            },
+            at=now,
+            personal=chat.visibility == SessionVisibility.PRIVATE.value,
+        )
 
 
 async def session_messages(db: AsyncSession, session_id: uuid.UUID) -> list[Message]:
@@ -305,12 +394,13 @@ async def open_turn(
     attachment_ids: Sequence[uuid.UUID] = (),
     variant_of: LastTurn | None = None,
     active: bool = True,
+    continues_id: uuid.UUID | None = None,
 ) -> OpenedTurn:
     """Save the user message (asked by ``author_id``, the owner by default) and an empty
     ``streaming`` answer. The caller commits. ``run_by_id``: who has the answer written,
     when it is not the author. ``provider`` and ``model``: the session's by default.
     ``variant_of``: another variant of that turn, in place of the active one or (``active``
-    false) beside it.
+    false) beside it. ``continues_id``: the answer, ended by a limit, it goes on from.
 
     The caller holds the session row lock (``FOR UPDATE``), which serializes
     ``seq`` allocation; the unique constraints are the backstop.
@@ -352,6 +442,7 @@ async def open_turn(
         active=active,
         # The switch as it is for this turn (read under the session row lock).
         model_knowledge=chat.model_knowledge,
+        continues_id=continues_id,
         created_at=now,
         updated_at=now,
     )
@@ -401,8 +492,12 @@ async def finalize(
     reasoning_tokens: int | None = None,
     error_kind: str | None = None,
     grounding: str | None = None,
+    tools: str | None = None,
+    limit_reached: str | None = None,
+    usage_event: uuid.UUID | None = None,
 ) -> bool:
-    """Close a ``streaming`` answer. False if it was no longer streaming."""
+    """Close a ``streaming`` answer. False if it was no longer streaming. ``usage_event``: its
+    row of the ledger, written while it ran (``account``)."""
     result = await db.execute(
         update(Message)
         .where(Message.id == message_id, Message.status == MessageStatus.STREAMING.value)
@@ -415,14 +510,39 @@ async def finalize(
             reasoning_tokens=reasoning_tokens,
             error_kind=error_kind,
             grounding=grounding,
+            tools=tools,
+            limit_reached=limit_reached,
             completed_at=now,
             updated_at=now,
         )
     )
     closed = bool(result.rowcount)  # type: ignore[attr-defined]
     if closed and (input_tokens is not None or output_tokens is not None):
-        await record_usage(db, message_id)
+        await record_usage(db, message_id, usage_event)
     return closed
+
+
+async def account(
+    db: AsyncSession,
+    message_id: uuid.UUID,
+    usage_event: uuid.UUID | None,
+    *,
+    input_tokens: int | None,
+    output_tokens: int | None,
+    reasoning_tokens: int | None,
+) -> uuid.UUID | None:
+    """The tokens of a running answer so far, in the ledger too: budgets count every step as
+    soon as it ends. Returns the row of the ledger, one per answer."""
+    await db.execute(
+        update(Message)
+        .where(Message.id == message_id, Message.status == MessageStatus.STREAMING.value)
+        .values(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning_tokens,
+        )
+    )
+    return await record_usage(db, message_id, usage_event)
 
 
 async def save_suggestions(
@@ -435,12 +555,28 @@ async def save_suggestions(
     )
 
 
-async def record_usage(db: AsyncSession, message_id: uuid.UUID) -> None:
+async def record_usage(
+    db: AsyncSession, message_id: uuid.UUID, event_id: uuid.UUID | None = None
+) -> uuid.UUID | None:
     """Append the answer to the usage ledger (``usage_events``), in the caller's
-    transaction: provider, model, tokens, its creation time and who asked."""
+    transaction: provider, model, tokens, its creation time and who asked. ``event_id``: its
+    row is there already and gets the new tokens. Returns the row."""
+    if event_id is not None:
+        tokens = select(Message).where(Message.id == message_id).subquery()
+        await db.execute(
+            update(UsageEvent)
+            .where(UsageEvent.id == event_id, tokens.c.id == message_id)
+            .values(
+                input_tokens=tokens.c.input_tokens,
+                output_tokens=tokens.c.output_tokens,
+                reasoning_tokens=tokens.c.reasoning_tokens,
+            )
+        )
+        return event_id
     question = _question()
-    await db.execute(
-        insert(UsageEvent).from_select(
+    added = await db.execute(
+        insert(UsageEvent)
+        .from_select(
             [
                 "provider_id",
                 "model",
@@ -465,4 +601,6 @@ async def record_usage(db: AsyncSession, message_id: uuid.UUID) -> None:
             )
             .where(Message.id == message_id, Message.provider.is_not(None)),
         )
+        .returning(UsageEvent.id)
     )
+    return added.scalar_one_or_none()

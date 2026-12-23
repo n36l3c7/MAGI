@@ -64,6 +64,7 @@ from magi.casper.models import (
     TeamAccess,
     User,
 )
+from magi.casper.run_views import StepOut, steps_out, verdicts_out
 from magi.casper.schemas import AskerOut, AttachmentOut, MessageOut
 from magi.casper.session_access import (
     Level,
@@ -75,10 +76,11 @@ from magi.casper.session_access import (
 from magi.casper.sse import Emit, sse_comment, sse_event
 from magi.config import get_settings
 from magi.db import get_sessionmaker
-from magi.orchestrator import attachments, pipeline, queries, store, suggestions
-from magi.orchestrator.models import MessageProvenance
+from magi.orchestrator import attachments, pipeline, queries, runs, store, suggestions
+from magi.orchestrator.models import CallStatus, MessageProvenance, SessionVerdict
 from magi.orchestrator.pipeline import PreparedContext
 from magi.orchestrator.queries import Viewer
+from magi.orchestrator.runs import RunState
 from magi.orchestrator.turn import FinishedAnswer, Turn, abort_turn, run_turn
 
 log = logging.getLogger(__name__)
@@ -130,6 +132,8 @@ class Subscriber:
     level: Level
     # The subscriber's ``documents.read_shared``, refreshed at every check.
     include_shared: bool
+    # All they hold, refreshed with it: decides which tool calls they see.
+    granted: frozenset[str] = frozenset()
     # Access generation seen by the last access check (see ``Hub.mark``).
     mark: Mark = (0, 0)
     api_key_id: uuid.UUID | None = None
@@ -141,6 +145,11 @@ class Subscriber:
     # Per answer: may this subscriber read it.
     decisions: dict[uuid.UUID, bool] = field(default_factory=dict)
     closed: bool = False
+
+    @property
+    def viewer(self) -> Viewer:
+        """Who sees the steps and calls of an answer they may read."""
+        return Viewer(self.user_id, self.include_shared, permissions=self.granted)
 
     @property
     def narrowed(self) -> bool:
@@ -402,6 +411,57 @@ async def _visible_retrieved(turn: "LiveTurn", subs: Iterable[Subscriber]) -> di
 # --- running answer ------------------------------------------------------------------
 
 
+_WAITS = {
+    CallStatus.AWAITING_CONFIRMATION.value: ("confirmation_wanted", "confirmation_decided"),
+    CallStatus.AWAITING_ANSWER.value: ("question", "question_answered"),
+}
+_ENDED = frozenset(
+    s.value
+    for s in (
+        CallStatus.DONE,
+        CallStatus.FAILED,
+        CallStatus.DENIED,
+        CallStatus.CANCELLED,
+        CallStatus.EFFECT_UNKNOWN,
+    )
+)
+
+
+def _run_changes(
+    before: RunState | None, after: RunState
+) -> list[tuple[str, int, uuid.UUID | None]]:
+    """What to tell between two readings of a run: (event, step, call). The first step is
+    told once it called a tool: an answer without tools has nothing to tell."""
+    known_steps = {s.row.step: s.row.status for s in before.steps} if before else {}
+    known = {c.row.id: c.row.status for s in before.steps for c in s.calls} if before else {}
+    events: list[tuple[str, int, uuid.UUID | None]] = []
+    several = len(after.steps) > 1
+    for step in after.steps:
+        number = step.row.step
+        if number == 1 and not several and not step.calls:
+            continue
+        told = known_steps.get(number)
+        if number == 1 and before is not None and len(before.steps) == 1:
+            told = told if before.steps[0].calls else None
+        if told != step.row.status:
+            events.append(("step", number, None))
+        for call in step.calls:
+            old, new = known.get(call.row.id), call.row.status
+            if old == new:
+                continue
+            if old is None:
+                events.append(("tool_call", number, call.row.id))
+            if new in _WAITS:
+                events.append((_WAITS[new][0], number, call.row.id))
+            elif old in _WAITS:
+                events.append((_WAITS[old][1], number, call.row.id))
+            if new in _ENDED:
+                events.append(("tool_result", number, call.row.id))
+    if after.limit is not None and (before is None or before.limit != after.limit):
+        events.append(("limit", after.steps[-1].row.step if after.steps else 1, None))
+    return events
+
+
 @dataclass(eq=False)
 class LiveTurn:
     """Sink of one running turn (``orchestrator.turn.TurnSink``)."""
@@ -437,6 +497,11 @@ class LiveTurn:
     phases: list[dict[str, Any]] = field(default_factory=list)
     # The answer runs in another process: this object only follows it.
     mirror: bool = False
+    # Its steps and calls as last told, a counter of readings, and its last verdict told.
+    run: RunState | None = None
+    run_version: int = 0
+    verdict: uuid.UUID | None = None
+    _syncing: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @property
     def text(self) -> str:
@@ -561,8 +626,12 @@ class LiveTurn:
             self._answer("answer.reset", {}, self._readers())
         elif event == "saved":
             self._tell()
+        elif event == "run":
+            await self.sync_run()
+            self._tell()
         elif event == "closed":
             self.grounding = data.get("grounding")
+            await self.sync_run()
         elif event in ("done", "error"):
             self.status = "complete" if event == "done" else "error"
             self.terminal = (event, data)
@@ -596,7 +665,122 @@ class LiveTurn:
         readers = [sub] if allowed else []
         return [(await self._shown(data, [sub], readers))[sub] for data in list(self.phases)]
 
-    def snapshot(self, allowed: bool | None, phases: list[dict[str, Any]]) -> bytes:
+    # steps and tool calls
+
+    async def sync_run(self) -> None:
+        """Tell what changed in the steps and calls since the last time, to each reader as
+        they may see it. The documents behind the new state come first: whoever may not read
+        one of them any more gets nothing from here on. Raises when they cannot be read:
+        nothing may be written then."""
+        async with self._syncing:
+            async with get_sessionmaker()() as db:
+                state = (await runs.load(db, [self.message_id])).get(self.message_id)
+                # After the state: the documents behind it are recorded with it.
+                # access: internal — ids only: they decide who may read the answer
+                found = await db.execute(
+                    select(MessageProvenance.document_id).where(
+                        MessageProvenance.message_id == self.message_id
+                    )
+                )
+                documents = set(found.scalars())
+                verdict = (
+                    await db.execute(
+                        select(SessionVerdict)
+                        .where(SessionVerdict.message_id == self.message_id)
+                        .order_by(SessionVerdict.created_at.desc(), SessionVerdict.id)
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                stands = await runs.current_verdict(db, self.session_id)
+            if state is None:
+                return
+            await self.grow(documents)
+            before, self.run = self.run, state
+            changed = _run_changes(before, state)
+            new_verdict = verdict is not None and verdict.id != self.verdict
+            if verdict is not None:
+                self.verdict = verdict.id
+            self.run_version += 1
+            if not changed and not new_verdict:
+                return
+            current = verdict is not None and stands is not None and stands.id == verdict.id
+            await self._tell_run(state, changed, verdict if new_verdict else None, current)
+
+    async def _tell_run(
+        self,
+        state: RunState,
+        changed: list[tuple[str, int, uuid.UUID | None]],
+        verdict: SessionVerdict | None,
+        current: bool,
+    ) -> None:
+        views: dict[Viewer, list[StepOut]] = {}
+        subs = [*self.direct, *self._readers()]
+        viewers = {sub: sub.viewer for sub in subs}
+        async with get_sessionmaker()() as db:
+            for viewer in viewers.values():
+                if viewer not in views:
+                    views[viewer] = (await steps_out(db, [state], viewer, results=False))[0]
+            shown = None if verdict is None else (await verdicts_out(db, [verdict]))[0]
+        direct = set(self.direct)
+        for sub in subs:
+            # Decided again while the views were read: it may have lost the answer.
+            if sub not in direct and sub.decisions.get(self.message_id) is not True:
+                continue
+            steps = {s.step: s for s in views[viewers[sub]]}
+            for event, number, call_id in changed:
+                step = steps[number]
+                data: dict[str, Any]
+                if event == "limit":
+                    data = {"step": number, "limit": state.limit}
+                elif call_id is None:
+                    data = {"step": step.model_dump(mode="json", exclude={"calls"})}
+                else:
+                    call = next(c for c in step.calls if c.id == call_id)
+                    data = {"call": call.model_dump(mode="json", exclude={"result"})}
+                self._offer_run(sub, event, data, sub in direct)
+            if shown is not None:
+                data = {"verdict": shown.model_dump(mode="json"), "current": current}
+                self._offer_run(sub, "verdict", data, sub in direct)
+
+    def _offer_run(self, sub: Subscriber, event: str, data: dict[str, Any], direct: bool) -> None:
+        if direct:
+            sub.offer(sse_event(event, data))
+        else:
+            self._answer(f"answer.{event}", data, [sub])
+
+    async def grow(self, document_ids: Iterable[uuid.UUID]) -> None:
+        """Tools found more documents: every listener is decided again, before anything made
+        from them is told or written."""
+        if self.document_ids is None or set(document_ids) <= set(self.document_ids):
+            return
+        grown = set(document_ids) | set(self.document_ids)
+        self.document_ids = tuple(sorted(grown, key=str))
+        listeners = [s for s in self._listeners() if self.message_id in s.decisions]
+        decided = await _decide_many(self, listeners)
+        for sub in listeners:
+            if sub.decisions.get(self.message_id) is True and not decided.get(sub, False):
+                sub.decisions[self.message_id] = False
+                self._answer("answer.withheld", self.started(), [sub])
+
+    async def steps_for(self, sub: Subscriber, allowed: bool | None) -> list[dict[str, Any]]:
+        """The steps so far, for whoever connects now."""
+        run = self.run
+        if not allowed or run is None:
+            return []
+        if len(run.steps) == 1 and not run.steps[0].calls:  # nothing to tell yet
+            return []
+        async with get_sessionmaker()() as db:
+            steps = (await steps_out(db, [run], sub.viewer, results=False))[0]
+        return [
+            s.model_dump(mode="json", exclude={"calls": {"__all__": {"result"}}}) for s in steps
+        ]
+
+    def snapshot(
+        self,
+        allowed: bool | None,
+        phases: list[dict[str, Any]],
+        steps: list[dict[str, Any]] | None = None,
+    ) -> bytes:
         """What a subscriber connecting now gets: everything so far (``phases`` filtered
         for them), or the withholding."""
         state = {
@@ -615,6 +799,8 @@ class LiveTurn:
                 "retrieved_count": counts[-1] if counts else None,
                 # Before the decision there is no text yet.
                 "text": self.text if allowed else "",
+                "steps": (steps or []) if allowed else [],
+                "limit": self.run.limit if allowed and self.run is not None else None,
             },
         )
 
@@ -732,6 +918,7 @@ class Hub:
         turn: LiveTurn | None,
         allowed: bool | None,
         phases: list[dict[str, Any]] | None = None,
+        steps: list[dict[str, Any]] | None = None,
     ) -> None:
         """Register a subscriber and queue the connection frames, in order: presence,
         floor, draft, answer. No await: nothing can slip in between. If access changed
@@ -755,7 +942,7 @@ class Hub:
             if author == state.holder_id and author != sub.user_id:
                 sub.offer(sse_event("draft", {"author_id": str(author), "text": text}))
         if turn is not None:
-            sub.offer(turn.snapshot(allowed, phases or []))
+            sub.offer(turn.snapshot(allowed, phases or [], steps))
         self._recheck_if_moved(sub)
 
     def detach(self, sub: Subscriber) -> None:
@@ -1012,6 +1199,7 @@ hub = Hub()
 class _Standing:
     level: Level
     include_shared: bool
+    granted: frozenset[str]
 
 
 async def _standing(db: AsyncSession, sub: Subscriber) -> _Standing | None:
@@ -1044,7 +1232,7 @@ async def _session_standing(
     level = effective_level(raw, granted)
     if level is Level.NONE:
         return None
-    return _Standing(level, permissions.DOCUMENTS_READ_SHARED in granted)
+    return _Standing(level, permissions.DOCUMENTS_READ_SHARED in granted, granted)
 
 
 async def check(sub: Subscriber) -> bool:
@@ -1078,7 +1266,7 @@ async def check(sub: Subscriber) -> bool:
     if standing is None:
         sub.revoke()
         return False
-    sub.include_shared = standing.include_shared
+    sub.include_shared, sub.granted = standing.include_shared, standing.granted
     sub.mark = mark
     # Access changed again while this check read the database: once more.
     hub._recheck_if_moved(sub)
@@ -1157,10 +1345,13 @@ async def _connect(db: AsyncSession, chat: ChatSession, sub: Subscriber, room: R
     allowed: bool | None = None
     state = FREE
     phases: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
     seq = room.floor_seq
     for _ in range(5):
         turn = room.turn
         known = len(turn.phases) if turn is not None else 0
+        version = turn.run_version if turn is not None else 0
+        documents = turn.document_ids if turn is not None else None
         ready = turn is not None and turn.document_ids is not None
         seq = room.floor_seq
         await db.refresh(chat, ["floor_user_id", "floor_expires_at"])
@@ -1173,13 +1364,19 @@ async def _connect(db: AsyncSession, chat: ChatSession, sub: Subscriber, room: R
                 log.error("Could not decide who may read an answer: %s", type(exc).__name__)
                 allowed = False
         phases = await turn.history_for(sub, allowed) if turn is not None else []
+        steps = await turn.steps_for(sub, allowed) if turn is not None else []
         if room.turn is turn and (
-            turn is None or ((turn.document_ids is not None) == ready and len(turn.phases) == known)
+            turn is None
+            or (
+                turn.document_ids == documents
+                and len(turn.phases) == known
+                and turn.run_version == version
+            )
         ):
             break
     else:
         turn = room.turn
-        phases = []
+        phases, steps = [], []
         allowed = False if turn is not None and turn.document_ids is not None else None
     if room.floor_seq != seq:
         state = room.floor
@@ -1189,7 +1386,7 @@ async def _connect(db: AsyncSession, chat: ChatSession, sub: Subscriber, room: R
         get_settings().live_max_streams_per_user
     ):
         raise TooManyStreams
-    hub.attach(sub, state, turn, allowed, phases)
+    hub.attach(sub, state, turn, allowed, phases, steps)
 
 
 async def pump(sub: Subscriber, emit: Emit) -> None:
@@ -1261,8 +1458,6 @@ async def enforce_asker(session_id: uuid.UUID) -> None:
     live = room.turn if room is not None else None
     if live is None or live.mirror:  # the process that runs it checks
         return
-    if live.asker_id == live.owner_id and live.api_key_id is None:
-        return
     try:
         async with get_sessionmaker()() as db:
             allowed = await _may_ask(db, live)
@@ -1301,6 +1496,7 @@ async def _suggest(turn: Turn, finished: FinishedAnswer, live: LiveTurn) -> None
                 finished.provenance,
                 turn.clock.now(),
                 finished.attachments,
+                finished.calls,
             )
         finally:
             with anyio.CancelScope(shield=True):
@@ -1686,6 +1882,13 @@ async def _remote_question(
 async def _follow(turn: LiveTurn) -> bool:
     """Feed a mirror with what was saved since the last time. False once the answer has
     ended (its listeners are told)."""
+    # access: internal — ids only: they decide who may read the answer
+    behind = (
+        select(func.array_agg(MessageProvenance.document_id))
+        .where(MessageProvenance.message_id == Message.id)
+        .scalar_subquery()
+        .label("behind")
+    )
     async with get_sessionmaker()() as db:
         # One statement: the text is never newer than the documents that decide on it.
         row = (
@@ -1698,23 +1901,19 @@ async def _follow(turn: LiveTurn) -> bool:
                     LiveAnswer.phases,
                     LiveAnswer.document_ids,
                     LiveAnswer.retrieved,
+                    behind,
                 )
                 .outerjoin(LiveAnswer, LiveAnswer.message_id == Message.id)
                 .where(Message.id == turn.message_id)
             )
         ).first()
-        documents = None if row is None else row.document_ids
-        if row is not None and documents is None and row.status != MessageStatus.STREAMING.value:
-            # access: internal — ids only: they decide who may read the answer
-            documents = list(
-                (
-                    await db.execute(
-                        select(MessageProvenance.document_id).where(
-                            MessageProvenance.message_id == turn.message_id
-                        )
-                    )
-                ).scalars()
-            )
+        documents = None
+        # Known once the context is assembled; from then on they are the recorded ones, which
+        # tools add to while the answer is written.
+        if row is not None and (
+            row.document_ids is not None or row.status != MessageStatus.STREAMING.value
+        ):
+            documents = list(row.behind or ())
     if row is None:  # deleted with its session
         hub.turn_ended(turn)
         return False
@@ -1726,6 +1925,9 @@ async def _follow(turn: LiveTurn) -> bool:
         await turn.publish("phase", data)
     if documents is not None and turn.document_ids is None:
         await turn.set_context(tuple(documents), tuple(row.retrieved or ()))
+    if documents is not None:
+        await turn.grow(documents)
+        await turn.sync_run()
     if turn.document_ids is not None and row.content != turn.text:
         if not row.content.startswith(turn.text):
             await turn.publish("reset", {})
@@ -1745,6 +1947,13 @@ async def _follow(turn: LiveTurn) -> bool:
     turn.finish()
     hub.turn_ended(turn)
     return False
+
+
+def call_decided(call_id: uuid.UUID) -> None:
+    """Somebody decided on a waiting call (after commit): the run goes on at once, wherever
+    it runs."""
+    runs.wake(call_id)
+    bus.send("call", c=call_id)
 
 
 async def _remote_suggestions(session_id: uuid.UUID, message_id: uuid.UUID) -> None:
@@ -1857,6 +2066,8 @@ async def _on_message(kind: str, data: dict[str, Any]) -> None:
     elif kind == "stop":
         # Not awaited: closing the answer takes a while, and other messages wait.
         hub.spawn(manager.stop(uuid.UUID(data["m"])))
+    elif kind == "call":
+        runs.wake(uuid.UUID(data["c"]))
     elif kind == "notifications" and data["c"] in notification_stream.CHANGES:
         notification_stream.hub.publish(
             uuid.UUID(data["u"]), data["c"], [uuid.UUID(i) for i in data["ids"]]

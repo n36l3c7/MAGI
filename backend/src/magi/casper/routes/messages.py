@@ -63,7 +63,7 @@ from magi.casper.schemas import (
 )
 from magi.casper.sse import Emit, EventStreamResponse
 from magi.orchestrator import attachments as sending
-from magi.orchestrator import feedback, store
+from magi.orchestrator import feedback, runs, store
 from magi.orchestrator.pipeline import PastMessage, TurnInput, reads_images
 from magi.orchestrator.queries import (
     NOT_REVIEWED,
@@ -202,6 +202,7 @@ async def _rendered(
     costs = await message_costs(db, [a for a in answers if a not in redacted])
     currency = instance_settings.effective().currency
     statuses = await _file_statuses(db, chat, viewer, attached)
+    sizes = await runs.sizes(db, [a for a in answers if a not in redacted])
     mine, counts = await feedback.mine_and_counts(
         db, [a for a in answers if a not in redacted], ctx.user.id
     )
@@ -244,11 +245,15 @@ async def _rendered(
                     "grounding": None,
                     "model_knowledge": None,
                     "suggestions": [],
+                    "tools": None,
+                    "limit_reached": None,
+                    "continues_id": None,
                     "my_feedback": None,
                     "feedback_summary": None,
                 }
             )
-        update: dict[str, Any] = {}
+        steps, calls = sizes.get(m.id, (0, 0))
+        update: dict[str, Any] = {"step_count": steps, "tool_call_count": calls}
         if (cost := costs.get(m.id)) is not None:
             update |= {"cost": format(cost, "f"), "currency": currency}
         if m.role == "assistant" and m.status == MessageStatus.COMPLETE.value:
@@ -416,6 +421,29 @@ async def compare_answer(
     return await _ask(session_id, ask, mark, ctx, db, clock)
 
 
+CONTINUE_QUESTION = (
+    "Continue from where you stopped. Do not repeat what you already found: carry on with the "
+    "steps that are missing, then conclude."
+)
+
+
+@router.post(
+    "/{session_id}/messages/{message_id}/continue", response_class=Response, responses=STREAM
+)
+async def continue_answer(
+    session_id: uuid.UUID,
+    message_id: uuid.UUID,
+    mark: AccessMark,
+    ctx: Member,
+    db: DbSession,
+    clock: ClockDep,
+) -> Response:
+    """Go on from the last answer of the session, ended by a limit, with a new allowance of
+    steps: a new question and answer, asked by the caller like any other."""
+    ask = _Ask(continues=message_id, action=AuditAction.ANSWER_CONTINUED)
+    return await _ask(session_id, ask, mark, ctx, db, clock)
+
+
 @router.post("/{session_id}/messages/{message_id}/activate")
 async def activate_answer(
     session_id: uuid.UUID, message_id: uuid.UUID, ctx: Member, db: DbSession, clock: ClockDep
@@ -499,6 +527,8 @@ class _Ask:
     model: str | None = None
     # False: beside the active variant, not in its place.
     active: bool = True
+    # The answer, ended by a limit, to go on from.
+    continues: uuid.UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -527,6 +557,34 @@ async def _look_up_vision(
             config = None
     await db.commit()
     return _Vision(provider, model, None if config is None else await reads_images(config, model))
+
+
+async def _continuation(
+    db: AsyncSession, chat: ChatSession, ctx: AuthContext, message_id: uuid.UUID
+) -> tuple[str, Message | None]:
+    """The question that goes on from an answer a limit ended: the active one of the last turn.
+    One that did not complete (the budget ran out) is not in the history the model reads: its
+    question, returned too, is asked again. Under the session row lock."""
+    turn, answer = await _variant_target(db, chat.id, message_id, "assistant")
+    if not answer.active:
+        raise api_error(
+            status.HTTP_409_CONFLICT, CODE_NOT_LAST_TURN, "Only the active answer can be continued"
+        )
+    if answer.status == MessageStatus.STREAMING.value:
+        raise _stream_in_progress()
+    viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
+    if await withheld_answers(db, chat, viewer, [answer]):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN, "answer_withheld", "You may not read this answer"
+        )
+    if answer.limit_reached is None:
+        raise api_error(
+            status.HTTP_409_CONFLICT, "nothing_to_continue", "No limit ended this answer"
+        )
+    if answer.status == MessageStatus.COMPLETE.value:
+        return CONTINUE_QUESTION, None
+    asked = next(m for m in turn.messages if m.seq == answer.seq - 1)
+    return asked.content, asked
 
 
 async def _ask(
@@ -584,6 +642,14 @@ async def _ask(
         carried: list[Attachment] = []
         # A question asked again as it was stays its author's; the answer is the caller's.
         author_id, author = ctx.user.id, store.Person(ctx.user.display_name)
+        if ask.continues is not None:
+            content, again = await _continuation(db, chat, ctx, ask.continues)
+            if again is not None:
+                files = (await sending.of_questions(db, [again.id])).get(again.id, [])
+                carried = [a for a in files if not a.removed]
+                if again.author_id is not None:
+                    author_id = again.author_id
+                    author = (await store.people_of(db, [author_id])).get(author_id, author)
         if ask.variant_of is not None:
             role = "user" if ask.action is AuditAction.QUESTION_EDITED else "assistant"
             turn_before, target = await _variant_target(db, chat.id, ask.variant_of, role)
@@ -625,6 +691,7 @@ async def _ask(
                 attachment_ids=[a.id for a in chosen],
                 variant_of=turn_before,
                 active=ask.active,
+                continues_id=ask.continues,
             )
         except store.StreamInProgress:
             raise _stream_in_progress() from None
@@ -650,7 +717,11 @@ async def _ask(
                 opened.assistant_message_id,
                 {
                     "session_id": str(chat.id),
-                    "variant_of": str(ask.variant_of),
+                    **(
+                        {"variant_of": str(ask.variant_of)}
+                        if ask.continues is None
+                        else {"continues": str(ask.continues)}
+                    ),
                     # Who asked the question; the actor is who had it answered (again).
                     "asked_by": str(author_id),
                     "provider": provider,
@@ -748,6 +819,7 @@ async def _ask(
         kind=live.Kind.DIRECT,
         level=found.level,
         include_shared=turn_input.include_shared,
+        granted=ctx.permissions,
         mark=mark,
     )
     answer.direct.append(mine)

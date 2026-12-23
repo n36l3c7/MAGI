@@ -25,6 +25,7 @@ from magi.orchestrator.export import (
     WITHHELD_LINE,
     ExportSource,
     SessionExport,
+    call_line,
 )
 
 MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -391,6 +392,11 @@ def render(export: SessionExport, *, with_sources: bool) -> bytes:
             body.markdown(m.content)
         if label := GROUNDING_LABELS.get(m.grounding or ""):
             body.note(label)
+        if item.steps:
+            body.heading("Passi", 3)
+            for step in item.steps:
+                for call in step.calls:
+                    body.bullet(f"Passo {step.step} · {call_line(call)}")
         if with_sources and item.sources:
             body.heading("Fonti", 3)
             body.table(_sources_table(item.sources))
