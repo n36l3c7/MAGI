@@ -6,6 +6,40 @@ question and hands it to the model chosen for the session. It has three modules,
 Casper (HTTP interface), Melchior (knowledge and search) and Balthasar (model
 providers), plus an orchestrator that runs the request pipeline.
 
+## Install
+
+With Docker or Podman (with Compose) already installed, one command sets up MAGI with
+HTTPS. From the repository:
+
+```sh
+bash deploy/install.sh                                               # Linux
+powershell -ExecutionPolicy Bypass -File deploy\install.ps1         # Windows
+```
+
+The script creates `.env` with random secrets (an existing one is kept), generates a
+self-signed certificate in `deploy/certs/`, builds and starts the stack, and prints the
+address (`https://<host>:8443`) and the command that creates the first administrator.
+Options: `--engine docker|podman`, `--host NAME`, `--https-port`, `--http-port`,
+`--no-start`, `--yes`, `--help`. Running it again only rebuilds what changed and restarts.
+
+- **Exposure:** HTTPS and the HTTP port (8080, redirect only) listen on all interfaces.
+  Set `MAGI_WEB_BIND=127.0.0.1` in `.env` to keep them local. The API and the database
+  stay on loopback.
+- **Manual commands:** name both files when you recreate containers, otherwise the web
+  container goes back to plain HTTP:
+  `docker compose -f compose.yaml -f deploy/compose.tls.yml up -d`.
+- **Certificate:** replace `deploy/certs/magi.crt` (full chain) and `magi.key` (no
+  passphrase) with your own and run the script again. The files must be readable by the
+  container (mode 644 inside the private `deploy/certs/` directory; the script sets it).
+- **Podman:** rootless Podman cannot publish ports below 1024, hence 8443. Short image
+  names must resolve to Docker Hub (`unqualified-search-registries = ["docker.io"]` in
+  `registries.conf`). On Windows and macOS start the Podman machine first.
+- **Upgrade:** make a [backup](#operations-backup-and-restore), `git pull`, run the script
+  again.
+- **Own reverse proxy:** it can reach port 8080 over plain HTTP when it is listed in
+  `MAGI_WEB_TRUSTED_PROXIES` and sends `X-Forwarded-Proto: https`
+  (see [Behind a reverse proxy](#behind-a-reverse-proxy)).
+
 ## Prerequisites
 
 - Docker with Compose
@@ -70,10 +104,14 @@ authenticator app when MFA applies to them, for their password otherwise. Nobody
 delete themselves, the last account able to manage users and roles, or somebody who holds
 permissions they lack.
 
-- **Deleted:** name, password, MFA, login sessions, API keys, notifications, feedback,
-  personal documents (their files and the ones in the trash included), private notes,
-  private sessions with their attachments, attachments never sent, personal templates,
-  personal instructions, session labels and pins.
+- **Gone at once:** password, MFA, login sessions, API keys, places in other people's
+  sessions with the feedback and the unsent attachments left there, drafts and pending
+  requests to share a document. The name no longer shows anywhere in the application.
+- **Kept for `MAGI_DELETED_USER_DAYS` (30), then purged for good:** personal documents
+  (their files and the ones in the trash included), private notes, private sessions with
+  their attachments, personal templates, personal instructions, session labels and pins,
+  notifications and preferences. Nobody can read any of it: it never shows in search,
+  lists, citations, counts, suggestions or exports. With `0` it goes with the deletion.
 - **Kept, as written by "Deleted user":** shared documents, shared sessions, shared
   templates, comments on shared documents, questions asked in other people's sessions
   (with their attachments). The
@@ -83,12 +121,14 @@ permissions they lack.
   row behind (no title, text or file) that nobody can open: it keeps the answer withheld
   from whoever it was withheld from.
 - **Shared sessions** pass to the named participant with write access who has been in them
-  longest: they are notified, and the session says when it happened
+  longest, by itself: they are notified, and the session says when it happened
   (`owner_transferred_at`). Nobody reads more than before because of it: the new owner keeps
   reading the earlier answers as the participant they were. Answers built on **personal
   documents of the deleted owner** are withheld from everybody from then on, the new owner
   included, whatever the deleted owner had accepted when sharing. The new owner's own
-  personal documents are disclosed only after they accept it themselves. With no such participant (only readers, or shared with the team alone) the session is
+  personal documents are disclosed only after they accept it themselves. An answer that was
+  being written at that moment is shown to the session like any other (its sources and saved
+  prompt stay hidden from whoever may not read them). With no such participant (only readers, or shared with the team alone) the session is
   archived: its readers keep it (without the answers built on the deleted owner's personal
   documents), and a holder of `users.delete` may delete it
   (`DELETE /api/v1/sessions/{id}`), which gives no right to read it. It is deleted when its
@@ -103,8 +143,23 @@ permissions they lack.
   whatever of a deleted user a request under way may have left.
 
 `GET /api/v1/users/{id}/deletion-preview` says beforehand what stays and which logins and
-keys end. How many personal documents, private sessions or notes would go is **not** shown:
-their number is nobody else's to know. Deactivating (`is_active: false`) remains the
+keys end, and for how many days the rest is kept (`retention_days`). How many personal
+documents, private sessions or notes there are is **not** shown there.
+
+While the material is kept, a holder of `users.manage` (never with an API key) can:
+
+- list the pending deletions (`GET /api/v1/users/deletions`) and what each one holds
+  (`GET /api/v1/users/deletions/{id}/items`: kind, title, size and dates, never a content
+  or a download; every look is audited);
+- **restore** the account (`POST /api/v1/users/deletions/{id}/restore`) with a temporary
+  password, and another username if the old one was taken. The second factor, API keys,
+  logins, places in other people's sessions and sessions that passed to somebody else do not
+  come back; a shared session nobody took over comes back archived;
+- **purge** it at once (`DELETE /api/v1/users/deletions/{id}`), confirming who they are as
+  for a deletion.
+
+Restoring and purging also need every permission of the deleted account's role
+(`403 insufficient_privilege`). Deactivating (`is_active: false`) remains the simple
 reversible choice.
 
 ### Changing the secret key
@@ -131,8 +186,9 @@ Nobody is signed out: login sessions, API keys and recovery codes do not depend 
 
 ## API
 
-The HTTP API lives under `/api/v1`. Interactive documentation is served at
-`/docs` (OpenAPI schema at `/openapi.json`).
+The HTTP API lives under `/api/v1`. Its conventions, every route with the permission it
+needs, and what stays stable are in [docs/api.md](docs/api.md). Interactive documentation
+is served at `/docs` (OpenAPI schema at `/openapi.json`).
 
 ## Personal API keys
 
@@ -464,7 +520,9 @@ changes any of these and archives or restores it with `{"archived": true | false
 - At least one collection always stays active (`409 last_active_collection`).
 - A collection can be deleted only when it holds no document at all, soft-deleted ones
   included (`409 collection_not_empty`), and no session selects it
-  (`409 collection_in_use`). What is left of the documents of deleted users does not count:
+  (`409 collection_in_use`). When the cause is something the caller may not see (someone
+  else's personal document or private session) the answer is `409 collection_held`, which
+  does not say which of the two it is. What is left of the documents of deleted users does not count:
   it moves to another collection and reaches no provider it could not reach before.
   Archiving leaves selections as they are.
 - Narrowing the allowed providers takes effect on the next request, for retrieved
@@ -476,6 +534,20 @@ changes any of these and archives or restores it with `{"archived": true | false
 
 Every change is audited with its before and after values; a change of the allowed
 providers also records how many documents inherit the list (`documents_affected`).
+
+### Folders
+
+A collection can hold a tree of folders, at most 8 deep and 5000 in all
+(`409 too_many_folders`), with names unique among siblings
+whatever their case. The collection stays the boundary of permissions and of the AT Field:
+a folder only says where a document is shown. Reading the tree needs a document permission,
+every change `documents.edit_shared`
+(`GET`/`POST /api/v1/collections/{id}/folders`, `PATCH`/`DELETE /api/v1/folders/{id}`).
+`POST /documents`, `POST /documents/import` and `PATCH /documents/{id}` take `folder_id`,
+and `GET /documents?folder_id=<id>|root` lists one folder. Moving does not index anything
+again. Deleting a folder moves what it holds to its parent (a sub-folder whose name is taken
+there becomes `name (2)`); it never says whether it held something the caller cannot see.
+Counts include only the documents the caller may see.
 
 ### Indexing
 
@@ -509,7 +581,7 @@ Imported PDFs are read in a separate process, killed after
 restored with `POST /documents/{id}/restore` by its author, or by an editor of shared
 documents when it is shared.
 
-### Indicator files and OCR
+### Indicator files, images and OCR
 
 `POST /documents/import` also accepts **STIX 2.1 bundles**, **MISP event JSON** and
 **indicator lists** (CSV or TXT, one indicator per line or `type,value[,comment]`,
@@ -535,6 +607,13 @@ says where the applied level comes from. Files are untrusted:
 strings are length-capped and escaped, nesting depth, object count and size are
 limited (`422 structured_too_deep` / `structured_too_large`), and no reference in the
 file is ever fetched.
+
+**Images** (PNG, JPEG, GIF and WebP, told by their content) are imported too: the original
+is kept untouched and the searchable text is what OCR reads on the picture (`text_source`
+`ocr`), under the same memory and time limits. When OCR is disabled, not installed, or
+finds nothing, the document is still created with an empty text and the warning
+`image_no_text`, which says why. A TLP marking read in the image can raise the level, as in
+any text.
 
 PDF pages with fewer than 20 characters of text are read with OCR (`pdftoppm` and
 `tesseract`, Italian and English) inside the same isolated extraction process, one page
@@ -753,8 +832,9 @@ searched and never enter the knowledge base, unless somebody saves one as a docu
 - `GET /sessions/{id}/attachments/{attachment_id}/content`: the file. Images are shown in
   place, everything else is a download, and nothing in it may run in the page.
 - `POST /sessions/{id}/attachments/{attachment_id}/save-as-document` with `collection_id`
-  and the other fields of an import: an ordinary import (so at most `MAGI_MAX_UPLOAD_MB`),
-  with a TLP not lower than the attachment's (`422 tlp_too_low`).
+  and the other fields of an import (`folder_id` included): an ordinary import (so at most
+  `MAGI_MAX_UPLOAD_MB`), with a TLP not lower than the attachment's (`422 tlp_too_low`).
+  Images are saved too; their text is read by OCR.
 
 **Limits.** One user may keep `MAGI_MAX_UNSENT_ATTACHMENT_GB` (default 10, `0` for no limit) in
 files not sent yet (`413 attachment_quota_exceeded`). Each API process receives
@@ -1112,7 +1192,9 @@ every document, personal ones included, and the password hashes: protect it like
 database itself. While a backup runs no original file is removed, so every file the dump
 refers to is in it. A file that no document or sent attachment uses (one still waiting to be
 removed after a deletion, or uploaded and not sent yet) is left out; a restore drops the rows of
-the latter. The archive itself still holds those rows, with the name and the extracted text of files
+the latter. The personal material of deleted users that is still kept is in the archive like
+any other: restoring it brings the deletion back with its date, and what is due is purged.
+The archive itself still holds those rows, with the name and the extracted text of files
 uploaded and not sent yet: `pg_dump` cannot leave out part of a table. Keep archives encrypted
 (`--passphrase-file`).
 
@@ -1408,6 +1490,31 @@ while a removed attachment, or an answer that somebody else than the asker had w
 Migration 0024 lets the usage ledger hold the calls that verify a model; a downgrade counts them
 as answers.
 
+Upgrading to 0.21.0 (migrations 0025 to 0026) changes what operators and members
+see in several places:
+
+- **Folders.** Collections can hold nested folders, handled like a file explorer in
+  Resources; see "Folders". Every existing document is at the top of its collection.
+- **Deleted users.** Their personal material is now kept for `MAGI_DELETED_USER_DAYS`
+  (default 30, `0` to purge with the deletion as before). Holders of `users.manage` can list
+  it (titles, sizes and dates, never a content), restore the account or purge it early; see
+  "Deleting a user". Users deleted before the upgrade have nothing left to restore. Plan the
+  disk for files that now stay a month longer.
+- **Ownership.** A shared session of a deleted owner passes by itself to the longest-standing
+  participant who may write, and an answer being written at that moment is shown.
+- **Images.** Images can be imported and attachments that are images saved as documents, with
+  their text read by OCR.
+- **Install scripts.** `deploy/install.sh` and `deploy/install.ps1` set up the stack with
+  HTTPS; see "Install".
+- **Backups.** They hold the database and the original files of documents and sent
+  attachments, the material still kept of deleted users included. An archive made before a
+  purge still holds what was purged: apply your retention to old archives too.
+
+Migration 0025 adds folders. `alembic downgrade 0024` drops them; the documents stay in their
+collections. Migration 0026 adds the record of pending deletions. `alembic downgrade 0025` is
+refused while the material of a deleted user is still kept, because the older version would
+delete it and could not give the account back: restore those users or purge them first.
+
 ## Layout
 
 ```
@@ -1417,5 +1524,6 @@ backend/
   src/magi/           casper, melchior, balthasar, orchestrator
   migrations/         Alembic environment and versions
   tests/
-docs/                 plans and mockups
+deploy/               install scripts and the HTTPS Compose file
+docs/                 API reference
 ```
