@@ -204,7 +204,7 @@ async def test_the_switch_selects_the_prompt(
     question = "kerberoasting detection" if material else "quantum lasagna recipes"
     events = await ask(oc, sid, question)
     sent = fake_provider.requests[-1]
-    assert sent.system == prompt.system_prompt(material, knowledge)
+    assert sent.system == prompt.system_prompt(material, knowledge, tools=True)
     assert ("<reference_material>" in sent.messages[-1].content) is material
     assert events[-1][1]["grounding"] == "none"
     assert await stored(db_session, sid) == ("none", knowledge)
@@ -219,7 +219,7 @@ async def test_the_flag_of_each_turn_is_kept(
     await ask(oc, sid, "second")
     answers = [m for m in await listing(oc, sid) if m["role"] == "assistant"]
     assert [a["model_knowledge"] for a in answers] == [True, False]
-    assert fake_provider.requests[-1].system == prompt.system_prompt(False, False)
+    assert fake_provider.requests[-1].system == prompt.system_prompt(False, False, tools=True)
 
 
 async def test_a_failed_answer_gets_the_grounding_of_its_saved_text(
@@ -327,7 +327,7 @@ async def test_the_prompt_names_only_excluded_collections_the_asker_can_see(
     await ask(await client_for(writer), sid, "kerberoasting detection")
     system = fake_provider.requests[-1].system or ""
     assert "SECRETCOLL" not in system and '"OPENCOLL"' in system
-    assert system == prompt.system_prompt(False, True, ["OPENCOLL"])
+    assert system == prompt.system_prompt(False, True, ["OPENCOLL"], tools=True)
     assert "SECRETCOLL" not in str(fake_provider.requests[-1].messages)
 
     # A writer who sees neither: no AT Field instruction at all.
@@ -342,4 +342,4 @@ async def test_the_prompt_names_only_excluded_collections_the_asker_can_see(
     await ask(await client_for(blind), sid, "kerberoasting detection")
     system = fake_provider.requests[-1].system or ""
     assert "SECRETCOLL" not in system and "OPENCOLL" not in system
-    assert system == prompt.system_prompt(False, True)
+    assert system == prompt.system_prompt(False, True, tools=True)

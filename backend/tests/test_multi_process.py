@@ -31,6 +31,7 @@ from magi.casper import live as live_module
 from magi.casper.bus import bus
 from magi.casper.models import User
 from magi.config import get_settings
+from magi.orchestrator import tool_runner
 from tests.conftest import BACKEND_DIR, AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.live_helpers import API, live, names, of, wait_closed, wait_for
@@ -38,6 +39,8 @@ from tests.sse_driver import StreamCall, run_request, wait_until
 from tests.test_live_channel import answer_id, invite, named, new_session
 from tests.test_orchestrator_api import KERBEROS, collection
 from tests.test_search import make_doc
+from tests.tool_helpers import FakeTools, registered
+from tests.tool_helpers import call as tool_call
 
 pytestmark = pytest.mark.integration
 
@@ -309,6 +312,54 @@ async def test_an_answer_of_this_process_is_shown_there_and_stopped_from_there(
             assert r.status_code == 409 and r.json()["detail"]["code"] == "not_streaming"
     assert b"HERECANARY" not in bytes(b.body)
     assert "".join(d["text"] for d in of(s, "answer.delta")) == "HERECANARY one "
+
+
+async def test_a_run_here_is_decided_and_filtered_there(
+    two: str,
+    app: Any,
+    make_user: MakeUser,
+    client_for: ClientFor,
+    auth_headers: AuthHeaders,
+    fake_provider: FakeProvider,
+    db_session: AsyncSession,
+    general_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The decision wakes the run in the process that carries it out. A reader there loses the
+    answer as soon as a tool here reads what they may not."""
+    monkeypatch.setattr(tool_runner, "POLL_SECONDS", 60.0)
+    owner_user, _, sid, seeing, blind = await room_of(make_user, client_for, db_session, general_id)
+    did = str(await scalar(db_session, "SELECT id FROM documents WHERE title = :t", t=TITLE))
+    fake_provider.turns = [
+        ["OPENTEXT", tool_call("fake__isolate_host", host="WS-1")],
+        [tool_call("read_document", document_id=did)],
+        "HERECANARY",
+    ]
+    events = f"{API}/sessions/{sid}/events"
+    async with (
+        registered(FakeTools()) as tools,
+        live(app) as room,
+        remote_stream(two, events, await auth_headers(seeing)) as s,
+        remote_stream(two, events, await auth_headers(blind)) as b,
+    ):
+        post = room.post(sid, await auth_headers(owner_user), "qqq")
+        wanted = (await wait_for(s, "answer.confirmation_wanted", limit=10))["call"]
+        await wait_for(b, "answer.confirmation_wanted", limit=10)
+        async with AsyncClient(base_url=two, timeout=20) as c:
+            r = await c.post(
+                f"{API}/sessions/{sid}/tool-calls/{wanted['id']}/decision",
+                json={"decision": "once", "arguments_hash": wanted["arguments_hash"]},
+                headers=await auth_headers(owner_user),
+            )
+            assert r.status_code == 200, r.text
+        await wait_closed(post, limit=15)
+        assert tools.ran == [{"host": "WS-1"}]
+        await wait_for(b, "answer.withheld", limit=10)
+        for call in (s, b):
+            await wait_for(call, "answer.done", limit=10)
+    assert len(of(s, "answer.tool_result")) == 2
+    assert b"HERECANARY" in bytes(s.body)
+    assert b"HERECANARY" not in bytes(b.body) and TITLE.encode() not in bytes(b.body)
 
 
 async def test_presence_floor_and_drafts_cross_processes_and_leave_nothing(

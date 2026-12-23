@@ -280,11 +280,11 @@ async def test_blocked_dispatch_sends_nothing_and_is_recorded(
     sid = await new_session(scene.author)
     original = pipeline.second_barrier
 
-    async def changed_in_between(inp: Any, assembly: Any) -> Any:
+    async def changed_in_between(inp: Any, assembly: Any, *behind: Any) -> Any:
         assert scene.docs["open"] in {str(i.passage.document_id) for i in assembly.items}
         await mutate(scene, scene.docs["open"])
         await scene.db.commit()
-        return await original(inp, assembly)
+        return await original(inp, assembly, *behind)
 
     monkeypatch.setattr(pipeline, "second_barrier", changed_in_between)
     events = await ask(scene.author, sid, TOPIC)

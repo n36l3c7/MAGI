@@ -198,13 +198,13 @@ async def test_second_barrier_catches_a_session_shared_after_retrieval(
     sid = await new_session(oc)
     original = pipeline.second_barrier
 
-    async def shared_in_between(inp: Any, assembly: Any) -> Any:
+    async def shared_in_between(inp: Any, assembly: Any, *behind: Any) -> Any:
         assert assembly.items
         await db_session.execute(
             text("UPDATE sessions SET visibility = 'shared' WHERE id = :s"), {"s": sid}
         )
         await db_session.commit()
-        return await original(inp, assembly)
+        return await original(inp, assembly, *behind)
 
     monkeypatch.setattr(pipeline, "second_barrier", shared_in_between)
     events = await ask(oc, sid, "kerberoasting detection")

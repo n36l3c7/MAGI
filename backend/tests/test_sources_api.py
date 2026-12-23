@@ -223,6 +223,7 @@ async def test_owner_sees_everything_in_their_own_session(scene: Scene) -> None:
         "reasons",
         "scores",
         "cited",
+        "step",
         "review_overdue",
         "last_reviewed_at",
     }

@@ -57,6 +57,7 @@ async def test_add_use_and_remove(
         "context_window": None,
         "vision": True,
         "reasoning": None,
+        "tools": None,
         "manual": True,
         "vision_override": True,
         "reasoning_override": None,

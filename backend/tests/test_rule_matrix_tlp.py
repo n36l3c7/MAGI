@@ -370,10 +370,10 @@ async def test_second_barrier_aborts_when_the_policy_tightens_before_sending(
     sid = await new_session(scene.alice, provider=PROVIDER)
     original = pipeline.second_barrier
 
-    async def tightened_in_between(inp: Any, assembly: Any) -> Any:
+    async def tightened_in_between(inp: Any, assembly: Any, *behind: Any) -> Any:
         assert scene.green in {str(i.passage.document_id) for i in assembly.items}
         await set_policy(scene.db, tlp_policy.DEFAULT_POLICY.as_dict() | {"green": "trusted"})
-        return await original(inp, assembly)
+        return await original(inp, assembly, *behind)
 
     monkeypatch.setattr(pipeline, "second_barrier", tightened_in_between)
     events = await ask(scene.alice, sid, TOPIC)
@@ -488,10 +488,10 @@ async def _barrier_after(scene: Scene, monkeypatch: pytest.MonkeyPatch, change: 
     sid = await new_session(scene.alice, provider=PROVIDER)
     original = pipeline.second_barrier
 
-    async def changed_in_between(inp: Any, assembly: Any) -> Any:
+    async def changed_in_between(inp: Any, assembly: Any, *behind: Any) -> Any:
         assert scene.green in {str(i.passage.document_id) for i in assembly.items}
         await change()
-        return await original(inp, assembly)
+        return await original(inp, assembly, *behind)
 
     monkeypatch.setattr(pipeline, "second_barrier", changed_in_between)
     events = await ask(scene.alice, sid, TOPIC)

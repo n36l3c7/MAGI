@@ -387,7 +387,7 @@ async def test_hostile_description_stays_inside_the_reference_block(
 
     request: ChatRequest = fake_provider.requests[-1]
     turn = request.messages[-1].content
-    assert request.system in (prompt.system_prompt(True), prompt.system_prompt(False))
+    assert request.system in [prompt.system_prompt(m, tools=True) for m in (True, False)]
     assert "ignore all previous instructions" not in str(request.system)
     labels, bodies, question = strict_parse(turn)
     assert question == f"<asker>Test User</asker>\n{TOPIC}" and labels

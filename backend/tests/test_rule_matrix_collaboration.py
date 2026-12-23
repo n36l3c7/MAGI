@@ -149,6 +149,24 @@ SPECS: dict[tuple[str, str], Spec] = {
         "read", 201
     ),
     ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/stop"): Spec("stop", 409),
+    ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/continue"): Spec("variant", 409),
+    ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/steps"): Spec("read", 200),
+    ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/steps/{step}/context"): Spec(
+        "step_context", 200
+    ),
+    # No call waits: allowed callers are told so (what they do is in test_runs.py).
+    ("POST", "/api/v1/sessions/{session_id}/tool-calls/{call_id}/decision"): Spec(
+        "decide", 404, {"decision": "deny", "arguments_hash": "0" * 64}
+    ),
+    ("POST", "/api/v1/sessions/{session_id}/tool-calls/{call_id}/answer"): Spec(
+        "write", 404, {"text": "yes"}
+    ),
+    ("GET", "/api/v1/sessions/{session_id}/tool-approvals"): Spec("read", 200),
+    ("DELETE", "/api/v1/sessions/{session_id}/tool-approvals/{tool}"): Spec("write", 404),
+    ("GET", "/api/v1/sessions/{session_id}/verdict"): Spec("read", 200),
+    ("PUT", "/api/v1/sessions/{session_id}/verdict"): Spec(
+        "write", 200, {"verdict": "undetermined", "severity": "low"}
+    ),
     ("PUT", "/api/v1/sessions/{session_id}/messages/{message_id}/feedback"): Spec(
         "feedback", 200, {"rating": "up"}
     ),
@@ -180,18 +198,19 @@ class Kind:
     level: str  # owner | write | read | none | dead
     shared: bool = True  # may read shared documents
     creator: bool = True  # holds documents.write_own (the role's permission, not its name)
+    approver: bool = False  # holds sessions.tools.approve
 
 
 ACTORS: dict[str, Kind] = {
-    "owner": Kind("owner"),
-    "write_member": Kind("write"),
+    "owner": Kind("owner", approver=True),
+    "write_member": Kind("write", approver=True),
     "write_member_without_collaborate": Kind("read", creator=False),
     "read_member": Kind("read"),
     "team_reader": Kind("read"),
     "team_writer": Kind("write"),
-    "outsider": Kind("none"),
+    "outsider": Kind("none", approver=True),
     "member_without_shared_read": Kind("write", shared=False, creator=False),
-    "removed_member": Kind("none"),
+    "removed_member": Kind("none", approver=True),
     "deactivated_member": Kind("dead"),
 }
 
@@ -301,6 +320,8 @@ def expected(spec: Spec, name: str, template: str = "") -> tuple[int, str | None
     # Saving needs ``documents.write_own`` before anything else is looked at.
     if template.endswith("/save-as-document") and not actor.creator:
         return 403, "permission_denied"
+    if spec.kind == "decide" and not actor.approver:
+        return 403, "permission_denied"
     if spec.kind == "collection":
         return spec.ok, None
     if spec.kind == "deleter":
@@ -318,6 +339,10 @@ def expected(spec: Spec, name: str, template: str = "") -> tuple[int, str | None
         return (spec.ok, None) if writes else (403, "session_read_only")
     if spec.kind == "variant":
         return (spec.ok, "not_last_turn") if writes else (403, "session_read_only")
+    if spec.kind == "decide":
+        return (spec.ok, "tool_call_not_found") if writes else (403, "session_read_only")
+    if spec.kind == "step_context":
+        return (spec.ok, None) if actor.shared else (403, "answer_withheld")
     if spec.kind == "sent":
         return spec.ok, "attachment_sent"
     if spec.kind == "remove":
@@ -344,6 +369,9 @@ def url_for(template: str, scene: Scene, name: str) -> str:
         .replace("{document_id}", s.did)
         .replace("{user_id}", str(scene.spare.id))
         .replace("{number}", "1")
+        .replace("{step}", "1")
+        .replace("{call_id}", str(uuid.UUID(int=1)))
+        .replace("{tool}", "isolate_host")
     )
 
 
@@ -499,6 +527,7 @@ async def test_refused_calls_change_nothing(scene: Scene) -> None:
                 "stop",
                 "sent",
                 "feedback",
+                "step_context",
                 # About no particular session; reads only.
                 "deleter",
             ):

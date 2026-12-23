@@ -69,6 +69,8 @@ PROTECTED_MODELS = frozenset(
         "SessionSummaryAnswer",
         "DocumentComment",
         "ShareRequest",
+        "ToolCallRecord",
+        "ToolCallDocument",
     }
 )
 PROTECTED_TABLES = (
@@ -87,6 +89,8 @@ PROTECTED_TABLES = (
     "session_summary_answers",
     "document_comments",
     "share_requests",
+    "tool_calls",
+    "tool_call_documents",
 )
 BUILDERS = frozenset({"select", "update", "delete", "exists", "insert", "pg_insert"})
 SQLALCHEMY_MODULES = frozenset({"sa", "sqlalchemy"})
@@ -110,6 +114,7 @@ AUTHORIZING_HELPERS: frozenset[tuple[str, str]] = frozenset(
         ("orchestrator/queries.py", "_hidden"),
         ("orchestrator/queries.py", "_session_items"),
         ("orchestrator/pipeline.py", "_visible"),
+        ("orchestrator/tools/builtin.py", "_available"),
         ("orchestrator/pipeline.py", "fresh_access"),
     }
 )

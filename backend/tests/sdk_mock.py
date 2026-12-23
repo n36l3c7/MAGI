@@ -98,6 +98,36 @@ def claude_stream(
     return sse(*frames)
 
 
+def claude_blocks(
+    *blocks: tuple[dict[str, Any], list[dict[str, Any]]], stop_reason: str = "tool_use"
+) -> httpx2.Response:
+    """A stream of content blocks, each the block as it starts and its deltas."""
+    message = {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-test",
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {"input_tokens": 12, "output_tokens": 1},
+    }
+    events: list[dict[str, Any]] = [{"type": "message_start", "message": message}]
+    for index, (block, deltas) in enumerate(blocks):
+        events.append({"type": "content_block_start", "index": index, "content_block": block})
+        events += [{"type": "content_block_delta", "index": index, "delta": d} for d in deltas]
+        events.append({"type": "content_block_stop", "index": index})
+    events.append(
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": stop_reason, "stop_sequence": None},
+            "usage": {"output_tokens": 30, "output_tokens_details": {"thinking_tokens": 9}},
+        }
+    )
+    events.append({"type": "message_stop"})
+    return sse(*((e["type"], e) for e in events))
+
+
 def claude_model(model_id: str, name: str, context: int | None = 200000) -> dict[str, Any]:
     return {
         "type": "model",
@@ -159,6 +189,21 @@ def openai_stream(
     return sse(*frames)
 
 
+def openai_tool_stream(*deltas: dict[str, Any], finish: str = "tool_calls") -> httpx2.Response:
+    """A stream of raw choice deltas (text, ``tool_calls`` fragments), with usage."""
+    usage = _chunk({}) | {
+        "choices": [],
+        "usage": {
+            "prompt_tokens": 12,
+            "completion_tokens": 30,
+            "total_tokens": 42,
+            "completion_tokens_details": {"reasoning_tokens": 9},
+        },
+    }
+    chunks = [_chunk(d) for d in deltas] + [_chunk({}, finish), usage]
+    return sse(*((None, c) for c in chunks), (None, "[DONE]"))
+
+
 def openai_models(*ids: str) -> dict[str, Any]:
     return {
         "object": "list",
@@ -198,6 +243,15 @@ def gemini_chunk(
 def gemini_stream(*chunks: dict[str, Any]) -> httpx2.Response:
     body = "".join(f"data: {json.dumps(c)}\r\n\r\n" for c in chunks)
     return httpx2.Response(200, headers=SSE_HEADERS, content=body.encode())
+
+
+def gemini_parts(
+    *parts: dict[str, Any], finish: str | None = None, usage: dict[str, int] | None = None
+) -> dict[str, Any]:
+    """A chunk of raw parts (text, ``functionCall``, signatures)."""
+    chunk = gemini_chunk(finish=finish, usage=usage)
+    chunk["candidates"][0]["content"]["parts"] = list(parts)
+    return chunk
 
 
 def gemini_models(*models: tuple[str, str, list[str] | None]) -> dict[str, Any]:

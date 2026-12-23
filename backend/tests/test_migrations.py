@@ -50,6 +50,8 @@ async def test_seeded_roles_have_exact_permissions(db_session: AsyncSession) -> 
     assert set(roles["editor"].permissions) == {
         "sessions.use",
         "sessions.collaborate",
+        "sessions.autonomy",
+        "sessions.tools.approve",
         "documents.read_shared",
         "documents.write_own",
         "documents.edit_shared",

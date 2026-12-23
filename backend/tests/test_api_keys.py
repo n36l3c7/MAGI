@@ -408,13 +408,13 @@ async def test_the_second_barrier_reads_the_key_again(
     sid = await new_session(c)
     original = pipeline.second_barrier
 
-    async def changed_meanwhile(inp: Any, assembly: Any) -> Any:
+    async def changed_meanwhile(inp: Any, assembly: Any, *behind: Any) -> Any:
         assert assembly.items
         if change == "revoke":
             await sql(db_session, "UPDATE api_keys SET revoked_at = now()")
         else:
             await sql(db_session, "UPDATE api_keys SET scopes = ARRAY['sessions.use']")
-        return await original(inp, assembly)
+        return await original(inp, assembly, *behind)
 
     monkeypatch.setattr(pipeline, "second_barrier", changed_meanwhile)
     r = await c.post(f"{SESSIONS}/{sid}/messages", json={"content": "kerberoasting detection"})
@@ -707,6 +707,7 @@ async def test_an_admin_cannot_scope_a_key_to_an_excluded_permission(
     assert excluded == {
         "users.manage", "users.delete", "roles.manage", "providers.manage", "settings.manage",
         "collections.manage", "audit.read", "documents.review", "comments.moderate",
+        "sessions.autonomy", "sessions.tools.approve",
     }  # fmt: skip
     for permission in excluded:
         r = await session.post(
