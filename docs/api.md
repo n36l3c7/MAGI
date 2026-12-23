@@ -1,0 +1,416 @@
+# MAGI HTTP API
+
+The reference of what the API does today. Request and response schemas are in the OpenAPI
+document served at `/openapi.json` (interactive page at `/docs`).
+
+## Conventions
+
+### Prefix and versioning
+
+Every route lives under `/api/v1`, except the two health probes under `/health`. The version
+of the application is in `GET /health`.
+
+### Authentication
+
+- **Cookie** (the web application): `POST /api/v1/auth/login` with `{"username", "password",
+  "transport": "cookie"}` sets the `magi_session` cookie (`HttpOnly`, `SameSite=Strict`,
+  `Secure` outside development).
+- **Bearer token:** with the other transport the login answers `token`, to send as
+  `Authorization: Bearer <token>`.
+- **Personal API key:** `Authorization: Bearer magi_<id>_<secret>`. A key has its own scopes,
+  narrowed to what its owner holds, and never carries `users.manage`, `users.delete`,
+  `roles.manage`, `providers.manage`, `settings.manage`, `collections.manage` or
+  `audit.read`. Some routes refuse any key (`403 not_allowed_with_api_key`): the "Key" column.
+
+A login may answer a `state` other than `full`: with `mfa_pending` only
+`/auth/mfa/verify` and logout work; while a password change or an MFA enrolment is required
+only the `/auth` routes do (`403` with the reason as `code`).
+
+### CSRF
+
+A request authenticated by the cookie that is not `GET`, `HEAD` or `OPTIONS` must carry the
+header `X-MAGI-CSRF: 1` (`403 csrf_header_required`). Bearer requests do not need it.
+
+### Bodies
+
+JSON, except uploads (`multipart/form-data`) and the YAML import of evaluation cases. Unknown
+fields in a JSON body are refused. `PATCH` changes only the fields sent.
+
+### Ids, dates, numbers
+
+- Ids are UUIDs. Providers have a short text id (`claude`, `local`); a model id is free text
+  and may contain `/`.
+- Date-times are ISO 8601 with a time zone, in UTC. The filters `from`, `to` and `since` take
+  a date (`2026-12-01`, the whole day) or a date-time, both ends included
+  (`422 invalid_date`).
+- Money amounts are decimal strings.
+
+### Pagination
+
+Long lists take `limit` (default 50, at most 200) and `offset`, and answer
+`{"items": [...], "total", "limit", "offset"}`. Exceptions:
+
+- other defaults or maxima: notifications (20, at most 100), session search (20, at most 50),
+  status history (100, at most 500), related documents (10, at most 50), mentionable users
+  (20, at most 20);
+- `items` and `total` without `limit` and `offset` in the answer: feedback, session search,
+  entity search, notifications (plus `unread`), evaluation runs (plus `judge`), status history
+  (no `offset` either);
+- `limit` (default 200, at most 500) and `offset`, answered with `items` and `total`: API
+  keys, evaluation cases;
+- not paginated, an object with `items`: folder tree (at most 5000 folders in a collection,
+  `409 too_many_folders`), usage, prices, budgets, document entities, answer entities;
+- not paginated, a bare array: collections, providers, models, members, labels, sources,
+  unsent attachments, turn variants, entity types, feedback summary.
+
+### Errors
+
+`{"detail": {"code": "...", "message": "..."}}`: `code` is stable and meant for programs,
+`message` is English text. Some codes add fields to `detail` (`holder_id` for `floor_taken`,
+`attachment_ids` for attachment refusals, `personal_sources` when sharing needs an
+acknowledgement, `last` for a provider test made too soon).
+
+- A request that does not match the schema answers `422` with `detail` as a list of
+  `{"type", "loc", "msg"}`; submitted values are never echoed.
+- An unknown path or method answers `{"detail": "Not Found"}` (or `"Method Not Allowed"`).
+- `401 not_authenticated`, `403 permission_denied`. Something the caller may not see answers
+  `404`, like something that does not exist.
+
+### Status codes
+
+`200` for reads and changes, `201` when a resource is created, `202` for work started in the
+background (evaluation runs, reindex), `204` for changes with nothing to return. Asking a
+question answers `200` with a stream.
+
+### Rate limits
+
+| Limit | Answer |
+|---|---|
+| 5 wrong passwords or codes lock the account for 15 minutes | the usual refusal of a login |
+| 20 failed API key authentications per minute and address | `429 too_many_requests`, `Retry-After` |
+| Answers streaming at once per user (`MAGI_CHAT_MAX_STREAMS_PER_USER`, 3) | `429 too_many_streams` |
+| Live streams per user and process (`MAGI_LIVE_MAX_STREAMS_PER_USER`, 12) | `429 too_many_live_streams` |
+| Drafts sent too often | `429` |
+| Uploads of attachments waiting at once | `429 too_many_uploads` |
+| Provider test within 5 seconds of the last | `429 too_many_requests`, `Retry-After` |
+| Upload size (`max_upload_mb`, `max_attachment_mb`) | `413 file_too_large` |
+
+The counters are kept in memory, per API process.
+
+### Server-Sent Events
+
+Frames are `event: <name>` and one `data:` line of JSON; comment lines keep the connection
+alive. Errors before the stream starts are ordinary HTTP errors. A client that reconnects gets
+the current state again; there is no `Last-Event-ID` replay.
+
+| Route | Events |
+|---|---|
+| `POST .../messages`, `.../regenerate`, `.../edit`, `.../compare` | `phase`, `delta`, `reset`, `done`, `error` |
+| `GET /api/v1/sessions/{session_id}/events` | `presence`, `floor`, `draft`, `session`, `message`, `answer.started`, `answer.phase`, `answer.delta`, `answer.reset`, `answer.snapshot`, `answer.withheld`, `answer.suggestions`, `answer.error`, `answer.done`, `revoked` |
+| `GET /api/v1/notifications/stream` | `notifications.sync`, `notifications.created`, `notifications.read`, `notifications.deleted`, `evaluation.progress`, `revoked` |
+
+Closing the connection of an asking request does not stop the answer: use `.../stop`.
+
+## Stability
+
+Until 1.0.0 routes and shapes may change between minor versions. From 1.0.0 on, routes under
+`/api/v1` change only compatibly: new routes, new optional parameters and new response fields
+may appear, and clients must ignore fields, events and error codes they do not know. Anything
+incompatible goes under a new prefix.
+
+## Routes
+
+Paths are complete. Permission: the one the route checks; the finer rules (whose document,
+whose session, which level) are checked on top. "signed in" is any account with a full
+session; "read" is `documents.read_shared` or `documents.write_own`; "edit" is
+`documents.write_own` (own documents) or `documents.edit_shared` (shared ones). "Key" says
+whether a personal API key may call the route (its scopes still apply).
+
+
+### Health
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/health` | public | - | Liveness and version. |
+| GET | `/health/ready` | public | - | Readiness: 200, or 503 while the database is unreachable. |
+
+### Authentication
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| POST | `/api/v1/auth/login` | public | no | Sign in with username and password. |
+| POST | `/api/v1/auth/mfa/verify` | pending MFA | no | Complete a login with a code or a recovery code. |
+| POST | `/api/v1/auth/logout` | login session | no | End the current login session. |
+| GET | `/api/v1/auth/me` | signed in (restricted too) | no | The caller, their permissions and restrictions. |
+| PUT | `/api/v1/auth/me/instructions` | signed in | no | Set one's personal instructions. |
+| PUT | `/api/v1/auth/me/preferences` | signed in | no | Set one's preferences. |
+| POST | `/api/v1/auth/password` | signed in (restricted too) | no | Change one's password. |
+| POST | `/api/v1/auth/mfa/enroll` | signed in (restricted too) | no | Start a TOTP enrolment. |
+| POST | `/api/v1/auth/mfa/confirm` | signed in (restricted too) | no | Confirm the enrolment; returns recovery codes. |
+| POST | `/api/v1/auth/mfa/disable` | signed in (restricted too) | no | Switch TOTP off. |
+| POST | `/api/v1/auth/mfa/recovery-codes` | signed in (restricted too) | no | New recovery codes. |
+
+### API keys
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/api-keys` | signed in | no | One's own keys and the limits of new ones. |
+| POST | `/api/v1/api-keys` | api_keys.use | no | Create a key; the only answer that holds it. |
+| DELETE | `/api/v1/api-keys/{key_id}` | signed in | no | Revoke one's own key. |
+
+### Users
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/users` | users.manage | no | List users. |
+| POST | `/api/v1/users` | users.manage | no | Create a user with a temporary password. |
+| GET | `/api/v1/users/{user_id}` | users.manage | no | One user. |
+| PATCH | `/api/v1/users/{user_id}` | users.manage | no | Change name, role, state. |
+| DELETE | `/api/v1/users/{user_id}` | users.delete | no | Delete an account (body: password or MFA code). |
+| GET | `/api/v1/users/{user_id}/deletion-preview` | users.delete | no | What a deletion keeps and ends. |
+| POST | `/api/v1/users/{user_id}/reset-password` | users.manage | no | Set a temporary password. |
+| POST | `/api/v1/users/{user_id}/reset-mfa` | users.manage | no | Remove the second factor. |
+| GET | `/api/v1/users/{user_id}/api-keys` | users.manage | no | A user's keys. |
+| DELETE | `/api/v1/users/{user_id}/api-keys/{key_id}` | users.manage | no | Revoke a user's key. |
+| GET | `/api/v1/users/deletions` | users.manage | no | Deleted users whose material is still kept. |
+| GET | `/api/v1/users/deletions/{user_id}/items` | users.manage | no | Titles, sizes and dates of what is kept (within one's own permissions). |
+| POST | `/api/v1/users/deletions/{user_id}/restore` | users.manage | no | Give the account back (body: password or MFA code too). |
+| DELETE | `/api/v1/users/deletions/{user_id}` | users.manage | no | Purge now (body: password or MFA code). |
+
+### Roles
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/permissions` | roles.manage | no | Every permission. |
+| GET | `/api/v1/roles` | roles.manage or users.manage | no | Roles (brief without roles.manage). |
+| POST | `/api/v1/roles` | roles.manage | no | Create a role. |
+| GET | `/api/v1/roles/{role_id}` | roles.manage | no | One role. |
+| PATCH | `/api/v1/roles/{role_id}` | roles.manage | no | Change a role. |
+| DELETE | `/api/v1/roles/{role_id}` | roles.manage | no | Delete a role. |
+
+### Settings and policy
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/settings/security` | settings.manage | no | Security settings (MFA requirement). |
+| PUT | `/api/v1/settings/security` | settings.manage | no | Change them. |
+| GET | `/api/v1/settings` | settings.manage | no | Instance settings. |
+| PUT | `/api/v1/settings` | settings.manage | no | Change settings, all or nothing. |
+| DELETE | `/api/v1/settings/{key}` | settings.manage | no | Back to the environment value. |
+| GET | `/api/v1/tlp-policy` | signed in | yes | Which providers read which TLP level. |
+| PUT | `/api/v1/tlp-policy` | collections.manage | no | Change the policy. |
+
+### Sessions
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/sessions` | sessions.use | yes | Sessions the caller may read. |
+| POST | `/api/v1/sessions` | sessions.use | yes | Create a session. |
+| GET | `/api/v1/sessions/ownerless` | users.delete | no | Sessions of deleted users nobody took over (no content). |
+| GET | `/api/v1/sessions/search` | sessions.use | yes | Search questions and answers. |
+| GET | `/api/v1/sessions/{session_id}` | sessions.use | yes | One session. |
+| PATCH | `/api/v1/sessions/{session_id}` | sessions.use | yes | Change title, model, sharing, archive. |
+| DELETE | `/api/v1/sessions/{session_id}` | sessions.use | yes | Delete (owner; ownerless ones need users.delete). |
+| GET | `/api/v1/sessions/{session_id}/members` | sessions.use | yes | Members. |
+| PUT | `/api/v1/sessions/{session_id}/members/{user_id}` | sessions.use | yes | Invite or change a level (owner). |
+| DELETE | `/api/v1/sessions/{session_id}/members/{user_id}` | sessions.use | yes | Remove a member, or leave. |
+| GET | `/api/v1/sessions/{session_id}/member-candidates` | sessions.use | yes | Users that can be invited (owner). |
+| GET | `/api/v1/sessions/{session_id}/collections` | sessions.use | yes | Collections chosen for the session. |
+| PUT | `/api/v1/sessions/{session_id}/collections` | sessions.use | yes | Choose them. |
+| GET | `/api/v1/sessions/{session_id}/summary` | sessions.use | yes | Latest summary of older turns. |
+
+### Labels, pins and templates
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/session-labels` | sessions.use | yes | One's labels. |
+| POST | `/api/v1/session-labels` | sessions.use | yes | Create a label. |
+| PATCH | `/api/v1/session-labels/{label_id}` | sessions.use | yes | Change a label. |
+| DELETE | `/api/v1/session-labels/{label_id}` | sessions.use | yes | Delete a label. |
+| PUT | `/api/v1/session-labels/{label_id}/sessions/{session_id}` | sessions.use | yes | Label a session. |
+| DELETE | `/api/v1/session-labels/{label_id}/sessions/{session_id}` | sessions.use | yes | Remove the label from a session. |
+| PUT | `/api/v1/sessions/{session_id}/pin` | sessions.use | yes | Pin a session. |
+| DELETE | `/api/v1/sessions/{session_id}/pin` | sessions.use | yes | Unpin it. |
+| GET | `/api/v1/session-templates` | sessions.use or templates.manage | yes | One's own and the shared templates. |
+| POST | `/api/v1/session-templates` | sessions.use or templates.manage | yes | Create a template. |
+| GET | `/api/v1/session-templates/{template_id}` | sessions.use or templates.manage | yes | One template. |
+| PATCH | `/api/v1/session-templates/{template_id}` | sessions.use or templates.manage | yes | Change it. |
+| DELETE | `/api/v1/session-templates/{template_id}` | sessions.use or templates.manage | yes | Delete it. |
+
+### Messages
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/sessions/{session_id}/messages` | sessions.use | yes | Questions and answers. |
+| POST | `/api/v1/sessions/{session_id}/messages` | sessions.use | yes | Ask; the answer streams (SSE). |
+| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/variants` | sessions.use | yes | Every variant of a turn. |
+| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/regenerate` | sessions.use | yes | Answer again (SSE). |
+| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/edit` | sessions.use | yes | Ask the last question again, edited (SSE). |
+| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/compare` | sessions.use | yes | Ask another model too (SSE). |
+| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/activate` | sessions.use | yes | Continue from a variant. |
+| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/stop` | sessions.use | yes | Stop a running answer. |
+| PUT | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Rate an answer. |
+| DELETE | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Withdraw the rating. |
+| GET | `/api/v1/messages/{message_id}/context` | sessions.use | yes | The context an answer was built from. |
+| GET | `/api/v1/messages/{message_id}/entities` | sessions.use | yes | Entities of an answer found in its sources. |
+
+### Attachments
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| POST | `/api/v1/sessions/{session_id}/attachments` | sessions.use | yes | Upload a file (multipart). |
+| GET | `/api/v1/sessions/{session_id}/attachments` | sessions.use | yes | One's files not sent yet. |
+| PATCH | `/api/v1/sessions/{session_id}/attachments/{attachment_id}` | sessions.use | yes | Set the TLP before sending. |
+| DELETE | `/api/v1/sessions/{session_id}/attachments/{attachment_id}` | sessions.use | yes | Delete or remove a file. |
+| GET | `/api/v1/sessions/{session_id}/attachments/{attachment_id}/content` | sessions.use | yes | The file. |
+| POST | `/api/v1/sessions/{session_id}/attachments/{attachment_id}/save-as-document` | sessions.use and documents.write_own | yes | Import the file as a document. |
+
+### Sources
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/sessions/{session_id}/sources` | sessions.use | yes | Documents used in the session. |
+| PUT | `/api/v1/sessions/{session_id}/sources/{document_id}` | sessions.use | yes | Pin or exclude a document. |
+| GET | `/api/v1/sessions/{session_id}/sources/{document_id}/versions/{number}` | sessions.use | yes | The version that was used. |
+| POST | `/api/v1/sessions/{session_id}/save-as-document` | sessions.use and documents.write_own | yes | Save the session as a research document. |
+
+### Live
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/sessions/{session_id}/events` | sessions.use | yes | Live events of a session (SSE). |
+| PUT | `/api/v1/sessions/{session_id}/draft` | sessions.use | no | Publish the draft and hold the floor. |
+| DELETE | `/api/v1/sessions/{session_id}/draft` | sessions.use | no | Drop the draft, release the floor. |
+| POST | `/api/v1/sessions/{session_id}/floor/take` | sessions.use | no | The owner takes the floor. |
+
+### Notifications
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/notifications` | signed in | yes | One's notifications. |
+| GET | `/api/v1/notifications/stream` | signed in | yes | Changes of one's notifications (SSE). |
+| GET | `/api/v1/notifications/preferences` | signed in | yes | Notification switches. |
+| PUT | `/api/v1/notifications/preferences` | signed in | no | Change them. |
+| POST | `/api/v1/notifications/read-all` | signed in | no | Mark all read. |
+| POST | `/api/v1/notifications/{notification_id}/read` | signed in | no | Mark one read. |
+| DELETE | `/api/v1/notifications/{notification_id}` | signed in | no | Delete one. |
+
+### Collections and folders
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/collections` | sessions.use or a document permission | yes | Collections. |
+| POST | `/api/v1/collections` | collections.manage | no | Create a collection. |
+| PATCH | `/api/v1/collections/{collection_id}` | collections.manage | no | Change or archive it. |
+| DELETE | `/api/v1/collections/{collection_id}` | collections.manage | no | Delete an empty one. |
+| GET | `/api/v1/collections/{collection_id}/folders` | sessions.use or a document permission | yes | Its folder tree. |
+| POST | `/api/v1/collections/{collection_id}/folders` | documents.edit_shared | yes | Create a folder. |
+| PATCH | `/api/v1/folders/{folder_id}` | documents.edit_shared | yes | Rename or move a folder. |
+| DELETE | `/api/v1/folders/{folder_id}` | documents.edit_shared | yes | Delete it; its content goes to the parent. |
+
+### Documents
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/documents` | read | yes | List documents. |
+| POST | `/api/v1/documents` | documents.write_own | yes | Create a Markdown document. |
+| POST | `/api/v1/documents/import` | documents.write_own | yes | Import a file (multipart). |
+| GET | `/api/v1/documents/review-counts` | read | yes | How many are due for review. |
+| GET | `/api/v1/documents/{doc_id}` | read | yes | One document with its text. |
+| PATCH | `/api/v1/documents/{doc_id}` | edit | yes | Change metadata. |
+| DELETE | `/api/v1/documents/{doc_id}` | edit | yes | Move to the trash. |
+| POST | `/api/v1/documents/{doc_id}/restore` | edit | yes | Take it out of the trash. |
+| PUT | `/api/v1/documents/{doc_id}/content` | edit | yes | Save the text as a new version. |
+| POST | `/api/v1/documents/{doc_id}/reviewed` | edit | yes | Record a review. |
+| POST | `/api/v1/documents/{doc_id}/reindex` | edit | yes | Index it again. |
+| GET | `/api/v1/documents/{doc_id}/original` | read | yes | The imported file. |
+| GET | `/api/v1/documents/{doc_id}/versions` | read | yes | Versions. |
+| GET | `/api/v1/documents/{doc_id}/versions/{number}` | read | yes | One version. |
+| POST | `/api/v1/documents/{doc_id}/versions/{number}/restore` | edit | yes | Save an earlier version as new. |
+| GET | `/api/v1/documents/{doc_id}/related` | read | yes | Documents sharing entities. |
+
+### Comments and sharing
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/documents/{doc_id}/comments` | read | yes | Comment threads. |
+| POST | `/api/v1/documents/{doc_id}/comments` | comments.write | yes | Comment. |
+| GET | `/api/v1/documents/{doc_id}/mentionable` | comments.write | yes | Users that can be mentioned. |
+| PATCH | `/api/v1/comments/{comment_id}` | comments.write | yes | Edit one's comment. |
+| DELETE | `/api/v1/comments/{comment_id}` | comments.write or comments.moderate | yes | Delete a comment. |
+| POST | `/api/v1/comments/{comment_id}/resolve` | comment or edit permission | yes | Resolve a thread. |
+| POST | `/api/v1/comments/{comment_id}/reopen` | comment or edit permission | yes | Reopen it. |
+| POST | `/api/v1/documents/{doc_id}/share-requests` | documents.share_own | yes | Ask to share a personal document. |
+| GET | `/api/v1/share-requests` | documents.share_own or documents.review | yes | Requests. |
+| GET | `/api/v1/share-requests/{request_id}` | documents.share_own or documents.review | yes | One request. |
+| POST | `/api/v1/share-requests/{request_id}/approve` | documents.review | yes | Approve. |
+| POST | `/api/v1/share-requests/{request_id}/reject` | documents.review | yes | Reject. |
+| POST | `/api/v1/share-requests/{request_id}/withdraw` | documents.share_own or documents.write_own | yes | Withdraw. |
+
+### Search and entities
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| POST | `/api/v1/search` | read | yes | Hybrid search. |
+| GET | `/api/v1/entities` | read | yes | Documents holding an entity. |
+| GET | `/api/v1/entities/types` | read | yes | Entity counts per type. |
+| GET | `/api/v1/entities/search` | read | yes | Find entities. |
+| GET | `/api/v1/entities/{type}/detail` | read | yes | One entity. |
+| GET | `/api/v1/documents/{doc_id}/entities` | read | yes | Entities of a document. |
+| POST | `/api/v1/documents/{doc_id}/entities/overrides` | entities.edit | yes | Add or remove one by hand. |
+| DELETE | `/api/v1/documents/{doc_id}/entities/overrides` | entities.edit | yes | Clear a correction. |
+
+### Exports
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/sessions/{session_id}/export` | sessions.use | yes | A session as Markdown or DOCX. |
+| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/export` | sessions.use | yes | One answer. |
+| GET | `/api/v1/sessions/{session_id}/export/meta` | sessions.use | yes | TLP banner for printing. |
+| GET | `/api/v1/documents/{doc_id}/export` | documents.read_shared or documents.write_own | yes | A document as Markdown. |
+
+### Providers
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/providers` | sessions.use | yes | Providers. |
+| PATCH | `/api/v1/providers/{provider_id}` | providers.manage | no | Configure a provider. |
+| POST | `/api/v1/providers/{provider_id}/test` | providers.manage | no | Check it now. |
+| GET | `/api/v1/providers/{provider_id}/models` | sessions.use | yes | Its models. |
+| POST | `/api/v1/providers/{provider_id}/models` | providers.manage | no | Add a model by hand. |
+| PATCH | `/api/v1/providers/{provider_id}/models/{model_id}` | providers.manage | no | Override name or capabilities. |
+| DELETE | `/api/v1/providers/{provider_id}/models/{model_id}` | providers.manage | no | Remove a model added by hand. |
+
+### Feedback and evaluation
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/feedback` | feedback.read | yes | Ratings. |
+| GET | `/api/v1/feedback/summary` | feedback.read | yes | Counts per model. |
+| GET | `/api/v1/evaluation/cases` | evaluation.read and documents.read_shared | yes | Cases. |
+| GET | `/api/v1/evaluation/cases/export` | evaluation.read and documents.read_shared | yes | Cases as YAML. |
+| GET | `/api/v1/evaluation/cases/{case_id}` | evaluation.read and documents.read_shared | yes | One case. |
+| POST | `/api/v1/evaluation/cases` | evaluation.manage and documents.read_shared | yes | Create a case. |
+| POST | `/api/v1/evaluation/cases/import` | evaluation.manage and documents.read_shared | yes | Import YAML (raw body). |
+| POST | `/api/v1/evaluation/cases/from-feedback` | evaluation.manage and documents.read_shared | yes | Draft a case from feedback. |
+| PATCH | `/api/v1/evaluation/cases/{case_id}` | evaluation.manage and documents.read_shared | yes | Change a case. |
+| DELETE | `/api/v1/evaluation/cases/{case_id}` | evaluation.manage and documents.read_shared | yes | Delete a case. |
+| POST | `/api/v1/evaluation/runs` | evaluation.manage and documents.read_shared | yes | Start a run (202). |
+| GET | `/api/v1/evaluation/runs` | evaluation.read and documents.read_shared | yes | Runs. |
+| GET | `/api/v1/evaluation/runs/{run_id}` | evaluation.read and documents.read_shared | yes | One run. |
+| DELETE | `/api/v1/evaluation/runs/{run_id}` | evaluation.manage and documents.read_shared | yes | Delete a finished run. |
+
+### Usage, audit and status
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/usage/me` | signed in | yes | One's own usage. |
+| GET | `/api/v1/usage` | usage.read | yes | Usage of the instance. |
+| GET | `/api/v1/usage/prices` | usage.read or providers.manage | yes | Price list. |
+| PUT | `/api/v1/usage/prices` | providers.manage | no | Replace it. |
+| GET | `/api/v1/usage/budgets` | usage.read or providers.manage | yes | Budgets. |
+| PUT | `/api/v1/usage/budgets` | providers.manage | no | Replace them. |
+| GET | `/api/v1/audit` | audit.read | no | The activity log. |
+| GET | `/api/v1/audit/actions` | audit.read | no | Values of its filters. |
+| GET | `/api/v1/status` | signed in | yes | State of the modules. |
+| GET | `/api/v1/status/history` | providers.manage or settings.manage | no | Past changes of state. |
