@@ -423,3 +423,13 @@
 .suggestion:hover {
   background: var(--tint-orange);
 }
+
+/* The run ended on a limit. */
+.limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 0;
+  color: var(--color-text-muted);
+}

@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useMe } from '../../api/auth';
+import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
-import type { ChatSession } from '../../api/types';
-import { useToast, type MenuItem } from '../../components';
+import { PERMISSIONS, type ChatSession } from '../../api/types';
+import { Dialog, useToast, type MenuItem } from '../../components';
 import { t } from '../../i18n';
 import { ExportSessionDialog } from '../export/ExportSessionDialog';
 import { openPrintTab, sessionPrintPath } from '../export/links';
@@ -17,6 +17,8 @@ import { useChatSession } from './queries';
 import { SessionSettingsDialog } from './settings/SessionSettingsDialog';
 import { ShareDialog } from './ShareDialog';
 import { SaveAsTemplate } from '../templates/SaveAsTemplate';
+import { ToolApprovals } from './tools/ToolApprovals';
+import { VerdictDialog } from './tools/VerdictDialog';
 
 interface ItemOptions {
   /** Leave out "Apri" (the session is already open). */
@@ -44,7 +46,10 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const suggestionsOffered = useMe()?.suggestions_enabled === true;
+  const { me, has } = usePermissions();
+  const suggestionsOffered = me?.suggestions_enabled === true;
+  const [judging, setJudging] = useState<ChatSession | null>(null);
+  const [reviewing, setReviewing] = useState<ChatSession | null>(null);
   const [renaming, setRenaming] = useState<ChatSession | null>(null);
   const [deleting, setDeleting] = useState<ChatSession | null>(null);
   const [sharing, setSharing] = useState<ChatSession | null>(null);
@@ -135,6 +140,21 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
       },
     );
     list.push(...(options.before ?? []));
+    // Not the owner's alone: whoever may write in the session.
+    if (session.my_level !== 'read') {
+      list.push({
+        id: 'verdict',
+        label: t('tools.verdict.set'),
+        onSelect: () => setJudging(session),
+      });
+      if (has(PERMISSIONS.sessionsToolsApprove)) {
+        list.push({
+          id: 'approvals',
+          label: t('tools.approvals.action'),
+          onSelect: () => setReviewing(session),
+        });
+      }
+    }
     if (session.owned) {
       list.push(
         {
@@ -234,6 +254,14 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
       <ExportSessionDialog session={exporting} onClose={() => setExporting(null)} />
       <SessionLabelsDialog session={labelling} onClose={() => setLabelling(null)} />
       <SessionSettingsDialog session={configuring} onClose={() => setConfiguring(null)} />
+      {judging ? <VerdictDialog sessionId={judging.id} onClose={() => setJudging(null)} /> : null}
+      <Dialog
+        open={reviewing !== null}
+        onClose={() => setReviewing(null)}
+        title={t('tools.approvals.action')}
+      >
+        {reviewing ? <ToolApprovals sessionId={reviewing.id} /> : null}
+      </Dialog>
       {templating ? (
         <SaveAsTemplate session={templating} onClose={() => setTemplating(null)} />
       ) : null}

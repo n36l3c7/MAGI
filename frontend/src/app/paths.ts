@@ -19,6 +19,7 @@ export const paths = {
   statusEvaluation: '/stato/valutazione',
   statusUsage: '/stato/consumi',
   statusSettings: '/stato/impostazioni',
+  statusTools: '/stato/strumenti',
   profileUsage: '/profilo/consumi',
   profileKeys: '/profilo/chiavi',
   account: '/account',

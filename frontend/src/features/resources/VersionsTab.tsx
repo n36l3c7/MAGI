@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { documentsApi } from '../../api/resources';
@@ -131,7 +132,12 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
   const invalidate = useInvalidateDocuments();
   const [restoring, setRestoring] = useState<number | null>(null);
   const [offset, setOffset] = useState(0);
-  const [viewing, setViewing] = useState<number | null>(null);
+  // A link to one version (`?version=2`) opens it.
+  const [params] = useSearchParams();
+  const linked = Number(params.get('version'));
+  const [viewing, setViewing] = useState<number | null>(
+    Number.isInteger(linked) && linked > 0 ? linked : null,
+  );
   const [picked, setPicked] = useState<number[]>([]);
   const [comparing, setComparing] = useState<[number, number] | null>(null);
   const menu = useContextMenu<DocumentVersion>();

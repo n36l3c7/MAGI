@@ -4,6 +4,7 @@ import { it } from '../../i18n';
 const REASONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'api_key.revoked': it.team.audit.revocationReasons,
   'attachment.unsent_removed': it.team.audit.unsentRemovalReasons,
+  'tool_approval.revoked': it.team.audit.approvalRevocationReasons,
 };
 
 /** One line of an audit event's details: `key: value` as plain text. */

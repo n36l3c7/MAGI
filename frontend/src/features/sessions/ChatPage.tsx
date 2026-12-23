@@ -521,6 +521,11 @@ function ChatView({ sessionId }: { sessionId: string }) {
                 stream.start({ kind: 'regenerate', answerId });
               },
               onCompare: setCompareFor,
+              onContinue: (answerId) => {
+                clearErrors();
+                setCompare(null);
+                stream.start({ kind: 'continue', answerId });
+              },
               onActivate: activate,
               compareId: compare?.id ?? null,
               onCloseCompare: () => setCompare(null),

@@ -76,6 +76,16 @@ export const SESSION_ERROR_CODES: Record<string, StringKey> = {
   image_invalid: 'sessions.errors.imageInvalid',
   invalid_tlp: 'sessions.errors.invalidTlp',
   tlp_too_low: 'sessions.errors.tlpTooLow',
+  already_decided: 'tools.errors.alreadyDecided',
+  arguments_changed: 'tools.errors.argumentsChanged',
+  tool_call_not_found: 'tools.errors.callNotFound',
+  unknown_option: 'tools.errors.unknownOption',
+  approval_not_found: 'tools.errors.approvalNotFound',
+  nothing_to_continue: 'tools.errors.nothingToContinue',
+  step_not_found: 'tools.errors.stepNotFound',
+  answer_withheld: 'tools.errors.answerWithheld',
+  destructive_tool: 'tools.errors.destructiveTool',
+  tool_call_withheld: 'tools.errors.toolCallWithheld',
   [ErrorCode.network]: 'sessions.errors.network',
 };
 
@@ -106,6 +116,10 @@ export function streamErrorText(kind: string | null | undefined): string {
       return t('sessions.streamErrors.access_revoked');
     case 'interrupted':
       return t('sessions.streamErrors.interrupted');
+    case 'budget_exceeded':
+      return t('tools.streamErrors.budgetExceeded');
+    case 'no_answer':
+      return t('tools.streamErrors.noAnswer');
     case 'unknown':
       return t('sessions.streamErrors.unknown');
     default:

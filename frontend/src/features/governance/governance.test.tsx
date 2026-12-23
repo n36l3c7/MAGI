@@ -342,6 +342,7 @@ describe('Stato tabs', () => {
     expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
       'Stato',
       'Impostazioni',
+      'Strumenti',
     ]);
     third.unmount();
 
@@ -351,6 +352,7 @@ describe('Stato tabs', () => {
       'Stato',
       'Consumi',
       'Impostazioni',
+      'Strumenti',
     ]);
   });
 

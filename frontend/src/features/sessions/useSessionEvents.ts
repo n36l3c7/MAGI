@@ -79,6 +79,16 @@ export function useSessionEvents(sessionId: Uuid) {
         case 'answer.done':
         case 'answer.error':
           if (messageId) void settle(messageId);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.pendingCalls });
+          break;
+        case 'answer.confirmation_wanted':
+        case 'answer.confirmation_decided':
+        case 'answer.question':
+        case 'answer.question_answered':
+          void queryClient.invalidateQueries({ queryKey: queryKeys.pendingCalls });
+          break;
+        case 'answer.verdict':
+          void queryClient.invalidateQueries({ queryKey: queryKeys.verdict(sessionId) });
           break;
         case 'revoked':
           revoke();

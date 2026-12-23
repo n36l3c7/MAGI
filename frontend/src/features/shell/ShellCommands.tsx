@@ -87,6 +87,11 @@ export function ShellCommands() {
       keywords: ['impostazioni', 'configurazione', 'parametri'],
     },
     {
+      path: paths.statusTools,
+      label: t('tools.admin.palette'),
+      keywords: ['strumenti', 'tool', 'conferma'],
+    },
+    {
       path: paths.profileUsage,
       label: t('governance.palette.myUsage'),
       keywords: ['consumi', 'miei', 'token', 'costi'],

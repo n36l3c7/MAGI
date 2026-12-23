@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
+import { usePermissions } from '../../../api/auth';
 import { queryKeys } from '../../../api/keys';
 import { sessionsApi } from '../../../api/resources';
-import type { ChatSession, ChatSessionUpdate } from '../../../api/types';
-import { Button, Dialog, FormError } from '../../../components';
+import { PERMISSIONS, type ChatSession, type ChatSessionUpdate } from '../../../api/types';
+import { Button, Dialog, FormError, Switch } from '../../../components';
 import { t } from '../../../i18n';
 import { apiErrorText } from '../errors';
 import { ProviderModelPicker } from '../ProviderModelPicker';
@@ -44,6 +45,22 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
   const canReason = models.data?.find((m) => m.id === model)?.reasoning === true;
   const shownLanguage = language === undefined ? (session.answer_language ?? null) : language;
   const shownReasoning = reasoning ?? session.reasoning === 'on';
+  const { me, has } = usePermissions();
+  const [autonomy, setAutonomy] = useState<boolean | undefined>(undefined);
+  const shownAutonomy = autonomy ?? session.autonomy === true;
+  // Switching it off needs no permission; switching it on does.
+  const cannotTurnOn = !has(PERMISSIONS.sessionsAutonomy) && session.autonomy !== true;
+  const limits =
+    me?.tool_steps_manual !== undefined &&
+    me.tool_steps_default !== undefined &&
+    me.tool_steps_investigation !== undefined
+      ? {
+          manual: me.tool_steps_manual,
+          standard: me.tool_steps_default,
+          investigation: me.tool_steps_investigation,
+          floor: me.verdict_confidence_floor ?? 0,
+        }
+      : null;
 
   const save = useMutation({
     mutationFn: (body: ChatSessionUpdate) => sessionsApi.update(session.id, body),
@@ -70,6 +87,9 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
         if (reasoning !== undefined && reasoning !== (session.reasoning === 'on')) {
           body.reasoning = reasoning ? 'on' : 'off';
         }
+        if (autonomy !== undefined && autonomy !== (session.autonomy === true)) {
+          body.autonomy = autonomy;
+        }
         if (Object.keys(body).length === 0) onClose();
         else save.mutate(body);
       }}
@@ -87,6 +107,19 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
         onReasoning={setReasoning}
         model={`${provider} · ${model}`}
         canReason={canReason}
+      />
+      <Switch
+        label={t('tools.autonomy.label')}
+        hint={[
+          t('tools.autonomy.explain'),
+          limits ? t('tools.autonomy.numbers', limits) : null,
+          cannotTurnOn ? t('tools.autonomy.noPermission') : null,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        checked={shownAutonomy}
+        disabled={cannotTurnOn}
+        onChange={(event) => setAutonomy(event.target.checked)}
       />
       <FormError>{save.isError ? apiErrorText(save.error) : null}</FormError>
       <div className={styles.buttons}>

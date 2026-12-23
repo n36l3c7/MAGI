@@ -34,6 +34,8 @@ import labelStyles from './labels/labels.module.css';
 import { apiErrorText } from './errors';
 import { newSessionPath, sessionPath } from './links';
 import { SearchModeSwitch, type SearchMode } from './SearchModeSwitch';
+import { usePendingBadges } from './tools/usePendingCalls';
+import { VerdictMark } from './tools/VerdictStamp';
 import { useSessionMenu } from './useSessionMenu';
 import styles from './SessionListPage.module.css';
 
@@ -63,6 +65,7 @@ export function SessionListPage() {
   const rowMenu = useContextMenu<ChatSession>();
   const actions = useSessionMenu();
   const labels = useSessionLabels();
+  const pending = usePendingBadges();
   const [label, setLabel] = useState<string | null>(null);
   const [onlyPinned, setOnlyPinned] = useState(false);
   const [managing, setManaging] = useState(false);
@@ -138,6 +141,8 @@ export function SessionListPage() {
             </Badge>
           ) : null}
           {s.archived_at ? <Badge tone="muted">{t('sessions.list.archived')}</Badge> : null}
+          {pending.has(s.id) ? <Badge tone="solid">{pending.get(s.id)}</Badge> : null}
+          {s.verdict ? <VerdictMark verdict={s.verdict} origin={s.verdict.set_by} /> : null}
           {(s.labels ?? []).map((l) => (
             <span key={l.id} className={labelStyles.chip}>
               {l.name}

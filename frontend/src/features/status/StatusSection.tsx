@@ -6,6 +6,7 @@ import { ConsumiTab, SettingsTab } from '../governance';
 import { EvaluationTab, FeedbackTab } from '../quality';
 import { StatusBoard } from './StatusPage';
 import { StatusFrame } from './StatusFrame';
+import { ToolsTab } from './ToolsTab';
 
 /** Stato and its tabs: the board, the feedback review and the evaluation. */
 export function StatusPage() {
@@ -48,6 +49,16 @@ export function StatusPage() {
           <RequireRoute path={paths.statusSettings}>
             <StatusFrame active="settings" intro={t('governance.settings.description')}>
               <SettingsTab />
+            </StatusFrame>
+          </RequireRoute>
+        }
+      />
+      <Route
+        path="strumenti"
+        element={
+          <RequireRoute path={paths.statusTools}>
+            <StatusFrame active="tools" intro={t('tools.admin.intro')}>
+              <ToolsTab />
             </StatusFrame>
           </RequireRoute>
         }

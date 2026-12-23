@@ -10,7 +10,9 @@ export type TurnRequest =
   | { kind: 'regenerate'; answerId: Uuid }
   /** `attachmentIds` left out: the same files as before. */
   | { kind: 'edit'; questionId: Uuid; content: string; attachmentIds?: readonly Uuid[] }
-  | { kind: 'compare'; answerId: Uuid; provider: string; model: string };
+  | { kind: 'compare'; answerId: Uuid; provider: string; model: string }
+  /** Goes on from an answer that a limit ended. */
+  | { kind: 'continue'; answerId: Uuid };
 
 export interface TurnHooks {
   onAccepted?: () => void;
@@ -45,6 +47,8 @@ function endpoint(sessionId: Uuid, request: TurnRequest): [string, unknown] {
           ...(request.attachmentIds ? { attachment_ids: request.attachmentIds } : {}),
         },
       ];
+    case 'continue':
+      return [`${messages}/${request.answerId}/continue`, undefined];
     case 'compare':
       return [
         `${messages}/${request.answerId}/compare`,

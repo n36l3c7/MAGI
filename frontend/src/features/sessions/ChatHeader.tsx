@@ -13,6 +13,7 @@ import { personName } from '../../lib/person';
 import { apiErrorText } from './errors';
 import { ProviderModelPicker } from './ProviderModelPicker';
 import { useSources } from './queries';
+import { SessionVerdict } from './tools/VerdictStamp';
 import { useSessionMenu } from './useSessionMenu';
 import styles from './ChatHeader.module.css';
 import templateStyles from '../templates/Templates.module.css';
@@ -157,6 +158,7 @@ export function ChatHeader({
           ) : null}
         </p>
       </div>
+      <SessionVerdict sessionId={session.id} canSet={session.my_level !== 'read'} />
       {session.visibility === 'shared' ? (
         <Badge className={styles.pill}>
           {t('sessions.list.shared')}

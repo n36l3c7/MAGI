@@ -6,8 +6,11 @@ export const isTlpExclusion = (entry: AtFieldExcluded) => entry.reason === 'tlp'
 /** An attachment kept from the provider, with the turns built from it (asker only). */
 export const isAttachmentExclusion = (entry: AtFieldExcluded) => entry.reason === 'attachment_tlp';
 
+/** A tool not offered to the provider. */
+export const isToolExclusion = (entry: AtFieldExcluded) => entry.reason === 'tool';
+
 export const isCollectionExclusion = (entry: AtFieldExcluded) =>
-  !isTlpExclusion(entry) && !isAttachmentExclusion(entry);
+  !isTlpExclusion(entry) && !isAttachmentExclusion(entry) && !isToolExclusion(entry);
 
 export function attachmentExclusionText(entry: AtFieldExcluded): string {
   return t('sessions.attachments.excluded', {
