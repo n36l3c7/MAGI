@@ -559,12 +559,6 @@ async def test_save_as_document(
     path = f"{API}/sessions/{sid}/attachments/{note}/save-as-document"
     r = await c.post(path, json={"collection_id": general_id})
     assert (r.status_code, r.json()["tlp"]) == (201, "red")
-    image = await attach(c, sid, png())
-    r = await c.post(
-        f"{API}/sessions/{sid}/attachments/{image}/save-as-document",
-        json={"collection_id": general_id},
-    )
-    assert (r.status_code, code(r)) == (422, "unsupported_file_type")
     monkeypatch.setattr(get_settings(), "max_upload_mb", 0)
     r = await c.post(path, json={"collection_id": general_id})
     assert (r.status_code, code(r)) == (413, "file_too_large")

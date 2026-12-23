@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.models import User
+from magi.config import get_settings
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.test_orchestrator_api import ask, new_session
@@ -146,7 +147,9 @@ async def test_deleted_with_the_user_and_ownerless_sessions_carry_no_content(
     boss: AsyncClient,
     bob_user: User,
     db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "deleted_user_days", 0)
     sid = await new_session(bob)
     await ask(bob, sid, "BOBQUESTION")
     await share(bob, sid)

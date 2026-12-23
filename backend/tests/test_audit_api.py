@@ -1,6 +1,6 @@
 """Audit log endpoint and its read-only guarantee."""
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from httpx import AsyncClient
@@ -87,7 +87,15 @@ async def test_newest_first_paginated_and_filtered(
     assert await count(to=end) == 3
     assert await count(**{"from": start, "to": end}) == 2
     assert (await c.get("/api/v1/audit", params={"actor_id": "nope"})).status_code == 422
-    assert (await c.get("/api/v1/audit", params={"from": "yesterday-ish"})).status_code == 422
+    for bound in ("from", "to"):
+        for wrong in ("yesterday-ish", "2026-02-30", "1700000000"):
+            r = await c.get("/api/v1/audit", params={bound: wrong})
+            assert (r.status_code, r.json()["detail"]["code"]) == (422, "invalid_date"), wrong
+    # A date is the whole day, at both ends.
+    first, last = (datetime.fromisoformat(v).astimezone(UTC).date() for v in (start, end))
+    assert await count(**{"from": str(first), "to": str(last)}) >= 2
+    assert await count(to=str(first - timedelta(days=2))) == 0
+    assert await count(**{"from": str(last + timedelta(days=2))}) == 0
     assert (await c.get("/api/v1/audit", params={"limit": 500})).status_code == 422
 
 

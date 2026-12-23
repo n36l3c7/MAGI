@@ -1,7 +1,10 @@
 """Deleting a user. Negative cases: nobody gains sight of what was theirs alone (documents,
 notes, private sessions, answers built on them), nobody deletes themselves, the last
 administrator or somebody with more rights, no key does it, and nothing happens without
-proving who asks."""
+proving who asks.
+
+Here nothing is kept (``MAGI_DELETED_USER_DAYS=0``): the deletion purges at once. What
+happens while the material is kept: ``test_user_retention``."""
 
 import json
 import os
@@ -19,6 +22,7 @@ from magi.casper import accounts, deps, user_deletion
 from magi.casper.clock import FakeClock
 from magi.casper.models import User
 from magi.casper.routes import users
+from magi.config import get_settings
 from magi.melchior import storage
 from tests.conftest import DEFAULT_PASSWORD, AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
@@ -31,6 +35,12 @@ from tests.test_orchestrator_api import KERBEROS
 from tests.test_search import make_doc
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("fake_provider", "fake_embedder")]
+
+
+@pytest.fixture(autouse=True)
+def nothing_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "deleted_user_days", 0)
+
 
 USAGE = "SELECT count(*) FROM usage_events WHERE user_id = :u"
 SECRET = "PRIVATECANARY"  # noqa: S105
@@ -125,6 +135,7 @@ async def test_everything_private_goes_and_shared_work_stays(
         "active_keys": 1,
         "mfa_required": False,
         "password_required": True,
+        "retention_days": 0,
     }
     r = await delete(boss, ann_user)
     assert r.status_code == 204, r.text

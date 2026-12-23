@@ -1,5 +1,6 @@
 """What happens around the deletion of a user: requests that cross it, files that cannot be
-removed, sessions left without an owner, the name in what the model was told.
+removed, sessions left without an owner, the name in what the model was told. Nothing is kept
+here, unless a test says so (see ``test_user_retention``).
 
 Negative cases: nothing of a deleted user survives a request that was under way; no answer
 becomes readable because a session changes owner, and those built on what was the deleted
@@ -34,6 +35,7 @@ from magi.casper.routes import (
     messages,
     session_templates,
 )
+from magi.config import get_settings
 from magi.melchior import service, storage
 from magi.orchestrator import store
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
@@ -46,6 +48,12 @@ from tests.test_search import make_doc
 from tests.test_user_deletion import PASSWORD, SECRET, code, delete, one, upload
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("fake_provider", "fake_embedder")]
+
+
+@pytest.fixture(autouse=True)
+def nothing_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "deleted_user_days", 0)
+
 
 Act = Callable[[AsyncClient, dict[str, str]], Awaitable[Response]]
 
@@ -752,7 +760,9 @@ async def test_becoming_the_owner_shows_nothing_that_was_withheld(
     assert [m["content"] for m in items[1::2]] == ["", "OWNANSWER [S1]"]
 
 
-async def test_a_running_answer_is_withheld_from_the_moment_of_the_transfer(
+@pytest.mark.parametrize("days", [0, 30], ids=["purged at once", "kept"])
+async def test_a_running_answer_is_shown_whatever_happens_to_the_owner(
+    days: int,
     app: Any,
     make_user: MakeUser,
     client_for: ClientFor,
@@ -760,15 +770,23 @@ async def test_a_running_answer_is_withheld_from_the_moment_of_the_transfer(
     db_session: AsyncSession,
     general_id: str,
     fake_provider: FakeProvider,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Dan's answer uses a pinned document of ann, who makes it personal and is deleted while
-    he is being answered: its text is not saved with the answer, and who listens stops."""
+    he is being answered: everybody in the session reads it to the end and afterwards, as if
+    she were still there. The document itself is nobody's to see, and the answer before it,
+    already written, is withheld."""
+    monkeypatch.setattr(get_settings(), "deleted_user_days", days)
     boss = await client_for(await make_user("boss", role="admin"))
     ann_user, dan_user = await make_user("ann", role="editor"), await make_user("dan")
     bob_user, cid_user = await make_user("bob"), await make_user("cid")
     ann = await client_for(ann_user)
     did = await make_doc(
-        ann, general_id, "DOCCANARY pinned text", title="DOCCANARY", visibility="shared"
+        ann,
+        general_id,
+        f"DOCCANARY pinned text {IP}",
+        title="DOCCANARY",
+        visibility="shared",
     )
     sid = await new_session(ann)
     await invite(ann, sid, dan_user, "write")
@@ -776,7 +794,12 @@ async def test_a_running_answer_is_withheld_from_the_moment_of_the_transfer(
         await invite(ann, sid, reader, "read")
     r = await ann.put(f"{API}/sessions/{sid}/sources/{did}", json={"state": "pinned"})
     assert r.status_code == 200, r.text
-    fake_provider.deltas, fake_provider.hang_after = ["FIRSTCANARY ", "LASTCANARY [S1]"], 1
+    fake_provider.deltas = ["EARLIERANSWER [S1]"]
+    before = dict(await ask(await client_for(dan_user), sid, "before"))["done"]
+    assert before["citations"][0]["document_id"] == did and before["context"]["cited"] == 1
+    whole = f"FIRSTCANARY ANSWERCANARY {IP} [S1]"
+    fake_provider.deltas = ["FIRSTCANARY ", f"ANSWERCANARY {IP} [S1]"]
+    fake_provider.hang_after = 1
     async with live(app) as room:
         listening = await room.open(sid, await auth_headers(bob_user))
         post = room.post(sid, await auth_headers(dan_user), "a question")
@@ -785,31 +808,50 @@ async def test_a_running_answer_is_withheld_from_the_moment_of_the_transfer(
         assert "DOCCANARY" in repr(fake_provider.requests[-1])
         r = await ann.patch(f"{API}/documents/{did}", json={"visibility": "personal"})
         assert r.status_code == 200, r.text
-        # Ann had accepted that for those she shared with.
-        early = await room.open(sid, await auth_headers(cid_user))
-        await wait_for(early, "answer.snapshot")
-        assert b"FIRSTCANARY" in bytes(early.body)
         assert (await delete(boss, ann_user)).status_code == 204
         late = await room.open(sid, await auth_headers(cid_user))
-        assert late.status == 200 and b"CANARY" not in bytes(late.body)
+        await wait_for(late, "answer.snapshot")
         await anyio.sleep(0.2)
         fake_provider.release.set()
         with anyio.fail_after(5):
             await post.finished.wait()
-        for call in (listening, early, late):
-            assert b"LASTCANARY" not in bytes(call.body)
+        for call in (listening, late):
+            await wait_for(call, "answer.done")
+            shown = bytes(call.body)
+            assert b"FIRSTCANARY" in shown and b"ANSWERCANARY" in shown
+            assert b"DOCCANARY" not in shown and not of(call, "answer.withheld")
+        # Nor is it named to dan, who asked, when his answer ends.
+        (done,) = of(post, "done")
+        assert done["citations"] == [] and done["context"]["cited"] == 0
+        for word in ("DOCCANARY", did):
+            assert word not in str(done)
+        written = bytes(post.body)
+        told = written[written.index(b"FIRSTCANARY") :]
+        assert b"DOCCANARY" not in told and did.encode() not in told
+    assert await owner_of(db_session, sid) == dan_user.id
     mid = await answer_id(db_session, sid)
-    saved = "SELECT count(*) FROM message_context_items WHERE message_id = :m"
-    assert await one(db_session, saved, m=mid) == 0
-    saved = "SELECT system_prompt || user_turn FROM message_contexts WHERE message_id = :m"
-    assert "CANARY" not in str(await one(db_session, saved, m=mid))
-    used = "SELECT document_id FROM message_provenance WHERE message_id = :m"
+    used = "SELECT DISTINCT document_id FROM message_provenance WHERE message_id = :m"
     assert str(await one(db_session, used, m=mid)) == did
-    status = "SELECT status || content FROM messages WHERE id = :m"
-    assert await one(db_session, status, m=mid) == "completeFIRSTCANARY LASTCANARY [S1]"
-    for user in (dan_user, bob_user):
-        answer = (await (await client_for(user)).get(f"{API}/sessions/{sid}/messages")).json()
-        assert answer["items"][1]["redacted"] and answer["items"][1]["content"] == ""
+    if not days:  # nothing of her text is saved with it
+        saved = "SELECT count(*) FROM message_context_items WHERE message_id = :m"
+        assert await one(db_session, saved, m=mid) == 0
+        saved = "SELECT system_prompt || user_turn FROM message_contexts WHERE message_id = :m"
+        assert "CANARY" not in str(await one(db_session, saved, m=mid))
+    for user in (dan_user, bob_user, cid_user):
+        c = await client_for(user)
+        items = (await c.get(f"{API}/sessions/{sid}/messages")).json()["items"]
+        assert [(m["content"], m["redacted"]) for m in items[1::2]] == [("", True), (whole, False)]
+        found = (await c.get(f"{API}/sessions/search", params={"q": "ANSWERCANARY"})).json()
+        assert found["total"] == 1
+        for path in (f"messages/{mid}/context", f"sessions/{sid}/sources", "documents"):
+            r = await c.get(f"{API}/{path}")
+            assert "DOCCANARY" not in r.text and did not in r.text, path
+        assert (await c.get(f"{API}/documents/{did}")).status_code == 404
+    # It does not go back to a model: whoever asks may not read what it was made from.
+    dan = await client_for(dan_user)
+    fake_provider.deltas, fake_provider.hang_after = ["later"], None
+    await ask(dan, sid, "and now")
+    assert "CANARY" not in repr(fake_provider.requests[-1])
 
 
 async def test_the_sweep_erases_a_context_saved_after_the_deletion(
@@ -996,7 +1038,7 @@ async def test_emptied_documents_do_not_keep_a_collection(
     await invite(bob, sid, cid_user, "read")
     await ann.patch(f"{API}/documents/{did}", json={"visibility": "personal"})
     r = await boss.delete(f"{API}/collections/{old}")
-    assert (r.status_code, code(r)) == (409, "collection_not_empty")
+    assert (r.status_code, code(r)) == (409, "collection_held")
     assert (await delete(boss, ann_user)).status_code == 204
     r = await boss.delete(f"{API}/collections/{old}")
     assert r.status_code == 204, r.text

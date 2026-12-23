@@ -691,7 +691,7 @@ async def bad(db):
 
 SESSION_ACCESS_MODULE = "casper/session_access.py"
 SESSION_PREDICATES = frozenset(
-    {"readable_by", "owned_by", "shared_with", "of_deleted_owner", "load"}
+    {"readable_by", "owned_by", "shared_with", "of_deleted_owner", "retained", "load"}
 )
 SESSION_MODELS = frozenset({"ChatSession", "SessionMember"})
 

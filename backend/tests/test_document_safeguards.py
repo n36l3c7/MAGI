@@ -215,6 +215,7 @@ async def test_audit_hides_personal_document_events_from_other_auditors(
         "kind": "native",
         "visibility": "personal",
         "collection_id": general_id,
+        "folder_id": None,
         "personal": True,
     }
     # No entity ids or content hashes are stored.
