@@ -16,12 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.casper import permissions
 from magi.casper.models import User
 from magi.casper.routes import nik as routes
-from magi.integrations import playbooks
+from magi.integrations import nik, playbooks
 from magi.orchestrator import pipeline
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.helpers import set_locality
-from tests.mock_nik import HOSTILE, URL, MockNik, served
+from tests.mock_nik import HOSTILE, KEY, URL, MockNik, served
 from tests.nik_helpers import API, NIK, ok, set_up
 from tests.test_api_keys import new_key, with_key  # noqa: F401  (a fixture)
 from tests.test_orchestrator_api import new_session, shared_doc
@@ -761,7 +761,10 @@ async def test_members_follow_the_rule_and_the_mapping(
     )
     assert [(r[0], r[1]) for r in rows] == [(mapped.id, "write")]
     await scene.db.commit()
-    # Who may not use Nik from here is not let in by being its assignee there.
+    # Who may not use Nik from here is not let in by being its assignee there, nor by following.
+    await ok(await scene.boss.patch(NIK, json={"add_followers": True}))
+    blind = [p for p in FOLLOWER if p != "integrations.nik.use"]
+    await make_user("fay", permissions=[*blind, "integrations.nik.sessions.follow"])
     await scene.db.execute(
         text(
             "UPDATE roles SET permissions = array_remove(permissions, 'integrations.nik.use') "
@@ -771,12 +774,16 @@ async def test_members_follow_the_rule_and_the_mapping(
     )
     await scene.db.commit()
     sid = (await scene.start(playbook_step_id="a2"))["session_id"]
-    count = await scene.db.execute(
-        text("SELECT count(*) FROM session_members WHERE session_id = :s"), {"s": sid}
+    names = await scene.db.execute(
+        text(
+            "SELECT u.username FROM session_members m JOIN users u ON u.id = m.user_id "
+            "WHERE m.session_id = :s"
+        ),
+        {"s": sid},
     )
-    assert count.scalar_one() == 0
+    assert {n for (n,) in names} == {"boss", "eve"}
     await scene.db.commit()
-    await ok(await scene.boss.patch(NIK, json={"add_assignee": False}))
+    await ok(await scene.boss.patch(NIK, json={"add_assignee": False, "add_followers": False}))
     sid = (await scene.start(playbook_step_id="b"))["session_id"]
     rows = await scene.db.execute(
         text("SELECT user_id FROM session_members WHERE session_id = :s"), {"s": sid}
@@ -951,3 +958,123 @@ async def test_what_is_made_from_the_session_keeps_the_tlp_of_the_incident(
         text("SELECT tlp FROM documents WHERE title = 'Saved'"),
     )
     assert tlp.scalar_one() == "red", saved
+
+
+async def test_a_tlp_raised_after_the_last_question_counts_for_what_leaves(
+    scene: Scene, general_id: str
+) -> None:
+    """Nothing is asked in the session any more: the export, the document and the answer Nik
+    reads have the TLP the incident has now, and what is stored follows."""
+    await grant(scene, "documents.write_own")
+    scene.fake.script = lambda _: "ok"
+    started = await scene.start()
+    assert (await scene.until(started["run_id"], "done"))["tlp"] == "amber"
+    url = f"{API}/sessions/{started['session_id']}"
+    body = {"title": "Saved", "collection_id": general_id}
+
+    async def raised(path: str) -> Any:
+        """The answer once the incident is red, from a session stored as amber."""
+        await scene.db.execute(text("UPDATE integration_sessions SET tlp = 'amber'"))
+        await scene.db.commit()
+        if path == "poll":
+            return (await scene.run(started["run_id"]))["tlp"]
+        if path == "save":
+            r = await scene.service.post(f"{url}/save-as-document", json=body)
+            return (await ok(r, 201))["tlp"]
+        r = await scene.service.get(f"{url}/{path}")
+        assert r.status_code == 200, r.text
+        return r.json()["tlp"] if path.endswith("meta") else r.text
+
+    assert "- TLP: AMBER" in await raised("export")
+    scene.mock.incidents["inc-1"]["tlp"] = "red"
+    for path in ("poll", "save", "export/meta"):
+        assert await raised(path) == "red", path
+        assert await stored_tlp(scene) == "red", path
+    assert "- TLP: RED" in await raised("export") and await stored_tlp(scene) == "red"
+    # Lowered there, it stays.
+    scene.mock.incidents["inc-1"]["tlp"] = "clear"
+    assert (await scene.run(started["run_id"]))["tlp"] == "red"
+
+
+async def test_what_leaves_while_nik_does_not_answer_is_red(scene: Scene, general_id: str) -> None:
+    await grant(scene, "documents.write_own")
+    scene.fake.script = lambda _: "ok"
+    started = await scene.start()
+    await scene.until(started["run_id"], "done")
+    url = f"{API}/sessions/{started['session_id']}"
+    scene.mock.answers["GET", "/api/incidents/inc-1"] = httpx2.ConnectError("x")
+    body = {"title": "Saved", "collection_id": general_id}
+    saved = await ok(await scene.service.post(f"{url}/save-as-document", json=body), 201)
+    assert saved["tlp"] == "red"
+    assert (await ok(await scene.service.get(f"{url}/export/meta")))["tlp"] == "red"
+    assert (await scene.run(started["run_id"]))["tlp"] == "red"
+    # Not known is not raised: once it answers, it is what it says.
+    assert await stored_tlp(scene) == "amber"
+    del scene.mock.answers["GET", "/api/incidents/inc-1"]
+    assert (await scene.run(started["run_id"]))["tlp"] == "amber"
+
+
+async def test_who_may_not_read_the_session_makes_nobody_ask_nik(
+    scene: Scene, make_user: MakeUser, client_for: ClientFor, general_id: str
+) -> None:
+    scene.fake.script = lambda _: "ok"
+    started = await scene.start()
+    await scene.until(started["run_id"], "done")
+    other = await client_for(await make_user("other", role="editor"))
+    scene.mock.requests.clear()
+    url = f"{API}/sessions/{started['session_id']}"
+    body = {"title": "Saved", "collection_id": general_id}
+    assert (await other.get(f"{url}/export")).status_code == 404
+    assert (await other.get(f"{url}/export/meta")).status_code == 404
+    assert (await other.post(f"{url}/save-as-document", json=body)).status_code == 404
+    assert scene.mock.requests == []
+
+
+async def test_another_address_ends_the_runs_and_leaves_the_sessions_behind(scene: Scene) -> None:
+    scene.fake.turns = [[call("ask_user", question="Which?", options=["A", "B"])], "never"]
+    started = await scene.start()
+    await scene.until(started["run_id"], "waiting")
+    change = {"base_url": "https://elsewhere.test", "api_key": "nik_another_key"}
+    await ok(await scene.boss.patch(NIK, json=change))
+    with anyio.fail_after(10):
+        while await status_of(scene, started["run_id"]) == "streaming":  # noqa: ASYNC110
+            await anyio.sleep(0.02)
+    assert await status_of(scene, started["run_id"]) == "cancelled"
+
+    sid = started["session_id"]
+    scene.mock.requests.clear()
+    chat = await ok(await scene.service.get(f"{API}/sessions/{sid}"))
+    assert chat["incident"]["number"] == "1" and chat["incident"]["web_url"] is None
+    assert chat["integration"]["incident_url"] is None
+    # The same id is that of another incident there: never asked for.
+    out = await ok(await scene.service.get(f"{API}/sessions/{sid}/export/meta"))
+    assert out["tlp"] == "red"
+    assert (await scene.key.get(f"{NIK}/runs/{started['run_id']}")).status_code == 404
+    r = await scene.key.post(
+        f"{NIK}/sessions/{sid}/questions",
+        json={"question": "And now?", "playbook_run_id": "run-1", "playbook_step_id": "b"},
+    )
+    assert (r.status_code, code(r)) == (404, "session_not_found")
+    # Nor after the address is what it was.
+    back = {"base_url": URL, "api_key": KEY, "enabled": True}
+    await ok(await scene.boss.patch(NIK, json=back))
+    out = await ok(await scene.service.get(f"{API}/sessions/{sid}/export/meta"))
+    assert out["tlp"] == "red" and scene.mock.requests == []
+
+
+async def test_an_address_changed_while_a_session_starts_starts_none(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = nik.read_incident
+
+    async def slow(*args: Any, **kwargs: Any) -> Any:
+        found = await real(*args, **kwargs)
+        change = {"base_url": "https://elsewhere.test", "api_key": "nik_another_key"}
+        await ok(await scene.boss.patch(NIK, json=change))
+        return found
+
+    monkeypatch.setattr(nik, "read_incident", slow)
+    r = await scene.key.post(f"{NIK}/sessions", json=scene.body())
+    assert (r.status_code, code(r)) == (409, "integration_disabled")
+    left = await scene.db.execute(text("SELECT count(*) FROM integration_sessions"))
+    assert left.scalar_one() == 0 and scene.fake.requests == []

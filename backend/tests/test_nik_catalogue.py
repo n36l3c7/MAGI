@@ -67,6 +67,9 @@ def test_excluded_operations_are_not_in_the_catalogue(built: openapi.Catalogue) 
         *("/api/automation/instances", "/api/automation/instances/{id}/test"),
         "/api/Automation/Instances/{id}",
         "/api/x/{access_token}",
+        # However it is written.
+        *("/api/uSERS", "/api/USERS/{id}", "/api/uSeRs", "/api/x/aPIKEYS", "/api/x/{tOKEN}"),
+        *("/api/sECOND-fACTOR", "/api/APIKeys", "/api/userROLES", "/api/loGIN"),
     ],
 )
 def test_a_path_with_an_excluded_segment_is_excluded(template: str) -> None:
@@ -429,6 +432,7 @@ def test_a_value_cannot_be_the_name_of_another_operation(built: openapi.Catalogu
     [
         *("users", "Users", "keys", "api-keys", "api_keys", "apiKeys", "token", "auth", "settings"),
         *("second-factor", "webhooks", "metrics", "logout"),
+        *("uSERS", "USERS", "uSeRs", "tOKENS", "sECOND-fACTOR"),
     ],
 )
 def test_a_value_cannot_reach_what_is_excluded_and_not_documented(
