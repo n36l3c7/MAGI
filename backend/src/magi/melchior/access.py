@@ -8,7 +8,7 @@ must use ``visible_to`` and ``allowed_for`` in the same ``WHERE``.
 import uuid
 from typing import Any
 
-from sqlalchemy import and_, any_, case, exists, func, literal, or_, select
+from sqlalchemy import SQLColumnExpression, and_, any_, case, exists, func, literal, or_, select
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -172,29 +172,36 @@ def lists_allow(provider_id: str) -> ColumnElement[bool]:
     return and_(in_collection, in_document)
 
 
-def _tlp_permits(policy: type[TlpPolicyRow], locality: ColumnElement[str]) -> ColumnElement[bool]:
-    """The TLP rule: the policy's rule for ``Document.tlp`` admits ``locality`` (see
+def _tlp_permits(
+    policy: type[TlpPolicyRow],
+    locality: ColumnElement[str],
+    level: SQLColumnExpression[str] = Document.tlp,
+) -> ColumnElement[bool]:
+    """The TLP rule: the policy's rule for ``level`` admits ``locality`` (see
     ``tlp_policy.RULE_RANKS``). An unknown level, rule or locality admits nothing."""
     rule = case(
         {level: getattr(policy, column) for level, column in LEVEL_COLUMNS.items()},
-        value=Document.tlp,
+        value=level,
     )
     rule_rank = case(RULE_RANKS, value=rule)
     locality_rank = case(LOCALITY_RANKS, value=locality)
     return locality_rank <= rule_rank
 
 
-def tlp_allows(provider_id: str) -> ColumnElement[bool]:
-    """The TLP policy admits the provider's locality for the document's TLP level, read
-    from ``tlp_policy`` and ``providers`` inside the statement (never from a cache). An
-    unknown provider or a missing policy row admits nothing. Requires ``Document``."""
+def tlp_allows(
+    provider_id: str, level: SQLColumnExpression[str] = Document.tlp
+) -> ColumnElement[bool]:
+    """The TLP policy admits the provider's locality for a TLP level (the document's, or
+    that of an attachment: ``Attachment.tlp``), read from ``tlp_policy`` and ``providers`` inside
+    the statement (never from a cache). An unknown provider or a missing policy row admits
+    nothing. Requires the table of ``level``."""
     provider = aliased(ProviderRow)
     policy = aliased(TlpPolicyRow)
     return exists(
         select(literal(1))
         .select_from(provider)
         .join(policy, policy.id == 1)
-        .where(provider.id == literal(provider_id), _tlp_permits(policy, provider.locality))  # type: ignore[arg-type]
+        .where(provider.id == literal(provider_id), _tlp_permits(policy, provider.locality, level))  # type: ignore[arg-type]
     )
 
 

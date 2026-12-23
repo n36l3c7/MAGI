@@ -13,9 +13,11 @@ from magi.casper.deps import (
     AuthContext,
     ClockDep,
     CurrentLogin,
+    CurrentUser,
     DbSession,
     SelfService,
     api_error,
+    hold_account,
 )
 from magi.casper.models import LoginState
 from magi.casper.schemas import (
@@ -29,6 +31,8 @@ from magi.casper.schemas import (
     MfaEnrollResponse,
     MfaVerifyRequest,
     PasswordChangeRequest,
+    PersonalInstructionsBody,
+    PreferencesBody,
     RecoveryCodesRequest,
     RecoveryCodesResponse,
     RoleRef,
@@ -165,6 +169,9 @@ async def me(ctx: SelfService) -> MeResponse:
         mfa_required=ctx.mfa_required,
         model_knowledge_default=instance_settings.effective().model_knowledge_default,
         suggestions_enabled=instance_settings.effective().suggestions_enabled,
+        answer_language=ctx.user.answer_language,  # type: ignore[arg-type]
+        answer_language_default=instance_settings.effective().answer_language,
+        personal_instructions=ctx.user.personal_instructions,
         sharing_review_required=instance_settings.effective().sharing_review_required,
         session=SessionInfo(
             state=ctx.state,
@@ -172,6 +179,25 @@ async def me(ctx: SelfService) -> MeResponse:
             expires_at=ctx.login_session.expires_at,
         ),
     )
+
+
+@router.put("/me/instructions", status_code=status.HTTP_204_NO_CONTENT)
+async def put_instructions(
+    body: PersonalInstructionsBody, ctx: CurrentUser, db: DbSession
+) -> Response:
+    """The caller's own preferences for the answers to their questions."""
+    await hold_account(db, ctx)
+    ctx.user.personal_instructions = body.instructions.strip()
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.put("/me/preferences", status_code=status.HTTP_204_NO_CONTENT)
+async def put_preferences(body: PreferencesBody, ctx: CurrentUser, db: DbSession) -> Response:
+    await hold_account(db, ctx)
+    ctx.user.answer_language = body.answer_language
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/password")

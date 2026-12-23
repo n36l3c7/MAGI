@@ -11,6 +11,7 @@ from magi import __version__, status_history
 from magi.balthasar.adapters import register_all
 from magi.balthasar.health import HealthMonitor
 from magi.balthasar.registry import registry
+from magi.casper import attachments as attachment_files
 from magi.casper import instance_settings, live, user_deletion
 from magi.casper.api_key_expiry import ExpirySweep
 from magi.casper.bus import bus
@@ -18,7 +19,7 @@ from magi.casper.clock import SystemClock
 from magi.casper.errors import install_error_handlers
 from magi.casper.health import router as health_router
 from magi.casper.review_due import notify_reviews
-from magi.casper.routes import api_router
+from magi.casper.routes import api_router, attachments
 from magi.casper.upload_limit import UploadLimitMiddleware
 from magi.config import get_settings
 from magi.db import dispose_engine, get_sessionmaker
@@ -79,6 +80,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     reviews.start()
     deletions = ExpirySweep(user_deletion.sweep)
     deletions.start()
+    unsent = ExpirySweep(attachment_files.expire_unsent)
+    unsent.start()
     live.reset()
     bus.start()
     yield
@@ -90,6 +93,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await expiry.stop()
     await reviews.stop()
     await deletions.stop()
+    await unsent.stop()
     if worker is not None:
         await worker.stop()
     embedding.close_runner()
@@ -112,6 +116,11 @@ def create_app() -> FastAPI:
         UploadLimitMiddleware,
         path="/api/v1/evaluation/cases/import",
         max_bytes=lambda: evaluation.MAX_YAML_BYTES,
+    )
+    app.add_middleware(
+        UploadLimitMiddleware,
+        path=attachments.UPLOAD_PATH,
+        max_bytes=lambda: instance_settings.effective().max_attachment_mb * 1024 * 1024,
     )
     # Outermost: the overrides are fresh before anything else reads a setting.
     app.add_middleware(instance_settings.InstanceSettingsMiddleware)

@@ -69,8 +69,10 @@ async def generate(
     answer: str,
     provenance: Iterable[uuid.UUID],
     now: datetime,
+    attachments: Iterable[uuid.UUID] = (),
 ) -> list[str]:
-    """Up to three follow-ups to ``answer``, whose text was built from ``provenance``.
+    """Up to three follow-ups to ``answer``, whose text was built from ``provenance`` and
+    ``attachments``.
     Empty when they cannot be had."""
     turn = (
         f"<question>\n{prompt.escape_text(inp.question[:QUESTION_CHARS])}\n</question>\n"
@@ -86,7 +88,7 @@ async def generate(
         text = await calls.complete(
             lease,
             request,
-            lambda: pipeline.barrier(inp, provenance, ()),
+            lambda: pipeline.barrier(inp, provenance, (), attachments),
             purpose=UsagePurpose.SUGGESTIONS,
             user_id=inp.asker_id,
             now=now,

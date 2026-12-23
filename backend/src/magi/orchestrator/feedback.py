@@ -105,6 +105,9 @@ async def list_feedback(
     where = [*readable_answers(viewer), *_conditions(filters)]
     if feedback_id is not None:
         where.append(AnswerFeedback.id == feedback_id)
+    else:
+        # The list and its count: the variants the sessions go on from.
+        where.append(Message.active.is_(True))
     base = (
         select(AnswerFeedback.id)
         .select_from(AnswerFeedback)
@@ -180,7 +183,12 @@ async def summary(
         .select_from(AnswerFeedback)
         .join(Message, Message.id == AnswerFeedback.message_id)
         .join(ChatSession, ChatSession.id == Message.session_id)
-        .where(Message.provider.is_not(None), Message.model.is_not(None), *readable_answers(viewer))
+        .where(
+            Message.provider.is_not(None),
+            Message.model.is_not(None),
+            Message.active,
+            *readable_answers(viewer),
+        )
         .group_by(Message.provider, Message.model)
         .order_by(Message.provider, Message.model)
     )

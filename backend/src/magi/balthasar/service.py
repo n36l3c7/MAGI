@@ -4,7 +4,7 @@ import logging
 
 import anyio
 
-from magi.balthasar import model_ids
+from magi.balthasar import catalog, model_ids
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.registry import ProviderUnavailable, registry
 
@@ -23,6 +23,8 @@ async def check_model(config: ResolvedProvider, model: str) -> None:
     """
     if not model_ids.is_valid(config.kind, model):
         raise ProviderUnavailable("invalid_model", "The model id is not acceptable")
+    if await catalog.is_manual(config.id, model):
+        return
     try:
         with anyio.fail_after(MODEL_CHECK_TIMEOUT_SECONDS):
             models = await registry.list_models(config)

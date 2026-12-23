@@ -37,7 +37,7 @@ from magi.casper import instance_settings
 from magi.casper.budget import BudgetExceeded
 from magi.casper.models import ChatSession, Message, MessageStatus, User
 from magi.db import get_sessionmaker
-from magi.orchestrator import calls, context, pipeline, prompt
+from magi.orchestrator import calls, context, pipeline, prompt, store
 from magi.orchestrator.context import Assembly, Summary
 from magi.orchestrator.history import Pair, collect_pairs, estimate_tokens
 from magi.orchestrator.models import MessageContext, SessionSummary, SessionSummaryAnswer
@@ -94,7 +94,7 @@ async def _older_turns(db: AsyncSession, inp: TurnInput) -> bool:
     known = [m.id for m in inp.previous if m.role == "user"]
     first = func.coalesce(
         select(func.min(Message.seq)).where(Message.id.in_(known)).scalar_subquery(),
-        select(Message.seq).where(Message.id == inp.question_message_id).scalar_subquery(),
+        store.turn_start(inp.question_message_id),
     )
     found = await db.execute(
         select(
@@ -102,6 +102,7 @@ async def _older_turns(db: AsyncSession, inp: TurnInput) -> bool:
                 Message.session_id == inp.session_id,
                 Message.role == "assistant",
                 Message.status == MessageStatus.COMPLETE.value,
+                Message.active,
                 Message.seq < first,
             )
         )
@@ -111,7 +112,7 @@ async def _older_turns(db: AsyncSession, inp: TurnInput) -> bool:
 
 async def _load(db: AsyncSession, inp: TurnInput) -> list[Pair]:
     """The answered turns before the question, oldest first."""
-    asked_at = select(Message.seq).where(Message.id == inp.question_message_id).scalar_subquery()
+    asked_at = store.turn_start(inp.question_message_id)
     rows = (
         await db.execute(
             select(Message, User.display_name)
@@ -119,6 +120,7 @@ async def _load(db: AsyncSession, inp: TurnInput) -> list[Pair]:
             .where(
                 Message.session_id == inp.session_id,
                 Message.status == MessageStatus.COMPLETE.value,
+                Message.active,
                 Message.seq < asked_at,
             )
             .order_by(Message.seq.desc())
@@ -147,7 +149,7 @@ async def _find_stored(
     the history check, and it covers every admitted turn up to its end. ``check`` learns
     about answers it did not know (turns older than the ones loaded). Unusable summaries,
     however many, never hide a usable one."""
-    asked_at = select(Message.seq).where(Message.id == inp.question_message_id).scalar_subquery()
+    asked_at = store.turn_start(inp.question_message_id)
     seen: list[uuid.UUID] = []
     while True:
         page = await _stored_page(db, inp, asked_at, seen, check.refused)
@@ -159,6 +161,7 @@ async def _find_stored(
             more = await pipeline.check_history(db, inp, sorted(unknown, key=str))
             check.refused.update(more.refused)
             check.provenance.update(more.provenance)
+            check.attachments.update(more.attachments)
         for found in page:
             older = {p.answer_id for p in admitted if p.seq <= found.up_to_seq}
             if found.answer_ids and older <= found.answer_ids <= check.provenance.keys():
@@ -243,7 +246,12 @@ async def extend(
     nothing is written, and nothing stored is sent."""
     if not instance_settings.effective().history_summary_enabled:
         return assembly
-    before = (retrieval.pairs, retrieval.history_provenance, dict(retrieval.dropped))
+    before = (
+        retrieval.pairs,
+        retrieval.history_provenance,
+        retrieval.history_attachments,
+        dict(retrieval.dropped),
+    )
     try:
         overflow = assembly.composition["dropped"][context.DROP_HISTORY_BUDGET] > 0
         async with get_sessionmaker()() as db:
@@ -274,7 +282,12 @@ async def extend(
         log.warning("The older turns could not be summarized: %s", type(exc).__name__)
         # ``assembly`` was built from the first history check: its provenance goes with it.
         retrieval.summary = None
-        retrieval.pairs, retrieval.history_provenance, retrieval.dropped = before
+        (
+            retrieval.pairs,
+            retrieval.history_provenance,
+            retrieval.history_attachments,
+            retrieval.dropped,
+        ) = before
         return assembly
 
 

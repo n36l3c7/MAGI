@@ -35,7 +35,7 @@ from magi.melchior.models import (
     DocumentVisibility,
     Tlp,
 )
-from magi.orchestrator import pipeline, queries, store, summary
+from magi.orchestrator import attachments, pipeline, queries, store, summary
 from magi.orchestrator.models import (
     SessionCollection,
     SessionSource,
@@ -109,15 +109,31 @@ class ContextItemOut(BaseModel):
     last_reviewed_at: datetime | None
 
 
+class ContextAttachmentOut(BaseModel):
+    """What became of an attachment in the request: ``sent``, ``cut`` (only the beginning
+    of its text), ``left_out`` or ``unreadable`` (only its name was sent)."""
+
+    id: uuid.UUID
+    filename: str
+    kind: Literal["image", "file"]
+    tlp: str
+    tokens: int
+    # Of this question; false: of an older one kept as history.
+    current: bool
+    status: Literal["sent", "cut", "left_out", "unreadable"]
+
+
 class AtFieldExcludedOut(BaseModel):
     """A collection left out (``reason: "collection"``; answers saved before reasons
     existed read as such), or the documents of one TLP level left out by the TLP policy
     (``reason: "tlp"``: ``id`` ``tlp:<level>``, ``name`` such as ``TLP:RED``, ``tlp``
-    and ``count``, documents the asker could read; shown to the asker only)."""
+    and ``count``, documents the asker could read; shown to the asker only), or an
+    attachment of an earlier question left out by its TLP, with the turns built from it
+    (``reason: "attachment_tlp"``: its ``id``, file ``name`` and ``tlp``; to the asker only)."""
 
     id: str
     name: str
-    reason: Literal["collection", "tlp"] = "collection"
+    reason: Literal["collection", "tlp", "attachment_tlp"] = "collection"
     tlp: str | None = None
     count: int | None = None
 
@@ -152,10 +168,11 @@ class SessionSummaryOut(BaseModel):
 class MessageContextOut(BaseModel):
     message_id: uuid.UUID
     question_message_id: uuid.UUID | None
-    provider: str
-    model: str
+    # With ``budget_tokens``, None when the answer is withheld from the caller.
+    provider: str | None
+    model: str | None
     prompt_version: str
-    budget_tokens: int
+    budget_tokens: int | None
     composition: dict[str, Any]
     at_field_excluded: list[AtFieldExcludedOut]
     search_query: str
@@ -169,9 +186,15 @@ class MessageContextOut(BaseModel):
     # True when the asker's saved prompt is held back because one of its sources is no
     # longer readable by them. Always false for other readers (never offered).
     prompt_withheld: bool = False
+    # Whether the asker's personal instructions went with the question (their text is in
+    # ``system_prompt``). None for anybody else: not even that is theirs to know.
+    personal_instructions: bool | None = None
     # The summary of older turns sent with the question; None also when it was made from
     # an answer withheld from the caller.
     summary: SummaryOut | None = None
+    # Attachments of the question and of the turns sent as history. Empty when the answer
+    # is withheld from the caller.
+    attachments: list[ContextAttachmentOut] = Field(default_factory=list)
 
 
 class UsedVersionOut(BaseModel):
@@ -521,6 +544,9 @@ async def get_message_context(
             answer_withheld=hidden,
             summary_readable=readable is not None,
         )
+    # Those of the session's questions, seen by whoever reads it; what became of them in
+    # an answer is for whoever may read the answer.
+    files = list(saved.attachments)
     if not owner:
         # TLP entries count documents the asker could read: theirs alone.
         excluded = pipeline.collection_entries(excluded)
@@ -530,10 +556,10 @@ async def get_message_context(
     return MessageContextOut(
         message_id=saved.message_id,
         question_message_id=saved.question_message_id,
-        provider=saved.provider,
-        model=saved.model,
+        provider=None if hidden else saved.provider,
+        model=None if hidden else saved.model,
         prompt_version=saved.prompt_version,
-        budget_tokens=saved.budget_tokens,
+        budget_tokens=None if hidden else saved.budget_tokens,
         composition=composition,
         at_field_excluded=[
             AtFieldExcludedOut(
@@ -550,6 +576,8 @@ async def get_message_context(
         system_prompt=saved.system_prompt if show_prompt else None,
         user_turn=saved.user_turn if show_prompt else None,
         prompt_withheld=withheld,
+        personal_instructions="personal_instructions" in saved.composition if owner else None,
+        attachments=[] if hidden else [ContextAttachmentOut.model_validate(a) for a in files],
         summary=_summary_out(readable),
         items=[
             ContextItemOut(
@@ -680,15 +708,17 @@ async def _transcript(
     db: AsyncSession, chat: ChatSession, title: str, viewer: Viewer
 ) -> tuple[str, _Restrictions]:
     """The transcript, and the restrictions it inherits from the documents its answers
-    were built from. A question and answer whose provenance closure (its context and the
-    history it was built on) holds a document the owner can no longer read are left out
-    (and a note says so)."""
+    (and the attachments) were built from. A question and answer whose provenance closure (its
+    context and the history it was built on) holds a document the owner can no longer read are
+    left out (and a note says so)."""
     messages = list(
         (
             await db.execute(
                 select(Message)
                 .where(
-                    Message.session_id == chat.id, Message.status == MessageStatus.COMPLETE.value
+                    Message.session_id == chat.id,
+                    Message.active,
+                    Message.status == MessageStatus.COMPLETE.value,
                 )
                 .order_by(Message.seq)
             )
@@ -749,6 +779,10 @@ async def _transcript(
         providers = effective if providers is None else providers & effective
         if _TLP_ORDER.index(doc_tlp) > _TLP_ORDER.index(tlp):
             tlp = doc_tlp
+    files = await attachments.provenance_of(db, kept_answers)
+    for level in await attachments.tlps(db, {f for ids in files.values() for f in ids}):
+        if _TLP_ORDER.index(level) > _TLP_ORDER.index(tlp):
+            tlp = level
 
     cited = await queries.message_citations(db, kept_answers, viewer)
     lines = [f"# {_one_line(title)}", ""]

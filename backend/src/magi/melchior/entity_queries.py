@@ -470,7 +470,7 @@ async def _citing_sessions(
         select(question.id).where(
             question.session_id == Message.session_id,
             question.seq == Message.seq - 1,
-            question.author_id == ChatSession.owner_id,
+            func.coalesce(Message.run_by_id, question.author_id) == ChatSession.owner_id,
         )
     )
     withheld = (
@@ -492,6 +492,7 @@ async def _citing_sessions(
                 MessageContextItem.cited.is_(True),
                 MessageContextItem.document_id.in_(select(holders.c.document_id)),
                 Message.role == "assistant",
+                Message.active,
                 Message.status != MessageStatus.STREAMING.value,
                 session_access.readable_by(reader.user_id),
                 ~withheld,

@@ -24,6 +24,7 @@ from typing import Any, Protocol
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.balthasar import catalog, costs
 from magi.balthasar.at_field import ATFieldViolation
 from magi.balthasar.dispatch import dispatch
 from magi.balthasar.registry import ProviderLease
@@ -31,9 +32,10 @@ from magi.balthasar.types import ChatRequest, Done, ProviderError, TextDelta, Te
 from magi.casper import audit, instance_settings
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
-from magi.casper.models import MessageStatus, User
+from magi.casper.models import Grounding, MessageStatus, User
 from magi.db import get_sessionmaker
-from magi.orchestrator import pipeline, prompt, queries, store, summary
+from magi.orchestrator import attachments, pipeline, prompt, queries, store, summary
+from magi.orchestrator.context import FileStatus
 from magi.orchestrator.grounding import grounding_of
 from magi.orchestrator.pipeline import PreparedContext, TurnInput
 
@@ -88,6 +90,8 @@ class FinishedAnswer:
     provenance: frozenset[uuid.UUID]
     # Whether it was given any reference material.
     has_material: bool
+    # Closure of attachments of the answer (``PreparedContext.attachments``).
+    attachments: frozenset[uuid.UUID] = frozenset()
 
 
 @dataclass
@@ -106,6 +110,8 @@ class _Progress:
     saved: bool = False
     # Computed from the text as saved when the answer closes.
     grounding: str | None = None
+    # What the answer cost, a decimal number; None: no known price.
+    cost: str | None = None
     # Review state of the cited documents, read when the answer is complete.
     reviews: dict[uuid.UUID, queries.ReviewDates] = field(default_factory=dict)
 
@@ -118,6 +124,7 @@ async def _write_provenance(turn: Turn, prepared: PreparedContext) -> None:
     """Record the provenance closure before any text exists (fails the turn otherwise)."""
     async with get_sessionmaker()() as db:
         pipeline.add_provenance(db, turn.message_id, prepared.provenance)
+        attachments.add_provenance(db, turn.message_id, prepared.attachments)
         await db.commit()
 
 
@@ -145,6 +152,11 @@ async def _record_extras(
             {
                 "provider": progress.blocked.provider_id,
                 "collection_ids": list(progress.blocked.collection_ids),
+                **(
+                    {"attachment_ids": list(progress.blocked.attachment_ids)}
+                    if progress.blocked.attachment_ids
+                    else {}
+                ),
                 "message_id": str(turn.message_id),
             },
             at=turn.clock.now(),
@@ -161,8 +173,15 @@ def _grounding(progress: _Progress) -> str | None:
     text = progress.text
     if not text.strip():
         return None
-    labels = progress.context.assembly.labels() if progress.context is not None else []
-    return grounding_of(text, prompt.parse_citations(text, labels))
+    assembly = progress.context.assembly if progress.context is not None else None
+    labels = assembly.labels() if assembly is not None else []
+    label = grounding_of(text, prompt.parse_citations(text, labels))
+    # Files were given and no source was: the answer is not "without sources" the way one
+    # that ignored its sources is.
+    if label == "none" and not labels and assembly is not None:
+        if any(f.status in (FileStatus.SENT, FileStatus.CUT) for f in assembly.files):
+            return Grounding.ATTACHMENTS.value
+    return label
 
 
 async def _close(
@@ -185,6 +204,7 @@ async def _close(
             stop_reason=None if minimal else progress.stop_reason,
             input_tokens=None if minimal or not usage else usage.input_tokens,
             output_tokens=None if minimal or not usage else usage.output_tokens,
+            reasoning_tokens=None if minimal or not usage else usage.reasoning_tokens,
             error_kind=(error_kind[:32] if error_kind else None) if minimal else error_kind,
             grounding=progress.grounding,
         )
@@ -293,12 +313,21 @@ async def _prepare(turn: Turn, send: Send, progress: _Progress) -> PreparedConte
 async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress: _Progress) -> None:
     """Phase ``balthasar``: second barrier, then stream the answer. Raises on failure."""
     inp, assembly = turn.input, prepared.assembly
+    messages = await attachments.with_images(assembly.messages, assembly.images)
+    reasoning = False
+    if inp.reasoning:
+        info = await catalog.describe(
+            turn.lease.config, inp.model, seconds=pipeline.MODEL_INFO_TIMEOUT_SECONDS
+        )
+        reasoning = info is not None and info.reasoning is True
+    # Last before sending: what is read here must be as fresh as it can be.
     items = await pipeline.second_barrier(inp, assembly)
     request = ChatRequest(
         model=inp.model,
         system=assembly.system,
-        messages=assembly.messages,
+        messages=messages,
         max_tokens=inp.max_tokens,
+        reasoning=reasoning,
     )
     progress.context = prepared
     progress.dispatched = True
@@ -340,7 +369,13 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
         "message_id": str(turn.message_id),
         "stop_reason": progress.stop_reason,
         "usage": (
-            {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens}
+            {
+                "input_tokens": usage.input_tokens,
+                "output_tokens": usage.output_tokens,
+                "reasoning_tokens": usage.reasoning_tokens,
+                "cost": progress.cost,
+                "currency": instance_settings.effective().currency if progress.cost else None,
+            }
             if usage
             else None
         ),
@@ -355,7 +390,26 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
             "items": len(assembly.items) if assembly else 0,
             "cited": cited_items,
         },
+        # What became of the question's attachments: ``sent``, ``cut``, ``left_out`` or
+        # ``unreadable``.
+        "attachments": [
+            {"id": str(f.file.id), "status": f.status}
+            for f in (assembly.files if assembly else [])
+            if f.current
+        ],
     }
+
+
+async def _read_cost(turn: Turn, progress: _Progress) -> None:
+    """Best effort: the answer is saved already."""
+    if progress.usage is None:
+        return
+    try:
+        async with get_sessionmaker()() as db:
+            cost = (await costs.message_costs(db, [turn.message_id])).get(turn.message_id)
+        progress.cost = None if cost is None else format(cost, "f")
+    except Exception as exc:
+        log.warning("Reading the cost of an answer failed: %s", type(exc).__name__)
 
 
 async def _read_reviews(turn: Turn, progress: _Progress) -> None:
@@ -428,9 +482,13 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
             await _announce_closed(send, progress)
             if closed is MessageStatus.COMPLETE:
                 turn.finished = FinishedAnswer(
-                    progress.text, prepared.provenance, bool(prepared.assembly.items)
+                    progress.text,
+                    prepared.provenance,
+                    bool(prepared.assembly.items),
+                    prepared.attachments,
                 )
                 await _read_reviews(turn, progress)
+                await _read_cost(turn, progress)
                 await send("done", _done_payload(turn, progress))
             else:
                 await send("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})

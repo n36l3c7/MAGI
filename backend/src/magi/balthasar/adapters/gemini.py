@@ -161,18 +161,35 @@ def map_error(exc: BaseException) -> ProviderError:
     return provider_error("unknown")
 
 
+def thinking_config(model: str) -> types.ThinkingConfig:
+    """Gemini 2.x takes a budget (-1: the model decides), later models a level."""
+    if model.startswith("gemini-2"):
+        return types.ThinkingConfig(thinking_budget=-1)
+    return types.ThinkingConfig(thinking_level=types.ThinkingLevel.HIGH)
+
+
 def to_contents(messages: list[ChatMessage]) -> list[types.Content]:
     """Gemini roles are ``user`` and ``model``; consecutive turns of one role are merged."""
-    turns: list[tuple[str, list[str]]] = []
+    turns: list[tuple[str, list[ChatMessage]]] = []
     for message in messages:
         role = "model" if message.role == "assistant" else "user"
         if turns and turns[-1][0] == role:
-            turns[-1][1].append(message.content)
+            turns[-1][1].append(message)
         else:
-            turns.append((role, [message.content]))
+            turns.append((role, [message]))
     return [
-        types.Content(role=role, parts=[types.Part(text="\n\n".join(texts))])
-        for role, texts in turns
+        types.Content(
+            role=role,
+            parts=[
+                *(
+                    types.Part(inline_data=types.Blob(mime_type=i.media_type, data=i.data))
+                    for m in merged
+                    for i in m.images
+                ),
+                types.Part(text="\n\n".join(m.content for m in merged)),
+            ],
+        )
+        for role, merged in turns
     ]
 
 
@@ -306,10 +323,14 @@ class GeminiProvider:
             config_args["system_instruction"] = request.system
         if request.temperature is not None:
             config_args["temperature"] = request.temperature
+        if request.reasoning:
+            # Thought parts are not asked for, and those that come anyway are dropped.
+            config_args["thinking_config"] = thinking_config(request.model)
         config = types.GenerateContentConfig(**config_args)
 
         input_tokens: int | None = None
         output_tokens: int | None = None
+        reasoning_tokens: int | None = None
         stop_reason: str | None = None
         try:
             client = await self._api()
@@ -327,6 +348,7 @@ class GeminiProvider:
                             output_tokens = meta.candidates_token_count + (
                                 meta.thoughts_token_count or 0
                             )
+                            reasoning_tokens = meta.thoughts_token_count
                     feedback = chunk.prompt_feedback
                     if feedback is not None and feedback.block_reason is not None:
                         stop_reason = "content_filter"
@@ -350,7 +372,7 @@ class GeminiProvider:
         finally:
             await self._http.close_streams(stream_id)
         if input_tokens is not None or output_tokens is not None:
-            yield Usage(input_tokens, output_tokens)
+            yield Usage(input_tokens, output_tokens, reasoning_tokens)
         yield Done(stop_reason)
 
     async def health(self) -> ProviderHealth:
@@ -385,6 +407,7 @@ def _model_info(model: types.Model) -> ModelInfo | None:
         id=model_id,
         display_name=model.display_name or model_id,
         context_window=model.input_token_limit,
+        reasoning=model.thinking if isinstance(model.thinking, bool) else None,
     )
 
 

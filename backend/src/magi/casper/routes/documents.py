@@ -7,6 +7,7 @@ the finer rules (own vs shared, sharing) are checked against the loaded document
 
 import re
 import uuid
+from collections.abc import Callable
 from datetime import date, datetime
 from typing import Annotated, Any, Literal, Protocol
 
@@ -662,26 +663,65 @@ async def import_document(
     visibility: Annotated[VisibilityName, Form()] = "personal",
     tags: Annotated[list[str] | None, Form()] = None,
 ) -> ImportOut:
+    limit = instance_settings.effective().max_upload_mb
+    _check_import(ctx, visibility, tags)
+    data = await file.read(limit * 1024 * 1024 + 1)
+    if len(data) > limit * 1024 * 1024:
+        raise too_large(limit)
+    return await import_bytes(
+        db,
+        ctx,
+        data,
+        filename=file.filename,
+        collection_id=collection_id,
+        title=title,
+        doc_type=doc_type,
+        tlp=tlp,
+        visibility=visibility,
+        tags=tags,
+    )
+
+
+def too_large(limit_mb: int) -> Exception:
+    return api_error(
+        status.HTTP_413_CONTENT_TOO_LARGE,
+        "file_too_large",
+        f"The file exceeds the {limit_mb} MB limit",
+    )
+
+
+def _check_import(ctx: AuthContext, visibility: str, tags: list[str] | None) -> list[str]:
     if visibility == DocumentVisibility.SHARED.value:
         _check_share_rights(ctx)
     try:
-        clean_tags = service.normalize_tags(tags or [])
+        return service.normalize_tags(tags or [])
     except service.MelchiorError as exc:
         raise _service_error(exc) from None
 
-    # Reading and extracting take time: no database lock is held meanwhile. The
-    # collection is checked (and share-locked) right before the insert.
-    limit = instance_settings.effective().max_upload_mb * 1024 * 1024
-    data = await file.read(limit + 1)
-    if len(data) > limit:
-        raise api_error(
-            status.HTTP_413_CONTENT_TOO_LARGE,
-            "file_too_large",
-            f"The file exceeds the {instance_settings.effective().max_upload_mb} MB limit",
-        )
+
+async def import_bytes(
+    db: DbSession,
+    ctx: AuthContext,
+    data: bytes,
+    *,
+    filename: str | None,
+    collection_id: uuid.UUID,
+    title: str | None,
+    doc_type: DocTypeName,
+    tlp: TlpName | Literal["as_stated"] | None,
+    visibility: VisibilityName,
+    tags: list[str] | None,
+    saved: Callable[[uuid.UUID], None] | None = None,
+) -> ImportOut:
+    """The import of a file already read, within the size limit. The caller checked that
+    ``ctx`` may write documents of their own. ``saved`` is called with the id of the
+    document, in its transaction."""
+    clean_tags = _check_import(ctx, visibility, tags)
+    # Extracting takes time: no database lock is held meanwhile. The collection is checked
+    # (and share-locked) right before the insert.
     if not data:
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, "empty_file", "The file is empty")
-    name = extraction.clean_filename(file.filename)
+    name = extraction.clean_filename(filename)
     try:
         settings = instance_settings.effective()
         extracted = await extraction.extract_isolated(
@@ -696,6 +736,7 @@ async def import_document(
                 timeout=settings.ocr_timeout_seconds,
                 memory_mb=settings.ocr_memory_mb,
             ),
+            memory_mb=settings.extraction_memory_mb,
         )
     except extraction.ExtractionError as exc:
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
@@ -798,6 +839,8 @@ async def import_document(
             at=ctx.now,
             personal=_personal(doc),
         )
+        if saved is not None:
+            saved(doc.id)
         await db.commit()
     except BaseException:
         # Also when the request is cancelled: the file must not stay without a document.

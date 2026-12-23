@@ -1,12 +1,12 @@
 """Reject oversized upload bodies before they are parsed or spooled to disk.
 
-A pure ASGI middleware for the import endpoint: a declared ``Content-Length`` over the
-limit is answered 413 at once; otherwise the body is counted while it streams, and the
-request is cut off (and answered 413) as soon as it passes the limit, so the multipart
-parser never sees more than that.
-"""
+A pure ASGI middleware for the upload endpoints (a path, or a pattern for one): a declared
+``Content-Length`` over the limit is answered 413 at once; otherwise the body is counted while it
+streams, and the request is cut off (and answered 413) as soon as it passes the limit, so the
+multipart parser never sees more than that."""
 
 import json
+import re
 from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
@@ -21,13 +21,15 @@ MULTIPART_OVERHEAD = 64 * 1024
 
 
 class UploadLimitMiddleware:
-    def __init__(self, app: ASGIApp, *, path: str, max_bytes: Callable[[], int]) -> None:
+    def __init__(
+        self, app: ASGIApp, *, path: str | re.Pattern[str], max_bytes: Callable[[], int]
+    ) -> None:
         self.app = app
-        self.path = path
+        self.path = re.compile(re.escape(path)) if isinstance(path, str) else path
         self.max_bytes = max_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("path") != self.path:
+        if scope["type"] != "http" or not self.path.fullmatch(scope.get("path", "")):
             await self.app(scope, receive, send)
             return
         limit = self.max_bytes() + MULTIPART_OVERHEAD

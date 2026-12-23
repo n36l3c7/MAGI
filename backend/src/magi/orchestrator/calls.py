@@ -74,6 +74,7 @@ async def _record(
                 user_id=user_id,
                 input_tokens=usage.input_tokens,
                 output_tokens=usage.output_tokens,
+                reasoning_tokens=usage.reasoning_tokens,
                 purpose=purpose.value,
                 created_at=now,
             )

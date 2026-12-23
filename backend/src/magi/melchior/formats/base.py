@@ -204,8 +204,20 @@ def _stands_alone(line: str, start: int, end: int, *, edge: bool) -> bool:
     return edge and set_apart and len(words) <= _EDGE_WORDS
 
 
-def read_markings(text: str) -> Markings:
-    """The ``TLP:...`` markings of a text, told apart from mentions in its sentences."""
+def _edges(lines: Sequence[str], *, head: bool, tail: bool) -> set[int]:
+    """The lines where headers, footers and front matter are."""
+    filled = [i for i, line in enumerate(lines) if line.strip()]
+    edges = {*(filled[:EDGE_LINES] if head else ()), *(filled[-EDGE_LINES:] if tail else ())}
+    if head and filled and lines[filled[0]].strip() == "---":
+        closing = next((i for i in filled[1:] if lines[i].strip() == "---"), None)
+        if closing is not None:
+            edges |= {i for i in filled if i <= closing}
+    return edges
+
+
+def read_markings(text: str, *, head: bool = True, tail: bool = True) -> Markings:
+    """The ``TLP:...`` markings of a text, told apart from mentions in its sentences. Of a
+    part of a longer text, ``head`` and ``tail`` say whether it is its start or its end."""
     matches = list(_TLP_MARKING.finditer(text))
     if not matches:
         return Markings()
@@ -213,15 +225,7 @@ def read_markings(text: str) -> Markings:
     starts = [0]
     for line in lines[:-1]:
         starts.append(starts[-1] + len(line) + 1)
-    filled = [i for i, line in enumerate(lines) if line.strip()]
-    edges = {*filled[:EDGE_LINES], *filled[-EDGE_LINES:]}
-    if filled and lines[filled[0]].strip() == "---":
-        for i in filled[1:]:
-            edges.add(i)
-            if lines[i].strip() == "---":
-                break
-        else:
-            edges = {*filled[:EDGE_LINES], *filled[-EDGE_LINES:]}
+    edges = _edges(lines, head=head, tail=tail)
     found = Markings()
     for match in matches:
         first = bisect_right(starts, match.start()) - 1

@@ -15,10 +15,11 @@ after a deletion, at start-up and every hour, and changes nothing when there is 
 Lock order, here and in every request: accounts, sessions (by id), documents, collections.
 
 Deleted: login sessions, API keys, second factor, notifications and preferences, feedback,
-memberships in other people's sessions, private sessions, personal templates, personal
+memberships in other people's sessions, private sessions with their attachments, attachments
+never sent, personal templates, personal
 documents (in the trash too) and private notes. Kept, with the tombstone as their author:
 shared documents, sessions and templates, comments on shared documents, questions in other
-people's sessions. The audit log and the usage ledger keep the id.
+people's sessions with their attachments. The audit log and the usage ledger keep the id.
 
 A shared session passes to its longest-standing named participant who may write in it
 (``_find_heir``). Without one it is archived; its readers keep it, and a holder of
@@ -46,7 +47,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, exists, func, or_, select, update
+from sqlalchemy import and_, delete, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, auth_service, live, notify, permissions
@@ -56,6 +57,7 @@ from magi.casper.live_models import LiveDraft, LivePresence
 from magi.casper.models import (
     AnswerFeedback,
     ApiKey,
+    Attachment,
     ChatSession,
     LoginSession,
     MemberLevel,
@@ -63,7 +65,9 @@ from magi.casper.models import (
     MessageStatus,
     RecoveryCode,
     Role,
+    SessionLabel,
     SessionMember,
+    SessionPin,
     SessionTemplate,
     SessionVisibility,
     TeamAccess,
@@ -93,7 +97,7 @@ from magi.orchestrator.models import (
     SessionSource,
     SessionSummary,
 )
-from magi.orchestrator.prompt import ASKER_TAG, SUMMARY_TAG
+from magi.orchestrator.prompt import ASKER_TAG, PREFERENCES_TAG, SUMMARY_TAG
 from magi.orchestrator.store import count_user_streaming
 
 log = logging.getLogger(__name__)
@@ -258,7 +262,9 @@ async def sweep(user_id: uuid.UUID | None = None) -> int:
 async def _clear(db: AsyncSession, user: User, actor: User | None, now: datetime) -> Purged:
     """Everything but the account itself; the user row is locked. Can be repeated: on a
     tombstone it finds only what came late. ``actor`` is None for a sweep."""
-    questions = select(Message.session_id).where(Message.author_id == user.id)
+    questions = select(Message.session_id).where(
+        or_(Message.author_id == user.id, Message.run_by_id == user.id)
+    )
     await db.execute(
         select(ChatSession.id)
         .where(
@@ -304,6 +310,7 @@ async def _clear(db: AsyncSession, user: User, actor: User | None, now: datetime
         if chat.id not in private and await _hand_over(db, chat, actor, now):
             changed.append(chat.id)
     await _forget_name(db, user)
+    await _delete_attachments(db, user.id, gone)
     await db.execute(delete(ChatSession).where(ChatSession.id.in_(gone)))
     await db.execute(
         delete(SessionTemplate).where(
@@ -320,6 +327,25 @@ async def _clear(db: AsyncSession, user: User, actor: User | None, now: datetime
     )
     await _delete_account_rows(db, user.id)
     return Purged(gone, changed)
+
+
+async def _delete_attachments(
+    db: AsyncSession, user_id: uuid.UUID, sessions: Sequence[uuid.UUID]
+) -> None:
+    """The attachments of the sessions about to be deleted, and those the user uploaded
+    anywhere without sending them: nobody else ever saw them. What the user sent in a
+    session that stays belongs to it, like the question it came with."""
+    paths = await db.execute(
+        delete(Attachment)
+        .where(
+            or_(
+                Attachment.session_id.in_(sessions),
+                and_(Attachment.author_id == user_id, Attachment.message_id.is_(None)),
+            )
+        )
+        .returning(Attachment.stored_path)
+    )
+    await storage.ask_removal(db, [p for p in paths.scalars() if p is not None])
 
 
 async def _leave_sessions(
@@ -468,6 +494,31 @@ async def _forget_name(db: AsyncSession, user: User) -> None:
         .values(
             user_turn=func.regexp_replace(
                 MessageContext.user_turn, f"<{ASKER_TAG}>[^<]*</{ASKER_TAG}>\n", ""
+            )
+        )
+    )
+    # Their personal instructions, which only they could read, go from the prompts too: of
+    # the answers that were theirs (``store.asked_by``), whoever asked the question.
+    others = select(Message.id).where(Message.run_by_id.is_not(None), Message.run_by_id != user.id)
+    own = select(Message.id).where(Message.run_by_id == user.id)
+    # access: internal — erases text, nothing is read
+    await db.execute(
+        update(MessageContext)
+        .where(
+            or_(
+                and_(
+                    MessageContext.question_message_id.in_(questions),
+                    MessageContext.message_id.not_in(others),
+                ),
+                MessageContext.message_id.in_(own),
+            ),
+            MessageContext.system_prompt.contains(f"<{PREFERENCES_TAG}>"),
+        )
+        .values(
+            system_prompt=func.regexp_replace(
+                MessageContext.system_prompt,
+                f"<{PREFERENCES_TAG}>.*</{PREFERENCES_TAG}>",
+                "",
             )
         )
     )
@@ -651,6 +702,9 @@ async def _delete_account_rows(db: AsyncSession, user_id: uuid.UUID) -> None:
         Notification,
         NotificationPreference,
         LivePresence,
+        # The labels' links to sessions go with the labels.
+        SessionLabel,
+        SessionPin,
     ):
         await db.execute(delete(model).where(model.user_id == user_id))
     await db.execute(delete(LiveDraft).where(LiveDraft.author_id == user_id))
@@ -686,4 +740,6 @@ async def _wipe_account(db: AsyncSession, user: User, now: datetime) -> None:
     user.external_issuer = None
     user.external_subject = None
     user.last_login_at = None
+    user.answer_language = None
+    user.personal_instructions = ""
     user.deleted_at = now

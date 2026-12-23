@@ -54,6 +54,7 @@ from magi.casper.clock import Clock, SystemClock
 from magi.casper.floor import FREE, FloorState
 from magi.casper.live_models import ApiInstance, LiveAnswer, LiveDraft, LivePresence
 from magi.casper.models import (
+    Attachment,
     ChatSession,
     MemberLevel,
     Message,
@@ -63,7 +64,7 @@ from magi.casper.models import (
     TeamAccess,
     User,
 )
-from magi.casper.schemas import AskerOut, MessageOut
+from magi.casper.schemas import AskerOut, AttachmentOut, MessageOut
 from magi.casper.session_access import (
     Level,
     at_least,
@@ -74,7 +75,7 @@ from magi.casper.session_access import (
 from magi.casper.sse import Emit, sse_comment, sse_event
 from magi.config import get_settings
 from magi.db import get_sessionmaker
-from magi.orchestrator import pipeline, queries, store, suggestions
+from magi.orchestrator import attachments, pipeline, queries, store, suggestions
 from magi.orchestrator.models import MessageProvenance
 from magi.orchestrator.pipeline import PreparedContext
 from magi.orchestrator.queries import Viewer
@@ -1293,7 +1294,12 @@ async def _suggest(turn: Turn, finished: FinishedAnswer, live: LiveTurn) -> None
         lease = await registry.acquire(config)
         try:
             found = await suggestions.generate(
-                inp, lease, finished.text, finished.provenance, turn.clock.now()
+                inp,
+                lease,
+                finished.text,
+                finished.provenance,
+                turn.clock.now(),
+                finished.attachments,
             )
         finally:
             with anyio.CancelScope(shield=True):
@@ -1415,13 +1421,16 @@ def asked_by(user_id: uuid.UUID | None, person: store.Person | None) -> AskerOut
     return AskerOut(id=user_id, display_name=person.display_name, deleted=person.deleted)
 
 
-def question_payload(question: Message, person: store.Person) -> dict[str, Any]:
+def question_payload(
+    question: Message, person: store.Person, attached: Sequence[Attachment] = ()
+) -> dict[str, Any]:
     """JSON form of a question for the ``message`` event."""
     out = MessageOut.model_validate(question).model_copy(
         update={
             "author_display_name": person.display_name,
             "author_deleted": person.deleted,
             "asked_by": asked_by(question.author_id, person),
+            "attachments": [AttachmentOut.model_validate(a) for a in attached],
         }
     )
     return dict(out.model_dump(mode="json"))
@@ -1616,19 +1625,22 @@ async def sync_answer(session_id: uuid.UUID, ended: uuid.UUID | None = None) -> 
             if question is None:
                 return
             answer, asked = question
-            people = await store.people_of(db, [asked.author_id])
+            asker_id = answer.run_by_id or asked.author_id
+            people = await store.people_of(db, [asked.author_id, asker_id])
+            attached = (await attachments.of_questions(db, [asked.id])).get(asked.id, [])
             chat = await db.get(ChatSession, session_id)
-            if chat is None or asked.author_id is None:
+            if chat is None or asker_id is None:
                 return
             state = await floor.current(db, chat, room.clock().now(), streaming=True)
         if room.turn is not None or hub.rooms.get(session_id) is not room:
             return  # an answer started here meanwhile
-        person = people.get(asked.author_id, store.Person())
+        person = people.get(asker_id, store.Person())
+        author = people.get(asked.author_id, store.Person())
         started = LiveTurn(
             hub=hub,
             session_id=session_id,
             message_id=answer.id,
-            asker_id=asked.author_id,
+            asker_id=asker_id,
             asker_name=person.display_name,
             asker_deleted=person.deleted,
             started_at=answer.created_at,
@@ -1636,7 +1648,7 @@ async def sync_answer(session_id: uuid.UUID, ended: uuid.UUID | None = None) -> 
             clock=room.clock(),
             mirror=True,
         )
-        hub.turn_started(started, question_payload(asked, person), state)
+        hub.turn_started(started, question_payload(asked, author, attached), state)
         await _follow(started)
 
 

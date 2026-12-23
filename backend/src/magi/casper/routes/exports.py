@@ -10,9 +10,11 @@ personal like the other events about it.
 import re
 import unicodedata
 import uuid
-from typing import Annotated
+from functools import partial
+from typing import Annotated, Any
 from urllib.parse import quote
 
+import anyio.to_thread
 from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -25,6 +27,7 @@ from magi.casper.routes.chat_sessions import private
 from magi.melchior import service
 from magi.melchior.export import DocumentExport, render_document
 from magi.melchior.models import Collection, DocumentVersion
+from magi.orchestrator import docx
 from magi.orchestrator import export as session_export
 from magi.orchestrator.queries import Viewer
 
@@ -35,6 +38,11 @@ Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 MEDIA_TYPE = "text/markdown; charset=utf-8"
 CODE_UNSUPPORTED_FORMAT = "unsupported_format"
 Format = Annotated[str, Query(description="Only `markdown` is supported")]
+SessionFormat = Annotated[str, Query(description="`markdown` or `docx`")]
+_SUFFIXES = {"markdown": ".md", "docx": ".docx"}
+_FILES: dict[int | str, dict[str, Any]] = {
+    200: {"content": {"text/markdown": {}, docx.MEDIA_TYPE: {}}, "description": "The file"}
+}
 
 
 def _check_format(value: str) -> None:
@@ -46,8 +54,8 @@ def _check_format(value: str) -> None:
         )
 
 
-def attachment(title: str, fallback: str) -> dict[str, str]:
-    """Headers of a Markdown attachment named after ``title``: an ASCII ``filename`` and
+def attachment(title: str, fallback: str, suffix: str = ".md") -> dict[str, str]:
+    """Headers of an exported file named after ``title``: an ASCII ``filename`` and
     the full name as RFC 5987 ``filename*``."""
     clean = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029/\\:*?\"<>|]+", " ", title).strip(" .")
     stem = clean[:100].strip(" .") or fallback
@@ -55,26 +63,24 @@ def attachment(title: str, fallback: str) -> dict[str, str]:
     ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", ascii_stem).strip("._") or fallback
     return {
         "Content-Disposition": (
-            f"attachment; filename=\"{ascii_stem}.md\"; filename*=UTF-8''{quote(stem + '.md')}"
+            f'attachment; filename="{ascii_stem}{suffix}"; '
+            f"filename*=UTF-8''{quote(stem + suffix)}"
         ),
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
     }
 
 
-@router.get(
-    "/sessions/{session_id}/export",
-    response_class=Response,
-    responses={200: {"content": {"text/markdown": {}}, "description": "Markdown file"}},
-)
-async def export_session(
+async def _export(
     session_id: uuid.UUID,
-    ctx: Member,
+    ctx: AuthContext,
     db: DbSession,
-    format: Format = "markdown",  # noqa: A002 - the query parameter is named `format`
-    sources: bool = True,
+    format_: str,
+    sources: bool,
+    answer_id: uuid.UUID | None = None,
 ) -> Response:
-    _check_format(format)
+    if format_ not in _SUFFIXES:
+        raise api_error(422, CODE_UNSUPPORTED_FORMAT, "Only markdown and docx are supported")
     found = await session_access.load(db, ctx, session_id)
     chat = found.chat
     viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
@@ -87,35 +93,79 @@ async def export_session(
             exported_by=ctx.user.display_name,
             exported_at=ctx.now,
             with_sources=sources,
+            answer_id=answer_id,
         )
+    except session_export.NoSuchAnswer:
+        raise api_error(
+            status.HTTP_404_NOT_FOUND, "message_not_found", "Message not found"
+        ) from None
     except session_export.TooLarge:
         raise api_error(
             status.HTTP_413_CONTENT_TOO_LARGE,
             "export_too_large",
             "The session is too long to export",
         ) from None
-    body = session_export.render(collected, with_sources=sources)
+    if format_ == "docx":
+        media_type = docx.MEDIA_TYPE
+        body = await anyio.to_thread.run_sync(partial(docx.render, collected, with_sources=sources))
+    else:
+        media_type = MEDIA_TYPE
+        body = session_export.render(collected, with_sources=sources).encode("utf-8")
     audit.record(
         db,
         ctx.user,
         AuditAction.SESSION_EXPORTED,
         AuditTarget.SESSION,
         chat.id,
-        {"format": format, "sources": sources},
+        {
+            "format": format_,
+            "sources": sources,
+            **({"message_id": str(answer_id)} if answer_id is not None else {}),
+        },
         at=ctx.now,
         personal=private(chat),
     )
     await db.commit()
     return Response(
-        body.encode("utf-8"),
-        media_type=MEDIA_TYPE,
-        headers=attachment(chat.title, "session"),
+        body,
+        media_type=media_type,
+        headers=attachment(chat.title, "session", _SUFFIXES[format_]),
     )
+
+
+@router.get("/sessions/{session_id}/export", response_class=Response, responses=_FILES)
+async def export_session(
+    session_id: uuid.UUID,
+    ctx: Member,
+    db: DbSession,
+    format: SessionFormat = "markdown",  # noqa: A002 - the query parameter is named `format`
+    sources: bool = True,
+) -> Response:
+    return await _export(session_id, ctx, db, format, sources)
+
+
+@router.get(
+    "/sessions/{session_id}/messages/{message_id}/export",
+    response_class=Response,
+    responses=_FILES,
+)
+async def export_answer(
+    session_id: uuid.UUID,
+    message_id: uuid.UUID,
+    ctx: Member,
+    db: DbSession,
+    format: SessionFormat = "markdown",  # noqa: A002 - the query parameter is named `format`
+    sources: bool = True,
+) -> Response:
+    """One answer and its question, as the message list shows them to the caller."""
+    return await _export(session_id, ctx, db, format, sources, message_id)
 
 
 class ExportMetaOut(BaseModel):
     # The TLP of the Markdown header ("amber", "amber_strict", ...), null without sources.
     tlp: str | None
+    # An answer is withheld from the caller: ``tlp`` is then ``red``, whatever it used.
+    withheld: bool
 
 
 @router.get("/sessions/{session_id}/export/meta")
@@ -125,12 +175,12 @@ async def export_session_meta(session_id: uuid.UUID, ctx: Member, db: DbSession)
     found = await session_access.load(db, ctx, session_id)
     viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     try:
-        tlp = await session_export.header_tlp(db, found.chat, viewer)
+        tlp, withheld = await session_export.header_tlp(db, found.chat, viewer)
     except session_export.TooLarge:
         raise api_error(
             status.HTTP_413_CONTENT_TOO_LARGE, "export_too_large", "The session is too long"
         ) from None
-    return ExportMetaOut(tlp=tlp)
+    return ExportMetaOut(tlp=tlp, withheld=withheld)
 
 
 @router.get(
