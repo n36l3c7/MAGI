@@ -12,6 +12,8 @@
 # nginx take the real client from X-Forwarded-For (only through those proxies) and
 # defines $magi_forwarded_proto: the proxy's X-Forwarded-Proto when trusted, $scheme
 # otherwise.
+#
+# HTTPS on 8443 is added by nginx/11-magi-tls.sh when /etc/nginx/certs holds a certificate.
 
 server_tokens off;
 
@@ -19,6 +21,8 @@ server {
     listen 8080;
     listen [::]:8080;
     server_name _;
+    # HTTPS and the redirect to it, when a certificate is mounted (11-magi-tls.sh).
+    include /etc/nginx/conf.d/magi-tls.inc;
 
     root /usr/share/nginx/html;
     index index.html;
