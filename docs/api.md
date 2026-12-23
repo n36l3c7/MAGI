@@ -293,7 +293,7 @@ answers say `has_api_key`.
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
 | GET | `/api/v1/integrations/nik` | integrations.manage | no | Settings, state of the catalogue, last test. `null`: never set up. |
-| PATCH | `/api/v1/integrations/nik` | integrations.manage | no | Create or change it. Switching it off, or another service user, stops the runs going on. Another `base_url` needs `api_key` again and forgets the pinned certificate and the operations. |
+| PATCH | `/api/v1/integrations/nik` | integrations.manage | no | Create or change it. Switching it off, another service user or another `base_url` stops the runs going on. Another `base_url` needs `api_key` again, leaves the sessions so far without a link to their incident (which counts as `red`) and forgets the pinned certificate and the operations. |
 | DELETE | `/api/v1/integrations/nik` | integrations.manage | no | Forget the key, the operations and the accounts, and stop the runs going on. Sessions stay. |
 | POST | `/api/v1/integrations/nik/probe` | integrations.manage | no | The certificate the address shows, to be compared and accepted. Nothing is sent or accepted. |
 | POST | `/api/v1/integrations/nik/test` | integrations.manage | no | Connection, health, account behind the key, API description. |
@@ -327,7 +327,8 @@ of a run is the strictest of the incident and of what the answer was built from.
 
 The TLP of a session about an incident is at least that of the incident, which is read again
 before each question and each step. It is only ever raised, also by the `tlp` a playbook sends;
-while the incident cannot be read it counts as `red`. A call to Nik carries `http` (`method`,
+while the incident cannot be read it counts as `red`. An export, a document
+saved from the session and the `tlp` of a run have the one the incident has at that moment. A call to Nik carries `http` (`method`,
 `path`), the request that is really made, wherever a call is shown.
 
 ### Attachments
