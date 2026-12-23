@@ -114,7 +114,7 @@ async def test_a_search_adds_sources_that_can_be_cited(
     items = await items_of(db_session, ctx.message_id)
     found = {str(i.document_id): i for i in items}
     assert found[other].cited and found[other].step in (1, 2)
-    assert ctx.prompt_version == "9" == prompt.PROMPT_VERSION
+    assert ctx.prompt_version == "10" == prompt.PROMPT_VERSION
     message = (await listed(ann, sid))[-1]
     # The text of the step before is not part of the answer.
     assert message["content"] == "Call the zookeeper [S2], see [S1]."

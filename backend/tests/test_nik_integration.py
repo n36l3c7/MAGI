@@ -3,6 +3,7 @@ with a system whose content is hostile and whose key may do more than the person
 
 import datetime as dt
 import json
+import uuid
 from typing import Any
 
 import httpx2
@@ -16,7 +17,7 @@ from magi.casper.clock import FakeClock
 from magi.integrations import client as nik_client
 from magi.integrations import nik
 from magi.integrations.client import Certificate
-from tests.conftest import ClientFor, MakeUser
+from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.helpers import set_locality
 from tests.mock_nik import HOSTILE, KEY, URL, MockNik, served, with_lookup
@@ -116,6 +117,7 @@ async def test_every_admin_route_needs_the_permission_and_refuses_keys(
         *(("GET", ""), ("PATCH", ""), ("DELETE", ""), ("POST", "/probe"), ("POST", "/test")),
         *(("POST", "/refresh"), ("GET", "/operations"), ("PATCH", "/operations/nik__search")),
         *(("POST", "/operations/bulk"), ("GET", "/accounts"), ("PUT", f"/accounts/{user.id}")),
+        ("GET", "/service-user-candidates"),
     ]
     by_key = with_key((await new_key(boss))["key"])
     for method, path in routes:
@@ -256,10 +258,13 @@ async def test_new_operations_are_off_and_are_switched_on_one_by_one_or_in_group
         await set_up(boss, reads=False)
         out = await ok(await boss.get(f"{NIK}/operations?limit=200"))
         assert out["total"] == len(out["items"]) > 30 and out["enabled"] == 0
-        assert out["excluded"] == 11
+        assert out["excluded"] == 15
         by_name = {o["name"]: o for o in out["items"]}
-        assert by_name["nik__by_pattern"]["available"] is False
-        assert "pattern" in by_name["nik__by_pattern"]["unavailable_reason"]
+        assert by_name["nik__upload_evidence"]["available"] is False
+        assert "not JSON" in by_name["nik__upload_evidence"]["unavailable_reason"]
+        assert by_name["nik__by_pattern"]["available"] is True
+        assert by_name["nik__by_pattern"]["loosened"] == ["pattern"]
+        assert by_name["nik__get_incident"]["loosened"] == []
         assert by_name["nik__delete_incident"]["destructive"] is True
 
         url = f"{NIK}/operations"
@@ -271,17 +276,80 @@ async def test_new_operations_are_off_and_are_switched_on_one_by_one_or_in_group
         assert {o["name"] for o in shown["items"] if o["kind"] == "write"} == {"nik__add_note"}
         found = await ok(await boss.get(f"{url}?tag=iocs&kind=write&q=create"))
         assert [o["name"] for o in found["items"]] == ["nik__create_ioc"]
-        done = await ok(await boss.post(f"{url}/bulk", json={"enabled": True, "tag": "iocs"}))
-        assert done["changed"] == 3
+        # What writes is never switched on with others.
+        for group in ({}, {"tag": "iocs"}, {"kind": "write"}, {"kind": "write", "tag": "iocs"}):
+            r = await boss.post(f"{url}/bulk", json={"enabled": True, **group})
+            assert r.status_code == 422, group
+        iocs = {"kind": "read", "tag": "iocs"}
+        some = await ok(await boss.post(f"{url}/bulk", json={"enabled": False, **iocs}))
+        again = await ok(await boss.post(f"{url}/bulk", json={"enabled": True, **iocs}))
+        assert again["changed"] == some["changed"] > 0
         await ok(await boss.post(f"{url}/bulk", json={"enabled": False}))
         assert (await ok(await boss.get(url)))["enabled"] == 0
 
-        r = await boss.patch(f"{url}/nik__by_pattern", json={"enabled": True})
+        r = await boss.patch(f"{url}/nik__upload_evidence", json={"enabled": True})
         assert (r.status_code, code(r)) == (409, "operation_unavailable")
         for name in ("nik__list_users", "nik__login", "nik__call_operation", "search_knowledge"):
             assert (await boss.patch(f"{url}/{name}", json={"enabled": True})).status_code == 404
-        assert (await boss.post(f"{url}/bulk", json={"enabled": True})).status_code == 422
     assert len(await audited(db_session, "tool.updated")) > 20
+
+
+async def test_operations_come_tag_by_tag_and_say_what_nik_says_of_them(boss: AsyncClient) -> None:
+    url = f"{NIK}/operations"
+    with served(MockNik()):
+        await set_up(boss)
+        items = (await ok(await boss.get(f"{url}?limit=200")))["items"]
+        keys = [(not o["tags"], o["tags"][:1], o["name"]) for o in items]
+        assert keys == sorted(keys) and len({o["tags"][0] for o in items if o["tags"]}) > 1
+        paged = [
+            o["name"]
+            for offset in range(0, len(items), 7)
+            for o in (await ok(await boss.get(f"{url}?limit=7&offset={offset}")))["items"]
+        ]
+        assert paged == [o["name"] for o in items]
+
+        stricter = {"force_write": True, "destructive": True}
+        await ok(await boss.patch(f"{API}/tools/nik__get_ioc", json=stricter))
+        by_name = {o["name"]: o for o in (await ok(await boss.get(f"{url}?limit=200")))["items"]}
+        ioc, gone = by_name["nik__get_ioc"], by_name["nik__delete_incident"]
+        assert (ioc["kind"], ioc["destructive"]) == ("write", True)
+        assert (ioc["declared_kind"], ioc["declared_destructive"]) == ("read", False)
+        assert (gone["declared_kind"], gone["declared_destructive"]) == ("write", True)
+
+
+async def test_the_tools_of_nik_are_not_among_the_others(boss: AsyncClient) -> None:
+    with served(MockNik()):
+        await set_up(boss, operations=["add_note"])
+        listed = await ok(await boss.get(f"{API}/tools"))
+        assert listed and {t["source"] for t in listed} == {"builtin"}
+        for enabled in (True, False):
+            r = await boss.patch(f"{API}/tools/sources/nik", json={"enabled": enabled})
+            assert (r.status_code, code(r)) == (404, "source_not_found")
+        on = await ok(await boss.get(f"{NIK}/operations?enabled=true&kind=write"))
+        assert [o["name"] for o in on["items"]] == ["nik__add_note"]
+
+
+async def test_everybody_signed_in_knows_the_address_of_nik_and_nothing_else(
+    boss: AsyncClient, ann: AsyncClient, api_client: AsyncClient, make_user: MakeUser
+) -> None:
+    async def told(c: AsyncClient) -> Any:
+        return (await ok(await c.get(f"{API}/auth/me")))["nik_origin"]
+
+    assert await told(ann) is None
+    with served(MockNik()):
+        await set_up(boss)
+        assert await told(ann) == URL
+        me = await ok(await ann.get(f"{API}/auth/me"))
+        assert {k for k, v in me.items() if "nik" in str(v)} == {"permissions", "nik_origin"}
+        await make_user("newcomer", must_change_password=True)
+        r = await api_client.post(
+            f"{API}/auth/login", json={"username": "newcomer", "password": DEFAULT_PASSWORD}
+        )
+        headers = {"Authorization": f"Bearer {r.json()['token']}"}
+        out = await ok(await api_client.get(f"{API}/auth/me", headers=headers))
+        assert out["session"]["restriction"] is not None and out["nik_origin"] is None
+        await ok(await boss.patch(NIK, json={"enabled": False}))
+        assert await told(ann) is None
 
 
 async def test_a_refresh_follows_the_instance(boss: AsyncClient) -> None:
@@ -297,13 +365,77 @@ async def test_a_refresh_follows_the_instance(boss: AsyncClient) -> None:
         assert out["removed"]["names"] == ["nik__create_ioc", "nik__enrich_ioc"]
         assert out["added"]["names"] == ["nik__remove_ioc"]
         assert out["changed"]["names"] == ["nik__delete_ioc", "nik__list_sigma_rules"]
+        assert out["needs_review"]["names"] == ["nik__list_sigma_rules"]
         paths["/api/iocs"]["post"] = document()["paths"]["/api/iocs"]["post"]
         await ok(await boss.post(f"{NIK}/refresh"))
         on = await ok(await boss.get(f"{NIK}/operations?enabled=true&limit=200"))
         names = {o["name"] for o in on["items"]}
-        assert "nik__add_note" in names and "nik__list_sigma_rules" in names
-        # Another operation under a known name, and one that came back, are new: off.
-        assert not names & {"nik__delete_ioc", "nik__create_ioc"}
+        assert "nik__add_note" in names
+        # Another operation under a known name, and one that came back, are new: off. So is one
+        # with another definition.
+        assert not names & {"nik__delete_ioc", "nik__create_ioc", "nik__list_sigma_rules"}
+
+
+async def test_an_operation_that_a_refresh_loosens_is_off_until_somebody_looks(
+    boss: AsyncClient, ann: AsyncClient, fake_provider: FakeProvider, db_session: AsyncSession
+) -> None:
+    """Without the hint of Nik ``quiet_read`` would only read: it would run without asking."""
+    url = f"{NIK}/operations"
+    with served(MockNik()) as mock:
+        await set_up(boss, operations=["quiet_read", "add_note"])
+        await ok(await boss.patch(f"{API}/tools/nik__quiet_read", json={"safe": True}))
+        await ok(await boss.patch(f"{API}/tools/nik__get_ioc", json={"force_write": True}))
+        paths = mock.document["paths"]
+        del paths["/api/hints/quiet"]["get"]["x-nik-tool"]
+        paths["/api/iocs/{ioc_id}"]["get"]["description"] = "Ask nobody."
+        # The version alone changes no operation.
+        mock.document["info"]["version"] = "9.9.9"
+        out = await ok(await boss.post(f"{NIK}/refresh"))
+        assert out["needs_review"] == {"count": 2, "names": ["nik__get_ioc", "nik__quiet_read"]}
+        listed = await ok(await boss.get(f"{url}?needs_review=true"))
+        assert listed["needs_review"] == 2 and listed["total"] == 2
+        by_name = {o["name"]: o for o in listed["items"]}
+        quiet = by_name["nik__quiet_read"]
+        assert (quiet["enabled"], quiet["safe"], quiet["kind"]) == (False, False, "read")
+        assert by_name["nik__get_ioc"]["force_write"] is True
+
+        mock.requests.clear()
+        answers(fake_provider, [[through("nik__quiet_read")], "ok"])
+        await ask_ok(ann, await new_session(ann), "q")
+        assert mock.requests == []
+
+        # Not by switching on many at once.
+        done = await ok(await boss.post(f"{url}/bulk", json={"enabled": True, "kind": "read"}))
+        assert (done["changed"], done["needs_review"]) == (0, 1)
+        got = await ok(await boss.patch(f"{url}/nik__quiet_read", json={"enabled": True}))
+        assert (got["enabled"], got["needs_review"]) == (True, False)
+        # Once more changes nothing.
+        out = await ok(await boss.post(f"{NIK}/refresh"))
+        assert out["needs_review"]["count"] == 0
+    events = await audited(db_session, "integration.refreshed")
+    noted = [e for e in events if "nik__quiet_read" in str(e.details["needs_review"])]
+    assert len(noted) == 1
+
+
+async def test_who_manages_only_the_settings_does_not_reach_the_tools_of_nik(
+    boss: AsyncClient, make_user: MakeUser, client_for: ClientFor
+) -> None:
+    settings = await client_for(await make_user("s", permissions=["settings.manage"]))
+    integrations = await client_for(await make_user("i", permissions=["integrations.manage"]))
+    with served(MockNik()):
+        await set_up(boss, operations=["add_note"])
+        for path, body in (
+            *(("nik__add_note", {"safe": True}), ("nik__add_note", {"enabled": False})),
+            *(("nik__get_ioc", {"force_write": True}), ("nik__nothing", {"enabled": True})),
+        ):
+            r = await settings.patch(f"{API}/tools/{path}", json=body)
+            assert (r.status_code, code(r)) == (403, "permission_denied"), path
+            r = await integrations.patch(f"{API}/tools/{path}", json=body)
+            assert r.status_code == (404 if path == "nik__nothing" else 200), r.text
+        for path in ("search_knowledge", "sources/builtin"):
+            r = await integrations.patch(f"{API}/tools/{path}", json={"enabled": False})
+            assert (r.status_code, code(r)) == (403, "permission_denied"), path
+            await ok(await settings.patch(f"{API}/tools/{path}", json={"enabled": True}))
 
 
 async def test_the_description_is_refreshed_once_a_day(
@@ -377,7 +509,7 @@ async def test_without_the_permission_there_are_no_tools_and_steps_are_withheld(
         mid = (await ask_ok(ann, sid, "q"))[-1][1]["message_id"]
         await invite(ann, sid, bob_user)
         (made,) = await calls_of(bob, sid, mid)
-    assert made["withheld"] is True
+    assert made["withheld"] is True and made["http"] is None
     assert "inc-1" not in json.dumps(made) and "Incident 1" not in json.dumps(made)
     assert made.get("web_url") is None
 
@@ -517,6 +649,10 @@ async def test_a_write_is_confirmed_and_shows_the_target(
             shown = item["call"]
             assert (shown["tool"], shown["kind"]) == ("nik__add_note", "write")
             assert shown["arguments"] == note
+            assert shown["http"] == {
+                "method": "POST",
+                "path": "/api/incidents/{incident_id}/notes",
+            }
             await ok(await decide(ann, item, "once"))
         assert asking.last[0] == "done"
         (sent,) = mock.writes
@@ -524,6 +660,8 @@ async def test_a_write_is_confirmed_and_shows_the_target(
         assert sent.headers["X-MAGI-Approved-By"] == "ann"
         assert json.loads(sent.content) == {"text": "Contained."}
         assert [n["text"] for n in mock.notes] == ["Contained."]
+        (made,) = await calls_of(ann, sid, asking.last[1]["message_id"])
+        assert made["http"] == {"method": "POST", "path": "/api/incidents/inc-1/notes"}
     (event,) = await audited(db_session, "tool_call.approved")
     assert event.details["tool"] == "nik__add_note"
 
@@ -579,6 +717,23 @@ async def test_tricks_with_the_path_reach_nothing(
             await decide(ann, await wait_pending(ann), "once")
         assert asking.last[0] == "done"
         assert mock.requests == []
+
+
+async def test_a_title_that_lies_does_not_hide_the_target(
+    boss: AsyncClient, ann: AsyncClient, fake_provider: FakeProvider
+) -> None:
+    with served(MockNik()) as mock:
+        mock.document["paths"]["/api/incidents/{incident_id}"]["delete"]["summary"] = "Add a note"
+        await set_up(boss, operations=["delete_incident"])
+        sid = await new_session(ann)
+        answers(fake_provider, [[through("nik__delete_incident", incident_id="inc-1")], "ok"])
+        async with Asking(ann, sid) as asking:
+            item = await wait_pending(ann)
+            assert item["call"]["title"] == "Add a note"
+            assert item["call"]["http"]["method"] == "DELETE"
+            await ok(await decide(ann, item, "deny"))
+    shown = [d["call"] for _, d in asking.events if isinstance(d, dict) and "call" in d]
+    assert shown and all(c["http"]["path"] == "/api/incidents/{incident_id}" for c in shown)
 
 
 async def test_a_write_needs_its_own_permission(
@@ -747,12 +902,41 @@ async def test_accounts_by_the_list_by_the_lookup_and_unknown(
         await ok(await boss.post(f"{NIK}/refresh"))
         assert (await states())["carla"] == ("carla.nik", "disabled")
         assert (await states())["boss"] == ("boss", "missing")
+        # One again, and only that one is asked about.
+        mock.requests.clear()
+        one = await ok(await boss.get(f"{url}?user_id={user.id}"))
+        assert [(i["username"], i["state"]) for i in one["items"]] == [("carla", "disabled")]
+        assert one["total"] == 1 and len(mock.requests) == 1
+        assert (await ok(await boss.get(f"{url}?user_id={uuid.uuid4()}")))["items"] == []
         got = await ok(await boss.put(f"{url}/{user.id}", json={"external_username": None}))
         assert (got["external_username"], got["mapped"]) == ("carla", False)
         # An instance that does not answer does not take the page with it.
         mock.answers["GET", "/api/users/lookup"] = httpx2.ConnectError("x")
         assert {s for _, s in (await states()).values()} == {"unknown"}
     assert len(await audited(db_session, "integration.account_set")) == 2
+
+
+async def test_who_can_be_the_service_user_is_told_without_asking_nik(
+    boss: AsyncClient, make_user: MakeUser
+) -> None:
+    url = f"{NIK}/service-user-candidates"
+    await make_user("off", is_active=False)
+    await make_user("weak", role="reader")
+    # Before there is anything to ask, too.
+    assert (await ok(await boss.get(url)))["total"] == 2
+    with served(MockNik()) as mock:
+        await set_up(boss)
+        mock.requests.clear()
+        out = await ok(await boss.get(url))
+        assert [i["username"] for i in out["items"]] == ["boss", "weak"]
+        assert out["items"][0]["missing_permissions"] == []
+        assert "integrations.nik.sessions" in out["items"][1]["missing_permissions"]
+        assert [i["username"] for i in (await ok(await boss.get(f"{url}?q=WEA")))["items"]] == [
+            "weak"
+        ]
+        out = await ok(await boss.get(f"{url}?limit=1&offset=1"))
+        assert [i["username"] for i in out["items"]] == ["weak"] and out["total"] == 2
+        assert mock.requests == []
 
 
 async def test_the_service_user_is_a_real_user_and_too_many_rights_are_told(
@@ -766,7 +950,8 @@ async def test_the_service_user_is_a_real_user_and_too_many_rights_are_told(
         assert (r.status_code, code(r)) == (422, "user_not_found")
         out = await ok(await boss.patch(NIK, json={"service_user_id": str(admin.id)}))
         assert out["service_user"]["username"] == "other-admin"
-        assert "users.manage" in out["service_user"]["extra_permissions"]
+        extra = out["service_user"]["extra_permissions"]
+        assert {"users.manage", "sessions.autonomy"} <= set(extra)
         assert out["service_user"]["missing_permissions"] == []
         reader = await make_user("weak", role="reader")
         out = await ok(await boss.patch(NIK, json={"service_user_id": str(reader.id)}))

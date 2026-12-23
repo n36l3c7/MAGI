@@ -111,11 +111,13 @@ async def test_posting_needs_write_level_and_the_permission(
     await ask_ok(owner, sid, "owner question")
     rows = (
         await db_session.execute(
-            text("SELECT author_id FROM messages WHERE session_id = :s AND role = 'user'"),
+            text("SELECT content, author_id FROM messages WHERE session_id = :s AND role = 'user'"),
             {"s": sid},
         )
-    ).scalars()
-    assert [str(a) for a in rows][0] == str(writer_user.id)
+    ).all()
+    asked = {content: str(author) for content, author in rows}
+    assert asked["question from the writer"] == str(writer_user.id)
+    assert asked["owner question"] != str(writer_user.id)
 
     # An archived session takes no question from anybody.
     await owner.patch(f"{API}/sessions/{sid}", json={"archived": True})

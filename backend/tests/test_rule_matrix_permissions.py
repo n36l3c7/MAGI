@@ -174,6 +174,12 @@ async def test_every_protected_route_is_denied_without_its_permission(
 # --- exactly one permission -----------------------------------------------------------
 
 
+# The gate lets it in and the route then looks at the source of the tool: the permission is only
+# for those of Nik, and the name asked for here is not one (both ways round:
+# ``test_who_manages_only_the_settings_does_not_reach_the_tools_of_nik``).
+ONLY_FOR_NIK = {("integrations.manage", "PATCH /api/v1/tools/{name}")}
+
+
 async def test_a_role_with_exactly_one_permission_passes_only_its_own_gates(
     make_user: MakeUser, client_for: ClientFor
 ) -> None:
@@ -184,7 +190,7 @@ async def test_a_role_with_exactly_one_permission_passes_only_its_own_gates(
         for r in PROTECTED:
             checked += 1
             response = await call(c, r)
-            opens = r.opened_by(permission)
+            opens = r.opened_by(permission) and (permission, r.label) not in ONLY_FOR_NIK
             if opens and (denied(response) or response.status_code == 401):
                 failures.append(f"{permission} should open {r.label}: {response.status_code}")
             if not opens and not denied(response):

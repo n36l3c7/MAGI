@@ -4,10 +4,12 @@ database."""
 import asyncio
 import datetime as dt
 import hashlib
+import json
 import ssl
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx2
 import pytest
@@ -20,7 +22,7 @@ from pydantic import SecretStr
 from magi.integrations import client, nik, openapi, results
 from magi.integrations.client import BadArgument, ClientError, Connection
 from magi.orchestrator.models import ToolKind
-from magi.orchestrator.tools import schema
+from magi.orchestrator.tools import _checked, schema
 from tests.mock_nik import HOSTILE, KEY, URL, MockNik, served
 from tests.mock_nik import openapi as document
 
@@ -44,9 +46,10 @@ def test_excluded_operations_are_not_in_the_catalogue(built: openapi.Catalogue) 
     for word in (
         *("login", "auth_me", "list_users", "delete_user", "create_key", "put_settings"),
         *("create_webhook", "create_backup", "fire_hook", "metrics", "hidden"),
+        *("read_policy", "incident_keys", "list_instances", "test_instance"),
     ):
         assert word not in names
-    assert built.excluded == 11
+    assert built.excluded == 15
 
 
 @pytest.mark.parametrize(
@@ -58,10 +61,27 @@ def test_excluded_operations_are_not_in_the_catalogue(built: openapi.Catalogue) 
         "/api/hooks/{hook_token}",
         "/api/x/{secret}",
         "/api/config",
+        *("/api/auth-policy", "/api/second-factor", "/api/account/second_factor/reset"),
+        *("/api/incidents/{id}/api_keys", "/api/apiKeys", "/api/user-roles", "/api/reset-password"),
+        *("/api/backup-jobs", "/api/x/webhook-deliveries", "/api/recovery-codes", "/api/sign-in"),
+        *("/api/automation/instances", "/api/automation/instances/{id}/test"),
+        "/api/Automation/Instances/{id}",
+        "/api/x/{access_token}",
     ],
 )
 def test_a_path_with_an_excluded_segment_is_excluded(template: str) -> None:
     assert openapi.is_excluded(template, (), {})
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        *("/api/search/keywords", "/api/incidents/{id}/authors", "/api/automation/playbooks"),
+        *("/api/assignments/{user_id}", "/api/fields/{key}", "/api/instances", "/api/tokenizer"),
+    ],
+)
+def test_words_that_only_look_like_excluded_ones_are_not(template: str) -> None:
+    assert not openapi.is_excluded(template, ("Incidents and users",), {})
 
 
 def test_a_tag_or_a_hint_excludes_and_a_false_hint_does_not_admit() -> None:
@@ -99,24 +119,111 @@ def test_kind_and_destructive(
 @pytest.mark.parametrize(
     ("name", "reason"),
     [
-        ("save_tree", "contains itself"),
-        ("by_pattern", "pattern"),
-        ("remote_schema", "another document"),
         ("needs_header", "X-Tenant"),
         ("upload_evidence", "not JSON"),
     ],
 )
-def test_what_cannot_be_checked_is_unavailable_with_a_reason(
+def test_what_cannot_be_sent_is_unavailable_with_a_reason(
     built: openapi.Catalogue, name: str, reason: str
 ) -> None:
     assert op(built, name).parameters is None
     assert reason in (op(built, name).unavailable or "")
 
 
-def test_a_name_used_twice_is_nobodys(built: openapi.Catalogue) -> None:
+def test_a_limit_that_is_not_checked_is_left_out_and_said(built: openapi.Catalogue) -> None:
+    for name, what in (
+        *(("by_pattern", "pattern"), ("save_tree", "recursion")),
+        ("remote_schema", "reference"),
+    ):
+        found = op(built, name)
+        assert found.parameters is not None and found.loosened == (what,), name
+        assert found.description.endswith(openapi.VALIDATED)
+        assert "pattern" not in str(found.parameters)
+    tree = op(built, "save_tree").parameters
+    assert tree is not None
+    # Cut where it begins again, with any object there.
+    inner = tree["properties"]["body"]["properties"]["children"]
+    assert inner == {"type": "array", "items": {"type": "object"}}
+    good = {"body": {"children": [{"children": [{"x": 1}]}]}}
+    assert schema.problems(good, tree) == []
+    assert schema.problems({"body": {"children": [3]}}, tree)
+    assert op(built, "get_incident").loosened == ()
+    assert openapi.VALIDATED not in op(built, "get_incident").description
+
+
+def test_what_a_schema_accepts_is_still_accepted_when_its_limits_go() -> None:
+    doc = document()
+    body = {
+        "type": "object",
+        "additionalProperties": False,
+        "patternProperties": {"^x-": {"type": "string"}},
+        "minProperties": 1,
+        "properties": {
+            "tags": {"type": "array", "uniqueItems": True, "items": {"type": "string"}},
+            "step": {"type": "number", "multipleOf": 0.5, "exclusiveMinimum": 0},
+            "when": {"type": "string", "format": "date-time"},
+            "pair": {"type": "array", "prefixItems": [{"type": "integer"}], "items": False},
+            "never": False,
+            "one": {
+                "oneOf": [
+                    {"type": "string", "pattern": "^a"},
+                    {"type": "string", "pattern": "^b"},
+                ]
+            },
+        },
+        "if": {"required": ["tags"]},
+        "then": {"required": ["step"]},
+    }
+    media = {"application/json": {"schema": body}}
+    doc["paths"]["/api/odd/limits"] = {
+        "post": {"operationId": "limits", "requestBody": {"required": True, "content": media}}
+    }
+    found = openapi.build(doc).by_name["nik__limits"]
+    assert found.parameters is not None and schema.unsupported(found.parameters) is None
+    assert {"pattern", "uniqueItems", "multipleOf", "exclusiveMinimum", "if"} <= set(found.loosened)
+    good = {"tags": ["a"], "step": 0.5, "when": "2026-01-01", "x-y": "z", "pair": [1], "one": "a"}
+    assert schema.problems({"body": good}, found.parameters) == []
+    assert schema.problems({"body": {"tags": "a"}}, found.parameters)
+    assert schema.problems({"body": {"step": -1}}, found.parameters)
+
+
+def test_parameters_that_are_no_plain_value_are_texts() -> None:
+    doc = document()
+    doc["paths"]["/api/odd/{part}/list"] = {
+        "get": {
+            "operationId": "odd_list",
+            "parameters": [
+                {"in": "query", "name": "filter[a]", "schema": {"type": "object"}},
+                {"in": "query", "name": "part", "schema": {"type": "integer"}},
+                {"in": "query", "name": "body", "schema": {"type": "string"}},
+            ],
+        }
+    }
+    found = openapi.build(doc)
+    operation = found.by_name["nik__odd_list"]
+    assert operation.parameters is not None and "parameter" in operation.loosened
+    assert set(operation.parameters["properties"]) == {
+        *("part", "filter_a_", "query_part", "query_body"),
+    }
+    request = nik.build_request(
+        operation, found, {"part": "x", "filter_a_": "1", "query_part": 2, "query_body": "b"}
+    )
+    assert request.path == "/api/odd/x/list"
+    assert request.query == [("filter[a]", "1"), ("part", "2"), ("body", "b")]
+
+
+def test_a_name_used_twice_becomes_that_of_the_place(built: openapi.Catalogue) -> None:
     assert "nik__twin" not in built.by_name
     twins = [o for o in built.operations if o.template.startswith("/api/odd/twin")]
-    assert len(twins) == 2 and all(o.unavailable == "a name used twice" for o in twins)
+    assert len(twins) == 2 and all(o.parameters is not None for o in twins)
+    names = {o.name for o in twins}
+    assert len(names) == 2 and all("odd_twin-" in n for n in names)
+    # The same as long as there are two, whatever comes first; and nobody can take them.
+    doc = document()
+    doc["paths"] = dict(reversed(doc["paths"].items()))
+    assert names <= set(openapi.build(doc).by_name)
+    doc["paths"]["/api/iocs"]["get"]["operationId"] = min(names).removeprefix("nik__")
+    assert openapi.build(doc).by_name[min(names)].template == "/api/iocs"
 
 
 def test_an_operation_cannot_take_the_name_of_the_dispatcher() -> None:
@@ -174,9 +281,6 @@ def test_documents_that_are_refused(doc: dict[str, Any], code: str) -> None:
         {"parameters": "x"},
         {"parameters": [3]},
         {"requestBody": {"content": {"application/json": {"schema": []}}}},
-        {"parameters": [{"in": "query", "name": "a", "schema": {"type": {"x": 1}}}]},
-        {"parameters": [{"in": "query", "name": "a", "schema": {"type": "object"}}]},
-        {"parameters": [{"in": "query", "name": "if_match", "schema": {"type": "string"}}]},
         {"requestBody": {"$ref": "#/nothing"}},
         {"x-nik-tool": "yes"},
     ],
@@ -191,7 +295,79 @@ def test_a_broken_operation_is_unavailable_and_takes_nothing_with_it(
     assert found.by_name["nik__get_incident"].parameters is not None
 
 
-def test_a_schema_that_unfolds_without_end_is_cut_off() -> None:
+def large_document(resources: int = 50) -> dict[str, Any]:
+    """As FastAPI writes it: 5 operations for each resource, schemas shared by reference."""
+    doc = document()
+    schemas = doc["components"]["schemas"]
+    schemas["HTTPValidationError"] = {"type": "object", "title": "HTTPValidationError"}
+    for i in range(resources):
+        ref = {"$ref": f"#/components/schemas/Thing{i}"}
+        fields: dict[str, Any] = {
+            f"field_{n}": {
+                "anyOf": [
+                    {"type": "string", "maxLength": 200, "pattern": "^[^<>]*$"},
+                    {"type": "null"},
+                ],
+                "title": f"Field {n}",
+                "description": "What this field of the resource is for, in a sentence or two. " * 3,
+            }
+            for n in range(40)
+        }
+        schemas[f"Thing{i}"] = {
+            "type": "object",
+            "title": f"Thing{i}",
+            "required": ["field_0"],
+            "properties": {
+                **fields,
+                "ids": {
+                    "type": "array",
+                    "items": {"type": "string", "format": "uuid"},
+                    "uniqueItems": True,
+                },
+                "weight": {"type": "number", "multipleOf": 0.01, "exclusiveMinimum": 0},
+                "children": {"type": "array", "items": ref},
+            },
+        }
+        body = {"required": True, "content": {"application/json": {"schema": ref}}}
+        one = [{"name": "thing_id", "in": "path", "required": True, "schema": {"type": "string"}}]
+        base = f"/api/things-{i}"
+        doc["paths"][base] = {
+            "get": {"operationId": f"list_things_{i}_api_things_{i}_get", "tags": ["things"]},
+            "post": {"operationId": f"create_{i}", "requestBody": body},
+        }
+        doc["paths"][base + "/{thing_id}"] = {
+            "get": {"operationId": f"get_{i}", "parameters": one},
+            "put": {"operationId": f"replace_{i}", "parameters": one, "requestBody": body},
+            "delete": {"operationId": f"delete_{i}", "parameters": one},
+        }
+    return doc
+
+
+def test_nothing_of_a_large_document_is_left_out() -> None:
+    before = {o.name for o in openapi.build(document()).operations if o.parameters is None}
+    found = openapi.build(large_document())
+    assert len(found.operations) > 250
+    assert (
+        {o.name for o in found.operations if o.parameters is None}
+        == before
+        == {
+            *("nik__needs_header", "nik__upload_evidence"),
+        }
+    )
+    created = found.by_name["nik__create_7"]
+    assert created.parameters is not None
+    assert {"pattern", "uniqueItems", "multipleOf", "recursion"} <= set(created.loosened)
+    fields = created.parameters["properties"]["body"]
+    # Its fields are there, without the texts that make it too long.
+    assert len(fields["properties"]) == 43 and fields["required"] == ["field_0"]
+    # Every one is taken by the registry as it is.
+    tools = nik.tools_of("large", found, URL, "green", frozenset({"local"}))
+    assert len(tools) == len(found.operations) - len(before) + 2
+    for tool in tools:
+        _checked("nik", tool)
+
+
+def test_a_schema_that_unfolds_without_end_is_cut() -> None:
     doc = document()
     parts = doc["components"]["schemas"]
     parts["L0"] = {"type": "string"}
@@ -206,7 +382,9 @@ def test_a_schema_that_unfolds_without_end_is_cut_off() -> None:
             },
         }
     }
-    assert "too large" in (openapi.build(doc).by_name["nik__deep"].unavailable or "")
+    deep = openapi.build(doc).by_name["nik__deep"]
+    assert deep.parameters is not None and "size" in deep.loosened
+    assert set(deep.parameters["properties"]["body"]["properties"]) == {"a", "b"}
 
 
 # --- arguments -------------------------------------------------------------------------
@@ -244,6 +422,47 @@ def test_a_value_cannot_be_the_name_of_another_operation(built: openapi.Catalogu
         with pytest.raises(BadArgument):
             nik.build_request(found.by_name["nik__get_ioc"], found, {"ioc_id": value})
     assert nik.build_request(found.by_name["nik__get_ioc"], found, {"ioc_id": "x"})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        *("users", "Users", "keys", "api-keys", "api_keys", "apiKeys", "token", "auth", "settings"),
+        *("second-factor", "webhooks", "metrics", "logout"),
+    ],
+)
+def test_a_value_cannot_reach_what_is_excluded_and_not_documented(
+    built: openapi.Catalogue, value: str
+) -> None:
+    with pytest.raises(BadArgument):
+        nik.build_request(op(built, "get_incident"), built, {"incident_id": value})
+
+
+def test_a_value_cannot_complete_the_way_to_an_excluded_branch() -> None:
+    doc = document()
+    one = [{"name": "part", "in": "path", "required": True, "schema": {"type": "string"}}]
+    doc["paths"]["/api/automation/{part}"] = {"get": {"operationId": "part", "parameters": one}}
+    del doc["paths"]["/api/automation/instances"]
+    found = openapi.build(doc)
+    for value in ("instances", "Instances"):
+        with pytest.raises(BadArgument):
+            nik.build_request(found.by_name["nik__part"], found, {"part": value})
+    assert nik.build_request(found.by_name["nik__part"], found, {"part": "runs"})
+
+
+@pytest.mark.parametrize("value", ["backup-srv-01", "user-42", "key-findings", "auth.example.com"])
+def test_a_value_may_contain_an_excluded_word(built: openapi.Catalogue, value: str) -> None:
+    assert nik.build_request(op(built, "get_incident"), built, {"incident_id": value})
+
+
+def test_a_path_has_the_segments_of_its_template(built: openapi.Catalogue) -> None:
+    operation = op(built, "list_notes")
+    assert openapi.fits(operation, "/api/incidents/x/notes")
+    for path in (
+        *("/api/incidents/x", "/api/incidents/x/notes/y", "/api/incidents//notes"),
+        *("/api/incidents/x/iocs", "/api/iocs/x/notes", "/api/incidents/a%2Fb/notes"),
+    ):
+        assert not openapi.fits(operation, path), path
 
 
 @pytest.mark.parametrize(
@@ -297,6 +516,30 @@ async def test_the_key_is_in_one_header_and_is_removed_from_what_comes_back() ->
     assert KEY not in str(request.url)
     assert [k for k, v in request.headers.items() if KEY in v] == ["x-api-key"]
     assert KEY not in repr(TO)
+
+
+async def test_the_key_is_removed_in_every_form_it_can_be_quoted_in() -> None:
+    key = 'nik/+"key"=é&0123'.replace("é", "%")
+    to = Connection(URL, SecretStr(key))
+    mock = MockNik(key=key)
+    forms = [
+        *(key, json.dumps(key)[1:-1], key.replace("/", "\\/"), quote(key, safe=""), quote(key)),
+        *(quote(key, safe="").lower(), "".join(f"\\u{ord(c):04X}" for c in key)),
+    ]
+    body = " ".join(f"<{form}>" for form in forms)
+    mock.answers["GET", "/api/x"] = httpx2.Response(
+        200,
+        text=body,
+        headers={
+            "ETag": f'"{key}"',
+            "X-Total-Count": quote(key, safe=""),
+            "Content-Type": "text/plain",
+        },
+    )
+    with served(mock):
+        answer = await client.request(to, "GET", "/api/x", seconds=5)
+    assert answer.text == " ".join(["<[removed]>"] * len(forms))
+    assert answer.etag == '"[removed]"' and answer.total == "[removed]"
 
 
 async def test_redirects_are_not_followed() -> None:
@@ -470,6 +713,18 @@ async def test_only_the_accepted_certificate_is_trusted(tls_server: Server) -> N
         ({"items": [{"tlp": "green"}, {"deep": {"incident_tlp": "red"}}]}, "red"),
         ([{"tlp": "clear"}, {"tlp": "amber"}], "amber"),
         ({"title": "tlp: red"}, None),
+        ({"title": "x"}, None),
+        # There, and not understood.
+        ({"tlp": None}, "red"),
+        ({"tlp": ""}, "red"),
+        ({"tlp": {"level": "green"}}, "red"),
+        ({"tlp": 2}, "red"),
+        ({"tlp": []}, "red"),
+        ({"tlp": ["green", None]}, "red"),
+        ({"tlp": "green", "items": [{"TLP": "AMBER"}]}, "amber"),
+        ({"tlp_level": "red"}, "red"),
+        ({"tlpLevel": "TLP:GREEN"}, "green"),
+        ({"items": [{"tlp": "clear"}, {"tlp_marking": 3}]}, "red"),
     ],
 )
 def test_the_strictest_tlp_of_an_answer(value: Any, tlp: str | None) -> None:
