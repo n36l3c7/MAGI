@@ -32,6 +32,7 @@ describe('document row menu', () => {
       'Modifica il testoE',
       'Modifica metadati',
       'Sposta in collezione…',
+      'Sposta in…',
       'Segna come rivisto',
       'Sposta nel cestinoCanc',
     ]);

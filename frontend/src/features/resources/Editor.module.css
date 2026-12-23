@@ -114,3 +114,19 @@
   border-color: var(--color-line);
   font-family: var(--font-mono);
 }
+
+.mode {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: var(--space-1);
+}
+
+.mode button {
+  min-height: var(--control-lg);
+}
+
+.mode button[aria-pressed='true'] {
+  border-color: var(--color-orange);
+  background: var(--tint-orange-strong);
+  color: var(--color-text);
+}

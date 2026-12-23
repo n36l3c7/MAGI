@@ -1,4 +1,5 @@
 /** Wave 14: personal API keys (`/api-keys`, `/users/{id}/api-keys`). */
+import { allPages } from './allPages';
 import { api } from './client';
 import type { Uuid } from './types';
 
@@ -21,6 +22,7 @@ export interface ApiKey {
 
 export interface ApiKeyList {
   items: ApiKey[];
+  total?: number;
   /** Permissions no key can carry, whatever its owner holds; sorted. */
   forbidden_scopes: string[];
   /** Instance maximum of `expires_in_days` (setting `api_key_max_days`). */
@@ -36,6 +38,7 @@ export interface ApiKeyList {
 /** `GET /users/{id}/api-keys`. */
 export interface UserApiKeys {
   items: ApiKey[];
+  total?: number;
 }
 
 export interface ApiKeyCreate {
@@ -50,11 +53,17 @@ export interface ApiKeyCreate {
 export type ApiKeyCreated = ApiKey & { key: string };
 
 export const apiKeysApi = {
-  list: (o?: Signal) => api.get<ApiKeyList>('/api-keys', undefined, withSignal(o)),
+  /** Every key: the server answers in pages. */
+  list: (o?: Signal) =>
+    allPages<ApiKey, ApiKeyList>((params) =>
+      api.get<ApiKeyList>('/api-keys', { ...params }, withSignal(o)),
+    ),
   create: (body: ApiKeyCreate) => api.post<ApiKeyCreated>('/api-keys', body),
   revoke: (id: Uuid) => api.delete(`/api-keys/${id}`),
   ofUser: (userId: Uuid, o?: Signal) =>
-    api.get<UserApiKeys>(`/users/${userId}/api-keys`, undefined, withSignal(o)),
+    allPages<ApiKey, UserApiKeys>((params) =>
+      api.get<UserApiKeys>(`/users/${userId}/api-keys`, { ...params }, withSignal(o)),
+    ),
   revokeOfUser: (userId: Uuid, keyId: Uuid) => api.delete(`/users/${userId}/api-keys/${keyId}`),
 };
 

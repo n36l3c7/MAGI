@@ -381,7 +381,7 @@ describe('attachments in the thread', () => {
     expect(tile).toHaveFocus();
   });
 
-  it('offers the same actions by right click and by button, and no save for an image', async () => {
+  it('offers the same actions by right click and by button, and save for images too', async () => {
     const { user } = await thread(['documents.write_own', ...READER_PERMISSIONS]);
     await user.pointer({
       keys: '[MouseRight]',
@@ -395,7 +395,7 @@ describe('attachments in the thread', () => {
     expect(names()).toEqual([
       'Apri',
       'Scarica',
-      'Salva come documento (non disponibile per le immagini)',
+      'Salva come documento',
       'Copia nome',
       'Rimuovi allegato',
     ]);
@@ -432,6 +432,38 @@ describe('attachments in the thread', () => {
         tags: [],
       },
     });
+  });
+
+  it('can put the new document in a folder of the chosen collection', async () => {
+    const { user, backend } = await thread(['documents.write_own', ...READER_PERMISSIONS]);
+    server.use(
+      http.get('*/api/v1/collections/c1/folders', () =>
+        HttpResponse.json({
+          collection_id: 'c1',
+          max_depth: 8,
+          root_document_count: 0,
+          items: [{ id: 'f1', collection_id: 'c1', parent_id: null, name: 'Prove', depth: 1 }],
+        }),
+      ),
+    );
+    await user.click(screen.getByRole('button', { name: 'Azioni per report.pdf' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Salva come documento' }));
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Salva l’allegato come documento',
+    });
+    await chooseOption(
+      user,
+      await within(dialog).findByRole('combobox', { name: /Collezione/ }),
+      'c1',
+    );
+    await chooseOption(
+      user,
+      await within(dialog).findByRole('combobox', { name: /Cartella/ }),
+      'f1',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Salva il documento' }));
+    await within(dialog).findByText('Documento «report.pdf» creato.');
+    expect(backend.calls.at(-1)).toMatchObject({ body: { folder_id: 'f1' } });
   });
 
   it('says when a file is gone', async () => {

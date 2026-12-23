@@ -6,6 +6,7 @@ export const teamStrings = {
   tabs: {
     ownerless: 'Sessioni senza proprietario',
     members: 'Membri',
+    deleted: 'Utenti eliminati',
     roles: 'Ruoli',
     security: 'Sicurezza',
     audit: 'Registro attività',
@@ -203,6 +204,55 @@ export const teamStrings = {
     saved: 'Impostazioni salvate.',
     loadFailed: 'Impossibile caricare le impostazioni di sicurezza.',
   },
+  deleted: {
+    caption: 'Utenti eliminati con materiale conservato',
+    user: 'Utente',
+    deletedAt: 'Eliminato il',
+    purgeAt: 'Cancellazione definitiva',
+    items: 'Elementi conservati',
+    actions: 'Azioni',
+    empty: 'Nessun utente eliminato ha materiale conservato.',
+    menuLabel: 'Azioni sull’utente eliminato',
+    by: 'da {name}',
+    show: 'Mostra elementi',
+    hide: 'Nascondi elementi',
+    showOf: 'Mostra elementi di {name}',
+    hideOf: 'Nascondi elementi di {name}',
+    restore: 'Ripristina account',
+    restoreOf: 'Ripristina l’account di {name}',
+    purge: 'Elimina subito',
+    purgeOf: 'Elimina subito il materiale di {name}',
+    listCaption: 'Elementi conservati di {name}',
+    listNote:
+      'Solo i dati descrittivi: il contenuto non si può leggere. La consultazione viene registrata.',
+    totalSize: 'Dimensione',
+    partial: 'Mostrati {shown} elementi su {total}.',
+    title: 'Titolo',
+    kind: 'Tipo',
+    size: 'Dimensione',
+    created: 'Creato',
+    updated: 'Aggiornato',
+    trashed: 'nel cestino',
+    kinds: {
+      document: 'Documento',
+      file: 'File',
+      session: 'Sessione',
+      template: 'Modello',
+    },
+    restoreTitle: 'Ripristinare l’account di {name}?',
+    restoreBody:
+      'L’account torna con il suo materiale personale. La password temporanea andrà cambiata al primo accesso.',
+    notRestored:
+      'Non tornano: secondo fattore, chiavi API, accessi aperti, partecipazione alle sessioni di altri e sessioni passate a qualcun altro. Una sessione condivisa che nessuno ha preso in carico torna archiviata.',
+    password: 'Password temporanea',
+    username: 'Nome utente',
+    role: 'Ruolo',
+    rolePlaceholder: 'Scegli un ruolo',
+    purgeTitle: 'Eliminare subito il materiale di {name}?',
+    purgeBody:
+      'Il materiale conservato viene cancellato per sempre e l’account non si potrà più ripristinare.',
+    purged: 'Materiale eliminato definitivamente.',
+  },
   ownerless: {
     caption:
       'Sessioni archiviate rimaste senza proprietario dopo l’eliminazione di un utente. Il contenuto non si apre; l’eliminazione è definitiva.',
@@ -248,6 +298,13 @@ export const teamStrings = {
       'user.deactivated': 'Membro disattivato',
       'user.unlocked': 'Membro sbloccato',
       'user.deleted': 'Utente eliminato',
+      'user.deletion_viewed': 'Materiale di un utente eliminato consultato',
+      'user.restored': 'Account ripristinato',
+      'user.purged': 'Materiale di un utente eliminato definitivamente',
+      'folder.created': 'Cartella creata',
+      'folder.renamed': 'Cartella rinominata',
+      'folder.moved': 'Cartella spostata',
+      'folder.deleted': 'Cartella eliminata',
       'settings.encryption_key_rotated': 'Chiave di cifratura ruotata',
       'role.created': 'Ruolo creato',
       'role.updated': 'Ruolo modificato',
@@ -321,6 +378,7 @@ export const teamStrings = {
       'backup.restored': 'Backup ripristinato',
     },
     targetTypeNames: {
+      folder: 'Cartella',
       backup: 'Backup',
       share_request: 'Richiesta di condivisione',
       session_template: 'Modello di sessione',
@@ -372,6 +430,9 @@ export const teamStrings = {
     rangeInvalid: 'La data iniziale è dopo quella finale.',
   },
   errors: {
+    retentionOver:
+      'Il periodo di conservazione è terminato: l’account non si può più ripristinare.',
+    deletionNotFound: 'Il materiale di questo utente non è più conservato.',
     answerInProgress:
       'L’account è già stato chiuso, ma una sua risposta è ancora in corso: ripeti l’eliminazione tra qualche istante.',
     accountReactivated:

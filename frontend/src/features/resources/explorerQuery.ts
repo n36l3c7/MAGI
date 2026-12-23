@@ -85,8 +85,14 @@ export function useExplorerDocuments(
   sort: SortState,
   offset: number,
   deleted = false,
+  folderId?: string,
 ) {
-  const params = { ...serverParams(filters, sort, deleted), limit: PAGE_SIZE, offset };
+  const params = {
+    ...serverParams(filters, sort, deleted),
+    ...(folderId ? { folder_id: folderId } : {}),
+    limit: PAGE_SIZE,
+    offset,
+  };
   return useQuery<ExplorerResult>({
     queryKey: queryKeys.documentList(params),
     queryFn: async ({ signal }) => {

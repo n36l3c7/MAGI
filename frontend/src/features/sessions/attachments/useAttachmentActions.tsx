@@ -98,7 +98,6 @@ export function useAttachmentActions(sessionId: Uuid) {
 
   const items = (target: TileTarget): MenuItem[] => {
     const data = target.data;
-    const image = data?.kind === 'image';
     return [
       ...(data
         ? [
@@ -110,8 +109,7 @@ export function useAttachmentActions(sessionId: Uuid) {
         ? [
             {
               id: 'save',
-              label: t(image ? 'sessions.attachments.saveImage' : 'sessions.attachments.save'),
-              disabled: image,
+              label: t('sessions.attachments.save'),
               onSelect: () => setSaving(data),
             },
           ]

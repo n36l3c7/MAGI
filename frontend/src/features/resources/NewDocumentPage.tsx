@@ -41,6 +41,10 @@ export function NewDocumentPage() {
       documentsApi.create({
         title: values.title.trim(),
         collection_id: values.collectionId,
+        // The folder the page was opened from, as long as the collection is still its own.
+        ...(params.get('f') && values.collectionId === params.get('c')
+          ? { folder_id: params.get('f')! }
+          : {}),
         content,
         doc_type: values.docType,
         // Only an import can ask for the marking of a file.

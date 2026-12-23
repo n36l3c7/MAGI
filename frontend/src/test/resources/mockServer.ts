@@ -7,7 +7,7 @@ import type {
   Entity,
   SearchHit,
 } from '../../api/types';
-import type { Collection } from '../../api/types';
+import type { Collection, Folder } from '../../api/types';
 import { errorBody } from '../fixtures';
 import { server } from '../server';
 import {
@@ -16,6 +16,7 @@ import {
   makeCollections,
   makeDocuments,
   makeEntities,
+  makeFolder,
   makeHit,
   makeVersions,
   providers,
@@ -57,6 +58,8 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
 
   const state = {
     collections: makeCollections() as Collection[],
+    folders: [] as Folder[],
+    folderError: null as { status: number; code: string } | null,
     documents: makeDocuments() as DocumentDetail[],
     versions: { [D_RUNBOOK]: makeVersions(D_RUNBOOK) } as Record<string, DocumentVersionDetail[]>,
     entities: { [D_RUNBOOK]: makeEntities() } as Record<string, Entity[]>,
@@ -67,6 +70,7 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
     searchError: null as { status: number; code: string } | null,
     importError: null as { status: number; code: string } | null,
     importNote: null as string | null,
+    importWarnings: [] as { code: string; message: string; params?: Record<string, string> }[],
     calls: [] as Call[],
     next: 100,
   };
@@ -175,6 +179,60 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
       return new HttpResponse(null, { status: 204 });
     }),
 
+    // --- folders -------------------------------------------------------------------
+    http.get(`${BASE}/collections/:id/folders`, async ({ request, params }) => {
+      await record(request);
+      const id = String(params['id']);
+      const inCollection = state.documents.filter((d) => d.collection_id === id && visible(d));
+      return HttpResponse.json({
+        collection_id: id,
+        max_depth: 8,
+        root_document_count: inCollection.filter((d) => !d.folder_id).length,
+        items: state.folders
+          .filter((f) => f.collection_id === id)
+          .sort((a, b) => a.depth - b.depth || a.name.localeCompare(b.name)),
+      });
+    }),
+    http.post(`${BASE}/collections/:id/folders`, async ({ request, params }) => {
+      const body = (await record(request)) as { name: string; parent_id: string | null };
+      if (state.folderError) return fail(state.folderError.status, state.folderError.code);
+      const parent = state.folders.find((f) => f.id === body.parent_id);
+      const created = makeFolder({
+        id: `f-new-${state.next++}`,
+        name: body.name,
+        collection_id: String(params['id']),
+        parent_id: body.parent_id,
+        depth: (parent?.depth ?? 0) + 1,
+      });
+      state.folders.push(created);
+      return HttpResponse.json(created, { status: 201 });
+    }),
+    http.patch(`${BASE}/folders/:id`, async ({ request, params }) => {
+      const body = (await record(request)) as { name?: string; parent_id?: string | null };
+      if (state.folderError) return fail(state.folderError.status, state.folderError.code);
+      const folder = state.folders.find((f) => f.id === params['id']);
+      if (!folder) return fail(404, 'folder_not_found');
+      if (body.name !== undefined) folder.name = body.name;
+      if (body.parent_id !== undefined) {
+        folder.parent_id = body.parent_id;
+        folder.depth = (state.folders.find((f) => f.id === body.parent_id)?.depth ?? 0) + 1;
+      }
+      return HttpResponse.json(folder);
+    }),
+    http.delete(`${BASE}/folders/:id`, async ({ request, params }) => {
+      await record(request);
+      const folder = state.folders.find((f) => f.id === params['id']);
+      if (!folder) return fail(404, 'folder_not_found');
+      for (const child of state.folders) {
+        if (child.parent_id === folder.id) child.parent_id = folder.parent_id;
+      }
+      for (const d of state.documents) {
+        if (d.folder_id === folder.id) d.folder_id = folder.parent_id;
+      }
+      state.folders = state.folders.filter((f) => f !== folder);
+      return new HttpResponse(null, { status: 204 });
+    }),
+
     // --- documents -----------------------------------------------------------------
     // Before `/documents/:id`, which would take it for an id.
     http.get(`${BASE}/documents/review-counts`, () => HttpResponse.json(state.reviewCounts)),
@@ -185,6 +243,8 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
       let rows = state.documents.filter((d) => (deleted ? deletedFor(d) : visible(d)));
       if (q.get('collection_id'))
         rows = rows.filter((d) => d.collection_id === q.get('collection_id'));
+      const folder = q.get('folder_id');
+      if (folder) rows = rows.filter((d) => (d.folder_id ?? 'root') === folder);
       if (q.get('doc_type')) rows = rows.filter((d) => d.doc_type === q.get('doc_type'));
       if (q.get('tag')) rows = rows.filter((d) => d.tags.includes(q.get('tag')!));
       if (q.get('q'))
@@ -217,6 +277,7 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
       await record(request, {
         file: form.files['file'],
         collection_id: form.fields['collection_id']?.[0],
+        folder_id: form.fields['folder_id']?.[0],
         title: form.fields['title']?.[0],
         visibility: form.fields['visibility']?.[0],
         tags: form.fields['tags'] ?? [],
@@ -234,13 +295,17 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
         content: '',
       };
       state.documents.push(created);
-      return HttpResponse.json(summary(created), { status: 201 });
+      return HttpResponse.json(
+        { ...summary(created), warnings: state.importWarnings },
+        { status: 201 },
+      );
     }),
     http.post(`${BASE}/documents`, async ({ request }) => {
       const body = (await record(request)) as {
         title: string;
         collection_id: string;
         content?: string;
+        folder_id?: string;
         visibility?: string;
         tags?: string[];
       };
@@ -250,6 +315,7 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
         id: `d-new-${state.next++}`,
         title: body.title,
         collection_id: body.collection_id,
+        folder_id: body.folder_id ?? null,
         visibility: body.visibility ?? 'personal',
         tags: body.tags ?? [],
         content: body.content ?? '',
@@ -285,6 +351,7 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
       if (body.doc_type) d.doc_type = body.doc_type;
       if (body.tlp) d.tlp = body.tlp;
       if (body.tags) d.tags = body.tags;
+      if (body.folder_id !== undefined) d.folder_id = body.folder_id;
       if ('allowed_providers' in body) d.allowed_providers = body.allowed_providers ?? null;
       return HttpResponse.json(summary(d));
     }),

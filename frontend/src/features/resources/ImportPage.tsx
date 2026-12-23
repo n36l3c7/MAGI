@@ -29,6 +29,11 @@ import { resourcePaths } from './paths';
 export const IMPORT_LIMIT_MB = 50;
 export const ACCEPTED_EXTENSIONS = [
   '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
   '.md',
   '.markdown',
   '.txt',
@@ -92,6 +97,9 @@ export function ImportPage() {
       documentsApi.import({
         file: selected,
         collection_id: values.collectionId,
+        ...(params.get('f') && values.collectionId === params.get('c')
+          ? { folder_id: params.get('f')! }
+          : {}),
         ...(values.title.trim() ? { title: values.title.trim() } : {}),
         doc_type: values.docType,
         tlp: values.tlp,
@@ -236,7 +244,7 @@ export function ImportPage() {
           <p className={styles.dropTitle}>{t('resources.import.drop')}</p>
           <p className={doc.muted}>
             {t('resources.import.accepted', {
-              types: 'PDF, Markdown, TXT, JSON, CSV, STIX',
+              types: 'PDF, PNG, JPEG, GIF, WebP, Markdown, TXT, JSON, CSV, STIX',
               limit: IMPORT_LIMIT_MB,
             })}
           </p>

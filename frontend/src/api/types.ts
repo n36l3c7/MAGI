@@ -364,11 +364,74 @@ export interface ProviderReach {
   tlp_excluded: boolean;
 }
 
+// --- folders ----------------------------------------------------------------------------
+
+export interface Folder {
+  id: Uuid;
+  collection_id: Uuid;
+  parent_id: Uuid | null;
+  name: string;
+  /** 1 to `max_depth`. */
+  depth: number;
+  /** Documents the caller sees, in the folder itself and with its sub-folders. */
+  document_count: number;
+  total_document_count: number;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+}
+
+export interface FolderList {
+  collection_id: Uuid;
+  max_depth: number;
+  root_document_count: number;
+  /** Flat, parents before children, siblings by name. */
+  items: Folder[];
+}
+
+// --- deleted users ----------------------------------------------------------------------
+
+export interface UserDeletion {
+  user_id: Uuid;
+  username: string;
+  display_name: string;
+  /** Null: the role is gone and a restore must name one. */
+  role_id: Uuid | null;
+  role_name: string | null;
+  deleted_at: IsoDateTime;
+  deleted_by_name: string | null;
+  purge_at: IsoDateTime;
+  /** Null, like `total_bytes`, when the caller could not restore this user. */
+  item_count: number | null;
+  total_bytes: number | null;
+  mfa_required: boolean;
+  password_required: boolean;
+}
+
+/** Metadata of one kept item: never its content. */
+export interface DeletedItem {
+  id: Uuid;
+  kind: 'document' | 'file' | 'session' | 'template';
+  title: string;
+  size: number | null;
+  created_at: IsoDateTime;
+  updated_at: IsoDateTime;
+  trashed: boolean;
+}
+
+export interface UserRestore extends IdentityConfirmation {
+  /** The temporary password of the restored account. */
+  password: string;
+  username?: string;
+  role_id?: Uuid;
+}
+
 export interface DocumentSummary {
   /** Absent on an older server: the client then works it out from the policy. */
   providers?: ProviderReach[];
   id: Uuid;
   collection_id: Uuid;
+  /** Null: in no folder. */
+  folder_id?: Uuid | null;
   author_id: Uuid;
   author_display_name: string;
   author_deleted: boolean;
@@ -465,6 +528,7 @@ export interface ContentSaved {
 export interface DocumentCreate {
   title: string;
   collection_id: Uuid;
+  folder_id?: Uuid;
   content?: string;
   doc_type?: DocType;
   tlp?: Tlp;
@@ -476,6 +540,7 @@ export interface DocumentCreate {
 export interface DocumentPatch {
   title?: string;
   collection_id?: Uuid;
+  folder_id?: Uuid | null;
   doc_type?: DocType;
   tlp?: Tlp;
   visibility?: DocumentVisibility;
@@ -488,6 +553,7 @@ export interface DocumentPatch {
 export interface DocumentImport {
   file: File;
   collection_id: Uuid;
+  folder_id?: Uuid;
   title?: string;
   doc_type?: DocType;
   /** `as_stated`: use the marking written in the file. */
@@ -503,6 +569,8 @@ export type ReviewState = 'due' | 'overdue' | 'none';
 
 export interface DocumentListParams extends PageParams {
   collection_id?: Uuid;
+  /** One folder without its sub-folders; `root`: documents in no folder. */
+  folder_id?: Uuid | 'root';
   kind?: DocumentKind;
   doc_type?: DocType;
   tag?: string;
@@ -885,6 +953,7 @@ export interface Variant {
 }
 
 export interface SaveAttachmentBody {
+  folder_id?: Uuid;
   collection_id: Uuid;
   title?: string;
   doc_type: DocType;

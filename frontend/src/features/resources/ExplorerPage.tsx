@@ -1,14 +1,22 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
-import { DOC_TYPES, PERMISSIONS, TLP_LEVELS, type DocumentSummary } from '../../api/types';
+import {
+  DOC_TYPES,
+  PERMISSIONS,
+  TLP_LEVELS,
+  type DocumentSummary,
+  type Folder,
+} from '../../api/types';
 import {
   Button,
   Checkbox,
   DataTable,
   EmptyState,
   FilterBar,
+  Icon,
   LinkButton,
+  Menu,
   PageHeader,
   Pagination,
   Select,
@@ -17,14 +25,23 @@ import {
   TextField,
   useShortcut,
   type ActiveFilter,
+  type Column,
 } from '../../components';
-import { formatNumber } from '../../lib/format';
+import { formatDateTime, formatNumber } from '../../lib/format';
 import { t } from '../../i18n';
 import { documentCapabilities } from './capabilities';
 import { CollectionHeader } from './CollectionHeader';
 import { documentColumns } from './documentColumns';
 import styles from './Explorer.module.css';
 import { useExplorerParams } from './explorerParams';
+import { Breadcrumbs } from './folders/Breadcrumbs';
+import { dragProps, dropProps } from './folders/dnd';
+import { childrenOf } from './folders/folderModel';
+import folderStyles from './folders/Folders.module.css';
+import { FolderTree } from './folders/FolderTree';
+import { RenameField } from './folders/RenameField';
+import { useFolderActions, type FolderActions } from './folders/useFolderActions';
+import { useFolders } from './folders/useFolders';
 import {
   DEFAULT_SORT,
   PAGE_SIZE,
@@ -76,13 +93,74 @@ function DebouncedField({
 
 const ALL_TYPES = 'all';
 
+/** Folders come before documents in the same table. */
+type Row = { folder: Folder; doc?: undefined } | { doc: DocumentSummary; folder?: undefined };
+
+function FolderCell({ folder, actions }: { folder: Folder; actions: FolderActions }) {
+  const renaming = actions.renaming?.id === folder.id && actions.renaming.place === 'table';
+  return (
+    <span className={folderStyles.folderCell}>
+      <Icon name="resources" size={16} />
+      {renaming ? (
+        <RenameField
+          name={folder.name}
+          onSave={(name) => actions.rename(folder.id, name)}
+          onDone={actions.endRename}
+        />
+      ) : (
+        <Link
+          to={resourcePaths.folder(folder.collection_id, folder.id)}
+          className={folderStyles.folderName}
+          draggable={false}
+        >
+          {folder.name}
+        </Link>
+      )}
+      <Menu
+        label={t('resources.folders.actionsFor', { name: folder.name })}
+        trigger={<Icon name="more" />}
+        items={actions.items({ id: folder.id }, 'table')}
+      />
+    </span>
+  );
+}
+
+function explorerColumns(
+  collectionName: (id: string) => string,
+  actions: FolderActions,
+): Column<Row>[] {
+  return documentColumns(true, collectionName).map((column) => ({
+    ...column,
+    render: (row: Row) => {
+      if (row.doc) return column.render(row.doc);
+      switch (column.key) {
+        case 'title':
+          return <FolderCell folder={row.folder} actions={actions} />;
+        case 'doc_type':
+          return t('resources.folders.kind');
+        case 'updated_at':
+          return formatDateTime(row.folder.updated_at);
+        default:
+          return '—';
+      }
+    },
+  }));
+}
+
 export function ExplorerPage() {
   const { has } = usePermissions();
   const navigate = useNavigate();
   const params = useExplorerParams();
   const { filters, sort, offset } = params;
   const collections = useCollections();
-  const documents = useExplorerDocuments(filters, sort, offset);
+  const selectedId = filters.collection || null;
+  const openFolder = params.folder || null;
+  // Inside a collection the list is one folder. Filtering at its top searches all of it.
+  const folderParam = selectedId
+    ? (openFolder ?? (hasActiveFilters(filters) ? undefined : 'root'))
+    : undefined;
+  const documents = useExplorerDocuments(filters, sort, offset, false, folderParam);
+  const folders = useFolders(selectedId);
   const docMenu = useDocumentMenu();
 
   // Search draft: the query is committed with Enter, the scope and grouping with it.
@@ -108,6 +186,16 @@ export function ExplorerPage() {
   const data = documents.data;
   const sortChanged = sort.key !== DEFAULT_SORT.key || sort.direction !== DEFAULT_SORT.direction;
   const collectionName = (id: string) => collections.data?.find((c) => c.id === id)?.name ?? '';
+  const folderList = folders.data?.items ?? [];
+  const actions = useFolderActions(selected, folderList, openFolder);
+  const current = folderList.find((f) => f.id === openFolder);
+  const missingFolder = openFolder !== null && folders.data !== undefined && !current;
+  const childFolders =
+    selected && !filtered && offset === 0 ? childrenOf(folderList, openFolder) : [];
+  const rows: Row[] = [
+    ...childFolders.map((folder) => ({ folder })),
+    ...(data?.items ?? []).map((doc) => ({ doc })),
+  ];
 
   useShortcut(
     'e',
@@ -126,10 +214,10 @@ export function ExplorerPage() {
     { description: t('resources.shortcuts.trash'), enabled: focused !== null },
   );
 
-  const scopeParam = selected && !archivedSelected ? `?c=${encodeURIComponent(selected.id)}` : '';
-  const newPath = resourcePaths.newDocument + scopeParam;
-  const importPath = resourcePaths.import + scopeParam;
-  const actions = canCreate ? (
+  const links = selected && !archivedSelected ? actions.documentLinks(openFolder) : null;
+  const newPath = links?.create ?? resourcePaths.newDocument;
+  const importPath = links?.import ?? resourcePaths.import;
+  const headerActions = canCreate ? (
     <>
       <LinkButton to={importPath}>{t('resources.actions.import')}</LinkButton>
       <LinkButton to={newPath} variant="primary">
@@ -138,7 +226,12 @@ export function ExplorerPage() {
     </>
   ) : null;
 
-  const emptyCollection = !documents.isLoading && data?.total === 0 && !filtered && !params.search;
+  const emptyCollection =
+    !documents.isLoading &&
+    data?.total === 0 &&
+    !filtered &&
+    !params.search &&
+    childFolders.length === 0;
 
   const submit = () => {
     if (!query.trim()) {
@@ -253,7 +346,66 @@ export function ExplorerPage() {
     </>
   );
 
-  const body = documents.isPending ? (
+  const documentRow = (doc: DocumentSummary) => {
+    const bound = docMenu.menu.bind(doc);
+    return {
+      ...bound,
+      ...(selected && documentCapabilities(has, doc).edit
+        ? dragProps({
+            kind: 'document',
+            id: doc.id,
+            name: doc.title,
+            parentId: doc.folder_id ?? null,
+          })
+        : {}),
+      tabIndex: 0,
+      'aria-selected': docMenu.menu.state?.target.id === doc.id || undefined,
+      onFocus: () => setFocused(doc),
+      onBlur: (event: FocusEvent<HTMLTableRowElement>) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocused((current) => (current?.id === doc.id ? null : current));
+        }
+      },
+      onClick: (event: MouseEvent<HTMLTableRowElement>) => {
+        if ((event.target as Element).closest('a, button')) return;
+        docMenu.open(doc);
+      },
+      onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => {
+        bound.onKeyDown(event);
+        if (event.key === 'Enter' && event.target === event.currentTarget) docMenu.open(doc);
+      },
+    };
+  };
+
+  const folderRow = (folder: Folder) => {
+    const bound = actions.bind({ id: folder.id }, 'table');
+    return {
+      ...bound,
+      ...(actions.canManage
+        ? dragProps({
+            kind: 'folder',
+            id: folder.id,
+            name: folder.name,
+            parentId: folder.parent_id,
+          })
+        : {}),
+      ...dropProps(folder.id, actions.drop),
+      tabIndex: 0,
+      'data-folder': `table:${folder.id}`,
+      onDoubleClick: (event: MouseEvent<HTMLTableRowElement>) => {
+        if ((event.target as Element).closest('a, button')) return;
+        actions.open(folder.id);
+      },
+      onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => {
+        bound.onKeyDown(event);
+        if (event.defaultPrevented || event.target !== event.currentTarget) return;
+        if (event.key === 'Enter') actions.open(folder.id);
+        else actions.keys(event, folder, 'table');
+      },
+    };
+  };
+
+  const list = documents.isPending ? (
     <div role="status" aria-busy="true" className={styles.tableSkeleton}>
       <span className="sr-only">{t('common.loading')}</span>
       <Skeleton className={styles.rowSkeleton} />
@@ -267,7 +419,13 @@ export function ExplorerPage() {
     </div>
   ) : emptyCollection ? (
     <EmptyState
-      title={t(selected ? 'resources.empty.collectionTitle' : 'resources.empty.title')}
+      title={t(
+        current
+          ? 'resources.folders.emptyTitle'
+          : selected
+            ? 'resources.empty.collectionTitle'
+            : 'resources.empty.title',
+      )}
       code={t('resources.description', { count: formatNumber(0) })}
       action={
         canCreate && !archivedSelected ? (
@@ -286,34 +444,13 @@ export function ExplorerPage() {
     <div aria-busy={documents.isFetching} className={styles.tableWrap}>
       <DataTable
         caption={t('resources.table.caption')}
-        columns={documentColumns(true, collectionName)}
-        rows={data?.items ?? []}
-        getRowKey={(d) => d.id}
+        columns={explorerColumns(collectionName, actions)}
+        rows={rows}
+        getRowKey={(row) => (row.doc ? row.doc.id : `folder-${row.folder.id}`)}
         sort={sort}
         onSortChange={params.setSort}
         empty={<span className={styles.noMatch}>{t('resources.table.noMatch')}</span>}
-        getRowProps={(doc) => {
-          const bound = docMenu.menu.bind(doc);
-          return {
-            ...bound,
-            tabIndex: 0,
-            'aria-selected': docMenu.menu.state?.target.id === doc.id || undefined,
-            onFocus: () => setFocused(doc),
-            onBlur: (event) => {
-              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                setFocused((current) => (current?.id === doc.id ? null : current));
-              }
-            },
-            onClick: (event) => {
-              if ((event.target as Element).closest('a, button')) return;
-              docMenu.open(doc);
-            },
-            onKeyDown: (event) => {
-              bound.onKeyDown(event);
-              if (event.key === 'Enter' && event.target === event.currentTarget) docMenu.open(doc);
-            },
-          };
-        }}
+        getRowProps={(row) => (row.doc ? documentRow(row.doc) : folderRow(row.folder))}
       />
       <Pagination
         total={data?.total ?? 0}
@@ -322,6 +459,18 @@ export function ExplorerPage() {
         onChange={params.setOffset}
       />
     </div>
+  );
+
+  const body = selected ? (
+    // Right click on empty space: create here. The toolbar above has the same actions.
+    <div
+      onContextMenu={actions.bind({ id: openFolder, space: true }).onContextMenu}
+      className={folderStyles.content}
+    >
+      {list}
+    </div>
+  ) : (
+    list
   );
 
   const tabValue = (DOC_TYPES as readonly string[]).includes(filters.docType)
@@ -333,6 +482,15 @@ export function ExplorerPage() {
     content: body,
   }));
 
+  const tabs = (
+    <Tabs
+      label={t('resources.filters.typeTabs')}
+      value={tabValue}
+      onChange={(id) => params.setFilter('docType', id === ALL_TYPES ? '' : id)}
+      items={tabItems}
+    />
+  );
+
   return (
     <>
       <PageHeader
@@ -340,7 +498,7 @@ export function ExplorerPage() {
         description={
           data ? t('resources.description', { count: formatNumber(data.total) }) : undefined
         }
-        actions={actions}
+        actions={headerActions}
       />
       <FilterBar
         searchLabel={t('resources.search.label')}
@@ -372,13 +530,61 @@ export function ExplorerPage() {
 
       {selected ? <CollectionHeader collection={selected} /> : null}
 
-      <Tabs
-        label={t('resources.filters.typeTabs')}
-        value={tabValue}
-        onChange={(id) => params.setFilter('docType', id === ALL_TYPES ? '' : id)}
-        items={tabItems}
-      />
+      {selected ? (
+        <div className={folderStyles.layout}>
+          <div>
+            {folders.isError ? (
+              <div role="alert" className={styles.inlineError}>
+                <p>{resourceErrorMessage(folders.error)}</p>
+                <Button onClick={() => void folders.refetch()}>{t('common.retry')}</Button>
+              </div>
+            ) : (
+              <FolderTree
+                collection={selected}
+                folders={folderList}
+                openId={openFolder}
+                actions={actions}
+              />
+            )}
+          </div>
+          <div className={folderStyles.content}>
+            <Breadcrumbs
+              collection={selected}
+              folders={folderList}
+              openId={openFolder}
+              actions={actions}
+            />
+            {actions.canManage ? (
+              <div className={folderStyles.toolbar}>
+                <Button onClick={() => actions.startCreate(openFolder)}>
+                  <Icon name="plus" size={16} />
+                  {t('resources.folders.new')}
+                </Button>
+                {current ? (
+                  <Menu
+                    label={t('resources.folders.actionsFor', { name: current.name })}
+                    trigger={<Icon name="more" />}
+                    items={actions.items({ id: current.id }, 'tree')}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+            {missingFolder ? (
+              <div role="alert" className={styles.inlineError}>
+                <p>{t('resources.folders.missing')}</p>
+                <Link to={resourcePaths.folder(selected.id, null)}>
+                  {t('resources.folders.backToTop')}
+                </Link>
+              </div>
+            ) : null}
+            {tabs}
+          </div>
+        </div>
+      ) : (
+        tabs
+      )}
       {docMenu.node}
+      {actions.node}
     </>
   );
 }

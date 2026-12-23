@@ -5,6 +5,12 @@ import { apiErrorMessage } from '../../lib/errorText';
 /** Backend error codes of this section and the Italian message that explains each one. */
 export const RESOURCE_ERROR_CODES: Record<string, StringKey> = {
   document_not_found: 'resources.errors.notFound',
+  folder_not_found: 'resources.errors.folderNotFound',
+  folder_name_taken: 'resources.errors.folderNameTaken',
+  folder_cycle: 'resources.errors.folderCycle',
+  folder_too_deep: 'resources.errors.folderTooDeep',
+  too_many_folders: 'resources.errors.tooManyFolders',
+  collection_held: 'resources.errors.collectionHeld',
   collection_not_found: 'resources.errors.collectionNotFound',
   collection_archived: 'resources.errors.collectionArchived',
   collection_name_taken: 'resources.errors.collectionNameTaken',

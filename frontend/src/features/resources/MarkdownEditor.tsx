@@ -1,9 +1,13 @@
-import { useDeferredValue, useId, useRef, useState, type ReactNode } from 'react';
-import { Button, Icon, Markdown } from '../../components';
+import { Suspense, lazy, useDeferredValue, useId, useRef, useState, type ReactNode } from 'react';
+import { Button, Icon, Markdown, Skeleton } from '../../components';
 import { t, type StringKey } from '../../i18n';
 import styles from './Editor.module.css';
+import { useEditorMode } from './editorMode';
 import prose from './Prose.module.css';
 import { applyFormat, type FormatKind } from './markdownFormat';
+
+/** Loaded on demand: the visual mode carries a whole editing library. */
+const VisualEditor = lazy(() => import('./visual/VisualEditor'));
 
 interface MarkdownEditorProps {
   value: string;
@@ -24,10 +28,38 @@ const TOOLS: { kind: FormatKind; glyph: ReactNode; label: StringKey }[] = [
 ];
 
 /**
+ * The two ways of writing a document: the Markdown source and a visual editor. Behind both
+ * there is only the Markdown text; the chosen mode is remembered in this browser.
+ */
+export function MarkdownEditor(props: MarkdownEditorProps) {
+  const [mode, setMode] = useEditorMode();
+
+  return (
+    <div className="stack">
+      <div role="group" aria-label={t('resources.editor.mode')} className={styles.mode}>
+        <Button aria-pressed={mode === 'markdown'} onClick={() => setMode('markdown')}>
+          {t('resources.editor.modeMarkdown')}
+        </Button>
+        <Button aria-pressed={mode === 'visual'} onClick={() => setMode('visual')}>
+          {t('resources.editor.modeVisual')}
+        </Button>
+      </div>
+      {mode === 'visual' ? (
+        <Suspense fallback={<Skeleton />}>
+          <VisualEditor {...props} onUseMarkdown={() => setMode('markdown')} />
+        </Suspense>
+      ) : (
+        <SourceEditor {...props} />
+      )}
+    </div>
+  );
+}
+
+/**
  * Markdown source with a syntax toolbar and a live preview. The preview sits beside the
  * source when the editor is wide enough; otherwise a switch shows one of the two.
  */
-export function MarkdownEditor({ value, onChange, disabled, describedBy }: MarkdownEditorProps) {
+function SourceEditor({ value, onChange, disabled, describedBy }: MarkdownEditorProps) {
   const id = useId();
   const ref = useRef<HTMLTextAreaElement>(null);
   const preview = useDeferredValue(value);

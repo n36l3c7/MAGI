@@ -507,6 +507,14 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       HttpResponse.json(backend.models[String(params['id'])] ?? []),
     ),
     http.get(`${BASE}/collections`, () => HttpResponse.json(backend.collections)),
+    http.get(`${BASE}/collections/:id/folders`, ({ params }) =>
+      HttpResponse.json({
+        collection_id: params['id'],
+        max_depth: 8,
+        root_document_count: 0,
+        items: [],
+      }),
+    ),
   );
   return backend;
 }

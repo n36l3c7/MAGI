@@ -252,17 +252,17 @@ async function openMenu(user: User_, name: string, item: string) {
 
 describe('Team: tabs by permission', () => {
   it.each([
-    [['users.manage'], ['Membri']],
+    [['users.manage'], ['Membri', 'Utenti eliminati']],
     [['roles.manage'], ['Ruoli']],
     [['settings.manage'], ['Sicurezza']],
     [['audit.read'], ['Registro attività']],
     [
       ['users.manage', 'roles.manage', 'settings.manage', 'audit.read'],
-      ['Membri', 'Ruoli', 'Sicurezza', 'Registro attività'],
+      ['Membri', 'Utenti eliminati', 'Ruoli', 'Sicurezza', 'Registro attività'],
     ],
     [
       ['users.manage', 'audit.read'],
-      ['Membri', 'Registro attività'],
+      ['Membri', 'Utenti eliminati', 'Registro attività'],
     ],
   ])('with %j shows the tabs %j', async (permissions, tabs) => {
     install(permissions);
