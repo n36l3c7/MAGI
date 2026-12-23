@@ -2,6 +2,7 @@
 .env
 .env.*
 secrets/
+deploy/certs/
 
 # Python
 __pycache__/

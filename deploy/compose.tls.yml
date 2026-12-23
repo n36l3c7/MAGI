@@ -1,0 +1,19 @@
+# HTTPS for the web container. Use together with the base file:
+#   docker compose -f compose.yaml -f deploy/compose.tls.yml up -d
+# The install scripts create deploy/certs/magi.crt and magi.key; both must exist.
+
+services:
+  api:
+    environment:
+      # Served over HTTPS: session cookies are always Secure.
+      MAGI_ENVIRONMENT: production
+
+  web:
+    environment:
+      MAGI_HTTPS_PORT: ${MAGI_HTTPS_PORT:-8443}
+    ports:
+      - "${MAGI_WEB_BIND:-0.0.0.0}:${MAGI_HTTPS_PORT:-8443}:8443"
+    volumes:
+      # Z: relabel for SELinux (Podman, Docker on Fedora/RHEL); ignored elsewhere.
+      - ./deploy/certs/magi.crt:/etc/nginx/certs/magi.crt:ro,Z
+      - ./deploy/certs/magi.key:/etc/nginx/certs/magi.key:ro,Z
