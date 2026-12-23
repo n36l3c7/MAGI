@@ -192,6 +192,7 @@
   flex: 1;
   min-height: 0;
   margin-top: var(--space-2);
+  overflow-x: hidden;
   overflow-y: auto;
   align-self: stretch;
 }
@@ -212,6 +213,7 @@
 
 .slotList {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   margin: 0;
   padding: 0;

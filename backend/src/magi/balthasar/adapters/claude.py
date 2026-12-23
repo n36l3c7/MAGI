@@ -176,11 +176,16 @@ class ClaudeProvider:
     async def _open(self, params: dict[str, object], request: ChatRequest) -> Any:
         """Open the stream. With reasoning, ask for adaptive thinking; a model that
         rejects it (400) takes a budget out of ``max_tokens`` instead, and one that takes
-        neither answers without being asked to think. Thinking blocks are never read, and
+        neither answers without being asked to think. Without reasoning, thinking is
+        switched off explicitly, because recent models think by default; a model that
+        rejects that value (400) is asked plainly. Thinking blocks are never read, and
         sampling parameters do not go with thinking."""
         create = self._client.messages.create
         if not request.reasoning:
-            return await create(stream=True, **params)  # type: ignore[call-overload]
+            try:
+                return await create(stream=True, thinking={"type": "disabled"}, **params)  # type: ignore[call-overload]
+            except anthropic.BadRequestError:
+                return await create(stream=True, **params)  # type: ignore[call-overload]
         plain = {k: v for k, v in params.items() if k != "extra_body"}
         budget = max(MIN_THINKING_BUDGET, request.max_tokens // 2)
         ways: list[dict[str, object]] = [{"type": "adaptive"}]

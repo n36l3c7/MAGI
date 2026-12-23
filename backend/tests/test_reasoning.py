@@ -172,6 +172,28 @@ async def test_claude_falls_back_to_a_budget_then_to_none() -> None:
     assert "thinking" not in seen[-1] and len(seen) == 3
 
 
+async def test_claude_switches_thinking_off_when_reasoning_is_off() -> None:
+    """Recent models think by default: off must be said, and a model that rejects the
+    value is asked plainly."""
+    seen: list[dict[str, Any]] = []
+    rejects = False
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        body = body_of(request)
+        seen.append(body)
+        if rejects and "thinking" in body:
+            error = {"type": "error", "error": {"type": "invalid_request_error", "message": "no"}}
+            return json_response(error, 400)
+        return claude_stream(["ok"])
+
+    await collect(claude_provider(handle), REQUEST)
+    assert seen[-1]["thinking"] == {"type": "disabled"} and len(seen) == 1
+    rejects = True
+    seen.clear()
+    await collect(claude_provider(handle), REQUEST)
+    assert "thinking" not in seen[-1] and len(seen) == 2
+
+
 async def test_local_server_is_asked_and_its_reasoning_is_never_passed_on() -> None:
     seen: list[dict[str, Any]] = []
 
