@@ -43,7 +43,7 @@ describe('session list', () => {
     expect(rows.queryByText('Vecchia indagine')).not.toBeInTheDocument();
     // Someone else's session can only be opened: the owner's actions are not offered.
     await user.click(within(shared).getByRole('button'));
-    expect(menuLabels()).toEqual(['Apri', 'Esporta in Markdown…', 'Stampa / PDF']);
+    expect(menuLabels()).toEqual(['Apri', 'Fissa', 'Etichette…', 'Esporta…', 'Stampa / PDF']);
   });
 
   it('shows my level on sessions of other people, under the scope «Condivise con me»', async () => {
@@ -164,11 +164,14 @@ describe('session list', () => {
     await screen.findByRole('menu', { name: 'Azioni sulla sessione' });
     expect(menuLabels()).toEqual([
       'Apri',
+      'Fissa',
+      'Etichette…',
       'Rinomina',
+      'Impostazioni sessione',
       'Condividi',
       'Salva come modello',
       'Archivia',
-      'Esporta in Markdown…',
+      'Esporta…',
       'Stampa / PDF',
       'Elimina',
     ]);
@@ -190,7 +193,7 @@ describe('session list', () => {
     const shared = (await rows.findByRole('link', { name: 'Incidente DNS' })).closest('tr')!;
     await user.pointer({ keys: '[MouseRight]', target: shared });
     const menu = await screen.findByRole('menu');
-    expect(menuLabels()).toEqual(['Apri', 'Esporta in Markdown…', 'Stampa / PDF']);
+    expect(menuLabels()).toEqual(['Apri', 'Fissa', 'Etichette…', 'Esporta…', 'Stampa / PDF']);
     expect(menu).toBeInTheDocument();
   });
 

@@ -1,5 +1,6 @@
 /* The page owns its height: the thread scrolls, the top bar and the dock stay. */
 .page {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100dvh;

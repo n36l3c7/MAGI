@@ -31,6 +31,7 @@ import { copyText, governanceErrorText } from './errors';
 import styles from './Governance.module.css';
 import {
   boundsMessage,
+  choiceLabel,
   groupLabel,
   initialDraft,
   isChanged,
@@ -165,7 +166,10 @@ function SettingField({
           hint={hint}
           error={error}
           value={String(draft)}
-          options={(setting.choices ?? []).map((c) => ({ value: c, label: c }))}
+          options={(setting.choices ?? []).map((c) => ({
+            value: c,
+            label: choiceLabel(setting.key, c),
+          }))}
           onValueChange={onChange}
         />
       ) : kind === 'number' ? (

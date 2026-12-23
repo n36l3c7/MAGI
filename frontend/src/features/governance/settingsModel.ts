@@ -26,6 +26,12 @@ export function settingDescription(key: string): string | undefined {
   return (it.governance.settings.descriptions as Record<string, string>)[key];
 }
 
+/** The text of one choice of a setting; the value itself when it has none. */
+export function choiceLabel(key: string, value: string): string {
+  const all = it.governance.settings.choiceLabels as Record<string, Record<string, string>>;
+  return all[key]?.[value] ?? value;
+}
+
 export function groupLabel(group: string): string {
   return (it.governance.settings.groups as Record<string, string>)[group] ?? group;
 }

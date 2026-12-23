@@ -28,6 +28,9 @@ import { formatDate, formatDateTime } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { personName } from '../../lib/person';
 import { ContentSearch } from './ContentSearch';
+import { ManageLabelsDialog } from './labels/ManageLabelsDialog';
+import { useSessionLabels } from './labels/queries';
+import labelStyles from './labels/labels.module.css';
 import { apiErrorText } from './errors';
 import { newSessionPath, sessionPath } from './links';
 import { SearchModeSwitch, type SearchMode } from './SearchModeSwitch';
@@ -59,6 +62,10 @@ export function SessionListPage() {
   const [offset, setOffset] = useState(0);
   const rowMenu = useContextMenu<ChatSession>();
   const actions = useSessionMenu();
+  const labels = useSessionLabels();
+  const [label, setLabel] = useState<string | null>(null);
+  const [onlyPinned, setOnlyPinned] = useState(false);
+  const [managing, setManaging] = useState(false);
 
   // A new `?q=` while the page is open (the palette again) takes over the bar.
   const [seenQuery, setSeenQuery] = useState(urlQuery);
@@ -78,6 +85,8 @@ export function SessionListPage() {
     limit: PAGE_SIZE,
     offset,
     ...(q ? { q } : {}),
+    ...(label ? { label } : {}),
+    ...(onlyPinned ? { pinned: true } : {}),
   };
   const list = useQuery({
     queryKey: queryKeys.sessionList(params),
@@ -86,7 +95,7 @@ export function SessionListPage() {
     enabled: mode === 'titles',
   });
 
-  const filtered = scope !== 'all' || archived || q !== '';
+  const filtered = scope !== 'all' || archived || q !== '' || label !== null || onlyPinned;
   const active = [
     ...(scope !== 'all'
       ? [
@@ -114,6 +123,11 @@ export function SessionListPage() {
       header: t('sessions.list.columns.title'),
       render: (s) => (
         <span className={styles.titleCell}>
+          {s.pinned ? (
+            <span className={labelStyles.pin} role="img" aria-label={t('sessions.labels.pinMark')}>
+              <Icon name="pin" size={16} />
+            </span>
+          ) : null}
           <Link to={sessionPath(s.id)} className={styles.titleLink}>
             {s.title}
           </Link>
@@ -124,6 +138,11 @@ export function SessionListPage() {
             </Badge>
           ) : null}
           {s.archived_at ? <Badge tone="muted">{t('sessions.list.archived')}</Badge> : null}
+          {(s.labels ?? []).map((l) => (
+            <span key={l.id} className={labelStyles.chip}>
+              {l.name}
+            </span>
+          ))}
         </span>
       ),
     },
@@ -260,6 +279,8 @@ export function SessionListPage() {
         onClear={() => {
           setScope('all');
           setArchived(false);
+          setLabel(null);
+          setOnlyPinned(false);
         }}
         filters={
           <div className={styles.filters}>
@@ -287,6 +308,36 @@ export function SessionListPage() {
           </div>
         }
       />
+      <div className={labelStyles.bar} role="group" aria-label={t('sessions.labels.filterLabel')}>
+        <button
+          type="button"
+          className={`${labelStyles.chip} ${labelStyles.filter}`}
+          aria-pressed={onlyPinned}
+          onClick={() => {
+            setOnlyPinned((v) => !v);
+            setOffset(0);
+          }}
+        >
+          {t('sessions.labels.onlyPinned')}
+        </button>
+        {(labels.data ?? []).map((l) => (
+          <button
+            key={l.id}
+            type="button"
+            className={`${labelStyles.chip} ${labelStyles.filter}`}
+            aria-pressed={label === l.id}
+            onClick={() => {
+              setLabel((current) => (current === l.id ? null : l.id));
+              setOffset(0);
+            }}
+          >
+            {l.name}
+          </button>
+        ))}
+        <Button variant="ghost" size="sm" onClick={() => setManaging(true)}>
+          {t('sessions.labels.manage')}
+        </Button>
+      </div>
       <DataTable
         caption={t('sessions.list.caption')}
         columns={columns}
@@ -302,6 +353,11 @@ export function SessionListPage() {
         items={(session) => actions.items(session)}
       />
       {actions.dialogs}
+      <ManageLabelsDialog
+        open={managing}
+        onClose={() => setManaging(false)}
+        onDeleted={(id) => setLabel((current) => (current === id ? null : current))}
+      />
     </PageLayout>
   );
 }

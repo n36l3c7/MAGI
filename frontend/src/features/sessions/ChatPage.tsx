@@ -1,10 +1,26 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+} from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { isApiError } from '../../api/errors';
 import { sessionsApi } from '../../api/resources';
-import { PERMISSIONS, type Floor, type TemplateApplied } from '../../api/types';
+import {
+  PERMISSIONS,
+  type AttachmentStatus,
+  type Floor,
+  type Message,
+  type TemplateApplied,
+  type Uuid,
+} from '../../api/types';
+import { queryKeys } from '../../api/keys';
 import {
   Button,
   EmptyState,
@@ -23,12 +39,20 @@ import { Composer, type Writer } from './Composer';
 import { ContextView } from './ContextView';
 import { apiErrorText, isCode, streamErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
-import { useChatSession, useMessages } from './queries';
+import { useChatSession, useMessages, useProviderModels } from './queries';
+import { AttachmentStrip } from './attachments/AttachmentStrip';
+import attachmentStyles from './attachments/attachments.module.css';
+import { ATTACHMENT_REFUSALS, SendRefusal, type Refusal } from './attachments/SendRefusal';
+import { useAttachments, type Scope } from './attachments/useAttachments';
+import { CompareDialog } from './variants/CompareDialog';
+import { EditQuestion } from './variants/EditQuestion';
 import { SaveAsResearchDialog } from './SaveAsResearchDialog';
+import { SessionSettingsDialog } from './settings/SessionSettingsDialog';
 import { TemplateNotice } from '../templates/TemplateNotice';
 import { SourcesPanel, type ReaderTarget } from './SourcesPanel';
-import { Thread, useCopy, type OpenCitation } from './Thread';
-import { useChatStream } from './useChatStream';
+import { Thread, type OpenCitation } from './Thread';
+import { useCopy } from './useCopy';
+import { useChatStream, type TurnRequest } from './useChatStream';
 import { holderFromError, useDraftSync, type FloorHolder } from './useDraftSync';
 import { useSessionEvents } from './useSessionEvents';
 import { paths } from '../../app/paths';
@@ -102,6 +126,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const [contextFor, setContextFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [modelDialog, setModelDialog] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [takingFloor, setTakingFloor] = useState(false);
   // A 409 `floor_taken` is valid until the next floor event says otherwise.
   const [refused, setRefused] = useState<{ holder: FloorHolder; floor: Floor | null } | null>(null);
@@ -115,17 +140,58 @@ function ChatView({ sessionId }: { sessionId: string }) {
     [events.floor],
   );
 
+  const [refusal, setRefusal] = useState<(Refusal & { compare: boolean }) | null>(null);
+  const [notes, setNotes] = useState<ReadonlyMap<Uuid, AttachmentStatus[]>>(new Map());
+  const [editing, setEditing] = useState<Uuid | null>(null);
+  const [compareFor, setCompareFor] = useState<Uuid | null>(null);
+  // A comparison asked here: its answer is known once the live channel names it.
+  const [comparing, setComparing] = useState<{ previous: Uuid | null; model: string } | null>(null);
+  const [compare, setCompare] = useState<{ id: Uuid; model: string } | null>(null);
+  const [shrinking, setShrinking] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+
   const onRejected = useCallback(
-    (content: string, error: unknown) => {
-      setDraft((current) => (current === '' ? content : current));
-      setSendError(apiErrorText(error));
+    (request: TurnRequest, error: unknown) => {
+      if (request.kind === 'ask') {
+        setDraft((current) => (current === '' ? request.content : current));
+      }
+      if (request.kind === 'compare') setComparing(null);
+      if (isApiError(error) && ATTACHMENT_REFUSALS.includes(error.code)) {
+        const ids = error.details?.['attachment_ids'];
+        const other = request.kind === 'compare' ? request : session.data;
+        setRefusal({
+          code: error.code,
+          ids: Array.isArray(ids) ? ids.map(String) : [],
+          provider: other?.provider ?? '',
+          model: other?.model ?? '',
+          names: [],
+          compare: request.kind === 'compare',
+        });
+      } else {
+        setSendError(apiErrorText(error));
+      }
       const holder = holderFromError(error);
       if (holder) setRefused({ holder, floor: events.floor });
       void queryClient.invalidateQueries({ queryKey: ['sessions', 'detail', sessionId] });
     },
-    [queryClient, sessionId, events.floor],
+    [queryClient, sessionId, events.floor, session.data],
   );
-  const stream = useChatStream({ sessionId, onRejected });
+  const stream = useChatStream({
+    sessionId,
+    onRejected,
+    onDone: (event) => {
+      // Also named here, so that a comparison shows while the live channel is down.
+      if (comparing) {
+        setCompare({ id: event.message_id, model: comparing.model });
+        setComparing(null);
+      }
+      const statuses = event.attachments ?? [];
+      if (statuses.length > 0) {
+        setNotes((known) => new Map(known).set(event.message_id, statuses));
+      }
+    },
+  });
 
   const live = events.live;
   const streaming = stream.sending || (live !== null && !live.finished);
@@ -133,6 +199,18 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const isOwner = level === 'owner';
   const canType = level !== 'read' && !streaming && floorHolder === null;
   const sync = useDraftSync({ sessionId, text: draft, active: canType, onFloorTaken });
+
+  const writable = level !== 'read' && session.data?.archived_at == null;
+  const models = useProviderModels(session.data?.provider ?? null);
+  const vision = models.data?.find((m) => m.id === session.data?.model)?.vision;
+  const attachments = useAttachments({ sessionId, enabled: writable, images: vision !== false });
+  // Files go in where a question can be written now.
+  const canAttach = writable && !streaming && floorHolder === null;
+
+  if (comparing && live && live.messageId !== comparing.previous) {
+    setCompare({ id: live.messageId, model: comparing.model });
+    setComparing(null);
+  }
 
   // Stable: a new function per render would remount the citation chips (and drop their tooltip).
   const openCitation = useCallback<OpenCitation>((citation) => {
@@ -154,7 +232,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const copy = useCopy();
   const firstMessage = useRef<string | null>(handed?.firstMessage ?? null);
-  const sendFirst = stream.send;
+  const startTurn = stream.start;
   // The handed state is used once: drop it, so a reload does not bring it back.
   useEffect(() => {
     if (!handed || handed.firstMessage) return;
@@ -165,8 +243,8 @@ function ChatView({ sessionId }: { sessionId: string }) {
     if (!question) return;
     firstMessage.current = null;
     void navigate(location.pathname, { replace: true, state: null });
-    void sendFirst(question);
-  }, [navigate, location.pathname, sendFirst]);
+    startTurn({ kind: 'ask', content: question, attachmentIds: [] });
+  }, [navigate, location.pathname, startTurn]);
 
   const lastAnswer = [...(messages.data ?? [])]
     .reverse()
@@ -185,6 +263,39 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const data = session.data;
   if (!data) return null;
 
+  const composerFiles = attachments.items.filter((i) => i.scope === 'composer');
+  const waitingFor = composerFiles.some((i) => i.status === 'uploading' || i.saving)
+    ? t('sessions.attachments.waiting')
+    : composerFiles.some((i) => i.status === 'error')
+      ? t('sessions.attachments.broken')
+      : null;
+  const attachNote =
+    attachments.notice ??
+    (composerFiles.length > 0 && draft.trim() === ''
+      ? t('sessions.attachments.needsText')
+      : vision === false
+        ? t('sessions.attachments.noVision')
+        : null);
+  // A refusal for the session's model says nothing once the model changes.
+  const shownRefusal =
+    refusal &&
+    (refusal.compare || (refusal.provider === data.provider && refusal.model === data.model))
+      ? {
+          ...refusal,
+          names: (messages.data ?? [])
+            .flatMap((m: Message) => m.attachments ?? [])
+            .filter((a) => refusal.ids.includes(a.id))
+            .map((a) => a.filename),
+        }
+      : null;
+  const removeFile = (key: string) => {
+    attachments.remove(key);
+    const others = attachments.items.filter(
+      (i) => i.key !== key && i.data && refusal?.ids.includes(i.data.id),
+    );
+    if (others.length === 0) setRefusal(null);
+  };
+
   // Offered to who may write, while both switches are on and the field is open.
   const suggestable =
     canType &&
@@ -197,12 +308,104 @@ function ChatView({ sessionId }: { sessionId: string }) {
     document.querySelector<HTMLTextAreaElement>('[data-composer] textarea')?.focus();
   };
 
+  const clearErrors = () => {
+    setSendError(null);
+    setRefusal(null);
+  };
+
   const send = () => {
     const content = draft;
+    const taken = attachments.take('composer');
     setDraft('');
     sync.markSent();
-    setSendError(null);
-    void stream.send(content);
+    clearErrors();
+    const started = stream.start(
+      { kind: 'ask', content, attachmentIds: taken.flatMap((f) => (f.data ? [f.data.id] : [])) },
+      {
+        onAccepted: () => attachments.release(taken),
+        onRefused: () => attachments.restore(taken),
+      },
+    );
+    if (!started) {
+      attachments.restore(taken);
+      setDraft(content);
+    }
+  };
+
+  const cancelEdit = () => {
+    attachments.discard('edit');
+    setEditing(null);
+    setRefusal(null);
+  };
+
+  const submitEdit = (questionId: Uuid, content: string, attachmentIds: Uuid[] | undefined) => {
+    clearErrors();
+    stream.start(
+      { kind: 'edit', questionId, content, ...(attachmentIds ? { attachmentIds } : {}) },
+      {
+        onAccepted: () => {
+          attachments.release(attachments.take('edit'));
+          setEditing(null);
+        },
+      },
+    );
+  };
+
+  const activate = (answerId: Uuid) => {
+    clearErrors();
+    sessionsApi
+      .activate(sessionId, answerId)
+      .then(() => {
+        setCompare(null);
+        return queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
+      })
+      .catch((error: unknown) => {
+        setSendError(apiErrorText(error));
+        void queryClient.invalidateQueries({ queryKey: queryKeys.chatSession(sessionId) });
+      });
+  };
+
+  const scopeOf = (target: EventTarget): Scope =>
+    target instanceof Element && target.closest('[data-edit]') ? 'edit' : 'composer';
+  // Events of dialogs bubble here through React though they are outside the page.
+  const inPage = (event: { target: EventTarget; currentTarget: Element }) =>
+    event.target instanceof Node && event.currentTarget.contains(event.target);
+
+  const onPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (!canAttach || !inPage(event)) return;
+    const files = Array.from(event.clipboardData.files);
+    // Text copied from a document often carries a picture of itself: the text wins.
+    if (files.length === 0 || event.clipboardData.getData('text/plain') !== '') return;
+    event.preventDefault();
+    attachments.add(files, { scope: scopeOf(event.target), pasted: true });
+  };
+
+  const carriesFiles = (event: DragEvent) => event.dataTransfer.types.includes('Files');
+  const dropHandlers = {
+    onDragEnter: (event: DragEvent<HTMLDivElement>) => {
+      if (!carriesFiles(event) || !inPage(event)) return;
+      event.preventDefault();
+      dragDepth.current += 1;
+      if (canAttach) setDragging(true);
+    },
+    onDragOver: (event: DragEvent<HTMLDivElement>) => {
+      // Without this the browser would open the file instead.
+      if (carriesFiles(event) && inPage(event)) event.preventDefault();
+    },
+    onDragLeave: (event: DragEvent<HTMLDivElement>) => {
+      if (!carriesFiles(event) || !inPage(event)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      if (dragDepth.current === 0) setDragging(false);
+    },
+    onDrop: (event: DragEvent<HTMLDivElement>) => {
+      if (!carriesFiles(event) || !inPage(event)) return;
+      event.preventDefault();
+      dragDepth.current = 0;
+      setDragging(false);
+      if (canAttach) {
+        attachments.add(Array.from(event.dataTransfer.files), { scope: scopeOf(event.target) });
+      }
+    },
   };
 
   const stop = () => {
@@ -249,7 +452,8 @@ function ChatView({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <div className={styles.page}>
+    // Drop and paste are shortcuts: the paperclip button does the same from the keyboard.
+    <div className={styles.page} onPaste={onPaste} {...dropHandlers}>
       <ChatHeader
         session={data}
         streaming={streaming}
@@ -289,6 +493,40 @@ function ChatView({ sessionId }: { sessionId: string }) {
             onOpenContext={setContextFor}
             onSuggest={suggestable ? suggest : null}
             liveSuggestions={events.suggestions ?? null}
+            turn={{
+              canAct: canType && writable && !stream.sending,
+              editingId: editing,
+              renderEditor: (question, author) => (
+                <div data-edit>
+                  <EditQuestion
+                    sessionId={sessionId}
+                    question={question}
+                    author={author}
+                    attachments={attachments}
+                    blocked={shownRefusal?.ids ?? []}
+                    busy={streaming || stream.sending}
+                    onCancel={cancelEdit}
+                    onSubmit={(content, ids) => submitEdit(question.id, content, ids)}
+                  />
+                </div>
+              ),
+              onEdit: (question) => {
+                attachments.discard('edit');
+                clearErrors();
+                setEditing(question.id);
+              },
+              onRegenerate: (answerId) => {
+                clearErrors();
+                setCompare(null);
+                stream.start({ kind: 'regenerate', answerId });
+              },
+              onCompare: setCompareFor,
+              onActivate: activate,
+              compareId: compare?.id ?? null,
+              onCloseCompare: () => setCompare(null),
+              notes,
+              liveModel: live && compare?.id === live.messageId ? compare.model : null,
+            }}
           />
         )}
       </PanelBoundary>
@@ -320,6 +558,22 @@ function ChatView({ sessionId }: { sessionId: string }) {
         <>
           <div className={styles.errors}>
             <FormError>{sendError}</FormError>
+            {shownRefusal ? (
+              <SendRefusal
+                refusal={shownRefusal}
+                items={attachments.items}
+                onRemove={removeFile}
+                shrinking={shrinking}
+                onShrink={(ids) => {
+                  setShrinking(true);
+                  void attachments.shrink(ids).then((done) => {
+                    setShrinking(false);
+                    if (done) setRefusal(null);
+                  });
+                }}
+                onChangeModel={isOwner && !streaming ? () => setModelDialog(true) : null}
+              />
+            ) : null}
           </div>
           <Composer
             session={data}
@@ -333,13 +587,58 @@ function ChatView({ sessionId }: { sessionId: string }) {
             onTakeFloor={takeFloor}
             takingFloor={takingFloor}
             onChangeModel={isOwner && !streaming ? () => setModelDialog(true) : null}
+            onOpenSettings={isOwner && !streaming ? () => setSettingsOpen(true) : null}
             onOpenSources={() => {
               setReader(null);
               setSourcesOpen(true);
             }}
+            attachments={
+              <AttachmentStrip
+                sessionId={sessionId}
+                items={composerFiles}
+                blocked={shownRefusal?.ids ?? []}
+                disabled={streaming}
+                onRemove={removeFile}
+                onRetry={attachments.retry}
+                onTlp={(key, tlp) => {
+                  setRefusal(null);
+                  void attachments.setTlp(key, tlp);
+                }}
+              />
+            }
+            onFiles={(files) => attachments.add(files)}
+            waitingFor={waitingFor}
+            attachNote={attachNote}
           />
         </>
       )}
+
+      {/* Upload progress and failures, for screen readers. */}
+      <p className="sr-only" role="status" aria-live="polite">
+        {attachments.announcement}
+      </p>
+      {dragging && canAttach ? (
+        <div className={attachmentStyles.drop}>
+          <strong>{t('sessions.attachments.dropTitle')}</strong>
+          <span>{t('sessions.attachments.dropTypes')}</span>
+          <span>{t('sessions.attachments.dropNote')}</span>
+        </div>
+      ) : null}
+
+      <CompareDialog
+        session={data}
+        open={compareFor !== null}
+        onClose={() => setCompareFor(null)}
+        onStart={(provider, model) => {
+          const answerId = compareFor;
+          if (!answerId) return;
+          setCompareFor(null);
+          clearErrors();
+          setCompare(null);
+          setComparing({ previous: live?.messageId ?? null, model });
+          stream.start({ kind: 'compare', answerId, provider, model });
+        }}
+      />
 
       <SourcesPanel
         session={data}
@@ -348,6 +647,10 @@ function ChatView({ sessionId }: { sessionId: string }) {
         reader={reader}
         onReader={setReader}
         citedVersions={citedVersions}
+      />
+      <SessionSettingsDialog
+        session={settingsOpen ? data : null}
+        onClose={() => setSettingsOpen(false)}
       />
       <ContextView messageId={contextFor} onClose={() => setContextFor(null)} />
       <SaveAsResearchDialog session={data} open={saving} onClose={() => setSaving(false)} />

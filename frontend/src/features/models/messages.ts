@@ -8,6 +8,12 @@ export const MODEL_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.permissionDenied]: 'models.errors.destination',
   [ErrorCode.network]: 'common.networkError',
   provider_not_found: 'models.errors.notFound',
+  invalid_model: 'models.errors.invalidModel',
+  model_check_failed: 'models.errors.checkFailed',
+  model_exists: 'models.errors.modelExists',
+  budget_exceeded: 'models.errors.budgetExceeded',
+  model_not_found: 'models.errors.modelNotFound',
+  provider_unavailable: 'models.errors.providerUnavailable',
   base_url_not_allowed: 'models.errors.baseUrlNotAllowed',
 };
 

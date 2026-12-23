@@ -2,6 +2,7 @@ import { useMemo, type ComponentProps, type ReactNode } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { t } from '../i18n';
+import { CodeBlock } from './code/CodeBlock';
 import styles from './Markdown.module.css';
 import { cx } from './cx';
 import { ENTITY_ATTRIBUTE, entityPlugin, type MarkedEntity } from './entityMarks';
@@ -100,7 +101,25 @@ function citationPlugin(labels: ReadonlySet<string>) {
   return () => (tree: MdNode) => visit(tree);
 }
 
+/** A fenced or indented block: `pre > code`, its language in the class of `code`. */
+const Pre: NonNullable<Components['pre']> = ({ node }) => {
+  const code = node?.children[0];
+  if (code?.type !== 'element') return null;
+  const classes = code.properties.className;
+  const language = Array.isArray(classes)
+    ? classes.map(String).find((name) => name.startsWith('language-'))
+    : undefined;
+  return (
+    <CodeBlock
+      code={code.children.map((child) => (child.type === 'text' ? child.value : '')).join('')}
+      info={language?.slice('language-'.length) ?? ''}
+      position={node?.position?.start.offset ?? 0}
+    />
+  );
+};
+
 const components: Components = {
+  pre: Pre,
   a: ({ href, children }) => <ExternalLink href={href}>{children}</ExternalLink>,
   // Remote images are never fetched (they would leak the reader's address and could track
   // them): an image becomes a link with its alt text.

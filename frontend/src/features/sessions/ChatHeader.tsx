@@ -102,6 +102,7 @@ export function ChatHeader({
   const items = actions.items(session, {
     withoutOpen: true,
     withoutShare: !compact,
+    streaming,
     before,
     afterRename,
   });

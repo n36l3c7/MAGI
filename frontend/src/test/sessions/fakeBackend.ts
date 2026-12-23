@@ -1,5 +1,6 @@
 import { http, HttpResponse } from 'msw';
 import type {
+  Attachment,
   ChatSession,
   Collection,
   MemberCandidate,
@@ -231,6 +232,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       claude: [{ id: 'claude-test', display_name: 'Claude Test', context_window: 200000 }],
     },
     contexts: {},
+    attachments: [],
     summaries: {},
     versions: {},
     stream: null,
@@ -286,8 +288,12 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       const scope = url.searchParams.get('scope') ?? 'all';
       const archived = url.searchParams.get('include_archived') === 'true';
       const q = (url.searchParams.get('q') ?? '').toLowerCase();
+      const pinned = url.searchParams.get('pinned');
+      const label = url.searchParams.get('label');
       const items = backend.sessions.filter(
         (s) =>
+          (pinned === null || Boolean(s.pinned) === (pinned === 'true')) &&
+          (label === null || (s.labels ?? []).some((l) => l.id === label)) &&
           (scope === 'all' || (scope === 'mine' ? s.owned : !s.owned)) &&
           (archived || !s.archived_at) &&
           s.title.toLowerCase().includes(q),
@@ -300,6 +306,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       backend.sessions.push(created);
       return HttpResponse.json(created, { status: 201 });
     }),
+    http.get(`${BASE}/session-labels`, () => HttpResponse.json([])),
     http.get(`${BASE}/sessions/:id`, ({ params }) => {
       const session = find(params['id']);
       return session ? HttpResponse.json(session) : notFound();
@@ -321,6 +328,10 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       backend.sessions = backend.sessions.filter((s) => s.id !== params['id']);
       return new HttpResponse(null, { status: 204 });
     }),
+    http.get(`${BASE}/sessions/:id/attachments`, () => HttpResponse.json(backend.attachments)),
+    http.get(`${BASE}/sessions/:id/export/meta`, () =>
+      HttpResponse.json({ tlp: null, withheld: false }),
+    ),
     http.get(`${BASE}/sessions/:id/summary`, ({ params }) =>
       HttpResponse.json({ summary: backend.summaries[String(params['id'])] ?? null }),
     ),
@@ -509,6 +520,8 @@ export interface Backend {
   providers: ReturnType<typeof makeProvider>[];
   models: Record<string, ProviderModel[]>;
   summaries: Record<string, SessionSummary>;
+  /** The caller's files not sent yet. */
+  attachments: Attachment[];
   contexts: Record<string, MessageContext>;
   versions: Record<string, UsedVersion>;
   stream: StreamScript | null;

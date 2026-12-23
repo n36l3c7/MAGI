@@ -4,6 +4,7 @@ import { EmptyState, PageHeader, PageLayout, Tabs, type TabItem } from '../../co
 import { t } from '../../i18n';
 import { AuditTab } from './AuditTab';
 import { MembersTab } from './MembersTab';
+import { OwnerlessTab } from './OwnerlessTab';
 import { RolesTab } from './RolesTab';
 import { SecurityTab } from './SecurityTab';
 
@@ -22,6 +23,10 @@ export function TeamPage() {
   }
   if (has(PERMISSIONS.auditRead)) {
     items.push({ id: 'audit', label: t('team.tabs.audit'), content: <AuditTab /> });
+  }
+
+  if (has(PERMISSIONS.usersDelete)) {
+    items.push({ id: 'ownerless', label: t('team.tabs.ownerless'), content: <OwnerlessTab /> });
   }
 
   return (

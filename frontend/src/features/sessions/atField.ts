@@ -3,6 +3,19 @@ import { t } from '../../i18n';
 
 export const isTlpExclusion = (entry: AtFieldExcluded) => entry.reason === 'tlp';
 
+/** An attachment kept from the provider, with the turns built from it (asker only). */
+export const isAttachmentExclusion = (entry: AtFieldExcluded) => entry.reason === 'attachment_tlp';
+
+export const isCollectionExclusion = (entry: AtFieldExcluded) =>
+  !isTlpExclusion(entry) && !isAttachmentExclusion(entry);
+
+export function attachmentExclusionText(entry: AtFieldExcluded): string {
+  return t('sessions.attachments.excluded', {
+    name: entry.name,
+    tlp: (entry.tlp ?? '').toUpperCase().replace('_', '+'),
+  });
+}
+
 /** "· 2 collezioni escluse", for the caption beside the emblem. */
 export function atFieldCountText(count: number): string {
   return count === 1

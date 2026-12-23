@@ -4,6 +4,7 @@ import { api } from './client';
 import { ErrorCode, isApiError } from './errors';
 import { queryKeys } from './keys';
 import type {
+  AnswerLanguage,
   LoginRequest,
   LoginResponse,
   Me,
@@ -126,6 +127,12 @@ export const authApi = {
     api.post<SessionStateResponse>('/auth/mfa/disable', { password, ...factor }),
   regenerateRecoveryCodes: (password: string, code: string) =>
     api.post<RecoveryCodesResponse>('/auth/mfa/recovery-codes', { password, code }),
+  /** Null: follow the instance setting. */
+  setPreferences: (answerLanguage: AnswerLanguage | null) =>
+    api.put<void>('/auth/me/preferences', { answer_language: answerLanguage }),
+  /** An empty string clears them. */
+  setInstructions: (instructions: string) =>
+    api.put<void>('/auth/me/instructions', { instructions }),
 };
 
 /** Auth actions bound to the query cache: each one refreshes the session status. */

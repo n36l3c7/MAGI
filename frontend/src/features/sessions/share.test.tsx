@@ -41,7 +41,9 @@ describe('read-only mode', () => {
     // Export and print are everyone's.
     await user.click(screen.getByRole('button', { name: 'Altre azioni' }));
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Esporta in Markdown…',
+      'Fissa',
+      'Etichette…',
+      'Esporta…',
       'Stampa / PDF',
     ]);
     await user.keyboard('{Escape}');

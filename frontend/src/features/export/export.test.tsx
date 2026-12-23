@@ -1,9 +1,12 @@
 import { screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeMessage, makeSession } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
 import { D_RUNBOOK, EDITOR_PERMISSIONS } from '../../test/resources/fixtures';
 import { renderResources } from '../../test/resources/render';
+import { errorBody } from '../../test/fixtures';
+import { server } from '../../test/server';
 import { mockExportEndpoints, stubDownloads } from '../../test/wave12';
 
 afterEach(() => vi.restoreAllMocks());
@@ -15,7 +18,7 @@ const chat = () => ({
 
 async function openExportDialog(user: ReturnType<typeof renderSessions>['user']) {
   await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Esporta in Markdown…' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Esporta…' }));
   return screen.findByRole('dialog', { name: 'Esporta la sessione' });
 }
 
@@ -97,7 +100,9 @@ describe('session export', () => {
     await user.pointer({ keys: '[MouseRight]', target: row });
     expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
       'ApriInvio',
-      'Esporta in Markdown…',
+      'Fissa',
+      'Etichette…',
+      'Esporta…',
       'Stampa / PDF',
     ]);
     await user.click(screen.getByRole('menuitem', { name: 'Stampa / PDF' }));
@@ -179,5 +184,111 @@ describe('document export', () => {
     await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
     await user.click(screen.getByRole('menuitem', { name: 'Esporta in Markdown' }));
     expect(await screen.findByText('Documento non trovato.')).toBeInTheDocument();
+  });
+});
+
+describe('export formats and single answers', () => {
+  const answered = () => ({
+    sessions: [makeSession({ id: 's1', title: 'Analisi del phishing' })],
+    messages: {
+      s1: [
+        makeMessage({ id: 'm1' }),
+        makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta' }),
+      ],
+    },
+  });
+
+  it('asks the server for DOCX and names the file after it', async () => {
+    const saved = stubDownloads();
+    const { user } = renderSessions('/sessioni/s1', { backend: answered() });
+    const calls = mockExportEndpoints({ disposition: null });
+    const dialog = await openExportDialog(user);
+    await user.click(within(dialog).getByRole('radio', { name: /DOCX/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Esporta' }));
+    await waitFor(() => expect(saved[0]?.name).toBe('Analisi del phishing.docx'));
+    expect(calls[0]!.query).toEqual({ format: 'docx', sources: 'true' });
+  });
+
+  it('opens the print page for PDF, with the sources option', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { user } = renderSessions('/sessioni/s1', { backend: answered() });
+    const dialog = await openExportDialog(user);
+    await user.click(within(dialog).getByRole('radio', { name: /PDF/ }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /Includi le fonti/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Esporta' }));
+    expect(open).toHaveBeenCalledWith('/sessioni/s1/stampa?fonti=0', '_blank', 'noopener');
+  });
+
+  it.each([
+    ['unsupported_format', 422, /formato di esportazione/],
+    ['export_too_large', 413, /troppo lunga/],
+    ['message_not_found', 404, /messaggio/i],
+  ])('exports one answer from its button and says %s', async (code, status, text) => {
+    const { user } = renderSessions('/sessioni/s1', { backend: answered() });
+    server.use(
+      http.get('/api/v1/sessions/:id/messages/:message/export', () =>
+        HttpResponse.json(errorBody(code), { status }),
+      ),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Esporta la risposta' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Esporta la risposta' });
+    await user.click(within(dialog).getByRole('button', { name: 'Esporta' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(text);
+  });
+
+  it('exports one answer from its context menu', async () => {
+    const saved = stubDownloads();
+    const { user } = renderSessions('/sessioni/s1', { backend: answered() });
+    const paths: string[] = [];
+    server.use(
+      http.get('/api/v1/sessions/:id/messages/:message/export', ({ request }) => {
+        paths.push(new URL(request.url).pathname);
+        return new HttpResponse('# x\n');
+      }),
+    );
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: await screen.findByRole('article', { name: 'Risposta' }),
+    });
+    await user.click(screen.getByRole('menuitem', { name: 'Esporta risposta…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Esporta la risposta' });
+    await user.click(within(dialog).getByRole('button', { name: 'Esporta' }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(paths).toEqual(['/api/v1/sessions/s1/messages/m2/export']);
+  });
+
+  it('prints only the answer and its question', async () => {
+    renderSessions('/sessioni/s1/stampa?risposta=m4', {
+      backend: {
+        sessions: [makeSession({ id: 's1' })],
+        messages: {
+          s1: [
+            makeMessage({ id: 'm1', content: 'Prima domanda' }),
+            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Prima risposta' }),
+            makeMessage({ id: 'm3', seq: 3, content: 'Seconda domanda' }),
+            makeMessage({ id: 'm4', seq: 4, role: 'assistant', content: 'Seconda risposta' }),
+          ],
+        },
+      },
+    });
+    server.use(
+      http.get('/api/v1/sessions/:id/export/meta', () => HttpResponse.json({ tlp: null })),
+    );
+    expect(await screen.findByText('Seconda domanda')).toBeInTheDocument();
+    expect(screen.getByText('Seconda risposta')).toBeInTheDocument();
+    expect(screen.queryByText('Prima domanda')).toBeNull();
+  });
+});
+
+describe('export of a session with a withheld answer', () => {
+  it('says that the file will be marked RED', async () => {
+    const { user } = renderSessions('/sessioni/s1', { backend: chat() });
+    server.use(
+      http.get('/api/v1/sessions/:id/export/meta', () =>
+        HttpResponse.json({ tlp: 'red', withheld: true }),
+      ),
+    );
+    const dialog = await openExportDialog(user);
+    expect(await within(dialog).findByText(/marcato TLP:RED/)).toBeInTheDocument();
   });
 });

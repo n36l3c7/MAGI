@@ -12,7 +12,9 @@ import { openPrintTab, sessionPrintPath } from '../export/links';
 import { apiErrorText } from './errors';
 import { sessionPath } from './links';
 import { DeleteSessionDialog, RenameSessionDialog } from './SessionDialogs';
+import { SessionLabelsDialog } from './labels/SessionLabelsDialog';
 import { useChatSession } from './queries';
+import { SessionSettingsDialog } from './settings/SessionSettingsDialog';
 import { ShareDialog } from './ShareDialog';
 import { SaveAsTemplate } from '../templates/SaveAsTemplate';
 
@@ -48,6 +50,8 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
   const [sharing, setSharing] = useState<ChatSession | null>(null);
   const [exporting, setExporting] = useState<ChatSession | null>(null);
   const [templating, setTemplating] = useState<ChatSession | null>(null);
+  const [labelling, setLabelling] = useState<ChatSession | null>(null);
+  const [configuring, setConfiguring] = useState<ChatSession | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: queryKeys.sessions });
 
@@ -73,6 +77,15 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
             : 'sessions.suggestions.turnedOn',
         ),
       );
+      return refresh();
+    },
+    onError: (error) => toast.show(apiErrorText(error)),
+  });
+  const pin = useMutation({
+    mutationFn: (session: ChatSession) =>
+      session.pinned ? sessionsApi.unpin(session.id) : sessionsApi.pin(session.id),
+    onSuccess: (_result, session) => {
+      toast.show(t(session.pinned ? 'sessions.labels.unpinned' : 'sessions.labels.pinned'));
       return refresh();
     },
     onError: (error) => toast.show(apiErrorText(error)),
@@ -108,6 +121,19 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
         onSelect: () => void navigate(sessionPath(session.id)),
       });
     }
+    // Pins and labels are personal: everyone who reads the session has their own.
+    list.push(
+      {
+        id: 'pin',
+        label: t(session.pinned ? 'sessions.labels.unpin' : 'sessions.labels.pin'),
+        onSelect: () => pin.mutate(session),
+      },
+      {
+        id: 'labels',
+        label: t('sessions.labels.action'),
+        onSelect: () => setLabelling(session),
+      },
+    );
     list.push(...(options.before ?? []));
     if (session.owned) {
       list.push(
@@ -120,6 +146,12 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
           },
         },
         ...(options.afterRename ?? []),
+        {
+          id: 'settings',
+          label: t('sessions.answerSettings.action'),
+          disabled: options.streaming,
+          onSelect: () => setConfiguring(session),
+        },
         ...(options.withoutShare
           ? []
           : [
@@ -200,6 +232,8 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
         error={remove.isError ? apiErrorText(remove.error) : undefined}
       />
       <ExportSessionDialog session={exporting} onClose={() => setExporting(null)} />
+      <SessionLabelsDialog session={labelling} onClose={() => setLabelling(null)} />
+      <SessionSettingsDialog session={configuring} onClose={() => setConfiguring(null)} />
       {templating ? (
         <SaveAsTemplate session={templating} onClose={() => setTemplating(null)} />
       ) : null}
@@ -211,6 +245,7 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
     items,
     dialogs,
     share: setSharing,
+    settings: setConfiguring,
     exportMarkdown: setExporting,
     rename: setRenaming,
     remove: setDeleting,

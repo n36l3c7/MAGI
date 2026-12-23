@@ -18,7 +18,12 @@ import { formatNumber } from '../../lib/format';
 import { reviewNote } from '../reviews/reviewNote';
 import { apiErrorText } from './errors';
 import { PanelBoundary } from './PanelBoundary';
-import { isTlpExclusion, tlpExclusionText } from './atField';
+import {
+  attachmentExclusionText,
+  isAttachmentExclusion,
+  isTlpExclusion,
+  tlpExclusionText,
+} from './atField';
 import styles from './ContextView.module.css';
 
 interface Props {
@@ -70,13 +75,23 @@ function ContextBody({ messageId }: { messageId: string }) {
 const PARTS = [
   'instructions',
   'template_instructions',
+  'personal_instructions',
   'pinned',
   'retrieved',
   'summary',
   'history',
   'question',
+  'attachments',
 ] as const;
 type Part = (typeof PARTS)[number];
+
+/** Shown only when something of the kind was sent. */
+const OPTIONAL_PARTS: ReadonlySet<Part> = new Set([
+  'summary',
+  'template_instructions',
+  'personal_instructions',
+  'attachments',
+]);
 
 interface PartRow {
   key: Part | 'total';
@@ -91,9 +106,7 @@ function formatScore(value: unknown): string {
 function ContextDetails({ context }: { context: MessageContext }) {
   const { composition } = context;
   // The summary is a part only when one was sent.
-  const parts = PARTS.filter(
-    (key) => (key !== 'summary' && key !== 'template_instructions') || (composition[key] ?? 0) > 0,
-  );
+  const parts = PARTS.filter((key) => !OPTIONAL_PARTS.has(key) || (composition[key] ?? 0) > 0);
   const summary = context.summary ?? null;
   const excluded = context.at_field_excluded.length > 0 ? 1 : 0;
   const cardsBefore = 1 + excluded + ((composition.warnings ?? []).length > 0 ? 1 : 0);
@@ -194,11 +207,14 @@ function ContextDetails({ context }: { context: MessageContext }) {
     <div className={styles.stack}>
       <p className={styles.meta}>
         {t('sessions.context.meta', {
-          provider: context.provider,
-          model: context.model,
-          budget: formatNumber(context.budget_tokens),
+          provider: context.provider ?? '—',
+          model: context.model ?? '—',
+          budget: context.budget_tokens === null ? '—' : formatNumber(context.budget_tokens),
         })}
       </p>
+      {context.personal_instructions === true ? (
+        <p className={styles.note}>{t('sessions.context.personalInstructions')}</p>
+      ) : null}
 
       <Card index={1} title={t('sessions.context.composition')} className={styles.card}>
         <div className={styles.bar} aria-hidden="true">
@@ -252,7 +268,11 @@ function ContextDetails({ context }: { context: MessageContext }) {
           <ul className={styles.plainList}>
             {context.at_field_excluded.map((c) => (
               <li key={`${c.reason ?? 'collection'}-${c.id}`}>
-                {isTlpExclusion(c) ? tlpExclusionText(c) : c.name}
+                {isTlpExclusion(c)
+                  ? tlpExclusionText(c)
+                  : isAttachmentExclusion(c)
+                    ? attachmentExclusionText(c)
+                    : c.name}
               </li>
             ))}
           </ul>

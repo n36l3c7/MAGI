@@ -79,7 +79,9 @@ export type LiveAction =
 const str = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
 function groundingOf(value: unknown): Grounding | null {
-  return value === 'sourced' || value === 'partial' || value === 'none' ? value : null;
+  return value === 'sourced' || value === 'partial' || value === 'none' || value === 'attachments'
+    ? value
+    : null;
 }
 
 function freshAnswer(messageId: Uuid, askerId: Uuid | null): LiveAnswer {

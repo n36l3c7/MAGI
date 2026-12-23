@@ -5,6 +5,7 @@ import { formatDateTime } from '../../lib/format';
 import styles from './AccountPage.module.css';
 import { MfaManagement } from './MfaManagement';
 import { PasswordChangeForm } from './PasswordChangeForm';
+import { AnswerPreferences } from './AnswerPreferences';
 import { useSubmit } from './useSubmit';
 
 export function AccountPage() {
@@ -40,11 +41,15 @@ export function AccountPage() {
           <p>{t('auth.account.sessionExpires', { date: formatDateTime(me.session.expires_at) })}</p>
         </Card>
 
-        <Card index={2} headingLevel={2} title={t('auth.account.passwordSection')}>
+        <Card index={2} headingLevel={2} title={t('auth.account.answersSection')}>
+          <AnswerPreferences me={me} />
+        </Card>
+
+        <Card index={3} headingLevel={2} title={t('auth.account.passwordSection')}>
           <PasswordChangeForm onChanged={() => toast.show(t('auth.password.changed'))} />
         </Card>
 
-        <Card index={3} headingLevel={2} title={t('auth.account.mfaSection')}>
+        <Card index={4} headingLevel={2} title={t('auth.account.mfaSection')}>
           <MfaManagement />
         </Card>
       </div>

@@ -29,6 +29,7 @@ export const governanceStrings = {
       summary: 'Riassunti delle sessioni',
       suggestions: 'Domande suggerite',
       eval_answer: 'Risposte di valutazione',
+      model_check: 'Prove dei modelli',
     },
     calls: 'Chiamate',
     totals: 'Totali del periodo',
@@ -124,7 +125,18 @@ export const governanceStrings = {
       evaluation: 'Valutazione',
       governance: 'Governo',
     },
+    choiceLabels: {
+      answer_language: { auto: 'Come la domanda', it: 'Italiano', en: 'English' },
+    },
     labels: {
+      answer_language: 'Lingua predefinita delle risposte',
+      max_attachment_mb: 'Dimensione massima di un allegato (MB)',
+      unsent_attachment_hours: 'Ore di conservazione degli allegati non inviati',
+      max_unsent_attachment_gb: 'Spazio massimo per gli allegati non inviati di un utente (GB)',
+      attachment_uploads_per_user: 'Caricamenti contemporanei per utente',
+      attachment_upload_timeout_seconds: 'Tempo massimo di un caricamento di allegato (secondi)',
+      attachment_extraction_concurrency: 'Estrazioni di testo contemporanee',
+      extraction_memory_mb: 'Memoria massima per l’estrazione del testo (MB)',
       rerank_enabled: 'Riordino dei risultati (rerank)',
       rerank_model: 'Modello di riordino',
       rerank_top_n: 'Risultati da riordinare',
@@ -163,6 +175,17 @@ export const governanceStrings = {
       sharing_review_required: 'Revisione prima di condividere',
     },
     descriptions: {
+      answer_language: 'Vale quando né la sessione né l’utente scelgono una lingua.',
+      max_attachment_mb: 'Oltre questa dimensione un allegato della chat non viene accettato.',
+      unsent_attachment_hours: 'Dopo questo tempo un allegato mai inviato viene rimosso.',
+      max_unsent_attachment_gb:
+        'Somma degli allegati caricati e non inviati, in tutte le sessioni; 0 toglie il limite.',
+      attachment_uploads_per_user:
+        'Per ogni processo API: i caricamenti in più aspettano il loro turno.',
+      attachment_upload_timeout_seconds: 'Dopo questo tempo un caricamento viene interrotto.',
+      attachment_extraction_concurrency:
+        'Da quanti allegati si estrae il testo nello stesso momento.',
+      extraction_memory_mb: 'Memoria che l’estrazione del testo può usare per un file.',
       rerank_enabled:
         'Un secondo modello locale riordina i risultati della ricerca. Al primo uso viene scaricato (circa 470 MB).',
       rerank_model:

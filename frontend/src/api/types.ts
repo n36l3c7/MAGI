@@ -104,7 +104,15 @@ export interface Me {
   suggestions_enabled?: boolean;
   /** Sharing a personal document needs a review. Absent on a server that does not say. */
   sharing_review_required?: boolean;
+  /** The caller's preferred answer language; null: the instance's. */
+  answer_language?: AnswerLanguage | null;
+  answer_language_default?: AnswerLanguage;
+  /** Sent to the model with every question of the caller. */
+  personal_instructions?: string;
 }
+
+export type AnswerLanguage = 'auto' | 'it' | 'en';
+export type ReasoningMode = 'off' | 'on';
 
 /** What the client knows about the login session. Cached under one query key. */
 export type SessionStatus =
@@ -267,6 +275,25 @@ export interface ProviderModel {
   id: string;
   display_name: string;
   context_window: number | null;
+  /** Reads images; null or absent: unknown, images are allowed. */
+  vision?: boolean | null;
+  reasoning?: boolean | null;
+  /** Added by hand: the provider may not list it. */
+  manual?: boolean;
+  /** What an administrator set over the provider's own answer; null: nothing. */
+  vision_override?: boolean | null;
+  reasoning_override?: boolean | null;
+}
+
+/** A field left out is unchanged; null clears an override. */
+export interface ProviderModelPatch {
+  display_name?: string | null;
+  vision?: boolean | null;
+  reasoning?: boolean | null;
+}
+
+export interface ProviderModelAdd extends ProviderModelPatch {
+  model_id: string;
 }
 
 export interface ProviderPatch {
@@ -688,6 +715,29 @@ export interface ChatSession {
   instructions?: string | null;
   /** Only in the answer to the creation of a session from a template. */
   template?: TemplateApplied | null;
+  /** Null: each asker's preference, then the instance setting. */
+  answer_language?: AnswerLanguage | null;
+  reasoning?: ReasoningMode;
+  /** The caller's own labels and pin: nobody else sees them. */
+  labels?: SessionLabel[];
+  pinned?: boolean;
+  /** Sent files not removed, and those of them on variants that are not active.
+   * Null in the list of sessions. */
+  attachment_count?: number | null;
+  attachment_inactive_count?: number | null;
+}
+
+export interface SessionLabel {
+  id: Uuid;
+  name: string;
+}
+
+/** A session whose owner was deleted: enough to delete it, nothing of what it holds. */
+export interface OwnerlessSession {
+  id: Uuid;
+  archived_at: IsoDateTime | null;
+  members: number;
+  messages: number;
 }
 
 export interface SessionMember {
@@ -709,6 +759,8 @@ export interface ChatSessionCreate {
   model: string;
   model_knowledge?: boolean;
   template_id?: Uuid;
+  answer_language?: AnswerLanguage | null;
+  reasoning?: ReasoningMode;
 }
 
 /** What a new session took from its template, and how much was left out. */
@@ -730,6 +782,8 @@ export interface ChatSessionUpdate {
   visibility?: SessionVisibility;
   team_access?: TeamAccess;
   archived?: boolean;
+  answer_language?: AnswerLanguage | null;
+  reasoning?: ReasoningMode;
   /** Needed to share a session whose answers used documents that are still personal. */
   acknowledge_personal_sources?: boolean;
 }
@@ -739,6 +793,9 @@ export interface SessionListParams extends PageParams {
   include_archived?: boolean;
   /** Matches the title, or a question or answer the caller may read. */
   q?: string;
+  /** One of the caller's labels. */
+  label?: Uuid;
+  pinned?: boolean;
 }
 
 export interface Citation {
@@ -783,6 +840,59 @@ export interface IdentityConfirmation {
   current_password?: string;
 }
 
+export type AttachmentKind = 'image' | 'file';
+export type TextStatus = 'none' | 'pending' | 'ready' | 'error' | 'truncated';
+
+/** A file of a question (`AttachmentOut`). The name is untrusted text. */
+export interface Attachment {
+  id: Uuid;
+  filename: string;
+  media_type: string;
+  kind: AttachmentKind;
+  size: number;
+  tlp: Tlp;
+  width: number | null;
+  height: number | null;
+  text_status: TextStatus;
+  /** Strictest marking found in the file: `tlp` is never lower. */
+  tlp_marked: Tlp | null;
+  /** The marking raised the level that was asked for. */
+  tlp_raised: boolean;
+  /** Tombstone of a sent file: the name stays, there is no content. */
+  removed: boolean;
+  /** What became of it for the question it is read with; null when unknown or withheld. */
+  status: AttachmentUse | null;
+}
+
+/** What became of an attachment of the question in the request (`done` event). */
+export type AttachmentUse = 'sent' | 'cut' | 'left_out' | 'unreadable';
+
+export interface AttachmentStatus {
+  id: Uuid;
+  status: AttachmentUse;
+}
+
+/** One of several answers to a turn (asked again, edited, compared). */
+export interface Variant {
+  id: Uuid;
+  question_id: Uuid;
+  /** Null when the answer is withheld from the caller. */
+  provider: string | null;
+  model: string | null;
+  status: MessageStatus;
+  created_at: IsoDateTime;
+  active: boolean;
+}
+
+export interface SaveAttachmentBody {
+  collection_id: Uuid;
+  title?: string;
+  doc_type: DocType;
+  tlp: Tlp;
+  visibility: DocumentVisibility;
+  tags: string[];
+}
+
 export interface Message {
   id: Uuid;
   seq: number;
@@ -799,6 +909,12 @@ export interface Message {
   model: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
+  reasoning_tokens?: number | null;
+  /** Decimal number; null without a known price, on questions and withheld answers. */
+  cost?: string | null;
+  currency?: string | null;
+  /** Answers: who had it regenerated or compared, when it is not who asked. */
+  regenerated_by?: AskedBy | null;
   stop_reason: string | null;
   error_kind: string | null;
   created_at: IsoDateTime;
@@ -818,11 +934,19 @@ export interface Message {
   suggestions?: string[];
   my_feedback?: MyFeedback | null;
   feedback_summary?: FeedbackCounts | null;
+  /** Questions only. */
+  attachments?: Attachment[];
+  /** The first message of the turn this one is another variant of. */
+  replaces_id?: Uuid | null;
+  /** False for a variant the session does not go on from. */
+  active?: boolean;
+  /** Answers with more than one variant only. */
+  variants?: Variant[];
 }
 
 // --- answer quality: grounding, feedback, evaluation -------------------------------------
 
-export type Grounding = 'sourced' | 'partial' | 'none';
+export type Grounding = 'sourced' | 'partial' | 'none' | 'attachments';
 export type FeedbackRating = 'up' | 'down';
 export type FeedbackReason =
   'wrong_source' | 'missing_source' | 'invented' | 'incomplete' | 'other';
@@ -1057,7 +1181,7 @@ export interface AtFieldExcluded {
   id: string;
   name: string;
   /** Why it was left out: absent or `collection` for the collection's provider list. */
-  reason?: 'collection' | 'tlp' | (string & {});
+  reason?: 'collection' | 'tlp' | 'attachment_tlp' | (string & {});
   /** TLP entries: the level and how many documents it leaves out (never a title). */
   tlp?: string;
   count?: number;
@@ -1074,6 +1198,9 @@ export interface ContextComposition {
   summary?: number;
   /** Tokens of the instructions taken from a session template. */
   template_instructions?: number;
+  /** Only in the context shown to the asker. */
+  personal_instructions?: number;
+  attachments?: number;
   history_pairs?: number;
   dropped?: unknown;
   warnings?: string[];
@@ -1083,15 +1210,18 @@ export interface ContextComposition {
 export interface MessageContext {
   message_id: Uuid;
   question_message_id: Uuid | null;
-  provider: string;
-  model: string;
+  /** Null, like `model` and `budget_tokens`, when the answer is withheld from the reader. */
+  provider: string | null;
+  model: string | null;
   prompt_version: string;
-  budget_tokens: number;
+  budget_tokens: number | null;
   composition: ContextComposition;
   at_field_excluded: AtFieldExcluded[];
   search_query: string;
   created_at: IsoDateTime;
   items: ContextItem[];
+  /** Personal instructions went with the question; null except for who had the answer written. */
+  personal_instructions?: boolean | null;
   /** Exactly what was sent. Session owner only. */
   system_prompt: string | null;
   user_turn: string | null;
@@ -1151,9 +1281,16 @@ export interface DoneCitation {
 export interface DoneEvent {
   message_id: Uuid;
   stop_reason: string | null;
-  usage: { input_tokens: number; output_tokens: number } | null;
+  usage: {
+    input_tokens: number;
+    output_tokens: number;
+    cost?: string | null;
+    currency?: string | null;
+  } | null;
   citations: DoneCitation[];
   context: { total_tokens: number; items: number; cited: number };
+  /** The current question's attachments. */
+  attachments?: AttachmentStatus[];
 }
 
 /** Error kinds the backend sends in an `error` event, plus client-side ones. */

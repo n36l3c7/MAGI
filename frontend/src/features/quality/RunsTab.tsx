@@ -1,9 +1,14 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
+import { isApiError } from '../../api/errors';
+import { queryKeys } from '../../api/keys';
+import { evaluationApi } from '../../api/resources';
 import { PERMISSIONS, type EvalRun } from '../../api/types';
 import {
   Button,
+  ConfirmDialog,
   ContextMenu,
   DataTable,
   RouteProgress,
@@ -26,6 +31,8 @@ export function RunsTab() {
   const { has } = usePermissions();
   const canManage = has(PERMISSIONS.evaluationManage);
   const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState<EvalRun | null>(null);
+  const queryClient = useQueryClient();
   const menu = useContextMenu<EvalRun>();
   const runs = useRuns();
   // Up to two runs chosen for a comparison: a third one replaces the oldest choice.
@@ -108,6 +115,26 @@ export function RunsTab() {
     },
   ];
 
+  if (canManage) {
+    columns.push({
+      key: 'actions',
+      header: <span className="sr-only">{t('quality.runs.columns.actions')}</span>,
+      align: 'right',
+      render: (r) => (
+        <Button
+          size="sm"
+          variant="danger"
+          aria-label={t('quality.runs.deleteNamed', {
+            name: runName(r, formatDateTime(r.started_at)),
+          })}
+          onClick={() => setDeleting(r)}
+        >
+          {t('common.delete')}
+        </Button>
+      ),
+    });
+  }
+
   const items = (run: EvalRun): MenuItem[] => [
     {
       id: 'open',
@@ -121,6 +148,17 @@ export function RunsTab() {
     },
     ...(chosen.length === 2 && picked.includes(run.id)
       ? [{ id: 'compare', label: t('quality.runs.menu.compare'), onSelect: compare }]
+      : []),
+    ...(canManage
+      ? [
+          {
+            id: 'delete',
+            label: t('common.delete'),
+            separated: true,
+            danger: true,
+            onSelect: () => setDeleting(run),
+          },
+        ]
       : []),
   ];
 
@@ -176,6 +214,28 @@ export function RunsTab() {
         />
       )}
       <ContextMenu menu={menu} items={items} label={t('quality.runs.menu.label')} />
+      {deleting ? (
+        <ConfirmDialog
+          title={t('quality.runs.deleteTitle')}
+          objectName={runName(deleting, formatDateTime(deleting.started_at))}
+          confirmLabel={t('common.delete')}
+          danger
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            await evaluationApi.removeRun(deleting.id);
+            setPicked((current) => current.filter((x) => x !== deleting.id));
+            queryClient.removeQueries({ queryKey: queryKeys.evalRun(deleting.id) });
+            await queryClient.invalidateQueries({ queryKey: queryKeys.evalRuns });
+          }}
+          errorMessage={(error) =>
+            isApiError(error) && error.code === 'run_in_progress'
+              ? t('quality.runs.deleteRunning')
+              : qualityErrorText(error)
+          }
+        >
+          <p>{t('quality.runs.deleteBody')}</p>
+        </ConfirmDialog>
+      ) : null}
       <NewRunDialog
         open={creating}
         onClose={() => setCreating(false)}

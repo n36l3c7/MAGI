@@ -248,6 +248,17 @@
   text-transform: none;
 }
 
+.variantNote,
+.usage {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--color-text-faint);
+}
+
+.usage {
+  margin: var(--space-2) 0 0;
+}
+
 /* The wait: the three nodes in a teal frame. */
 .phases {
   margin-bottom: var(--space-3);

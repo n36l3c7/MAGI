@@ -13,6 +13,18 @@ interface Props {
  * Sourced or unknown answers carry nothing. Never a status colour.
  */
 export function GroundingTag({ grounding, modelKnowledge }: Props) {
+  if (grounding === 'attachments') {
+    return (
+      <span
+        className={styles.tag}
+        title={t('sessions.grounding.attachmentsHint')}
+        data-grounding={grounding}
+      >
+        {t('sessions.grounding.attachments')}
+        <span className="sr-only"> — {t('sessions.grounding.attachmentsHint')}</span>
+      </span>
+    );
+  }
   if (grounding !== 'none' && grounding !== 'partial') return null;
   const text =
     grounding === 'partial'

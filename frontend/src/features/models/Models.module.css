@@ -222,3 +222,15 @@
 .priceInput {
   max-width: 9rem;
 }
+
+.caps {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+  vertical-align: middle;
+}
+
+.modelActions {
+  float: right;
+}

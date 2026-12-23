@@ -231,3 +231,39 @@ describe('share dialog', () => {
     expect(screen.queryByRole('button', { name: 'Condividi' })).not.toBeInTheDocument();
   });
 });
+
+describe('files that become visible with the first share', () => {
+  const withFiles = () => ({
+    messages: freshMessages(),
+    candidates,
+    sessions: [makeSession({ attachment_count: 3, attachment_inactive_count: 1 })],
+  });
+
+  it('warns with the counts before the change, and cancelling sends nothing', async () => {
+    const { user, backend } = renderSessions('/sessioni/s1', { backend: withFiles() });
+    const dialog = await openDialog(user);
+    const team = () => screen.getByRole('combobox', { name: /Accesso del team/ });
+    await chooseOption(
+      user,
+      within(dialog).getByRole('combobox', { name: /Accesso del team/ }),
+      'read',
+    );
+    let warning = await screen.findByRole('dialog', { name: 'Condividere anche gli allegati?' });
+    expect(within(warning).getByText(/^3 allegati/)).toBeInTheDocument();
+    expect(within(warning).getByText(/versioni non attive delle domande: 1/)).toBeInTheDocument();
+    await user.click(within(warning).getByRole('button', { name: 'Annulla' }));
+    expect(patches(backend)).toHaveLength(0);
+    await chooseOption(user, team(), 'read');
+    warning = await screen.findByRole('dialog', { name: 'Condividere anche gli allegati?' });
+    await user.click(within(warning).getByRole('button', { name: 'Condividi comunque' }));
+    await waitFor(() => expect(patches(backend)).toHaveLength(1));
+  });
+
+  it('warns before the first person is added', async () => {
+    const { user, backend } = renderSessions('/sessioni/s1', { backend: withFiles() });
+    const dialog = await openDialog(user);
+    await user.click(await within(dialog).findByRole('button', { name: 'Aggiungi Bruno Verdi' }));
+    await screen.findByRole('dialog', { name: 'Condividere anche gli allegati?' });
+    expect(backend.calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
+  });
+});

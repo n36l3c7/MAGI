@@ -34,6 +34,8 @@ export const queryKeys = {
     ['entities', type, value, params ?? {}] as const,
   search: (body: unknown) => ['search', body] as const,
   sessions: ['sessions'] as const,
+  sessionLabels: ['session-labels'] as const,
+  ownerlessSessions: (params: PageParams) => ['sessions', 'ownerless', params] as const,
   sessionList: (params: SessionListParams) => ['sessions', 'list', params] as const,
   chatSession: (id: Uuid) => ['sessions', 'detail', id] as const,
   messages: (sessionId: Uuid, params?: PageParams) =>
@@ -42,6 +44,10 @@ export const queryKeys = {
   memberCandidates: (sessionId: Uuid, q: string) =>
     ['sessions', 'detail', sessionId, 'member-candidates', q] as const,
   sources: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'sources'] as const,
+  variants: (sessionId: Uuid, messageId: Uuid) =>
+    ['sessions', 'detail', sessionId, 'variants', messageId] as const,
+  /** Outside `sessions`: a change of the session must not download the files again. */
+  attachment: (sessionId: Uuid, id: Uuid) => ['attachments', sessionId, id] as const,
   sessionSummary: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'summary'] as const,
   sessionCollections: (sessionId: Uuid) =>
     ['sessions', 'detail', sessionId, 'collections'] as const,
