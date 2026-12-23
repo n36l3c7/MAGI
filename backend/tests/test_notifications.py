@@ -45,6 +45,9 @@ ALL_KINDS = {
     "share_request.decided",
     "document.review_due",
     "session.owner_changed",
+    "run.confirmation_wanted",
+    "run.answer_wanted",
+    "run.finished",
 }
 # Everything is on.
 DEFAULTS = {**dict.fromkeys(ALL_KINDS, True), "session.team_shared": True}

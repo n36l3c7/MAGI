@@ -61,6 +61,7 @@ async def test_seeded_roles_have_exact_permissions(db_session: AsyncSession) -> 
         "api_keys.use",
         "comments.write",
         "templates.manage",
+        "integrations.nik.use",
     }
     assert set(roles["admin"].permissions) == permissions.ALL_PERMISSIONS
     assert set(roles["reader"].permissions) == permissions.READER_PERMISSIONS

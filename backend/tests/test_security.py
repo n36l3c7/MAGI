@@ -220,6 +220,11 @@ def test_permission_catalogue() -> None:
         "comments.moderate",
         "documents.review",
         "templates.manage",
+        "integrations.manage",
+        "integrations.nik.use",
+        "integrations.nik.write",
+        "integrations.nik.sessions",
+        "integrations.nik.sessions.follow",
     }
     assert permissions.effective(["sessions.use", "bogus"]) == {"sessions.use"}
     assert permissions.unknown_permissions(["bogus", "audit.read"]) == {"bogus"}

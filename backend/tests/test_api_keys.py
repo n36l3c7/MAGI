@@ -707,7 +707,7 @@ async def test_an_admin_cannot_scope_a_key_to_an_excluded_permission(
     assert excluded == {
         "users.manage", "users.delete", "roles.manage", "providers.manage", "settings.manage",
         "collections.manage", "audit.read", "documents.review", "comments.moderate",
-        "sessions.autonomy", "sessions.tools.approve",
+        "sessions.autonomy", "sessions.tools.approve", "integrations.manage",
     }  # fmt: skip
     for permission in excluded:
         r = await session.post(

@@ -316,6 +316,11 @@ def refuses_keys(r: RouteInfo) -> bool:
         r.label in NOT_WITH_A_KEY
         or r.path.startswith((f"{API}/auth/", f"{API}/api-keys"))
         or "/api-keys" in r.path
+        # Of the integration, only what its playbooks call.
+        or (
+            r.path.startswith(f"{API}/integrations/nik")
+            and frozenset({"integrations.manage"}) in {frozenset(c) for c in r.clauses}
+        )
     )
 
 

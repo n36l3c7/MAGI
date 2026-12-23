@@ -102,7 +102,7 @@ def claude_blocks(
     *blocks: tuple[dict[str, Any], list[dict[str, Any]]], stop_reason: str = "tool_use"
 ) -> httpx2.Response:
     """A stream of content blocks, each the block as it starts and its deltas."""
-    message = {
+    message: dict[str, Any] = {
         "id": "msg_1",
         "type": "message",
         "role": "assistant",

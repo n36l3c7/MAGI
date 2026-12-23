@@ -234,8 +234,9 @@ async def test_who_cannot_read_a_document_behind_a_result_gets_the_answer_withhe
     await invite(owner, sid, bob_user)
     # The question itself finds nothing: only the tool brings the document.
     fake_provider.turns = [
-        [f"Look {i}.", call("read_document", document_id=did, max_chars=1000 + i)] for i in range(1)
-    ] + ["SECRETANSWER"]
+        ["Look 0.", call("read_document", document_id=did, max_chars=1000)],
+        "SECRETANSWER",
+    ]
     mid = (await ask_ok(bob, sid, "qqq"))[-1][1]["message_id"]
     assert "SHAREDBODY" in str(await steps_of(bob, sid, mid))
     hidden = await steps_of(owner, sid, mid)
@@ -509,7 +510,7 @@ async def test_a_result_cannot_leave_its_fence(
         assert len(re.findall(r"</?tool_result\b", body)) == 2
         assert body.count("</source>") == len(re.findall(r"<source ", body))
         assert "<system" not in body and "<x>" not in body
-    assert prompt.TOOLS_NOTE in fake_provider.requests[0].system
+    assert prompt.TOOLS_NOTE in (fake_provider.requests[0].system or "")
     # People read it as it was written.
     shown = [c["result"] for c in await calls_of(ann, sid, mid)]
     assert ATTACK in shown[2]

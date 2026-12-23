@@ -646,7 +646,7 @@ async def test_a_model_without_tools_answers_without_them(
     assert fake_provider.requests[-1].tools == ()
     from magi.orchestrator import prompt
 
-    assert prompt.TOOLS_NOTE not in fake_provider.requests[-1].system
+    assert prompt.TOOLS_NOTE not in (fake_provider.requests[-1].system or "")
 
 
 # --- stopping, restarts --------------------------------------------------------------

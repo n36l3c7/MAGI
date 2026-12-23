@@ -116,7 +116,7 @@ def everything(fake: FakeProvider) -> str:
     request = fake.requests[-1]
     return "\n".join(
         [
-            request.system,
+            request.system or "",
             *(m.content for m in request.messages),
             *(r.content for m in request.messages for r in m.tool_results),
         ]
