@@ -638,6 +638,7 @@ async def test_creation_shape_and_that_the_secret_is_stored_only_as_a_hash(
 
     listed = await session.get(KEYS)
     assert set(listed.json()) == {
+        "total",
         "items",
         "forbidden_scopes",
         "max_days",
@@ -941,7 +942,7 @@ async def test_an_administrator_lists_and_revokes_the_keys_of_a_user(
     admin = await client_for(await make_user(role="admin"))
     limited_user = await make_user(permissions=["users.manage"])
     r = await admin.get(f"{API}/users/{owner.id}/api-keys")
-    assert r.status_code == 200 and set(r.json()) == {"items"}
+    assert r.status_code == 200 and set(r.json()) == {"items", "total"}
     assert [k["id"] for k in r.json()["items"]] == [created["id"]]
     assert "key" not in r.json()["items"][0] and "secret_hash" not in r.text
     r = await admin.get(f"{API}/users/{uuid.uuid4()}/api-keys")

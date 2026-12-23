@@ -344,13 +344,19 @@ async def test_a_selected_collection_cannot_be_deleted(
     r = await alice.put(f"{API}/sessions/{sid}/collections", json={"collection_ids": [spare]})
     assert r.status_code == 200
     r = await boss.delete(f"{API}/collections/{spare}")
-    assert r.status_code == 409 and code(r) == "collection_in_use"
+    # Somebody else's private session: not said to be one.
+    assert r.status_code == 409 and code(r) == "collection_held"
+    own = await new_session(boss)
+    path = f"{API}/sessions/{own}/collections"
+    assert (await boss.put(path, json={"collection_ids": [spare]})).status_code == 200
+    assert code(await boss.delete(f"{API}/collections/{spare}")) == "collection_in_use"
+    assert (await boss.put(path, json={"collection_ids": []})).status_code == 200
     # Archiving leaves the selection as it is.
     assert (await boss.patch(f"{API}/collections/{spare}", json={"archived": True})).is_success
     selection = (await alice.get(f"{API}/sessions/{sid}/collections")).json()
     assert spare in str(selection)
     r = await boss.delete(f"{API}/collections/{spare}")
-    assert code(r) == "collection_in_use"
+    assert code(r) == "collection_held"
     # Once no session selects it, it goes.
     await alice.put(f"{API}/sessions/{sid}/collections", json={"collection_ids": []})
     assert (await boss.delete(f"{API}/collections/{spare}")).status_code == 204

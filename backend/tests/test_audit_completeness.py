@@ -191,6 +191,24 @@ async def _delete_user(e: Env) -> httpx.Response:
     return await e.c.request("DELETE", f"{API}/users/{user.id}", json=body)
 
 
+async def _deleted_user(e: Env) -> uuid.UUID:
+    user = await e.make_user()
+    body = {"current_password": DEFAULT_PASSWORD}
+    await e.ok(await e.c.request("DELETE", f"{API}/users/{user.id}", json=body))
+    return user.id
+
+
+async def _restore_user(e: Env) -> httpx.Response:
+    path = f"{API}/users/deletions/{await _deleted_user(e)}/restore"
+    body = {"password": "temporary long passphrase", "current_password": DEFAULT_PASSWORD}
+    return await e.c.post(path, json=body)
+
+
+async def _purge_user(e: Env) -> httpx.Response:
+    path = f"{API}/users/deletions/{await _deleted_user(e)}"
+    return await e.c.request("DELETE", path, json={"current_password": DEFAULT_PASSWORD})
+
+
 async def _reset_mfa(e: Env) -> httpx.Response:
     user = await e.make_user(mfa=True)
     return await e.c.post(f"{API}/users/{user.id}/reset-mfa")
@@ -294,6 +312,20 @@ async def _update_collection(e: Env) -> httpx.Response:
 
 async def _delete_collection(e: Env) -> httpx.Response:
     return await e.c.delete(f"{API}/collections/{await e.collection()}")
+
+
+async def _create_folder(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/collections/{e.general_id}/folders", json={"name": "New"})
+
+
+async def _update_folder(e: Env) -> httpx.Response:
+    folder = await e.ok(await _create_folder(e))
+    return await e.c.patch(f"{API}/folders/{folder['id']}", json={"name": "Renamed"})
+
+
+async def _delete_folder(e: Env) -> httpx.Response:
+    folder = await e.ok(await _create_folder(e))
+    return await e.c.delete(f"{API}/folders/{folder['id']}")
 
 
 async def _create_document(e: Env) -> httpx.Response:
@@ -651,6 +683,8 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/users/{user_id}/reset-password": _reset_password,
     "DELETE /api/v1/users/{user_id}": _delete_user,
     "POST /api/v1/users/{user_id}/reset-mfa": _reset_mfa,
+    "POST /api/v1/users/deletions/{user_id}/restore": _restore_user,
+    "DELETE /api/v1/users/deletions/{user_id}": _purge_user,
     "POST /api/v1/roles": _create_role,
     "PATCH /api/v1/roles/{role_id}": _update_role,
     "DELETE /api/v1/roles/{role_id}": _delete_role,
@@ -673,6 +707,9 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/collections": _create_collection,
     "PATCH /api/v1/collections/{collection_id}": _update_collection,
     "DELETE /api/v1/collections/{collection_id}": _delete_collection,
+    "POST /api/v1/collections/{collection_id}/folders": _create_folder,
+    "PATCH /api/v1/folders/{folder_id}": _update_folder,
+    "DELETE /api/v1/folders/{folder_id}": _delete_folder,
     "POST /api/v1/documents": _create_document,
     "POST /api/v1/documents/import": _import_document,
     "PATCH /api/v1/documents/{doc_id}": _update_document,

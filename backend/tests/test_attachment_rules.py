@@ -460,8 +460,9 @@ async def test_a_deleted_user_leaves_no_file_on_disk_or_in_backups(
     ann_user: User,
     make_user: MakeUser,
     client_for: ClientFor,
-    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "deleted_user_days", 0)
     boss = await client_for(await make_user("boss", role="admin"))
     bob_user = await make_user("bob", permissions=GUEST)
     bob = await client_for(bob_user)

@@ -173,8 +173,14 @@ async def test_last_active_collection_and_deletion_rules(
     did = await make_doc(alice, spare, "personal leftovers", title="Leftover")
     await alice.delete(f"{API}/documents/{did}")
     r = await boss.delete(f"{API}/collections/{spare}")
-    assert r.status_code == 409 and code(r) == "collection_not_empty"
+    assert r.status_code == 409 and code(r) == "collection_held"
     assert "Leftover" not in r.text
+    # One she can see is named as the cause, in the trash too.
+    mine = await make_doc(boss, spare, "team text", title="Mine", visibility="shared")
+    for _ in range(2):
+        r = await boss.delete(f"{API}/collections/{spare}")
+        assert r.status_code == 409 and code(r) == "collection_not_empty"
+        await boss.delete(f"{API}/documents/{mine}")
 
     empty = await collection(boss, "Empty", ["claude"])
     assert (await alice.delete(f"{API}/collections/{empty}")).status_code == 403
