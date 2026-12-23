@@ -1,18 +1,20 @@
-"""Isolated PDF reader: PDF bytes on stdin, one JSON object on stdout.
+"""Isolated PDF and image reader: the file's bytes on stdin, one JSON object on stdout.
 
 Run by ``extraction.extract_isolated`` as ``python -I -m magi.melchior.extract_worker
 <max_pages> <max_chars> <ocr_enabled> <ocr_max_pages> <ocr_timeout> <ocr_memory_mb> <memory_mb>
 [<path>]``; with a path the PDF is read from there, and a text that is too long is cut; the parent
 kills it on timeout. It limits its own memory to ``memory_mb`` (0: no limit; POSIX
-only). It reads the text layer and, for pages without text, runs OCR."""
+only). It reads the text layer of a PDF and, for pages without text, runs OCR; an image
+(told by its content) goes to OCR as it is."""
 
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
+from magi.casper import image_header
 from magi.melchior.extraction import ExtractionError, OcrOptions
-from magi.melchior.ocr import read_pdf
+from magi.melchior.ocr import read_image, read_pdf
 
 
 def _limit_memory(memory_mb: int) -> None:
@@ -25,6 +27,13 @@ def _limit_memory(memory_mb: int) -> None:
     size = memory_mb * 1024 * 1024
     wanted = size if hard == resource.RLIM_INFINITY else min(size, hard)
     resource.setrlimit(resource.RLIMIT_AS, (wanted, hard))
+
+
+def _is_image(data: bytes | Path) -> bool:
+    if isinstance(data, Path):
+        with data.open("rb") as handle:
+            return image_header.media_type(handle.read(16)) is not None
+    return image_header.media_type(data[:16]) is not None
 
 
 def main() -> int:
@@ -40,13 +49,16 @@ def main() -> int:
     data = path if path is not None else sys.stdin.buffer.read()
     result: dict[str, Any]
     try:
-        pdf = read_pdf(
-            data,
-            max_pages=max_pages,
-            max_chars=max_chars,
-            options=options,
-            truncate=path is not None,
-        )
+        if _is_image(data):
+            pdf = read_image(data, max_chars=max_chars, options=options)
+        else:
+            pdf = read_pdf(
+                data,
+                max_pages=max_pages,
+                max_chars=max_chars,
+                options=options,
+                truncate=path is not None,
+            )
         result = {
             "text": pdf.text,
             "text_source": pdf.text_source,

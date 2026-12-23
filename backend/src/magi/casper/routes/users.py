@@ -1,7 +1,8 @@
 """User administration: ``users.manage``; deleting a user: ``users.delete``.
 
 A deleted account is not listed and answers 404 everywhere: its row is only a tombstone
-(``magi.casper.user_deletion``)."""
+(``magi.casper.user_deletion``). While its personal material is kept, ``/users/deletions``
+shows what it is, restores the account or purges it: also ``users.manage``."""
 
 import uuid
 from dataclasses import asdict
@@ -23,19 +24,23 @@ from magi.casper.deps import (
     hold_managers,
     require,
 )
-from magi.casper.models import Role, User
-from magi.casper.routes.common import Pagination, raise_service_error
+from magi.casper.models import Role, User, UserDeletion
+from magi.casper.routes.common import ListPagination, Pagination, raise_service_error
 from magi.casper.schemas import (
     ApiKeyOut,
     DeletionPreviewOut,
     IdentityConfirmation,
     Page,
     PasswordResetRequest,
+    RetainedItemOut,
     UserApiKeysOut,
     UserCreate,
+    UserDeletionOut,
     UserOut,
+    UserRestoreRequest,
     UserUpdate,
 )
+from magi.config import get_settings
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -58,6 +63,27 @@ def _within(ctx: AuthContext, required: list[str]) -> None:
         accounts.ensure_within(ctx.permissions, required)
     except AuthServiceError as exc:
         raise_service_error(exc)
+
+
+async def _kept_role(db: DbSession, ctx: AuthContext, kept: UserDeletion) -> Role | None:
+    """The role a deleted user had, if it still exists: the actor must hold every permission
+    of it, as over a user who is there. When it is gone nobody knows what it held: the actor
+    must hold every permission there is."""
+    role = None if kept.role_id is None else await db.get(Role, kept.role_id)
+    _within(ctx, user_deletion.needed_over(role))
+    return role
+
+
+async def _confirm(db: DbSession, ctx: AuthContext, body: IdentityConfirmation) -> None:
+    await auth_service.confirm_identity(
+        db,
+        ctx.user,
+        ctx.login_session,
+        mfa_required=ctx.mfa_required,
+        mfa_code=body.mfa_code,
+        current_password=body.current_password,
+        now=ctx.now,
+    )
 
 
 async def _load_target(db: DbSession, ctx: AuthContext, user_id: uuid.UUID) -> tuple[User, Role]:
@@ -159,6 +185,128 @@ async def create_user(body: UserCreate, ctx: Manager, db: DbSession) -> UserOut:
     await db.commit()
     await db.refresh(user)
     return UserOut.model_validate(user)
+
+
+# --- deleted users whose material is kept --------------------------------------------
+# Declared before ``/{user_id}``: "deletions" must not be taken for a user id.
+
+
+@router.get("/deletions")
+async def list_deletions(ctx: Manager, db: DbSession, page: Pagination) -> Page[UserDeletionOut]:
+    """``item_count`` and ``total_bytes`` are null for a user whose role holds more than the
+    caller's: what is kept of them is not the caller's to see, restore or purge."""
+    rows, total = await user_deletion.pending(
+        db, ctx.permissions, limit=page.limit, offset=page.offset
+    )
+    with_code = api_keys.mfa_code_needed(ctx.user, ctx.mfa_required)
+    return Page(
+        items=[
+            UserDeletionOut(
+                user_id=r.kept.user_id,
+                username=r.kept.username,
+                display_name=r.kept.display_name,
+                role_id=r.kept.role_id,
+                role_name=r.role_name,
+                deleted_at=r.kept.deleted_at,
+                deleted_by_name=r.deleted_by_name,
+                purge_at=r.kept.purge_at,
+                item_count=r.items,
+                total_bytes=r.bytes,
+                mfa_required=with_code,
+                password_required=not with_code,
+            )
+            for r in rows
+        ],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
+@router.get("/deletions/{user_id}/items")
+async def list_retained_items(
+    user_id: uuid.UUID, ctx: Manager, db: DbSession, page: Pagination
+) -> Page[RetainedItemOut]:
+    """What is kept of a deleted user: titles, kinds, sizes and dates, for a caller who holds
+    every permission of the role they had. No route gives the content. It is not out of reach
+    for good: who restores the account sets its temporary password, and could sign in with it
+    (``restore_user``)."""
+    try:
+        await _kept_role(db, ctx, await user_deletion.load_kept(db, user_id))
+        rows, total = await user_deletion.items(
+            db, user_id, ctx.user, ctx.now, limit=page.limit, offset=page.offset
+        )
+    except AuthServiceError as exc:
+        raise_service_error(exc)
+    await db.commit()
+    return Page(
+        items=[RetainedItemOut(**asdict(r)) for r in rows],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
+
+
+@router.post("/deletions/{user_id}/restore")
+async def restore_user(
+    user_id: uuid.UUID, body: UserRestoreRequest, ctx: Manager, db: DbSession
+) -> UserOut:
+    """Give a deleted account back, with a temporary password. As for a password reset, the
+    caller must hold every permission of the role the user had, and of the one they get.
+    Whoever knows the temporary password can sign in and read what was kept: so the caller
+    proves who they are, and the restore is in the activity log."""
+    await hold_accounts(db, ctx, user_id)
+    try:
+        user, kept = await user_deletion.hold_kept(db, user_id)
+        had = await _kept_role(db, ctx, kept)
+        role = had if body.role_id is None else await db.get(Role, body.role_id)
+        if role is None:
+            raise _unknown_role()
+        _within(ctx, role.permissions)
+        await _confirm(db, ctx, body)
+        await user_deletion.restore(
+            db,
+            user,
+            kept,
+            ctx.user,
+            ctx.now,
+            role=role,
+            previous_role=had,
+            username=body.username,
+            password=body.password,
+        )
+    except AuthServiceError as exc:
+        if exc.persist:
+            await db.commit()
+        raise_service_error(exc)
+    await db.commit()
+    await db.refresh(user)
+    return UserOut.model_validate(user)
+
+
+@router.delete("/deletions/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def purge_user(
+    user_id: uuid.UUID, body: IdentityConfirmation, ctx: Manager, db: DbSession
+) -> Response:
+    """Do not wait for the end of the retention. It cannot be undone, so the caller proves
+    who they are, as for the deletion."""
+    await hold_accounts(db, ctx, user_id)
+    try:
+        user, kept = await user_deletion.hold_kept(db, user_id)
+        await _kept_role(db, ctx, kept)
+        await _confirm(db, ctx, body)
+        done = await user_deletion.purge(db, user, kept, ctx.user, ctx.now)
+    except AuthServiceError as exc:
+        if exc.persist:
+            await db.commit()
+        raise_service_error(exc)
+    await db.commit()
+    await db.close()  # no pooled connection held while the sweep takes its own
+    await user_deletion.finish(user_id, done, ctx.now)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# --- one user ------------------------------------------------------------------------
 
 
 @router.get("/{user_id}")
@@ -268,12 +416,14 @@ async def reset_mfa(user_id: uuid.UUID, ctx: Manager, db: DbSession) -> UserOut:
 
 
 @router.get("/{user_id}/api-keys")
-async def list_user_keys(user_id: uuid.UUID, _: Manager, db: DbSession) -> UserApiKeysOut:
+async def list_user_keys(
+    user_id: uuid.UUID, _: Manager, db: DbSession, page: ListPagination
+) -> UserApiKeysOut:
     owner = await db.get(User, user_id)
     if owner is None or owner.deleted_at is not None:
         raise _not_found()
-    keys = await api_keys.list_keys(db, user_id)
-    return UserApiKeysOut(items=[ApiKeyOut.model_validate(k) for k in keys])
+    keys, total = await api_keys.list_keys(db, user_id, limit=page.limit, offset=page.offset)
+    return UserApiKeysOut(items=[ApiKeyOut.model_validate(k) for k in keys], total=total)
 
 
 @router.delete("/{user_id}/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -306,6 +456,7 @@ async def deletion_preview(user_id: uuid.UUID, ctx: Deleter, db: DbSession) -> D
         **asdict(found),
         mfa_required=with_code,
         password_required=not with_code,
+        retention_days=get_settings().deleted_user_days,
     )
 
 
@@ -313,8 +464,9 @@ async def deletion_preview(user_id: uuid.UUID, ctx: Deleter, db: DbSession) -> D
 async def delete_user(
     user_id: uuid.UUID, body: IdentityConfirmation, ctx: Deleter, db: DbSession
 ) -> Response:
-    """Delete an account for good (``magi.casper.user_deletion``), after the caller proved
-    who they are. Never one's own, nor the last one able to manage users or roles."""
+    """Close an account for good, and keep what was personal for a while
+    (``magi.casper.user_deletion``), after the caller proved who they are. Never one's own,
+    nor the last one able to manage users or roles."""
     holders = await hold_managers(db, ctx)
     user, _role = await _load_target(db, ctx, user_id)
     try:
@@ -341,10 +493,10 @@ async def delete_user(
     live.hub.recheck_user(user_id)
     await live.stop_answers_of(user_id, ctx.now)
     try:
-        done = await user_deletion.purge(db, user, ctx.user, ctx.now)
+        done = await user_deletion.retire(db, user, ctx.user, ctx.now)
     except AuthServiceError as exc:
         raise_service_error(exc)
     await db.commit()
     await db.close()  # no pooled connection held while the sweep takes its own
-    await user_deletion.finish(user_id, done)
+    await user_deletion.finish(user_id, done, ctx.now)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

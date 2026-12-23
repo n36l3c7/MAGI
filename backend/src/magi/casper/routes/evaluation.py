@@ -21,7 +21,7 @@ from magi.casper import audit, instance_settings, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_account, require
 from magi.casper.models import User
-from magi.casper.routes.common import Pagination
+from magi.casper.routes.common import ListPagination, Pagination
 from magi.casper.schemas import StrictModel
 from magi.melchior import access, evaluation
 from magi.melchior.eval_models import (
@@ -219,11 +219,19 @@ async def _get_case(db: AsyncSession, case_id: uuid.UUID, *, lock: bool = False)
 
 
 @router.get("/cases")
-async def list_cases(ctx: Reader, db: DbSession) -> CaseList:
+async def list_cases(ctx: Reader, db: DbSession, page: ListPagination) -> CaseList:
+    total = (await db.execute(select(func.count()).select_from(EvalCase))).scalar_one()
     rows = list(
-        (await db.execute(select(EvalCase).order_by(EvalCase.created_at, EvalCase.id))).scalars()
+        (
+            await db.execute(
+                select(EvalCase)
+                .order_by(EvalCase.created_at, EvalCase.id)
+                .limit(page.limit)
+                .offset(page.offset)
+            )
+        ).scalars()
     )
-    return CaseList(items=await _case_out(db, rows), total=len(rows))
+    return CaseList(items=await _case_out(db, rows), total=total)
 
 
 @router.get("/cases/export")

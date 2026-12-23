@@ -14,6 +14,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Index,
     Integer,
@@ -180,9 +181,58 @@ class Collection(Base):
     updated_at: Mapped[datetime] = _updated_at()
 
 
+class Folder(Base):
+    """A place in the tree of a collection (``magi.melchior.folders``). It gives no right and
+    takes none: who reads a document, and which provider, is up to the document and its
+    collection. The keys carry the collection too, so neither a folder nor a document can end
+    up inside another collection's tree."""
+
+    __tablename__ = "folders"
+    __table_args__ = (
+        UniqueConstraint("id", "collection_id", name="uq_folders_id_collection"),
+        ForeignKeyConstraint(
+            ["parent_id", "collection_id"],
+            ["folders.id", "folders.collection_id"],
+            name="fk_folders_parent",
+        ),
+        CheckConstraint("parent_id <> id", name="ck_folders_not_own_parent"),
+        CheckConstraint("btrim(name) <> ''", name="ck_folders_name"),
+        # Two top folders (no parent) with the same name clash like any other siblings.
+        Index(
+            "uq_folders_sibling_name",
+            "collection_id",
+            "parent_id",
+            func.lower(text("name")),
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+        Index("ix_folders_parent_id", "parent_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    collection_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("collections.id", ondelete="CASCADE"), nullable=False
+    )
+    # NULL: at the top of the collection.
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()
+
+
 class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (
+        # No ``ON DELETE``: deleting a folder first moves what it holds to its parent.
+        ForeignKeyConstraint(
+            ["folder_id", "collection_id"],
+            ["folders.id", "folders.collection_id"],
+            name="fk_documents_folder",
+        ),
+        Index("ix_documents_folder_id", "folder_id"),
         CheckConstraint(_in("kind", DocumentKind), name="ck_documents_kind"),
         CheckConstraint(_in("doc_type", DocType), name="ck_documents_doc_type"),
         CheckConstraint(_in("tlp", Tlp), name="ck_documents_tlp"),
@@ -202,6 +252,9 @@ class Document(Base):
         nullable=False,
         index=True,
     )
+    # Always one of ``collection_id``; NULL: at the top. Kept while the document is in the
+    # trash.
+    folder_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     author_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
     )

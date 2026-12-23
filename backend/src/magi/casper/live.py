@@ -306,7 +306,7 @@ async def _may_read(
     # Read now: the session may have passed to somebody else since the answer started.
     row = (
         await db.execute(
-            select(ChatSession, Message.created_at)
+            select(ChatSession, Message.created_at, Message.acknowledged_author_ids)
             .join(Message, Message.session_id == ChatSession.id)
             .where(Message.id == turn.message_id)
             .execution_options(populate_existing=True)
@@ -323,7 +323,8 @@ async def _may_read(
         db,
         turn.document_ids,
         Viewer(user_id, include_shared),
-        acknowledged_authors=chat.acknowledged_authors,
+        # The answer keeps those it had when the owner was deleted while it was running.
+        acknowledged_authors=(*chat.acknowledged_authors, *(row.acknowledged_author_ids or ())),
     )
     return not hidden
 

@@ -34,7 +34,7 @@ from magi.casper.deps import (
 from magi.casper.models import Role, User
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import Page, StrictModel, no_nul
-from magi.melchior import access, extraction, review, service, storage
+from magi.melchior import access, extraction, folders, review, service, storage
 from magi.melchior.chunker import headings
 from magi.melchior.formats import base as base_formats
 from magi.melchior.models import (
@@ -102,6 +102,8 @@ class ProviderReach(BaseModel):
 class DocumentOut(BaseModel):
     id: uuid.UUID
     collection_id: uuid.UUID
+    # Null: at the top of the collection.
+    folder_id: uuid.UUID | None
     author_id: uuid.UUID
     author_display_name: str
     author_deleted: bool
@@ -236,6 +238,7 @@ _no_nul = no_nul
 class DocumentCreate(_Fields):
     title: Title
     collection_id: uuid.UUID
+    folder_id: uuid.UUID | None = None
     content: Annotated[str, Field(max_length=extraction.MAX_TEXT_CHARS)] = ""
     doc_type: DocTypeName = "other"
     tlp: TlpName = "amber"
@@ -248,6 +251,9 @@ class DocumentCreate(_Fields):
 class DocumentPatch(_Fields):
     title: Title | None = None
     collection_id: uuid.UUID | None = None
+    # Null: the top of the collection. A folder of ``collection_id`` when both are given;
+    # with another collection alone, the document goes to its top.
+    folder_id: uuid.UUID | None = None
     doc_type: DocTypeName | None = None
     tlp: TlpName | None = None
     visibility: VisibilityName | None = None
@@ -257,7 +263,7 @@ class DocumentPatch(_Fields):
 
     @model_validator(mode="after")
     def _no_nulls(self) -> "DocumentPatch":
-        nullable = {"allowed_providers", "review_by", "review_owner_id"}
+        nullable = {"allowed_providers", "folder_id", "review_by", "review_owner_id"}
         for field in self.model_fields_set - nullable:
             if getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
@@ -389,6 +395,7 @@ def _from_row(row: Any, ctx: AuthContext) -> DocumentOut:
     return DocumentOut(
         id=doc.id,
         collection_id=doc.collection_id,
+        folder_id=doc.folder_id,
         author_id=doc.author_id,
         author_display_name=row.author_name,
         author_deleted=row.author_deleted,
@@ -544,6 +551,9 @@ async def list_documents(
     db: DbSession,
     page: Pagination,
     collection_id: uuid.UUID | None = None,
+    # ``root``: only documents in no folder. A folder does not include its sub-folders.
+    # Omitted: every document, wherever it is.
+    folder_id: uuid.UUID | Literal["root"] | None = None,
     kind: Literal["native", "imported"] | None = None,
     doc_type: DocTypeName | None = None,
     tag: Annotated[str | None, Query(max_length=50)] = None,
@@ -565,6 +575,10 @@ async def list_documents(
     ]
     if collection_id is not None:
         conditions.append(Document.collection_id == collection_id)
+    if folder_id == "root":
+        conditions.append(Document.folder_id.is_(None))
+    elif folder_id is not None:
+        conditions.append(Document.folder_id == folder_id)
     if kind is not None:
         conditions.append(Document.kind == kind)
     if doc_type is not None:
@@ -619,10 +633,13 @@ async def create_document(body: DocumentCreate, ctx: Creator, db: DbSession) -> 
             else await service.validate_provider_ids(db, body.allowed_providers)
         )
         service.check_document_providers(providers, collection)
+        if body.folder_id is not None:
+            await folders.get_folder(db, body.folder_id, collection.id, hold=True)
     except service.MelchiorError as exc:
         raise _service_error(exc) from None
     doc = Document(
         collection_id=collection.id,
+        folder_id=body.folder_id,
         author_id=ctx.user.id,
         title=body.title,
         kind=DocumentKind.NATIVE.value,
@@ -643,7 +660,12 @@ async def create_document(body: DocumentCreate, ctx: Creator, db: DbSession) -> 
         AuditAction.DOCUMENT_CREATED,
         AuditTarget.DOCUMENT,
         doc.id,
-        {"kind": doc.kind, "visibility": doc.visibility, "collection_id": str(doc.collection_id)},
+        {
+            "kind": doc.kind,
+            "visibility": doc.visibility,
+            "collection_id": str(doc.collection_id),
+            "folder_id": None if doc.folder_id is None else str(doc.folder_id),
+        },
         at=ctx.now,
         personal=_personal(doc),
     )
@@ -662,6 +684,7 @@ async def import_document(
     tlp: Annotated[TlpName | Literal["as_stated"] | None, Form()] = None,
     visibility: Annotated[VisibilityName, Form()] = "personal",
     tags: Annotated[list[str] | None, Form()] = None,
+    folder_id: Annotated[uuid.UUID | None, Form()] = None,
 ) -> ImportOut:
     limit = instance_settings.effective().max_upload_mb
     _check_import(ctx, visibility, tags)
@@ -679,6 +702,7 @@ async def import_document(
         tlp=tlp,
         visibility=visibility,
         tags=tags,
+        folder_id=folder_id,
     )
 
 
@@ -711,6 +735,7 @@ async def import_bytes(
     tlp: TlpName | Literal["as_stated"] | None,
     visibility: VisibilityName,
     tags: list[str] | None,
+    folder_id: uuid.UUID | None = None,
     saved: Callable[[uuid.UUID], None] | None = None,
 ) -> ImportOut:
     """The import of a file already read, within the size limit. The caller checked that
@@ -782,6 +807,8 @@ async def import_bytes(
     await hold_account(db, ctx)
     try:
         collection = await service.get_open_collection(db, collection_id)
+        if folder_id is not None:
+            await folders.get_folder(db, folder_id, collection.id, hold=True)
     except service.MelchiorError as exc:
         raise _service_error(exc) from None
     # Until the document is committed, nobody removes the file as unused.
@@ -793,6 +820,7 @@ async def import_bytes(
         stem = name.rsplit(".", 1)[0].strip() if "." in name else name
         doc = Document(
             collection_id=collection.id,
+            folder_id=folder_id,
             author_id=ctx.user.id,
             title=title or (structured.title if structured else None) or stem[:300] or "Untitled",
             kind=DocumentKind.IMPORTED.value,
@@ -831,6 +859,7 @@ async def import_bytes(
                 "size": len(data),
                 "visibility": doc.visibility,
                 "collection_id": str(doc.collection_id),
+                "folder_id": None if doc.folder_id is None else str(doc.folder_id),
                 "text_source": doc.text_source,
                 "tlp": doc.tlp,
                 "tlp_source": tlp_source,
@@ -917,6 +946,11 @@ async def update_document(
         if "allowed_providers" in fields or collection.id != doc.collection_id:
             service.check_document_providers(providers, collection)
         old_collection = await service.get_collection(db, doc.collection_id)
+        folder_id = doc.folder_id if collection.id == doc.collection_id else None
+        if "folder_id" in fields:
+            folder_id = body.folder_id
+        if folder_id is not None and folder_id != doc.folder_id:
+            await folders.get_folder(db, folder_id, collection.id, hold=True)
     except service.MelchiorError as exc:
         raise _service_error(exc) from None
 
@@ -934,6 +968,7 @@ async def update_document(
         )
     previous = {
         "collection_id": str(doc.collection_id),
+        "folder_id": None if doc.folder_id is None else str(doc.folder_id),
         "allowed_providers": None if doc.allowed_providers is None else list(doc.allowed_providers),
         "tlp": doc.tlp,
     }
@@ -944,6 +979,9 @@ async def update_document(
     if collection.id != doc.collection_id:
         doc.collection_id = collection.id
         changed.append("collection_id")
+    if folder_id != doc.folder_id:
+        doc.folder_id = folder_id
+        changed.append("folder_id")
     if body.doc_type is not None and body.doc_type != doc.doc_type:
         doc.doc_type = body.doc_type
         changed.append("doc_type")
@@ -990,6 +1028,7 @@ async def update_document(
     if changed:
         current = {
             "collection_id": str(doc.collection_id),
+            "folder_id": None if doc.folder_id is None else str(doc.folder_id),
             "allowed_providers": None
             if doc.allowed_providers is None
             else list(doc.allowed_providers),

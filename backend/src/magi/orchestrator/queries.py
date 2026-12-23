@@ -193,20 +193,30 @@ async def answers_with_unreadable_sources(
     message_ids: Sequence[uuid.UUID],
     viewer: Viewer,
     *,
-    acknowledged_authors: Collection[uuid.UUID] = (),
+    acknowledged_authors: Collection[uuid.UUID] | None = None,
 ) -> set[uuid.UUID]:
     """Of ``message_ids``, the answers whose provenance closure (their own context and
     the history they were built on, see ``provenance_of``) holds at least one document
     ``viewer`` may not read, in one query. Personal documents of
     ``acknowledged_authors`` (``ChatSession.acknowledged_authors``: they acknowledged them
-    when sharing the session) do not count."""
+    when sharing the session) do not count, nor do those the answer kept from a deleted
+    owner (``Message.acknowledged_author_ids``). None: everything counts, for what shows
+    the text of the documents and not only the answer."""
     if not message_ids:
         return set()
     rows = _provenance_rows(message_ids)
+    hidden = _hidden(viewer, acknowledged_authors or ())
+    if acknowledged_authors is not None:
+        kept = and_(
+            Message.acknowledges(Document.author_id),
+            Document.visibility == DocumentVisibility.PERSONAL.value,
+        )
+        hidden = and_(hidden, not_(kept))
     found = await db.execute(
         select(rows.c.message_id)
         .join(Document, Document.id == rows.c.document_id)
-        .where(_hidden(viewer, acknowledged_authors))
+        .join(Message, Message.id == rows.c.message_id)
+        .where(hidden)
         .distinct()
     )
     return set(found.scalars())
@@ -262,7 +272,10 @@ def answer_not_withheld(viewer: Viewer) -> ColumnElement[bool]:
     readable = _readable(viewer)
     is_owner = ChatSession.owner_id == viewer.user_id
     acknowledged = and_(
-        Document.author_id == any_(ChatSession.acknowledged_authors),
+        or_(
+            Document.author_id == any_(ChatSession.acknowledged_authors),
+            Message.acknowledges(Document.author_id),
+        ),
         Document.visibility == DocumentVisibility.PERSONAL.value,
     )
     hidden = and_(not_(readable), not_(acknowledged))

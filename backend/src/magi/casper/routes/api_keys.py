@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Response, status
 from magi.casper import api_keys, instance_settings, live, permissions
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.deps import AuthContext, CurrentUser, DbSession, api_error, hold_account, require
-from magi.casper.routes.common import raise_service_error
+from magi.casper.routes.common import ListPagination, raise_service_error
 from magi.casper.schemas import ApiKeyCreate, ApiKeyCreatedOut, ApiKeyListOut, ApiKeyOut
 
 router = APIRouter(prefix="/api-keys", tags=["api keys"])
@@ -20,10 +20,12 @@ Holder = Annotated[AuthContext, Depends(require(permissions.API_KEYS_USE))]
 
 
 @router.get("")
-async def list_own_keys(ctx: CurrentUser, db: DbSession) -> ApiKeyListOut:
+async def list_own_keys(ctx: CurrentUser, db: DbSession, page: ListPagination) -> ApiKeyListOut:
+    keys, total = await api_keys.list_keys(db, ctx.user.id, limit=page.limit, offset=page.offset)
     with_code = api_keys.mfa_code_needed(ctx.user, ctx.mfa_required)
     return ApiKeyListOut(
-        items=[ApiKeyOut.model_validate(k) for k in await api_keys.list_keys(db, ctx.user.id)],
+        items=[ApiKeyOut.model_validate(k) for k in keys],
+        total=total,
         forbidden_scopes=sorted(permissions.ALL_PERMISSIONS - permissions.KEY_ALLOWED_PERMISSIONS),
         max_days=instance_settings.effective().api_key_max_days,
         max_keys=api_keys.MAX_ACTIVE_KEYS,

@@ -41,7 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from magi.config import get_settings
 from magi.db import get_sessionmaker
-from magi.melchior import entities
+from magi.melchior import access, entities
 from magi.melchior.chunker import ChunkDraft, ChunkLimitExceeded, embedding_text
 from magi.melchior.embedding import (
     EmbeddingModelMismatch,
@@ -586,7 +586,9 @@ async def index_document(
 
 
 async def queue_reindex(db: AsyncSession, document_id: uuid.UUID | None = None) -> int:
-    """Mark live documents (all, or one) ``pending``. Does not commit."""
+    """Mark live documents (all, or one) ``pending``. Does not commit. Returns how many;
+    of all, without those a deleted user left, which are indexed again like the others (they
+    may come back) but are nobody's to count."""
     stmt = (
         update(Document)
         .where(
@@ -594,11 +596,12 @@ async def queue_reindex(db: AsyncSession, document_id: uuid.UUID | None = None) 
             Document.index_status != IndexStatus.INDEXING.value,
         )
         .values(index_status=IndexStatus.PENDING.value, index_error=None, **_keep_updated_at())
-        .returning(Document.id)
+        .returning(Document.id, access.left_by_deleted_user())
     )
     if document_id is not None:
         stmt = stmt.where(Document.id == document_id)
-    return len((await db.execute(stmt)).all())
+    rows = (await db.execute(stmt)).all()
+    return len(rows) if document_id is not None else sum(1 for _, left in rows if not left)
 
 
 async def pending_exists(db: AsyncSession) -> bool:

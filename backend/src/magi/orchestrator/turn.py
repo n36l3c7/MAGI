@@ -114,6 +114,9 @@ class _Progress:
     cost: str | None = None
     # Review state of the cited documents, read when the answer is complete.
     reviews: dict[uuid.UUID, queries.ReviewDates] = field(default_factory=dict)
+    # The cited documents the asker may still read, checked when the answer is saved. None
+    # is named without it.
+    readable: set[uuid.UUID] = field(default_factory=set)
 
     @property
     def text(self) -> str:
@@ -362,9 +365,13 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress:
 def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
     usage = progress.usage
     assembly = progress.context.assembly if progress.context else None
-    cited_items = (
-        sum(1 for item in assembly.items if item.label in progress.cited) if assembly else 0
-    )
+    # A source that became somebody else's alone while the answer was written is not named.
+    shown = {
+        item.label
+        for item in (assembly.items if assembly else [])
+        if item.label in progress.cited and item.passage.document_id in progress.readable
+    }
+    cited_items = sum(1 for item in assembly.items if item.label in shown) if assembly else 0
     return {
         "message_id": str(turn.message_id),
         "stop_reason": progress.stop_reason,
@@ -380,7 +387,7 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
             else None
         ),
         "citations": (
-            pipeline.citations(assembly, progress.cited, progress.reviews, turn.clock.now().date())
+            pipeline.citations(assembly, sorted(shown), progress.reviews, turn.clock.now().date())
             if assembly
             else []
         ),
@@ -412,8 +419,9 @@ async def _read_cost(turn: Turn, progress: _Progress) -> None:
         log.warning("Reading the cost of an answer failed: %s", type(exc).__name__)
 
 
-async def _read_reviews(turn: Turn, progress: _Progress) -> None:
-    """Review state of the cited documents. Best effort: the answer is saved already."""
+async def _read_sources(turn: Turn, progress: _Progress) -> None:
+    """Which cited documents the asker may still read, and their review state. The answer is
+    saved already: without the first, no citation is announced."""
     if not progress.cited or progress.context is None:
         return
     items = progress.context.assembly.items
@@ -421,9 +429,12 @@ async def _read_reviews(turn: Turn, progress: _Progress) -> None:
     viewer = queries.Viewer(turn.input.asker_id, turn.input.include_shared)
     try:
         async with get_sessionmaker()() as db:
-            progress.reviews = await queries.review_dates(db, ids, viewer)
+            reviews = await queries.review_dates(db, ids, viewer)
+            # Last, as close as can be to what is sent.
+            readable = await queries.readable_documents(db, list(ids), viewer)
+        progress.reviews, progress.readable = reviews, readable
     except Exception as exc:
-        log.warning("Reading review dates failed: %s", type(exc).__name__)
+        log.warning("Reading the cited documents failed: %s", type(exc).__name__)
 
 
 async def _announce_closed(send: Send, progress: _Progress) -> None:
@@ -487,8 +498,8 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
                     bool(prepared.assembly.items),
                     prepared.attachments,
                 )
-                await _read_reviews(turn, progress)
                 await _read_cost(turn, progress)
+                await _read_sources(turn, progress)
                 await send("done", _done_payload(turn, progress))
             else:
                 await send("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})

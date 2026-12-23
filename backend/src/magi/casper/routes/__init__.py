@@ -16,6 +16,7 @@ from magi.casper.routes import (
     evaluation,
     exports,
     feedback,
+    folders,
     live,
     messages,
     notifications,
@@ -52,6 +53,7 @@ api_router.include_router(notifications.router)
 api_router.include_router(sources.router)
 api_router.include_router(providers.router)
 api_router.include_router(collections.router)
+api_router.include_router(folders.router)
 api_router.include_router(tlp_policy.router)
 api_router.include_router(usage.router)
 api_router.include_router(documents.router)

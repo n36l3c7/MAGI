@@ -15,7 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from magi.balthasar.models import ProviderRow, TlpPolicyRow
 from magi.balthasar.tlp_policy import LEVEL_COLUMNS, LOCALITY_RANKS, RULE_RANKS
 from magi.casper import permissions
-from magi.casper.models import Role, User
+from magi.casper.models import Role, User, UserDeletion
 from magi.melchior.models import (
     Collection,
     Document,
@@ -54,6 +54,27 @@ def emptied_document() -> ColumnElement[bool]:
         Document.current_version_id.is_(None),
         Document.original_path.is_(None),
         Document.title == "",
+    )
+
+
+def left_by_deleted_user() -> ColumnElement[bool]:
+    """Personal documents whose author was deleted: kept until they are purged, or emptied.
+    Every other predicate keeps them from everybody already, because each asks for the
+    author's own account and nobody can use it; numbers taken without a predicate leave them
+    out with this one."""
+    return and_(
+        Document.visibility == DocumentVisibility.PERSONAL.value,
+        Document.author_id.in_(select(User.id).where(User.deleted_at.is_not(None))),
+    )
+
+
+def retained_of(user_id: uuid.UUID) -> ColumnElement[bool]:
+    """The personal documents of a deleted user while they are kept (``UserDeletion``), for
+    who manages users: only to list what they are, never to read them."""
+    return and_(
+        Document.author_id == user_id,
+        Document.visibility == DocumentVisibility.PERSONAL.value,
+        Document.author_id.in_(select(UserDeletion.user_id)),
     )
 
 

@@ -441,12 +441,16 @@ async def _citing_sessions(
     # The rules of the message list (``casper/routes/messages.py``), in SQL:
     # - another reader: an answer is withheld when its provenance holds a document they
     #   may not read, except personal documents acknowledged when the session was shared
-    #   (``ChatSession.acknowledged_authors``: its owner's);
+    #   (``ChatSession.acknowledged_authors``: its owner's) or kept by the answer
+    #   (``Message.acknowledged_author_ids``);
     # - the owner: their own answers are never withheld; an answer someone else asked
     #   (or whose asker is unknown), or from before they took the session over, is withheld
     #   when its provenance holds a document the owner may not read.
     acknowledged = and_(
-        Document.author_id == any_(ChatSession.acknowledged_authors),
+        or_(
+            Document.author_id == any_(ChatSession.acknowledged_authors),
+            Message.acknowledges(Document.author_id),
+        ),
         Document.visibility == DocumentVisibility.PERSONAL.value,
     )
     hidden = and_(not_(readable), not_(acknowledged))
