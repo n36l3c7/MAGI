@@ -18,9 +18,17 @@ from magi.balthasar.provider_config import decrypt_api_key, encrypt_api_key
 from magi.casper import security
 from magi.casper.models import User
 from magi.casper.security import SecretDecryptionError
+from magi.integrations import nik
+from magi.integrations.models import Integration
 
 # Every column holding a value encrypted with the key.
-ENCRYPTED_COLUMNS = frozenset({"users.totp_secret_encrypted", "providers.api_key_encrypted"})
+ENCRYPTED_COLUMNS = frozenset(
+    {
+        "users.totp_secret_encrypted",
+        "providers.api_key_encrypted",
+        "integrations.api_key_encrypted",
+    }
+)
 
 
 class RotationError(Exception):
@@ -31,6 +39,7 @@ class RotationError(Exception):
 class Rotated:
     providers: int
     authenticators: int
+    integrations: int = 0
 
 
 async def rotate(db: AsyncSession) -> Rotated:
@@ -48,6 +57,14 @@ async def rotate(db: AsyncSession) -> Rotated:
             select(User.id, User.totp_secret_encrypted)
             .where(User.totp_secret_encrypted.is_not(None))
             .order_by(User.id)
+            .with_for_update()
+        )
+    ).all()
+    integrations = (
+        await db.execute(
+            select(Integration.id, Integration.kind, Integration.api_key_encrypted)
+            .where(Integration.api_key_encrypted.is_not(None))
+            .order_by(Integration.id)
             .with_for_update()
         )
     ).all()
@@ -78,4 +95,17 @@ async def rotate(db: AsyncSession) -> Rotated:
             .where(User.id == user_id)
             .values(totp_secret_encrypted=fresh, updated_at=User.updated_at)
         )
-    return Rotated(len(providers), len(users))
+    for integration_id, kind, stored in integrations:
+        assert stored is not None  # noqa: S101 - selected above
+        try:
+            fresh = nik.encrypt_key(integration_id, nik.decrypt_key(integration_id, stored))
+        except SecretDecryptionError as exc:
+            raise RotationError(
+                f"The credential of integration {kind!r} cannot be read with either key"
+            ) from exc
+        await db.execute(
+            update(Integration)
+            .where(Integration.id == integration_id)
+            .values(api_key_encrypted=fresh, updated_at=Integration.updated_at)
+        )
+    return Rotated(len(providers), len(users), len(integrations))

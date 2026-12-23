@@ -14,7 +14,7 @@ session goes on from it; the others stay readable and are never sent to a model.
 """
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any
@@ -529,6 +529,8 @@ class _Ask:
     active: bool = True
     # The answer, ended by a limit, to go on from.
     continues: uuid.UUID | None = None
+    max_steps: int | None = None
+    on_opened: "OnOpened | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,6 +589,10 @@ async def _continuation(
     return asked.content, asked
 
 
+# Called in the transaction that stores a question, with the id of its answer.
+OnOpened = Callable[[AsyncSession, uuid.UUID], Awaitable[None]]
+
+
 async def _ask(
     session_id: uuid.UUID,
     ask: _Ask,
@@ -595,6 +601,44 @@ async def _ask(
     db: AsyncSession,
     clock: Clock,
 ) -> Response:
+    _, mine = await _begin(session_id, ask, mark, ctx, db, clock)
+    assert mine is not None  # noqa: S101 - there is a mark
+
+    async def stream(emit: Emit) -> None:
+        await live.pump(mine, emit)
+
+    async def gone() -> None:
+        live.hub.detach(mine)
+
+    return EventStreamResponse(stream, on_abort=gone)
+
+
+async def ask_unattended(
+    session_id: uuid.UUID,
+    content: str,
+    ctx: AuthContext,
+    db: AsyncSession,
+    clock: Clock,
+    *,
+    on_opened: OnOpened,
+    max_steps: int | None = None,
+) -> uuid.UUID:
+    """Ask a new question under every rule of ``POST .../messages``, with nobody listening.
+    Returns the id of the answer, which goes on by itself. What ``on_opened`` raises undoes the
+    question."""
+    ask = _Ask(content=content, on_opened=on_opened, max_steps=max_steps)
+    return (await _begin(session_id, ask, None, ctx, db, clock))[0]
+
+
+async def _begin(
+    session_id: uuid.UUID,
+    ask: _Ask,
+    mark: live.Mark | None,
+    ctx: AuthContext,
+    db: AsyncSession,
+    clock: Clock,
+) -> tuple[uuid.UUID, live.Subscriber | None]:
+    """Store the question and start its answer. With ``mark``, the caller listens to it."""
     settings = instance_settings.effective()
     lease: ProviderLease | None = None
     try:
@@ -740,6 +784,8 @@ async def _ask(
             owner_id=chat.owner_id,
             api_key_id=None if ctx.api_key is None else ctx.api_key.id,
         )
+        if ask.on_opened is not None:
+            await ask.on_opened(db, opened.assistant_message_id)
         await db.commit()
         turn_input = TurnInput(
             session_id=chat.id,
@@ -781,6 +827,7 @@ async def _ask(
             reasoning=chat.reasoning,
             asker_name=author.display_name,
             api_key=ctx.key_ref,
+            max_steps=ask.max_steps,
         )
     except BaseException:
         if lease is not None:
@@ -808,21 +855,27 @@ async def _ask(
         owner_id=turn_input.owner_id,
         clock=clock,
         api_key_id=None if ctx.api_key is None else ctx.api_key.id,
+        acting=ctx.acting,
     )
-    mine = live.Subscriber(
-        session_id=session_id,
-        user_id=ctx.user.id,
-        display_name=ctx.user.display_name,
-        login_session_id=None if ctx.login is None else ctx.login.id,
-        api_key_id=None if ctx.api_key is None else ctx.api_key.id,
-        clock=clock,
-        kind=live.Kind.DIRECT,
-        level=found.level,
-        include_shared=turn_input.include_shared,
-        granted=ctx.permissions,
-        mark=mark,
+    mine = (
+        None
+        if mark is None
+        else live.Subscriber(
+            session_id=session_id,
+            user_id=ctx.user.id,
+            display_name=ctx.user.display_name,
+            login_session_id=None if ctx.login is None else ctx.login.id,
+            api_key_id=None if ctx.api_key is None else ctx.api_key.id,
+            clock=clock,
+            kind=live.Kind.DIRECT,
+            level=found.level,
+            include_shared=turn_input.include_shared,
+            granted=ctx.permissions,
+            mark=mark,
+        )
     )
-    answer.direct.append(mine)
+    if mine is not None:
+        answer.direct.append(mine)
     try:
         # An answer of another process that ended just now is closed for the listeners first.
         await live.sync_answer(session_id)
@@ -834,14 +887,7 @@ async def _ask(
             await abort_turn(turn)
             await answer.retire()
         raise
-
-    async def stream(emit: Emit) -> None:
-        await live.pump(mine, emit)
-
-    async def gone() -> None:
-        live.hub.detach(mine)
-
-    return EventStreamResponse(stream, on_abort=gone)
+    return opened.assistant_message_id, mine
 
 
 @router.post("/{session_id}/messages/{message_id}/stop", status_code=status.HTTP_204_NO_CONTENT)

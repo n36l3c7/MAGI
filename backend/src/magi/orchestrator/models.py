@@ -366,6 +366,8 @@ class ToolCallRecord(Base):
     # Restrictions of the result itself; those of the documents behind it are read from them.
     result_tlp: Mapped[str | None] = mapped_column(String(16))
     result_providers: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+    # Where people find it in the system it came from. Withheld like the result.
+    web_url: Mapped[str | None] = mapped_column(String(2000))
     # The result may not reach this provider: the model was told so, and the result was not
     # kept.
     at_field_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")

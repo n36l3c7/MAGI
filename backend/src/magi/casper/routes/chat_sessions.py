@@ -7,6 +7,7 @@ sharing) stays with its owner.
 """
 
 import uuid
+from collections.abc import Sequence
 from datetime import timedelta
 from typing import Annotated, Literal
 
@@ -49,6 +50,7 @@ from magi.casper.schemas import (
     MemberCandidateOut,
     OwnerlessSessionOut,
     Page,
+    SessionIncidentOut,
     SessionLabelOut,
     SessionMemberOut,
     SessionMemberPut,
@@ -59,6 +61,7 @@ from magi.casper.schemas import (
 )
 from magi.casper.session_access import Level, effective_level, raw_level, require_owner
 from magi.config import get_settings
+from magi.integrations.models import IntegrationSession
 from magi.melchior import storage
 from magi.orchestrator import runs, session_search, store
 from magi.orchestrator.models import (
@@ -111,6 +114,7 @@ def _out(
     mine: session_labels.Mine = session_labels.NOTHING,
     files: attachments.Counts | None = None,
     verdict: SessionVerdict | None = None,
+    incident: IntegrationSession | None = None,
 ) -> ChatSessionOut:
     return ChatSessionOut(
         id=chat.id,
@@ -131,6 +135,16 @@ def _out(
         reasoning="on" if chat.reasoning else "off",
         autonomy=chat.autonomy,
         verdict=None if verdict is None else _brief(verdict),
+        integration=(
+            None
+            if incident is None
+            else SessionIncidentOut(
+                kind=incident.kind,  # type: ignore[arg-type]  # of the integrations there are
+                incident_id=incident.incident_id,
+                incident_number=incident.incident_number,
+                incident_url=incident.incident_url,
+            )
+        ),
         labels=[SessionLabelOut(id=i, name=n) for i, n in mine.labels],
         pinned=mine.pinned,
         created_at=chat.created_at,
@@ -140,6 +154,18 @@ def _out(
         attachment_count=None if files is None else files.total,
         attachment_inactive_count=None if files is None else files.inactive,
     )
+
+
+async def _incidents(
+    db: AsyncSession, session_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, IntegrationSession]:
+    """Of sessions the caller may read, the incidents they are about."""
+    if not session_ids:
+        return {}
+    rows = await db.execute(
+        select(IntegrationSession).where(IntegrationSession.session_id.in_(session_ids))
+    )
+    return {row.session_id: row for row in rows.scalars()}
 
 
 def private(chat: ChatSession) -> bool:
@@ -335,6 +361,7 @@ async def list_sessions(
     ids = [chat.id for chat, *_ in rows]
     mine = await session_labels.of_sessions(db, me, ids)
     verdicts = await runs.readable_verdicts(db, ids, _viewer(ctx))
+    incidents = await _incidents(db, ids)
     return Page(
         items=[
             _out(
@@ -344,6 +371,7 @@ async def list_sessions(
                 owner_deleted=gone is not None,
                 mine=mine.get(chat.id, session_labels.NOTHING),
                 verdict=verdicts.get(chat.id),
+                incident=incidents.get(chat.id),
             )
             for chat, name, raw, gone in rows
         ],
@@ -571,6 +599,7 @@ async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Chat
         mine=mine.get(session_id, session_labels.NOTHING),
         files=await attachments.count_sent(db, session_id),
         verdict=verdicts.get(session_id),
+        incident=(await _incidents(db, [session_id])).get(session_id),
     )
 
 
@@ -759,6 +788,7 @@ async def update_session(
         mine=mine.get(chat.id, session_labels.NOTHING),
         files=await attachments.count_sent(db, chat.id),
         verdict=verdicts.get(chat.id),
+        incident=(await _incidents(db, [chat.id])).get(chat.id),
     )
 
 

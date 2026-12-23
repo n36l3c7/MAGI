@@ -26,6 +26,7 @@ from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.documents import DocumentOut, Title, document_out
 from magi.casper.schemas import StrictModel
 from magi.casper.session_access import require_owner
+from magi.integrations.models import IntegrationSession
 from magi.melchior import access, entities, entity_queries, extraction, service
 from magi.melchior.models import (
     Collection,
@@ -801,6 +802,14 @@ async def _transcript(
     for level in await attachments.tlps(db, {f for ids in files.values() for f in ids}):
         if _TLP_ORDER.index(level) > _TLP_ORDER.index(tlp):
             tlp = level
+    # The questions of a playbook hold text of its incident.
+    incident = (
+        await db.execute(
+            select(IntegrationSession.tlp).where(IntegrationSession.session_id == chat.id)
+        )
+    ).scalar_one_or_none()
+    if incident is not None and _TLP_ORDER.index(incident) > _TLP_ORDER.index(tlp):
+        tlp = incident
 
     calls = await tool_provenance.of_answers(db, kept_answers)
     results = await tool_provenance.results(db, {c for ids in calls.values() for c in ids}, "")

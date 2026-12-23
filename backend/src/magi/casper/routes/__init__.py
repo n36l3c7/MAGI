@@ -17,8 +17,10 @@ from magi.casper.routes import (
     exports,
     feedback,
     folders,
+    integrations,
     live,
     messages,
+    nik,
     notifications,
     providers,
     roles,
@@ -65,3 +67,5 @@ api_router.include_router(entities.router)
 api_router.include_router(search.router)
 api_router.include_router(audit.router)
 api_router.include_router(status.router)
+api_router.include_router(integrations.router)
+api_router.include_router(nik.router)

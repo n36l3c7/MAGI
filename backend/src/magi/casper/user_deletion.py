@@ -114,6 +114,7 @@ from magi.casper.notification_models import Notification, NotificationPreference
 from magi.casper.session_access import has_members
 from magi.config import get_settings
 from magi.db import get_sessionmaker
+from magi.integrations.models import Integration, IntegrationAccount
 from magi.melchior import access, storage
 from magi.melchior.indexer import collect_entities
 from magi.melchior.models import (
@@ -1116,6 +1117,13 @@ async def _delete_traces(db: AsyncSession, user_id: uuid.UUID, kept: Sequence[uu
         )
     )
     await db.execute(delete(LiveDraft).where(LiveDraft.author_id == user_id))
+    # Their name in another system, and the sessions its playbooks started in their name.
+    await db.execute(delete(IntegrationAccount).where(IntegrationAccount.user_id == user_id))
+    await db.execute(
+        update(Integration)
+        .where(Integration.service_user_id == user_id)
+        .values(service_user_id=None, updated_at=Integration.updated_at)
+    )
     await db.execute(
         update(ChatSession)
         .where(ChatSession.floor_user_id == user_id)

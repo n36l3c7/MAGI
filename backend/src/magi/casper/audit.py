@@ -86,6 +86,16 @@ class AuditAction(enum.StrEnum):
     TOOL_APPROVAL_REVOKED = "tool_approval.revoked"
     TOOL_UPDATED = "tool.updated"
     VERDICT_SET = "session.verdict_set"
+    INTEGRATION_CREATED = "integration.created"
+    INTEGRATION_UPDATED = "integration.updated"
+    INTEGRATION_DELETED = "integration.deleted"
+    INTEGRATION_PROBED = "integration.probed"
+    INTEGRATION_TESTED = "integration.tested"
+    INTEGRATION_REFRESHED = "integration.refreshed"
+    INTEGRATION_ACCOUNT_SET = "integration.account_set"
+    # A playbook asked something in a session it had started, or stopped its answer.
+    INTEGRATION_RUN_STARTED = "integration.run_started"
+    INTEGRATION_RUN_STOPPED = "integration.run_stopped"
     # The owner was deleted: ``to`` is who took the session over, null for nobody.
     SESSION_OWNER_CHANGED = "session.owner_changed"
     PROVIDER_UPDATED = "provider.updated"
@@ -167,6 +177,7 @@ class AuditTarget(enum.StrEnum):
     SHARE_REQUEST = "share_request"
     SESSION_TEMPLATE = "session_template"
     BACKUP = "backup"
+    INTEGRATION = "integration"
 
 
 # Keys that may never appear in audit details, at any depth.

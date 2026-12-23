@@ -23,8 +23,9 @@ from magi.casper.routes import api_router, attachments
 from magi.casper.upload_limit import UploadLimitMiddleware
 from magi.config import get_settings
 from magi.db import dispose_engine, get_sessionmaker
+from magi.integrations import nik
 from magi.melchior import embedding, evaluation, indexer, rerank
-from magi.orchestrator import store
+from magi.orchestrator import store, tools
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +83,8 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     deletions.start()
     unsent = ExpirySweep(attachment_files.expire_unsent)
     unsent.start()
+    descriptions = ExpirySweep(nik.refresh_due)
+    descriptions.start()
     live.reset()
     bus.start()
     yield
@@ -94,6 +97,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await reviews.stop()
     await deletions.stop()
     await unsent.stop()
+    await descriptions.stop()
     if worker is not None:
         await worker.stop()
     embedding.close_runner()
@@ -105,6 +109,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     get_settings()  # fail fast on invalid configuration
     register_all(registry)
+    nik.register(tools.registry)
     app = FastAPI(title="MAGI", version=__version__, lifespan=lifespan)
     install_error_handlers(app)
     app.add_middleware(

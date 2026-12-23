@@ -87,6 +87,8 @@ class ToolCallOut(BaseModel):
     # The strictest of the result's own and of the documents behind it.
     tlp: str | None = None
     at_field_blocked: bool = False
+    # Where the caller finds it in the system it came from.
+    web_url: str | None = None
     documents: list[CallDocumentOut] = Field(default_factory=list)
     decision: DecisionName | None = None
     # The note of a refusal, or the reply to a question.
@@ -207,6 +209,7 @@ def _call(
             "summary": row.summary,
             "result": prompt.plain_result(row.result_text) if results else None,
             "truncated": row.truncated,
+            "web_url": row.web_url,
             "tlp": _strictest([row.result_tlp, *(d.tlp for d in shown)]),
         }
     )

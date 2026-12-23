@@ -22,7 +22,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -31,7 +31,7 @@ from sqlalchemy import literal, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.types import ToolCall, ToolResult
-from magi.casper import audit, instance_settings
+from magi.casper import audit, instance_settings, notify
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
 from magi.casper.models import User
@@ -44,6 +44,7 @@ from magi.orchestrator.context import Item
 from magi.orchestrator.history import estimate_tokens
 from magi.orchestrator.models import (
     OPEN,
+    WAITING,
     CallDecision,
     CallStatus,
     ItemOrigin,
@@ -52,6 +53,7 @@ from magi.orchestrator.models import (
 )
 from magi.orchestrator.pipeline import TurnInput
 from magi.orchestrator.tools import (
+    EffectUnknown,
     Tool,
     ToolContext,
     ToolFailed,
@@ -59,6 +61,7 @@ from magi.orchestrator.tools import (
     ToolPassage,
     ToolScope,
     builtin,
+    catalogue,
     fingerprint,
     registry,
     schema,
@@ -118,16 +121,26 @@ async def _usable(db: AsyncSession, inp: TurnInput, granted: frozenset[str]) -> 
     found = await registry.collect(db, scope)
     settings = await runs.tool_settings(db)
     usable: dict[str, Tool] = {}
+    # A source may have hundreds of tools, all with the same restrictions.
+    passes: dict[tuple[str | None, frozenset[str] | None], bool] = {}
     for name, declared in found.items():
         setting = settings.get(name)
         tool = runs.as_set(declared, setting)
         if not runs.is_enabled(tool, setting) or tool.permission not in granted:
             continue
-        if _undeclared(tool):
+        if not tool.requires <= granted or _undeclared(tool):
             continue
-        if await _provider_allowed(db, inp.provider_id, tool.result_tlp, tool.allowed_providers):
+        restrictions = (tool.result_tlp, tool.allowed_providers)
+        if restrictions not in passes:
+            passes[restrictions] = await _provider_allowed(db, inp.provider_id, *restrictions)
+        if passes[restrictions]:
             usable[name] = tool
     return usable
+
+
+def _operations(usable: Mapping[str, Tool], source: str) -> list[Tool]:
+    """What the doors of ``source`` lead to."""
+    return [t for t in usable.values() if t.source == source and not t.catalogue]
 
 
 async def offer(inp: TurnInput) -> tuple[Tool, ...]:
@@ -137,7 +150,12 @@ async def offer(inp: TurnInput) -> tuple[Tool, ...]:
             now_inp, granted = await pipeline.as_of_now(db, inp)
         except pipeline.AskerRevoked:  # the barrier ends the answer
             return ()
-        return tuple((await _usable(db, now_inp, granted)).values())
+        usable = await _usable(db, now_inp, granted)
+    # The doors to a catalogue only when there is something behind them.
+    behind = {t.source for t in usable.values() if not t.declared}
+    return tuple(
+        t for t in usable.values() if t.declared and (not t.catalogue or t.source in behind)
+    )
 
 
 def declaration_tokens(tools: Sequence[Tool]) -> int:
@@ -254,6 +272,22 @@ class ToolRunner:
             storable = self._storable(arguments)
             return await self._refuse(step, ordinal, call.name, tool, storable, *refused)
         assert tool is not None  # noqa: S101 - refused above
+        if tool.catalogue == catalogue.CALL:
+            # From here on the call is one of the tool it names, and of nothing else.
+            name, inner = catalogue.target(arguments)
+            found = await self._behind(tool.source, name)
+            if found is None:
+                message = "There is no such operation, or it may not be used here."
+                return await self._refuse(
+                    step, ordinal, tool.name, tool, arguments, "unknown_operation", message
+                )
+            tool, arguments = found, inner
+            call = replace(call, name=tool.name, arguments=inner)
+            if (problem := _problem(call, tool, arguments)) is not None:
+                storable = self._storable(arguments)
+                return await self._refuse(
+                    step, ordinal, tool.name, tool, storable, "invalid_arguments", problem
+                )
         key = (tool.name, fingerprint(arguments))
         self._seen[key] += 1
         if self._seen[key] >= SAME_CALL_LIMIT:
@@ -297,6 +331,22 @@ class ToolRunner:
             now_inp, granted = await pipeline.as_of_now(db, self.inp)
             return now_inp, (await _usable(db, now_inp, granted)).get(name)
 
+    async def _behind(self, source: str, name: str) -> Tool | None:
+        """The operation ``name`` of ``source``, if the runner may use it now."""
+        async with get_sessionmaker()() as db:
+            now_inp, granted = await pipeline.as_of_now(db, self.inp)
+            usable = await _usable(db, now_inp, granted)
+        return next((t for t in _operations(usable, source) if t.name == name), None)
+
+    async def _find(self, source: str, query: str) -> ToolOutput:
+        async with get_sessionmaker()() as db:
+            now_inp, granted = await pipeline.as_of_now(db, self.inp)
+            usable = await _usable(db, now_inp, granted)
+        operations = _operations(usable, source)
+        found = catalogue.search(operations, query)
+        text = catalogue.describe(found, len(operations))
+        return ToolOutput(text, summary=f"{len(found)} operations found")
+
     # recording
 
     async def _record(
@@ -332,8 +382,24 @@ class ToolRunner:
             stored = dict(row.arguments)
             row.arguments_hash = fingerprint(stored)
             call_id = row.id
+            await self._tell_people(db, status)
             await db.commit()
         return call_id, stored
+
+    async def _tell_people(self, db: AsyncSession, status: CallStatus) -> None:
+        """A run nobody is watching (a playbook asked) waits for somebody."""
+        if status.value not in WAITING:
+            return
+        await notify.guarded(
+            db,
+            "of a waiting run",
+            lambda: notify.run_waits(
+                db,
+                session_id=self.inp.session_id,
+                message_id=self.message_id,
+                for_answer=status is CallStatus.AWAITING_ANSWER,
+            ),
+        )
 
     async def _refuse(
         self,
@@ -638,6 +704,8 @@ class ToolRunner:
                     **values,
                 },
             )
+            if changed:
+                await self._tell_people(db, status)
             await db.commit()
         return changed
 
@@ -703,16 +771,20 @@ class ToolRunner:
         async with get_sessionmaker()() as db:
             _, granted = await pipeline.as_of_now(db, self.inp)
         ctx = ToolContext(inp, self.message_id, call_id, step, self.clock.now(), granted)
-        assert tool.handler is not None  # noqa: S101 - ``ask_user`` is handled before
         writes = tool.kind is ToolKind.WRITE
         unknown = CallStatus.EFFECT_UNKNOWN if writes else CallStatus.FAILED
         try:
             with anyio.fail_after(instance_settings.effective().tool_timeout_seconds):
-                output = await tool.handler(ctx, arguments)
+                if tool.catalogue == catalogue.FIND:
+                    output = await self._find(tool.source, str(arguments["query"]))
+                else:
+                    assert tool.handler is not None  # noqa: S101 - handled in ``_one``
+                    output = await tool.handler(ctx, arguments)
         except pipeline.AskerRevoked:
             raise
         except ToolFailed as exc:
-            return await self._fail(call_id, tool, CallStatus.FAILED, exc)
+            status = unknown if isinstance(exc, EffectUnknown) else CallStatus.FAILED
+            return await self._fail(call_id, tool, status, exc)
         except TimeoutError:
             failure = ToolFailed("timeout", "The tool did not answer in time.")
             return await self._fail(call_id, tool, unknown, failure)
@@ -851,6 +923,7 @@ class ToolRunner:
                 truncated=rendered.truncated,
                 result_tlp=tlp,
                 result_providers=None if providers is None else sorted(providers),
+                web_url=output.web_url,
             )
             versions = {p.passage.document_id: p.passage.version_id for p in output.passages}
             await runs.add_documents(

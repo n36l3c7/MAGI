@@ -8,6 +8,7 @@ from sqlalchemy.engine import Connection
 
 import magi.casper.live_models  # noqa: F401  (registers tables on the metadata)
 import magi.casper.models  # noqa: F401
+import magi.integrations.models  # noqa: F401
 import magi.melchior.eval_models  # noqa: F401
 import magi.melchior.models  # noqa: F401
 import magi.orchestrator.models  # noqa: F401

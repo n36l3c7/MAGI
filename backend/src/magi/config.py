@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     trusted_proxies: Annotated[tuple[IPNetwork, ...], NoDecode] = Field(
         default=(), validation_alias="MAGI_TRUSTED_PROXIES"
     )
+    # Address people open MAGI at (https://magi.example.org), for the links given to other
+    # systems. Empty: the address of the request that asks for the link.
+    public_url: str = Field(default="", max_length=300, validation_alias="MAGI_PUBLIC_URL")
     # Background health checks of the enabled providers; 0 switches them off.
     # 0 pauses them; otherwise every 5 seconds at the most often, every hour at the least.
     provider_health_interval_seconds: Annotated[float, AfterValidator(_off_or_at_least_5)] = Field(
@@ -405,6 +408,14 @@ class Settings(BaseSettings):
                     f"MAGI_TRUSTED_PROXIES entry {position} is not an IP address or CIDR network"
                 ) from None
         return tuple(networks)
+
+    @field_validator("public_url")
+    @classmethod
+    def _check_public_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        if value and re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+", value) is None:
+            raise ValueError("MAGI_PUBLIC_URL must be like https://host or https://host:port")
+        return value
 
     @field_validator("embedding_revision", mode="before")
     @classmethod
