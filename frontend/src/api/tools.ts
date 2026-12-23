@@ -23,7 +23,15 @@ export type ToolCallStatus =
   | 'effect_unknown';
 
 export type ToolDecision =
-  'once' | 'session' | 'deny' | 'expired' | 'safe' | 'remembered' | 'answer';
+  | 'once'
+  | 'session'
+  | 'deny'
+  | 'expired'
+  | 'safe'
+  | 'remembered'
+  | 'answer'
+  /** A question answered by a playbook, not by a person. */
+  | 'playbook';
 
 export interface CallDocument {
   id: Uuid;
@@ -54,6 +62,10 @@ export interface ToolCall {
   result?: string | null;
   truncated: boolean;
   error: string | null;
+  /** The screen of the other system behind the call, on its configured address. */
+  web_url?: string | null;
+  /** The real request of a call to Nik. */
+  http?: { method: string; path: string } | null;
   tlp: Tlp | null;
   at_field_blocked: boolean;
   documents: CallDocument[];

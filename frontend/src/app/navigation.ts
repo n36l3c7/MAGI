@@ -32,6 +32,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, string | null>> = {
   [paths.statusUsage]: PERMISSIONS.usageRead,
   [paths.statusSettings]: PERMISSIONS.settingsManage,
   [paths.statusTools]: PERMISSIONS.settingsManage,
+  [paths.statusIntegrations]: PERMISSIONS.integrationsManage,
   // Everyone may see their own usage.
   [paths.profileUsage]: null,
   // Personal API keys: whoever lost `api_keys.use` still lists and revokes theirs.

@@ -34,6 +34,7 @@ import { formatDateTime, formatNumber } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { Readouts } from '../governance';
 import { qualityErrorText } from './errors';
+import { isApiError } from '../../api/errors';
 import { sessionPath } from '../sessions/links';
 import { CaseDialog } from './CaseDialog';
 import { FEEDBACK_REASONS, groundingLabel, reasonLabel } from './labels';
@@ -121,7 +122,13 @@ export function FeedbackTab() {
   const makeCase = useMutation({
     mutationFn: (item: FeedbackItem) => evaluationApi.caseFromFeedback(item.id),
     onSuccess: setDraft,
-    onError: () => toast.show(t('quality.feedback.createCaseFailed')),
+    onError: (error) =>
+      toast.show(
+        // A refusal with a reason says it; anything else is the generic failure.
+        isApiError(error) && error.code === 'incident_session'
+          ? qualityErrorText(error)
+          : t('quality.feedback.createCaseFailed'),
+      ),
   });
 
   const providers = useMemo(() => {

@@ -24,6 +24,7 @@ import {
   type Column,
 } from '../../components';
 import { t } from '../../i18n';
+import { IncidentBadge } from '../integrations/IncidentBadge';
 import { formatDate, formatDateTime } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { personName } from '../../lib/person';
@@ -141,6 +142,7 @@ export function SessionListPage() {
             </Badge>
           ) : null}
           {s.archived_at ? <Badge tone="muted">{t('sessions.list.archived')}</Badge> : null}
+          <IncidentBadge session={s} />
           {pending.has(s.id) ? <Badge tone="solid">{pending.get(s.id)}</Badge> : null}
           {s.verdict ? <VerdictMark verdict={s.verdict} origin={s.verdict.set_by} /> : null}
           {(s.labels ?? []).map((l) => (

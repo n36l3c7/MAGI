@@ -17,6 +17,8 @@ import {
   type MenuItem,
 } from '../../../components';
 import { t } from '../../../i18n';
+import { openInNewTab, useNikLink } from '../../integrations/links';
+import { NikCallLink, NikRequest } from '../../integrations/NikCallLink';
 import { AnswerMarkdown } from '../AnswerMarkdown';
 import { apiErrorText } from '../errors';
 import { resourceDocumentPath } from '../links';
@@ -179,6 +181,7 @@ function CallItem({
   const seconds = callSeconds(call);
   const decision = decisionLine(call);
   const hasResult = !call.withheld && isOver(call.status);
+  const nikLink = useNikLink(call.withheld ? null : call.web_url);
 
   const copyResult = async () => {
     const result =
@@ -210,6 +213,15 @@ function CallItem({
           : t('tools.steps.openNamed', { title: document.title }),
       onSelect: () => void navigate(documentPath(document)),
     })),
+    ...(nikLink
+      ? [
+          {
+            id: 'nik',
+            label: t('integrations.incident.open'),
+            onSelect: () => openInNewTab(nikLink),
+          },
+        ]
+      : []),
     {
       id: 'context',
       label: t('tools.steps.context'),
@@ -256,6 +268,8 @@ function CallItem({
             {call.summary ? <p className={styles.summary}>{call.summary}</p> : null}
           </>
         )}
+        {!call.withheld && call.http ? <NikRequest http={call.http} /> : null}
+        {nikLink ? <NikCallLink href={nikLink} what={name} /> : null}
         {call.at_field_blocked ? (
           <p>
             <AtFieldMark size={24} rings={1} state="raised">

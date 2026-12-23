@@ -19,6 +19,9 @@ export const NOTIFICATION_KINDS = [
   'share_request.created',
   'share_request.decided',
   'document.review_due',
+  'run.confirmation_wanted',
+  'run.answer_wanted',
+  'run.finished',
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];

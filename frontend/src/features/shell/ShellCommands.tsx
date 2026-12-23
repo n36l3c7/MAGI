@@ -92,6 +92,11 @@ export function ShellCommands() {
       keywords: ['strumenti', 'tool', 'conferma'],
     },
     {
+      path: paths.statusIntegrations,
+      label: t('integrations.palette'),
+      keywords: ['integrazioni', 'nik', 'soar'],
+    },
+    {
       path: paths.profileUsage,
       label: t('governance.palette.myUsage'),
       keywords: ['consumi', 'miei', 'token', 'costi'],

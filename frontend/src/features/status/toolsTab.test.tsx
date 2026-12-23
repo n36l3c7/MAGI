@@ -39,7 +39,7 @@ function open(permissions: string[]) {
         tool({
           name: 'wipe',
           kind: 'write',
-          source: 'nik',
+          source: 'ticketing',
           enabled: false,
           destructive: true,
           declared_destructive: true,
@@ -95,7 +95,7 @@ describe('tools administration', () => {
 
   it('groups by source and enables a whole external source after a confirmation', async () => {
     const { user } = open(ALL_PERMISSIONS);
-    const external = await screen.findByRole('region', { name: 'Sorgente nik' });
+    const external = await screen.findByRole('region', { name: 'Sorgente ticketing' });
     expect(external).toHaveTextContent('nascono disattivati');
     expect(screen.getByRole('region', { name: 'Strumenti di MAGI' })).not.toHaveTextContent(
       'nascono disattivati',
@@ -112,15 +112,37 @@ describe('tools administration', () => {
         name: 'Attiva tutti gli strumenti di questa sorgente',
       }),
     );
-    const dialog = await screen.findByRole('dialog', { name: /di «nik»/ });
+    const dialog = await screen.findByRole('dialog', { name: /di «ticketing»/ });
     expect(bodies).toEqual([]);
     await user.click(within(dialog).getByRole('button', { name: 'Attiva tutti' }));
-    await waitFor(() => expect(bodies).toEqual([['nik', { enabled: true }]]));
+    await waitFor(() => expect(bodies).toEqual([['ticketing', { enabled: true }]]));
   });
 
   it('is not offered without the permission', async () => {
     open(READER_PERMISSIONS);
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
     expect(screen.queryByRole('switch', { name: /Attivo/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('tools of Nik', () => {
+  it('are one summarised row that leads to Integrazioni, without enabling the source', async () => {
+    open([...ALL_PERMISSIONS, 'integrations.manage']);
+    server.use(
+      http.get('/api/v1/tools', () =>
+        HttpResponse.json([tool({}), tool({ name: 'nik__x', source: 'nik', kind: 'write' })]),
+      ),
+      http.get('/api/v1/integrations/nik', () =>
+        HttpResponse.json({ catalogue: { operations: 212 } }),
+      ),
+    );
+    const source = await screen.findByRole('region', { name: 'Sorgente nik' });
+    expect(source).toHaveTextContent('212 operazioni di Nik');
+    expect(within(source).getByRole('link', { name: 'Apri Integrazioni' })).toHaveAttribute(
+      'href',
+      '/stato/integrazioni',
+    );
+    expect(within(source).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText('nik__x')).not.toBeInTheDocument();
   });
 });

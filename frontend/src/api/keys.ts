@@ -62,6 +62,12 @@ export const queryKeys = {
   /** Outside `sessions`: polled on its own. */
   pendingCalls: ['pending-tool-calls'] as const,
   tools: ['tools'] as const,
+  nik: ['integrations', 'nik', 'settings'] as const,
+  nikOperations: ['integrations', 'nik', 'operations'] as const,
+  nikOperationList: (params: unknown) => ['integrations', 'nik', 'operations', params] as const,
+  nikCandidates: (params: unknown) => ['integrations', 'nik', 'candidates', params] as const,
+  nikAccounts: ['integrations', 'nik', 'accounts'] as const,
+  nikAccountList: (params: unknown) => ['integrations', 'nik', 'accounts', params] as const,
   messageEntities: (messageId: Uuid) => ['messages', messageId, 'entities'] as const,
   messageContext: (messageId: Uuid) => ['messages', messageId, 'context'] as const,
   usedVersion: (sessionId: Uuid, documentId: Uuid, number: number) =>

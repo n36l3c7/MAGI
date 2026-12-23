@@ -47,6 +47,7 @@ export const PERMISSIONS = {
   templatesManage: 'templates.manage',
   sessionsAutonomy: 'sessions.autonomy',
   sessionsToolsApprove: 'sessions.tools.approve',
+  integrationsManage: 'integrations.manage',
 } as const;
 
 export type PermissionName = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -100,6 +101,8 @@ export interface Me {
   role: RoleRef;
   permissions: string[];
   capabilities: Capabilities;
+  /** `scheme://host[:port]` of the Nik in use; null or absent: no link to Nik is followed. */
+  nik_origin?: string | null;
   mfa_required: boolean;
   session: SessionInfo;
   /** The instance default of the model-knowledge switch for a new session. */
@@ -802,6 +805,10 @@ export interface ChatSession {
   autonomy?: boolean;
   /** Latest verdict in the session list; the header reads `/verdict`. */
   verdict?: SessionVerdictSummary | null;
+  /** The incident the session is about: a Nik playbook started it. */
+  integration?: SessionIncident | null;
+  /** What MAGI last read of that incident. */
+  incident?: IncidentSummary | null;
   /** The caller's own labels and pin: nobody else sees them. */
   labels?: SessionLabel[];
   pinned?: boolean;
@@ -809,6 +816,22 @@ export interface ChatSession {
    * Null in the list of sessions. */
   attachment_count?: number | null;
   attachment_inactive_count?: number | null;
+}
+
+export interface SessionIncident {
+  kind: 'nik';
+  incident_id: string;
+  incident_number: string | null;
+  /** Its screen in the other system. */
+  incident_url: string | null;
+}
+
+export interface IncidentSummary {
+  number: string | null;
+  /** The text of Nik, usually `low|medium|high|critical`. */
+  severity: string | null;
+  tlp: Tlp;
+  web_url: string | null;
 }
 
 export interface SessionLabel {

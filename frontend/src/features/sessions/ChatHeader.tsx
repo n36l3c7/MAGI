@@ -7,6 +7,7 @@ import { sessionsApi } from '../../api/resources';
 import type { ChatSession, Participant } from '../../api/types';
 import { Avatar, Badge, Button, Dialog, Icon, Menu, type MenuItem } from '../../components';
 import { t } from '../../i18n';
+import { IncidentBadge } from '../integrations/IncidentBadge';
 import { useMediaQuery } from '../shell/useMediaQuery';
 import { formatDate } from '../../lib/format';
 import { personName } from '../../lib/person';
@@ -137,6 +138,7 @@ export function ChatHeader({
               <span>{t('sessions.chat.myLevel', { level: t('sessions.chat.levels.owner') })}</span>
             </>
           )}
+          {session.integration ? <span>{t('integrations.incident.startedByPlaybook')}</span> : null}
           {session.owner_transferred_at ? (
             <span>
               {t('sessions.chat.ownerTransferred', {
@@ -158,6 +160,7 @@ export function ChatHeader({
           ) : null}
         </p>
       </div>
+      <IncidentBadge session={session} />
       <SessionVerdict sessionId={session.id} canSet={session.my_level !== 'read'} />
       {session.visibility === 'shared' ? (
         <Badge className={styles.pill}>

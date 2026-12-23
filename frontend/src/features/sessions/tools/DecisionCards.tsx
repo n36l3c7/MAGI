@@ -12,6 +12,8 @@ import {
   useContextMenu,
 } from '../../../components';
 import { t } from '../../../i18n';
+import { openInNewTab, useNikLink } from '../../integrations/links';
+import { NikCallLink, NikRequest } from '../../integrations/NikCallLink';
 import { apiErrorText } from '../errors';
 import { formatStamp } from '../stamps';
 import { useCopy } from '../useCopy';
@@ -60,6 +62,7 @@ export function ConfirmationCard({ sessionId, call, blocked, model, asker }: Con
   const usable = waiting && blocked === null && !decide.isPending;
   const name = toolLabel(call.tool, call.title);
   useArrivalFocus(ref, waiting && blocked === null);
+  const nikLink = useNikLink(shown.withheld ? null : shown.web_url);
 
   const send = (decision: DecisionBody['decision']) => {
     if (!usable) return;
@@ -128,6 +131,8 @@ export function ConfirmationCard({ sessionId, call, blocked, model, asker }: Con
             {formatArguments(shown.arguments)}
           </pre>
         )}
+        {!shown.withheld && shown.http ? <NikRequest http={shown.http} /> : null}
+        {nikLink ? <NikCallLink href={nikLink} what={name} /> : null}
         {waiting ? (
           <>
             <TextArea
@@ -179,6 +184,15 @@ export function ConfirmationCard({ sessionId, call, blocked, model, asker }: Con
             disabled: target.withheld,
             onSelect: () => copy(formatArguments(target.arguments)),
           },
+          ...(nikLink
+            ? [
+                {
+                  id: 'nik',
+                  label: t('integrations.incident.open'),
+                  onSelect: () => openInNewTab(nikLink),
+                },
+              ]
+            : []),
           ...(usable
             ? choices.map((choice) => ({
                 id: choice.decision,
@@ -223,6 +237,9 @@ export function QuestionCard({
 
   const answered = () => {
     if (shown.decision === 'expired') return t('tools.question.expired');
+    if (shown.decision === 'playbook') {
+      return t('tools.question.byPlaybook', { time: formatStamp(shown.decided_at) });
+    }
     const name = personLabel(shown.decided_by);
     return name
       ? t('tools.question.answered', { name, time: formatStamp(shown.decided_at) })

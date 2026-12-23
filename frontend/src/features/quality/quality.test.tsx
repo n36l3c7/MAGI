@@ -339,6 +339,24 @@ describe('Riscontri', () => {
     expect(await screen.findByText(/Giudizio: Non utile/)).toBeInTheDocument();
   });
 
+  it('says why an answer about an incident cannot become a case', async () => {
+    const { user } = open('/stato/riscontri', MANAGER);
+    server.use(
+      http.post('/api/v1/evaluation/cases/from-feedback', () =>
+        HttpResponse.json({ detail: { code: 'incident_session', message: 'x' } }, { status: 409 }),
+      ),
+    );
+    const table = await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    const row = within(table).getByText('Bruno Verdi').closest('tr')!;
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    await user.click(
+      within(await screen.findByRole('menu')).getByRole('menuitem', {
+        name: 'Crea un caso di valutazione',
+      }),
+    );
+    expect(await screen.findByText(/sessione su un incidente/)).toBeInTheDocument();
+  });
+
   it('creates an evaluation case from a row, for those who manage the evaluation', async () => {
     const { user, calls } = open('/stato/riscontri', MANAGER);
     const table = await screen.findByRole('table', { name: 'Riscontri sulle risposte' });

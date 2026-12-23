@@ -17,6 +17,8 @@ export interface RequestOptions {
   /** Multipart body (uploads). The browser sets the boundary. */
   form?: FormData;
   signal?: AbortSignal;
+  /** The route may answer `null`: there is nothing (yet). */
+  nullable?: boolean;
   /** Do not raise session events (401 / restriction) for this call. */
   silent?: boolean;
   /** Path is used as is, without the `/api/v1` prefix (health endpoints). */
@@ -92,7 +94,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   if (!response.ok) throw await failureFromResponse(response, options.silent);
   if (response.status === 204 || response.status === 205) return undefined as T;
   const parsed = await readJson(response);
-  if (parsed === null) {
+  if (parsed === null && !options.nullable) {
     throw new ApiError(response.status, ErrorCode.badResponse, 'The response was not valid JSON');
   }
   return parsed as T;
