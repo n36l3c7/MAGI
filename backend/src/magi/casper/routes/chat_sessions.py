@@ -47,6 +47,7 @@ from magi.casper.schemas import (
     ChatSessionCreatedOut,
     ChatSessionOut,
     ChatSessionUpdate,
+    IncidentBadge,
     MemberCandidateOut,
     OwnerlessSessionOut,
     Page,
@@ -143,6 +144,16 @@ def _out(
                 incident_id=incident.incident_id,
                 incident_number=incident.incident_number,
                 incident_url=incident.incident_url,
+            )
+        ),
+        incident=(
+            None
+            if incident is None
+            else IncidentBadge(
+                number=incident.incident_number,
+                severity=incident.incident_severity,
+                tlp=incident.tlp,
+                web_url=incident.incident_url,
             )
         ),
         labels=[SessionLabelOut(id=i, name=n) for i, n in mine.labels],

@@ -86,6 +86,8 @@ class Integration(Base):
     # Who takes part in the sessions a playbook starts.
     add_assignee: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     add_followers: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    # The runs of playbooks that ask for it go on by themselves for more steps.
+    allow_autonomy: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     # Outcome of the last connection test. Codes and names, never an error text.
     last_check: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -146,6 +148,8 @@ class IntegrationSession(Base):
     incident_id: Mapped[str] = mapped_column(String(100), nullable=False)
     incident_number: Mapped[str | None] = mapped_column(String(50))
     incident_url: Mapped[str | None] = mapped_column(String(2000))
+    # As Nik last said it, in its own words. None: not known.
+    incident_severity: Mapped[str | None] = mapped_column(String(50))
     # Of the incident: the questions of a playbook hold its text, so no model the policy does
     # not admit for this level is asked anything in the session.
     tlp: Mapped[str] = mapped_column(String(16), nullable=False)

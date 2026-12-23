@@ -23,6 +23,7 @@ from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_a
 from magi.casper.models import User
 from magi.casper.routes.common import ListPagination, Pagination
 from magi.casper.schemas import StrictModel
+from magi.integrations.models import IntegrationSession
 from magi.melchior import access, evaluation
 from magi.melchior.eval_models import (
     EvalCase,
@@ -49,6 +50,7 @@ Manager = Annotated[AuthContext, Depends(require(permissions.EVALUATION_MANAGE))
 
 YAML_TYPE = "application/yaml"
 CODE_FEEDBACK_NOT_FOUND = "feedback_not_found"
+CODE_INCIDENT_SESSION = "incident_session"
 CODE_UNSUPPORTED_MEDIA = "unsupported_media_type"
 CODE_TOO_LARGE = "payload_too_large"
 
@@ -311,6 +313,13 @@ async def case_from_feedback(
     basis = await feedback_queries.answer_basis(db, viewer, body.feedback_id)
     if basis is None:
         raise api_error(status.HTTP_404_NOT_FOUND, CODE_FEEDBACK_NOT_FOUND, "Feedback not found")
+    if await db.get(IntegrationSession, basis.session_id) is not None:
+        # Cases go to any provider and carry no TLP: the text of an incident may not be in one.
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            CODE_INCIDENT_SESSION,
+            "No evaluation case is made from a session about an incident",
+        )
     await hold_account(db, ctx)
     # Ids only, never text; shown to every auditor only when the session is shared.
     audit.record(

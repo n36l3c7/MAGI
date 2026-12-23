@@ -39,7 +39,9 @@ CallStatusName = Literal[
     "cancelled",
     "effect_unknown",
 ]
-DecisionName = Literal["once", "session", "deny", "expired", "safe", "remembered", "answer"]
+DecisionName = Literal[
+    "once", "session", "deny", "expired", "safe", "remembered", "answer", "playbook"
+]
 LimitName = Literal["steps", "time", "context", "loop", "budget", "tokens", "waiting"]
 ToolsName = Literal["available", "unsupported"]
 
@@ -60,6 +62,12 @@ class CallDocumentOut(BaseModel):
     tlp: str
     # The version that was read. None: the tool did not say, or it is gone.
     version: CallVersionOut | None = None
+
+
+class HttpTargetOut(BaseModel):
+    method: str
+    # As it was sent; until then with the parameters in braces, whose values are in the arguments.
+    path: str
 
 
 class ToolCallOut(BaseModel):
@@ -89,7 +97,11 @@ class ToolCallOut(BaseModel):
     at_field_blocked: bool = False
     # Where the caller finds it in the system it came from.
     web_url: str | None = None
+    # The request behind the call, for a tool that is one to another system: what will really be
+    # called, whatever its title says.
+    http: HttpTargetOut | None = None
     documents: list[CallDocumentOut] = Field(default_factory=list)
+    # ``playbook``: a question answered by a playbook; ``decided_by`` is null.
     decision: DecisionName | None = None
     # The note of a refusal, or the reply to a question.
     decision_note: str | None = None
@@ -210,6 +222,13 @@ def _call(
             "result": prompt.plain_result(row.result_text) if results else None,
             "truncated": row.truncated,
             "web_url": row.web_url,
+            "http": (
+                None
+                if row.http_method is None
+                else HttpTargetOut(
+                    method=row.http_method, path=row.http_path or row.http_template or ""
+                )
+            ),
             "tlp": _strictest([row.result_tlp, *(d.tlp for d in shown)]),
         }
     )

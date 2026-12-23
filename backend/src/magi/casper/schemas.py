@@ -151,6 +151,9 @@ class MeResponse(BaseModel):
     tool_steps_default: int
     tool_steps_investigation: int
     verdict_confidence_floor: int
+    # ``scheme://host:port`` of the Nik in use, to check links to it against. Null: none, or the
+    # login is not complete.
+    nik_origin: str | None
 
 
 class PasswordChangeRequest(BaseModel):
@@ -451,6 +454,18 @@ class SessionIncidentOut(BaseModel):
     incident_url: str | None
 
 
+class IncidentBadge(BaseModel):
+    """What to show of that incident next to the session, as MAGI last read it."""
+
+    number: str | None
+    # In the words of the other system. Null: not known.
+    severity: str | None
+    # Never lower than what the session was started with.
+    tlp: str
+    # Its screen in the other system.
+    web_url: str | None
+
+
 class ChatSessionOut(BaseModel):
     id: uuid.UUID
     owner_id: uuid.UUID
@@ -478,6 +493,8 @@ class ChatSessionOut(BaseModel):
     verdict: SessionVerdictBrief | None
     # Null: a person started it.
     integration: SessionIncidentOut | None
+    # Null: the session is about no incident.
+    incident: IncidentBadge | None
     # The caller's own: nobody sees another user's labels or pins.
     labels: list[SessionLabelOut]
     pinned: bool

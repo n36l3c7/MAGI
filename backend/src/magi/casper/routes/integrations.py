@@ -16,10 +16,10 @@ from pydantic import AfterValidator, BaseModel, Field, SecretStr, StringConstrai
 from sqlalchemy import ColumnElement, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import audit, permissions
+from magi.casper import audit, live, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
-from magi.casper.models import Role, User
+from magi.casper.models import Message, MessageStatus, Role, User
 from magi.casper.routes import runs
 from magi.casper.routes.chat_sessions import validate_selection
 from magi.casper.schemas import Page, StrictModel, no_nul
@@ -29,6 +29,7 @@ from magi.integrations.models import (
     NIK,
     Integration,
     IntegrationAccount,
+    IntegrationRun,
     IntegrationSnapshot,
     TlsTrust,
 )
@@ -44,17 +45,7 @@ router = APIRouter(prefix="/integrations/nik", tags=["integrations"])
 Admin = Annotated[AuthContext, Depends(require(permissions.INTEGRATIONS_MANAGE))]
 
 # What the service user needs to do what playbooks ask. More than this is told as a warning.
-NEEDED = frozenset(
-    {
-        permissions.SESSIONS_USE,
-        permissions.SESSIONS_AUTONOMY,
-        permissions.DOCUMENTS_READ_SHARED,
-        permissions.API_KEYS_USE,
-        permissions.NIK_USE,
-        permissions.NIK_WRITE,
-        permissions.NIK_SESSIONS,
-    }
-)
+NEEDED = permissions.PLAYBOOK_PERMISSIONS | {permissions.API_KEYS_USE}
 _KEY = re.compile(r"[\x21-\x7e]{8,500}")
 
 
@@ -89,8 +80,8 @@ class ServiceUserOut(BaseModel):
     username: str
     display_name: str
     active: bool
-    # What it lacks for some of what playbooks can ask, and what it has beyond that: a warning,
-    # because its sessions run with these rights.
+    # What it lacks for some of what playbooks can ask, and what it has beyond that: a warning.
+    # The runs of playbooks never use the latter; whoever signs in as this user does.
     missing_permissions: list[str]
     extra_permissions: list[str]
 
@@ -142,6 +133,8 @@ class IntegrationOut(BaseModel):
     default_model: str | None
     add_assignee: bool
     add_followers: bool
+    # Playbooks may ask for runs that go on by themselves.
+    allow_autonomy: bool
     # Null: the API description was never read, so there are no tools.
     catalogue: CatalogueStateOut | None
     last_test: TestOut | None
@@ -158,9 +151,10 @@ async def _service_user(db: AsyncSession, user_id: uuid.UUID | None) -> ServiceU
             .where(User.id == user_id)
         )
     ).one_or_none()
-    if row is None:
-        return None
-    user, granted = row
+    return None if row is None else _as_service_user(row[0], row[1])
+
+
+def _as_service_user(user: User, granted: list[str]) -> ServiceUserOut:
     held = permissions.effective(granted)
     return ServiceUserOut(
         id=user.id,
@@ -192,6 +186,7 @@ async def _out(db: AsyncSession, row: Integration) -> IntegrationOut:
         default_model=row.default_model,
         add_assignee=row.add_assignee,
         add_followers=row.add_followers,
+        allow_autonomy=row.allow_autonomy,
         catalogue=(
             None
             if state is None or found is None
@@ -240,11 +235,15 @@ class IntegrationPatch(StrictModel):
     default_model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
     add_assignee: bool | None = None
     add_followers: bool | None = None
+    allow_autonomy: bool | None = None
 
     @model_validator(mode="after")
     def _together(self) -> Self:
         given = self.model_fields_set
-        for name in ("enabled", "base_url", "tlp", "tls_trust", "add_assignee", "add_followers"):
+        for name in (
+            *("enabled", "base_url", "tlp", "tls_trust"),
+            *("add_assignee", "add_followers", "allow_autonomy"),
+        ):
             if name in given and getattr(self, name) is None:
                 raise ValueError(f"null is not accepted for {name}")
         if (self.tls_trust is TlsTrust.PINNED) != (self.certificate_fingerprint is not None):
@@ -270,6 +269,7 @@ def _state(row: Integration) -> dict[str, Any]:
         "default_model": row.default_model,
         "add_assignee": row.add_assignee,
         "add_followers": row.add_followers,
+        "allow_autonomy": row.allow_autonomy,
     }
 
 
@@ -305,6 +305,7 @@ async def update_integration(body: IntegrationPatch, ctx: Admin, db: DbSession) 
             tls_trust=TlsTrust.SYSTEM.value,
             add_assignee=True,
             add_followers=True,
+            allow_autonomy=True,
         )
         db.add(row)
         before: dict[str, Any] = {}
@@ -339,6 +340,8 @@ async def update_integration(body: IntegrationPatch, ctx: Admin, db: DbSession) 
         row.add_assignee = body.add_assignee
     if body.add_followers is not None:
         row.add_followers = body.add_followers
+    if body.allow_autonomy is not None:
+        row.allow_autonomy = body.allow_autonomy
     if body.enabled is not None:
         row.enabled = body.enabled
     if row.enabled and row.api_key_encrypted is None:
@@ -355,8 +358,32 @@ async def update_integration(body: IntegrationPatch, ctx: Admin, db: DbSession) 
             {"before": before, "after": after, "key_changed": key_changed},
             at=ctx.now,
         )
+    # Off, or of somebody else: what playbooks asked for with the rights of before ends.
+    ended = [n for n in ("enabled", "service_user_id") if before.get(n) and before[n] != after[n]]
+    running = await _running(db, row) if ended else []
     await db.commit()
+    await _stop(running)
     return await _out(db, await _loaded(db))
+
+
+async def _running(db: AsyncSession, row: Integration) -> list[uuid.UUID]:
+    """The answers playbooks asked for that are being written."""
+    found = await db.execute(
+        select(Message.id)
+        .join(IntegrationRun, IntegrationRun.message_id == Message.id)
+        .where(
+            IntegrationRun.integration_id == row.id,
+            Message.status == MessageStatus.STREAMING.value,
+        )
+    )
+    return list(found.scalars())
+
+
+async def _stop(answer_ids: list[uuid.UUID]) -> None:
+    """After the commit. One that is missed here ends by itself before its next step
+    (``api_keys.acting_permissions``)."""
+    for answer_id in answer_ids:
+        await live.stop_answer(answer_id)
 
 
 async def _check_service_user(db: AsyncSession, user_id: uuid.UUID) -> None:
@@ -371,6 +398,47 @@ async def _check_service_user(db: AsyncSession, user_id: uuid.UUID) -> None:
         raise _unprocessable("user_not_found", "The service user must be an active MAGI user")
 
 
+@router.get("/service-user-candidates")
+async def list_candidates(
+    ctx: Admin,
+    db: DbSession,
+    q: Annotated[str | None, Query(max_length=150), AfterValidator(no_nul)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Page[ServiceUserOut]:
+    """Who can be the service user: every active user, with what it lacks. Nik is not asked."""
+    conditions = [User.deleted_at.is_(None), User.is_active.is_(True), *_named(q)]
+    total = (
+        await db.execute(select(func.count()).select_from(User).where(*conditions))
+    ).scalar_one()
+    rows = await db.execute(
+        select(User, Role.permissions)
+        .join(Role, Role.id == User.role_id)
+        .where(*conditions)
+        .order_by(User.username)
+        .limit(limit)
+        .offset(offset)
+    )
+    return Page(
+        items=[_as_service_user(user, granted) for user, granted in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+def _named(q: str | None) -> list[ColumnElement[bool]]:
+    if not q or not q.strip():
+        return []
+    text = q.strip()
+    return [
+        or_(
+            User.username.icontains(text, autoescape=True),
+            User.display_name.icontains(text, autoescape=True),
+        )
+    ]
+
+
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_integration(ctx: Admin, db: DbSession) -> Response:
     """Forget Nik: key, operations, accounts. The sessions its playbooks started stay, with the
@@ -378,6 +446,7 @@ async def delete_integration(ctx: Admin, db: DbSession) -> Response:
     await hold_account(db, ctx)
     row = await _loaded(db, lock=True)
     before = _state(row)
+    running = await _running(db, row)
     await _forget_instance(db, row)
     await db.delete(row)
     audit.record(
@@ -390,6 +459,7 @@ async def delete_integration(ctx: Admin, db: DbSession) -> Response:
         at=ctx.now,
     )
     await db.commit()
+    await _stop(running)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -550,6 +620,8 @@ class RefreshOut(BaseModel):
     removed: NamesOut
     # Those with another definition: approvals and safe marks given before do not hold.
     changed: NamesOut
+    # Of those, the ones that were on: they are off until somebody switches them on again.
+    needs_review: NamesOut
 
 
 @router.post("/refresh")
@@ -575,15 +647,22 @@ class OperationOut(BaseModel):
     # As it is used, with what an administrator made stricter.
     kind: Literal["read", "write"]
     destructive: bool
+    # As Nik says it.
+    declared_kind: Literal["read", "write"]
+    declared_destructive: bool
     # The model always sees it when it is on; the others it has to look for.
     pinned: bool
     available: bool
     # Why its arguments cannot be offered.
     unavailable_reason: str | None
+    # What of its arguments MAGI does not check, and only Nik does (``pattern``, ``recursion``...).
+    loosened: list[str]
     enabled: bool
     force_write: bool
     safe: bool
     safe_outdated: bool
+    # It was on and a refresh found another definition: switching it on accepts that.
+    needs_review: bool
 
 
 class TagOut(BaseModel):
@@ -597,6 +676,7 @@ class OperationsOut(Page[OperationOut]):
     tags: list[TagOut]
     enabled: int
     available: int
+    needs_review: int
     # Left out by a rule of MAGI: they cannot be switched on.
     excluded: int
 
@@ -621,15 +701,19 @@ def _operation_out(
         tags=list(operation.tags),
         kind=(shown or operation).kind.value,  # type: ignore[arg-type]  # never interaction
         destructive=(shown or operation).destructive,
+        declared_kind=operation.kind.value,  # type: ignore[arg-type]  # never interaction
+        declared_destructive=operation.destructive,
         pinned=operation.pinned,
         available=tool is not None,
         unavailable_reason=(
             None if tool is not None else operation.unavailable or "refused by the rules on tools"
         ),
+        loosened=list(operation.loosened),
         enabled=shown is not None and setting is not None and setting.enabled,
         force_write=setting is not None and setting.force_write,
         safe=safe,
         safe_outdated=setting is not None and setting.safe_fingerprint is not None and not safe,
+        needs_review=setting is not None and setting.needs_review,
     )
 
 
@@ -641,6 +725,7 @@ async def list_operations(
     kind: Literal["read", "write"] | None = None,
     enabled: bool | None = None,
     available: bool | None = None,
+    needs_review: bool | None = None,
     q: Annotated[str | None, Query(max_length=200), AfterValidator(no_nul)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -654,6 +739,8 @@ async def list_operations(
         everything = [
             _operation_out(o, tools.get(o.name), settings.get(o.name)) for o in found.operations
         ]
+        # One tag after the other, those without a tag last.
+        everything.sort(key=lambda o: (not o.tags, o.tags[:1], o.name))
     words = (q or "").lower().split()
 
     def wanted(o: OperationOut) -> bool:
@@ -663,6 +750,7 @@ async def list_operations(
             and (kind is None or o.kind == kind)
             and (enabled is None or o.enabled == enabled)
             and (available is None or o.available == available)
+            and (needs_review is None or o.needs_review == needs_review)
             and all(w in text for w in words)
         )
 
@@ -683,6 +771,7 @@ async def list_operations(
         ],
         enabled=sum(o.enabled for o in everything),
         available=sum(o.available for o in everything),
+        needs_review=sum(o.needs_review for o in everything),
         excluded=0 if found is None else found.excluded,
     )
 
@@ -714,14 +803,15 @@ async def switch_operation(name: str, body: EnabledBody, ctx: Admin, db: DbSessi
 
 class BulkBody(StrictModel):
     enabled: bool
-    # At least one: together they narrow. ``{"kind": "read"}`` is all the read tools.
+    # Many are switched on only among those that read: ``{"enabled": true, "kind": "read"}``. A
+    # tag narrows. What writes is switched on one by one.
     tag: Annotated[str, Field(min_length=1, max_length=60), AfterValidator(no_nul)] | None = None
     kind: Literal["read", "write"] | None = None
 
     @model_validator(mode="after")
     def _one(self) -> Self:
-        if self.tag is None and self.kind is None and self.enabled:
-            raise ValueError("give a tag or a kind")
+        if self.enabled and self.kind != "read":
+            raise ValueError("only read operations are switched on together: give kind read")
         return self
 
 
@@ -729,6 +819,8 @@ class BulkOut(BaseModel):
     # Operations of the tag and kind that are now as asked.
     matched: int
     changed: int
+    # Left off, of those matched: each has to be looked at and switched on by itself.
+    needs_review: int = 0
 
 
 @router.post("/operations/bulk")
@@ -741,7 +833,7 @@ async def switch_operations(body: BulkBody, ctx: Admin, db: DbSession) -> BulkOu
         return BulkOut(matched=0, changed=0)
     tools = await _tools(db)
     settings = await run_state.tool_settings(db)
-    matched = changed = 0
+    matched = changed = skipped = 0
     for name in sorted(tools):
         tool, setting = tools[name], settings.get(name)
         kind = run_state.as_set(tool, setting).kind.value
@@ -750,11 +842,14 @@ async def switch_operations(body: BulkBody, ctx: Admin, db: DbSession) -> BulkOu
         if body.kind is not None and kind != body.kind:
             continue
         matched += 1
+        if body.enabled and setting is not None and setting.needs_review:
+            skipped += 1
+            continue
         if run_state.is_enabled(tool, setting) != body.enabled:
             await runs.change_tool(db, ctx, tool, runs.ToolPatch(enabled=body.enabled))
             changed += 1
     await db.commit()
-    return BulkOut(matched=matched, changed=changed)
+    return BulkOut(matched=matched, changed=changed, needs_review=skipped)
 
 
 # --- accounts --------------------------------------------------------------------------
@@ -789,21 +884,17 @@ async def list_accounts(
     ctx: Admin,
     db: DbSession,
     q: Annotated[str | None, Query(max_length=150), AfterValidator(no_nul)] = None,
+    user_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AccountOut]:
-    """The people of MAGI, their name in Nik, and whether it exists there."""
+    """The people of MAGI, their name in Nik, and whether it exists there: asked now, for those
+    of the page only. ``user_id`` checks one again."""
     row = await _loaded(db)
     service_user_id = row.service_user_id
-    conditions: list[ColumnElement[bool]] = [User.deleted_at.is_(None)]
-    if q and q.strip():
-        text = q.strip()
-        conditions.append(
-            or_(
-                User.username.icontains(text, autoescape=True),
-                User.display_name.icontains(text, autoescape=True),
-            )
-        )
+    conditions = [User.deleted_at.is_(None), *_named(q)]
+    if user_id is not None:
+        conditions.append(User.id == user_id)
     total = (
         await db.execute(select(func.count()).select_from(User).where(*conditions))
     ).scalar_one()
@@ -831,16 +922,16 @@ async def list_accounts(
     return Page(
         items=[
             AccountOut(
-                user_id=user_id,
+                user_id=person,
                 username=username,
                 display_name=display_name,
                 active=active,
                 external_username=external or username,
                 mapped=external is not None,
                 state=states.get(external or username, "unknown"),
-                is_service_user=user_id == service_user_id,
+                is_service_user=person == service_user_id,
             )
-            for user_id, username, display_name, active, external in rows
+            for person, username, display_name, active, external in rows
         ],
         total=total,
         limit=limit,

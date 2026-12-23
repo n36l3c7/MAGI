@@ -36,6 +36,7 @@ from magi.casper import audit, auth_service, instance_settings, permissions, sec
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.models import ApiKey, LoginSession, LoginState, Role, User
+from magi.integrations.models import Integration
 
 KEY_PREFIX = "magi_"
 PUBLIC_ID_LENGTH = 8
@@ -197,14 +198,23 @@ async def current(db: AsyncSession, key_id: uuid.UUID, now: datetime) -> KeyCall
     return None if row is None else await _caller(db, *row, now)
 
 
-def acting_permissions(caller: KeyCaller, scope: str) -> frozenset[str] | None:
-    """The permissions of what a key starts with ``scope`` and then goes on by itself: those of
-    its owner now, for as long as the key stands and carries the scope; None when it does not.
-    Only for the runs of playbooks (``magi.casper.routes.nik``): such a key can do one thing, ask
-    in the sessions of its owner, and what an answer may do there is what its owner may."""
+async def acting_permissions(
+    db: AsyncSession, caller: KeyCaller, scope: str
+) -> frozenset[str] | None:
+    """The permissions of what a key starts with ``scope`` and then goes on by itself: of those
+    its owner has now, the ones the runs of playbooks need (``permissions.for_playbooks``), for as
+    long as the key carries the scope and its owner is the service user of an integration that is
+    on; None when not. Only for those runs (``magi.casper.routes.nik``)."""
     if scope not in caller.permissions:
         return None
-    return permissions.effective(caller.role.permissions)
+    serves = await db.execute(
+        select(Integration.id).where(
+            Integration.service_user_id == caller.user.id, Integration.enabled
+        )
+    )
+    if serves.first() is None:
+        return None
+    return permissions.for_playbooks(caller.role.permissions)
 
 
 async def touch(db: AsyncSession, key: ApiKey, ip: str | None, now: datetime) -> bool:

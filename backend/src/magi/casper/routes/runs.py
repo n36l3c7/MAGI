@@ -21,7 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, live, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
-from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
+from magi.casper.deps import (
+    AuthContext,
+    DbSession,
+    api_error,
+    hold_account,
+    require,
+    require_any,
+)
 from magi.casper.models import ChatSession, Message, MessageStatus
 from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.sources import MessageContextOut, message_context_out
@@ -38,6 +45,8 @@ from magi.casper.run_views import (
 )
 from magi.casper.schemas import AskerOut, StrictModel, no_nul
 from magi.casper.session_access import Level, SessionAccess, at_least, require_write
+from magi.integrations import playbooks
+from magi.integrations.models import NIK
 from magi.orchestrator import queries, runs, store
 from magi.orchestrator.models import (
     WAITING,
@@ -52,13 +61,18 @@ from magi.orchestrator.models import (
     Verdict,
 )
 from magi.orchestrator.queries import Viewer
-from magi.orchestrator.tools import Tool, registry
+from magi.orchestrator.tools import BUILTIN, SEPARATOR, Tool, registry
 
 router = APIRouter(tags=["tools"])
 
 Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 Approver = Annotated[AuthContext, Depends(require(permissions.SESSIONS_TOOLS_APPROVE))]
 Admin = Annotated[AuthContext, Depends(require(permissions.SETTINGS_MANAGE))]
+# Which of the two is needed depends on the source of the tool: see ``_may_set``.
+ToolAdmin = Annotated[
+    AuthContext,
+    Depends(require_any(permissions.SETTINGS_MANAGE, permissions.INTEGRATIONS_MANAGE)),
+]
 
 VERDICTS_LIMIT = 100
 
@@ -411,17 +425,36 @@ async def answer_question(
     session_id: uuid.UUID, call_id: uuid.UUID, body: ReplyBody, ctx: Member, db: DbSession
 ) -> ToolCallOut:
     """Reply to a question the model asked: one of its options, a text, or both."""
+    return await record_reply(db, ctx, session_id, call_id, body, by_playbook=False)
+
+
+async def record_reply(
+    db: AsyncSession,
+    ctx: AuthContext,
+    session_id: uuid.UUID,
+    call_id: uuid.UUID,
+    body: ReplyBody,
+    *,
+    by_playbook: bool,
+) -> ToolCallOut:
+    """``by_playbook``: the reply is not of the user behind ``ctx``, nor of anybody else."""
     found, call = await _waiting_call(db, ctx, session_id, call_id, ToolKind.INTERACTION)
     options = list((call.question or {}).get("options", ()))
     if body.option is not None and not 0 <= body.option < len(options):
         raise api_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_option", "There is no such option"
         )
-    chosen = [] if body.option is None else [str(options[body.option])]
-    reply = "\n".join([*chosen, *([body.text] if body.text else [])])
-    if not await runs.decide(
-        db, call_id, CallDecision.ANSWER, user_id=ctx.user.id, note=reply, now=ctx.now
-    ):
+    chosen = None if body.option is None else str(options[body.option])
+    if by_playbook:
+        reply, decision, user_id = (
+            playbooks.reply_text(chosen, body.text),
+            CallDecision.PLAYBOOK,
+            None,
+        )
+    else:
+        reply = "\n".join(part for part in (chosen, body.text) if part)
+        decision, user_id = CallDecision.ANSWER, ctx.user.id
+    if not await runs.decide(db, call_id, decision, user_id=user_id, note=reply, now=ctx.now):
         raise _already_decided()
     # That there was a reply, never what it says.
     audit.record(
@@ -430,7 +463,12 @@ async def answer_question(
         AuditAction.TOOL_CALL_ANSWERED,
         AuditTarget.TOOL_CALL,
         call_id,
-        {"session_id": str(session_id), "message_id": str(call.message_id), "tool": call.tool},
+        {
+            "session_id": str(session_id),
+            "message_id": str(call.message_id),
+            "tool": call.tool,
+            **({"by": "playbook"} if by_playbook else {}),
+        },
         at=ctx.now,
         personal=private(found.chat),
     )
@@ -634,6 +672,8 @@ class ToolOut(BaseModel):
     safe: bool
     # It was marked safe, then its definition changed: it asks again.
     safe_outdated: bool
+    # Switched off because its source changed its definition: switching it on accepts it.
+    needs_review: bool
     updated_at: datetime | None
     updated_by: AskerOut | None
 
@@ -674,6 +714,7 @@ async def _tool_out(db: AsyncSession, declared: Tool, setting: ToolSetting | Non
         enabled=runs.is_enabled(tool, setting),
         safe=safe,
         safe_outdated=setting is not None and setting.safe_fingerprint is not None and not safe,
+        needs_review=setting is not None and setting.needs_review,
         updated_at=None if setting is None else setting.updated_at,
         updated_by=person_out(by, await store.people_of(db, [by])),
     )
@@ -681,10 +722,15 @@ async def _tool_out(db: AsyncSession, declared: Tool, setting: ToolSetting | Non
 
 @router.get("/tools")
 async def list_tools(ctx: Admin, db: DbSession) -> list[ToolOut]:
-    """Every tool a model could be offered."""
+    """Every tool a model could be offered, but for those of Nik: they are listed and managed at
+    ``/integrations/nik/operations``."""
     settings = await runs.tool_settings(db)
     found = await registry.collect(db, None)
-    return [await _tool_out(db, tool, settings.get(name)) for name, tool in found.items()]
+    return [
+        await _tool_out(db, tool, settings.get(name))
+        for name, tool in found.items()
+        if tool.source != NIK
+    ]
 
 
 def _unprocessable(code: str, message: str) -> HTTPException:
@@ -728,6 +774,8 @@ async def change_tool(
             else body.destructive
         ),
         safe_fingerprint=None if setting is None else setting.safe_fingerprint,
+        # Switching it on is having looked at it.
+        needs_review=setting is not None and setting.needs_review and not body.enabled,
         updated_at=ctx.now,
         updated_by=ctx.user.id,
     )
@@ -759,10 +807,19 @@ async def change_tool(
     return saved
 
 
+def _may_set(ctx: AuthContext, source: str) -> None:
+    """The tools of a connected system belong to who manages it, the others to who manages the
+    settings: neither permission reaches the tools of the other."""
+    needed = permissions.INTEGRATIONS_MANAGE if source == NIK else permissions.SETTINGS_MANAGE
+    if not ctx.has(needed):
+        raise api_error(status.HTTP_403_FORBIDDEN, "permission_denied", "Permission denied")
+
+
 @router.patch("/tools/{name}")
-async def update_tool(name: str, body: ToolPatch, ctx: Admin, db: DbSession) -> ToolOut:
+async def update_tool(name: str, body: ToolPatch, ctx: ToolAdmin, db: DbSession) -> ToolOut:
     """Switch a tool on or off for everybody, let a write tool run without asking, or make a
-    tool stricter than its source says."""
+    tool stricter than its source says. Those of Nik need ``integrations.manage``."""
+    _may_set(ctx, NIK if name.startswith(NIK + SEPARATOR) else BUILTIN)
     await hold_account(db, ctx)
     tool = (await registry.collect(db, None)).get(name)
     if tool is None:
@@ -778,15 +835,21 @@ class SourcePatch(StrictModel):
 
 @router.patch("/tools/sources/{source}")
 async def update_source(source: str, body: SourcePatch, ctx: Admin, db: DbSession) -> list[ToolOut]:
-    """Switch on or off every tool a source offers now. One it offers later starts off."""
+    """Switch on or off every tool a source offers now. One it offers later starts off, and one
+    that has to be looked at again stays off. Not for Nik, whose write tools are switched on one
+    by one."""
     await hold_account(db, ctx)
     tools = [t for t in (await registry.collect(db, None)).values() if t.source == source]
-    if not tools:
+    if not tools or source == NIK:
         raise api_error(status.HTTP_404_NOT_FOUND, "source_not_found", "Source not found")
     # In one order, so that two of these never wait for each other.
     patch = ToolPatch(enabled=body.enabled)
-    settings = {
-        t.name: await change_tool(db, ctx, t, patch) for t in sorted(tools, key=lambda t: t.name)
-    }
+    settings = await runs.tool_settings(db)
+    for tool in sorted(tools, key=lambda t: t.name):
+        known = settings.get(tool.name)
+        if body.enabled and known is not None and known.needs_review:
+            continue
+        if (changed := await change_tool(db, ctx, tool, patch)) is not None:
+            settings[tool.name] = changed
     await db.commit()
-    return [await _tool_out(db, tool, settings[tool.name]) for tool in tools]
+    return [await _tool_out(db, tool, settings.get(tool.name)) for tool in tools]

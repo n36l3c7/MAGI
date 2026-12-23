@@ -150,6 +150,13 @@ async def _context_tlps(
     ]
 
 
+async def tlp_of_answer(
+    db: AsyncSession, answer_id: uuid.UUID, viewer: queries.Viewer
+) -> str | None:
+    """The strictest TLP of everything behind one answer the reader may see; None: nothing."""
+    return strictest_tlp(await _context_tlps(db, [answer_id], viewer))
+
+
 async def header_tlp(
     db: AsyncSession, chat: ChatSession, viewer: queries.Viewer
 ) -> tuple[str | None, bool]:
