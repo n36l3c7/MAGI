@@ -751,7 +751,7 @@ async def test_the_live_channel_tells_the_run(
         await wait_for(blind, "answer.confirmation_wanted")
         # Whoever connects now finds the call that waits.
         late = await room.open(sid, headers)
-        (snapshot,) = of(late, "answer.snapshot")
+        snapshot = await wait_for(late, "answer.snapshot")
         assert snapshot["steps"][0]["calls"][0]["status"] == "awaiting_confirmation"
         item = await wait_pending(owner)
         assert (await decide(owner, item, "once")).status_code == 200

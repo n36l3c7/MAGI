@@ -196,6 +196,14 @@ def openapi(*, version: str = VERSION) -> dict[str, Any]:
         "/api/backups": {"post": _op("create_backup", "account")},
         "/api/automation/hooks/{token}": {"post": _op("fire_hook", "automation", _path("token"))},
         "/api/metrics": {"get": _op("metrics", "account")},
+        "/api/auth-policy": {"get": _op("read_policy", "account")},
+        "/api/incidents/{incident_id}/api-keys": {
+            "get": _op("incident_keys", "incidents", INCIDENT)
+        },
+        "/api/automation/instances": {"get": _op("list_instances", "automation")},
+        "/api/automation/instances/{instance_id}/test": {
+            "post": _op("test_instance", "automation", _path("instance_id"))
+        },
     }
     return {
         "openapi": "3.1.0",
