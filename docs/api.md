@@ -20,7 +20,7 @@ of the application is in `GET /health`.
 - **Personal API key:** `Authorization: Bearer magi_<id>_<secret>`. A key has its own scopes,
   narrowed to what its owner holds, and never carries `users.manage`, `users.delete`,
   `roles.manage`, `providers.manage`, `settings.manage`, `collections.manage`, `audit.read`,
-  `sessions.autonomy` or `sessions.tools.approve`. Some routes refuse any key (`403 not_allowed_with_api_key`): the "Key" column.
+  `sessions.autonomy`, `sessions.tools.approve` or `integrations.manage`. Some routes refuse any key (`403 not_allowed_with_api_key`): the "Key" column.
 
 A login may answer a `state` other than `full`: with `mfa_pending` only
 `/auth/mfa/verify` and logout work; while a password change or an MFA enrolment is required
@@ -93,6 +93,7 @@ question answers `200` with a stream.
 | Drafts sent too often | `429` |
 | Uploads of attachments waiting at once | `429 too_many_uploads` |
 | Provider test within 5 seconds of the last | `429 too_many_requests`, `Retry-After` |
+| Playbook routes of Nik: 240 requests a minute per key, of which 20 that start or ask | `429 too_many_requests`, `Retry-After` |
 | Upload size (`max_upload_mb`, `max_attachment_mb`) | `413 file_too_large` |
 
 The counters are kept in memory, per API process.
@@ -283,6 +284,44 @@ and may read every document behind it: `withheld` otherwise. A withheld call can
 (`403 tool_call_withheld`). Each document of a call comes with the `version` that was read (`id`
 and `number`), null when it is not known. `effect_unknown` is the status of a write that began and whose end
 is not known: it is never made again without a person.
+
+### Nik integration
+
+Set by administrators signed in to MAGI. The API key of Nik is written and never returned:
+answers say `has_api_key`.
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/integrations/nik` | integrations.manage | no | Settings, state of the catalogue, last test. `null`: never set up. |
+| PATCH | `/api/v1/integrations/nik` | integrations.manage | no | Create or change it. Another `base_url` needs `api_key` again and forgets the pinned certificate and the operations. |
+| DELETE | `/api/v1/integrations/nik` | integrations.manage | no | Forget the key, the operations and the accounts. Sessions stay. |
+| POST | `/api/v1/integrations/nik/probe` | integrations.manage | no | The certificate the address shows, to be compared and accepted. Nothing is sent or accepted. |
+| POST | `/api/v1/integrations/nik/test` | integrations.manage | no | Connection, health, account behind the key, API description. |
+| POST | `/api/v1/integrations/nik/refresh` | integrations.manage | no | Read the API description again (`502` with a code when it fails). |
+| GET | `/api/v1/integrations/nik/operations` | integrations.manage | no | Operations of Nik as tools. Filters `tag`, `kind`, `enabled`, `available`, `q`. |
+| PATCH | `/api/v1/integrations/nik/operations/{name}` | integrations.manage | no | Switch one on or off. |
+| POST | `/api/v1/integrations/nik/operations/bulk` | integrations.manage | no | Switch those of a `tag`, of a `kind`, or of both. |
+| GET | `/api/v1/integrations/nik/accounts` | integrations.manage | no | People of MAGI, their name in Nik and whether it exists there. |
+| PUT | `/api/v1/integrations/nik/accounts/{user_id}` | integrations.manage | no | Set the name in Nik by hand; `null` goes back to the username. |
+
+Called by the playbooks of Nik, only with an API key of the service user of the integration that
+has the scope `integrations.nik.sessions` (the only one it needs). Any other caller gets `403`
+(`api_key_required`, `not_the_service_user`).
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/integrations/nik/ping` | integrations.nik.sessions | only | Version, the user of the key and their account in Nik. |
+| POST | `/api/v1/integrations/nik/sessions` | integrations.nik.sessions | only | Start a session about an incident with its first question. Answers at once. |
+| POST | `/api/v1/integrations/nik/sessions/{session_id}/questions` | integrations.nik.sessions | only | Ask again in a session a playbook started. |
+| GET | `/api/v1/integrations/nik/runs/{run_id}` | integrations.nik.sessions | only | State, answer, verdict and what the run waits for. |
+| POST | `/api/v1/integrations/nik/runs/{run_id}/stop` | integrations.nik.sessions | only | Stop it. |
+| POST | `/api/v1/integrations/nik/runs/{run_id}/answer` | integrations.nik.sessions | only | Reply to a question of the model. A confirmation is never given here. |
+
+`playbook_run_id` with `playbook_step_id` make a request the same one: a retry returns the run
+that exists (`created: false`), and another question with the same two is `409 request_conflict`.
+A `429` (`too_many_streams` too: the service user has as many answers running as a user may) can
+be repeated as it is. `status` of a run is `running`, `waiting`, `done`, `failed` or `stopped`;
+`withheld: true` replaces an answer made from material the service user may no longer read.
 
 ### Attachments
 
