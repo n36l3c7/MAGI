@@ -165,14 +165,17 @@ async def test_an_answer_of_the_other_process_is_shown_and_filtered_here(
     db_session: AsyncSession,
     general_id: str,
 ) -> None:
-    owner_user, _, sid, seeing, blind = await room_of(make_user, client_for, db_session, general_id)
+    owner_user, owner, sid, seeing, blind = await room_of(
+        make_user, client_for, db_session, general_id
+    )
+    r = await owner.post(f"{API}/sessions/{sid}/attachments", files={"file": ("a.txt", b"note")})
+    attached = r.json()["id"]
     headers = await auth_headers(owner_user)
+    body = {"content": QUESTION, "attachment_ids": [attached]}
     async with payloads() as sent, live(app) as room:
         s = await room.open(sid, await auth_headers(seeing))
         b = await room.open(sid, await auth_headers(blind))
-        async with remote_stream(
-            two, f"{API}/sessions/{sid}/messages", headers, {"content": QUESTION}
-        ) as post:
+        async with remote_stream(two, f"{API}/sessions/{sid}/messages", headers, body) as post:
             await wait_for(post, "delta", limit=10)
             mid = str(await answer_id(db_session, sid))
             await wait_for(b, "answer.withheld", limit=10)
@@ -181,6 +184,7 @@ async def test_an_answer_of_the_other_process_is_shown_and_filtered_here(
                 message = await wait_for(call, "message", limit=10)
                 assert message["message"]["content"] == QUESTION
                 assert message["message"]["asked_by"] == asked
+                assert [a["id"] for a in message["message"]["attachments"]] == [attached]
                 started = dict(await wait_for(call, "answer.started", limit=10))
                 since = started.pop("started_at")
                 assert started == {

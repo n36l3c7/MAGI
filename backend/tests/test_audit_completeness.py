@@ -54,6 +54,15 @@ NOT_AUDITED: dict[str, str] = {
     "POST /api/v1/notifications/{notification_id}/read": "the caller's own notification state",
     "DELETE /api/v1/notifications/{notification_id}": "the caller's own notification state",
     "PUT /api/v1/notifications/preferences": "the caller's own notification switches",
+    "PUT /api/v1/auth/me/instructions": "the caller's own preference; never written to the log",
+    "PUT /api/v1/auth/me/preferences": "the caller's own preference",
+    "POST /api/v1/session-labels": "the caller's own labels and pins",
+    "PATCH /api/v1/session-labels/{label_id}": "the caller's own labels and pins",
+    "DELETE /api/v1/session-labels/{label_id}": "the caller's own labels and pins",
+    "PUT /api/v1/session-labels/{label_id}/sessions/{session_id}": "the caller's own labels",
+    "DELETE /api/v1/session-labels/{label_id}/sessions/{session_id}": "the caller's own labels",
+    "PUT /api/v1/sessions/{session_id}/pin": "the caller's own pins",
+    "DELETE /api/v1/sessions/{session_id}/pin": "the caller's own pins",
 }
 
 
@@ -69,6 +78,9 @@ class Env:
 
     async def ok(self, r: httpx.Response) -> Any:
         assert r.status_code < 300, r.text
+        if r.headers.get("content-type", "").startswith("text/event-stream"):
+            assert "event: done" in r.text, r.text
+            return None
         return r.json() if r.content else None
 
     async def doc(self, **extra: Any) -> str:
@@ -416,6 +428,28 @@ async def _start_run(e: Env) -> httpx.Response:
     return response
 
 
+async def _delete_run(e: Env) -> httpx.Response:
+    from magi.melchior import evaluation
+
+    run = await e.ok(await _start_run(e))
+    await evaluation.manager.join()
+    return await e.c.delete(f"{API}/evaluation/runs/{run['id']}")
+
+
+async def _add_model(e: Env) -> httpx.Response:
+    return await e.c.post(f"{API}/providers/local/models", json={"model_id": "hand-made"})
+
+
+async def _update_model(e: Env) -> httpx.Response:
+    await e.ok(await _add_model(e))
+    return await e.c.patch(f"{API}/providers/local/models/hand-made", json={"reasoning": True})
+
+
+async def _delete_model(e: Env) -> httpx.Response:
+    await e.ok(await _add_model(e))
+    return await e.c.delete(f"{API}/providers/local/models/hand-made")
+
+
 async def _create_key(e: Env) -> httpx.Response:
     return await e.c.post(
         f"{API}/api-keys",
@@ -511,7 +545,76 @@ async def _delete_template(e: Env) -> httpx.Response:
     return await e.c.delete(f"{API}/session-templates/{template['id']}")
 
 
+async def _attached(env: Env) -> tuple[str, str]:
+    sid = await env.session()
+    r = await env.c.post(f"{API}/sessions/{sid}/attachments", files={"file": ("a.txt", b"x")})
+    return sid, str((await env.ok(r))["id"])
+
+
+async def _upload_attachment(env: Env) -> httpx.Response:
+    sid = await env.session()
+    path = f"{API}/sessions/{sid}/attachments"
+    return await env.c.post(path, files={"file": ("a.txt", b"x")})
+
+
+async def _delete_attachment(env: Env) -> httpx.Response:
+    sid, aid = await _attached(env)
+    return await env.c.delete(f"{API}/sessions/{sid}/attachments/{aid}")
+
+
+async def _mark_attachment(env: Env) -> httpx.Response:
+    sid, aid = await _attached(env)
+    return await env.c.patch(f"{API}/sessions/{sid}/attachments/{aid}", json={"tlp": "red"})
+
+
+async def _save_attachment(env: Env) -> httpx.Response:
+    sid, aid = await _attached(env)
+    path = f"{API}/sessions/{sid}/attachments/{aid}/save-as-document"
+    return await env.c.post(path, json={"collection_id": env.general_id})
+
+
+async def _turn(env: Env) -> tuple[str, str, str]:
+    sid = await env.session()
+    await env.ok(await env.c.post(f"{API}/sessions/{sid}/messages", json={"content": "q"}))
+    items = (await env.ok(await env.c.get(f"{API}/sessions/{sid}/messages")))["items"]
+    return sid, str(items[0]["id"]), str(items[1]["id"])
+
+
+async def _regenerate(env: Env) -> httpx.Response:
+    sid, _, answer = await _turn(env)
+    return await env.c.post(f"{API}/sessions/{sid}/messages/{answer}/regenerate")
+
+
+async def _edit_question(env: Env) -> httpx.Response:
+    sid, question, _ = await _turn(env)
+    path = f"{API}/sessions/{sid}/messages/{question}/edit"
+    return await env.c.post(path, json={"content": "better"})
+
+
+async def _compare(env: Env) -> httpx.Response:
+    sid, _, answer = await _turn(env)
+    path = f"{API}/sessions/{sid}/messages/{answer}/compare"
+    return await env.c.post(path, json={"provider": "local", "model": "llama3"})
+
+
+async def _activate(env: Env) -> httpx.Response:
+    sid, _, answer = await _turn(env)
+    path = f"{API}/sessions/{sid}/messages/{answer}"
+    await env.ok(await env.c.post(f"{path}/regenerate"))
+    return await env.c.post(f"{path}/activate")
+
+
 RECIPES: dict[str, Recipe] = {
+    "POST /api/v1/sessions/{session_id}/attachments": _upload_attachment,
+    "PATCH /api/v1/sessions/{session_id}/attachments/{attachment_id}": _mark_attachment,
+    "DELETE /api/v1/sessions/{session_id}/attachments/{attachment_id}": _delete_attachment,
+    "POST /api/v1/sessions/{session_id}/attachments/{attachment_id}/save-as-document": (
+        _save_attachment
+    ),
+    "POST /api/v1/sessions/{session_id}/messages/{message_id}/regenerate": _regenerate,
+    "POST /api/v1/sessions/{session_id}/messages/{message_id}/edit": _edit_question,
+    "POST /api/v1/sessions/{session_id}/messages/{message_id}/compare": _compare,
+    "POST /api/v1/sessions/{session_id}/messages/{message_id}/activate": _activate,
     "POST /api/v1/documents/{doc_id}/comments": _comment,
     "PATCH /api/v1/comments/{comment_id}": _edit_comment,
     "DELETE /api/v1/comments/{comment_id}": _delete_comment,
@@ -535,6 +638,10 @@ RECIPES: dict[str, Recipe] = {
     "DELETE /api/v1/evaluation/cases/{case_id}": _delete_case,
     "POST /api/v1/evaluation/cases/import": _import_cases,
     "POST /api/v1/evaluation/runs": _start_run,
+    "DELETE /api/v1/evaluation/runs/{run_id}": _delete_run,
+    "POST /api/v1/providers/{provider_id}/models": _add_model,
+    "PATCH /api/v1/providers/{provider_id}/models/{model_id}": _update_model,
+    "DELETE /api/v1/providers/{provider_id}/models/{model_id}": _delete_model,
     "POST /api/v1/auth/password": _password,
     "POST /api/v1/auth/mfa/confirm": _mfa_confirm,
     "POST /api/v1/auth/mfa/disable": _mfa_disable,

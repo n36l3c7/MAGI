@@ -119,7 +119,7 @@ async def test_streams_text_usage_and_stop_reason_through_vertex() -> None:
         )
 
     events = await collect(provider(handle))
-    assert events == [TextDelta("Hel"), TextDelta("lo"), Usage(11, 7), Done("max_tokens")]
+    assert events == [TextDelta("Hel"), TextDelta("lo"), Usage(11, 7, 3), Done("max_tokens")]
     request = seen[0]
     assert request.method == "POST"
     assert request.url.host == "europe-west4-aiplatform.googleapis.com"

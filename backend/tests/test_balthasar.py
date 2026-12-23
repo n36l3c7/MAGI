@@ -103,6 +103,9 @@ def _stream_calls(tree: ast.AST) -> list[int]:
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "stream"
+        # Reading the body of an HTTP request. A provider's ``stream`` takes the request to
+        # send, so a call without arguments is never one.
+        and ast.unparse(node) != "request.stream()"
     ]
 
 

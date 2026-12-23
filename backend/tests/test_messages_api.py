@@ -93,8 +93,15 @@ async def test_stream_and_persist(
     assert events[-1][1] == {
         "message_id": str(rows[1].id),
         "stop_reason": "end_turn",
-        "usage": {"input_tokens": 12, "output_tokens": 3},
+        "usage": {
+            "input_tokens": 12,
+            "output_tokens": 3,
+            "reasoning_tokens": None,
+            "cost": None,
+            "currency": None,
+        },
         "citations": [],
+        "attachments": [],
         "grounding": "none",
         "context": {
             "total_tokens": events[-1][1]["context"]["total_tokens"],

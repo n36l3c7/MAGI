@@ -122,6 +122,7 @@ async def test_three_participants_see_presence_draft_message_and_answer(
         w = await room.open(sid, await auth_headers(writer_user))
         r = await room.open(sid, await auth_headers(reader_user))
         # Connection frames, in order.
+        await wait_for(r, "floor")
         assert names(r)[:2] == ["presence", "floor"]
         assert of(r, "floor")[0] == {
             "holder_id": None,

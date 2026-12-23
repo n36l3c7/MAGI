@@ -181,6 +181,28 @@ async def test_claude_lists_models_across_pages() -> None:
     assert calls[1].url.params["after_id"] == "a"
 
 
+async def test_claude_tells_which_models_read_images_and_reason() -> None:
+    def able(name: str, **known: bool) -> dict[str, Any]:
+        found = {k: {"supported": v} for k, v in known.items()}
+        return claude_model(name, name) | {"capabilities": found}
+
+    page = claude_models_page(
+        [
+            able("a", image_input=True, thinking=False),
+            able("b", image_input=False),
+            claude_model("c", "c") | {"capabilities": None},
+            claude_model("d", "d"),
+        ]
+    )
+    models = await claude_provider(lambda r: json_response(page)).list_models()
+    assert [(m.id, m.vision, m.reasoning) for m in models] == [
+        ("a", True, False),
+        ("b", False, None),
+        ("c", None, None),
+        ("d", None, None),
+    ]
+
+
 async def test_claude_health() -> None:
     ok = claude_provider(lambda r: json_response(claude_models_page([claude_model("a", "A")])))
     assert (await ok.health()).status == "ok"

@@ -594,6 +594,8 @@ EXPECTED_EDITABLE = {
         "rerank_top_n": "int",
     },
     "uploads": {
+        "max_attachment_mb": "int",
+        "max_unsent_attachment_gb": "int",
         "max_upload_mb": "int",
         "ocr_enabled": "bool",
         "ocr_max_pages": "int",
@@ -615,6 +617,7 @@ EXPECTED_EDITABLE = {
         "chat_max_tokens": "int",
         "suggestions_enabled": "bool",
         "history_summary_enabled": "bool",
+        "answer_language": "string",
     },
     "evaluation": {"eval_judge_provider": "string", "eval_judge_model": "string"},
     "governance": {
@@ -1059,7 +1062,7 @@ async def test_export_meta_equals_the_markdown_header_and_follows_the_reader(
     )
     empty = await new_session(alice)
     r = await alice.get(f"{API}/sessions/{empty}/export/meta")
-    assert r.status_code == 200 and r.json() == {"tlp": None}
+    assert r.status_code == 200 and r.json() == {"tlp": None, "withheld": False}
     assert "- TLP: none" in (await export(alice, empty)).text
 
     sid = await new_session(alice)
@@ -1072,11 +1075,12 @@ async def test_export_meta_equals_the_markdown_header_and_follows_the_reader(
     async def meta(c: AsyncClient) -> str | None:
         r = await c.get(f"{API}/sessions/{sid}/export/meta")
         assert r.status_code == 200, r.text
-        assert set(r.json()) == {"tlp"}
+        assert set(r.json()) == {"tlp", "withheld"}
         value = r.json()["tlp"]
         return str(value) if value is not None else None
 
-    # Alice sees RED (her personal document); Bob does not.
+    # Alice sees RED (her personal document); Bob does not. No answer is withheld from him:
+    # with one, the header would be RED (test_attachment_removal.py).
     assert await meta(alice) == "red" and "- TLP: RED" in (await export(alice, sid)).text
     assert await meta(bob) == "green" and "- TLP: GREEN" in (await export(bob, sid)).text
     exports_before = len(await audit_events(db_session, "session.exported"))
