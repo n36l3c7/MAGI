@@ -74,6 +74,8 @@ CODE_COLLECTION_NOT_FOUND = "collection_not_found"
 CODE_CASE_NOT_FOUND = "eval_case_not_found"
 CODE_INVALID_CASE = "invalid_case"
 CODE_INVALID_YAML = "invalid_yaml"
+# Cases take four levels.
+MAX_YAML_DEPTH = 20
 # A reader that is nobody: ``shared_only`` never consults it.
 NOBODY = uuid.UUID(int=0)
 
@@ -254,7 +256,15 @@ def _parse_yaml(raw: bytes) -> Any:
         raise _invalid("The file is not UTF-8 text") from None
     try:
         # Anchors and aliases can expand a small file into a huge structure: refused.
+        # So is deep nesting, which the parser takes minutes to read: here it stops at once.
+        depth = 0
         for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.CollectionStartEvent):
+                depth += 1
+                if depth > MAX_YAML_DEPTH:
+                    raise _invalid("The file is nested too deeply")
+            elif isinstance(event, yaml.CollectionEndEvent):
+                depth -= 1
             if isinstance(event, yaml.AliasEvent) or getattr(event, "anchor", None):
                 raise _invalid("Anchors and aliases are not allowed")
         return yaml.safe_load(text)

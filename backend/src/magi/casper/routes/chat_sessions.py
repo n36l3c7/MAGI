@@ -14,20 +14,32 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.balthasar import catalog
 from magi.balthasar import service as provider_service
 from magi.balthasar.registry import ProviderUnavailable, registry
+from magi.balthasar.service import MODEL_CHECK_TIMEOUT_SECONDS
 from magi.casper import (
+    attachments,
     audit,
     instance_settings,
     live,
     notify,
     permissions,
     session_access,
+    session_labels,
     session_templates,
 )
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
-from magi.casper.models import ChatSession, SessionMember, SessionVisibility, TeamAccess, User
+from magi.casper.models import (
+    Attachment,
+    ChatSession,
+    Message,
+    SessionMember,
+    SessionVisibility,
+    TeamAccess,
+    User,
+)
 from magi.casper.routes.common import Pagination, date_bound
 from magi.casper.schemas import (
     ChatSessionCreate,
@@ -35,7 +47,9 @@ from magi.casper.schemas import (
     ChatSessionOut,
     ChatSessionUpdate,
     MemberCandidateOut,
+    OwnerlessSessionOut,
     Page,
+    SessionLabelOut,
     SessionMemberOut,
     SessionMemberPut,
     SessionSearchHitOut,
@@ -44,6 +58,7 @@ from magi.casper.schemas import (
 )
 from magi.casper.session_access import Level, effective_level, raw_level, require_owner
 from magi.config import get_settings
+from magi.melchior import storage
 from magi.orchestrator import session_search, store
 from magi.orchestrator.models import SessionCollection, SessionSource, SourceState
 from magi.orchestrator.queries import Viewer, personal_source_count
@@ -51,6 +66,7 @@ from magi.orchestrator.queries import Viewer, personal_source_count
 router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
+UserDeleter = Annotated[AuthContext, Depends(require(permissions.USERS_DELETE))]
 
 CODE_MEMBER_IS_OWNER = "member_is_owner"
 CODE_USER_NOT_FOUND = "user_not_found"
@@ -61,8 +77,17 @@ SEARCH_MAX_CHARS = 200
 SEARCH_MAX_LIMIT = 50
 
 
+CODE_WITHOUT_REASONING = "model_without_reasoning"
+
+
 def _out(
-    chat: ChatSession, owner_name: str, level: Level, *, owner_deleted: bool = False
+    chat: ChatSession,
+    owner_name: str,
+    level: Level,
+    *,
+    owner_deleted: bool = False,
+    mine: session_labels.Mine = session_labels.NOTHING,
+    files: attachments.Counts | None = None,
 ) -> ChatSessionOut:
     return ChatSessionOut(
         id=chat.id,
@@ -79,10 +104,16 @@ def _out(
         model_knowledge=chat.model_knowledge,
         suggestions_enabled=chat.suggestions_enabled,
         instructions=chat.instructions,
+        answer_language=chat.answer_language,  # type: ignore[arg-type]  # database checked
+        reasoning="on" if chat.reasoning else "off",
+        labels=[SessionLabelOut(id=i, name=n) for i, n in mine.labels],
+        pinned=mine.pinned,
         created_at=chat.created_at,
         updated_at=chat.updated_at,
         archived_at=chat.archived_at,
         owner_transferred_at=chat.owner_transferred_at,
+        attachment_count=None if files is None else files.total,
+        attachment_inactive_count=None if files is None else files.inactive,
     )
 
 
@@ -199,6 +230,27 @@ async def validate_selection(db: DbSession, provider_id: str, model: str) -> Non
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
 
 
+async def _reasons(db: DbSession, provider_id: str, model: str) -> bool:
+    """Whether the model can reason, as the provider or an admin says. Ends the read
+    transaction before the provider is asked."""
+    try:
+        config = await registry.load(db, provider_id)
+    except ProviderUnavailable:
+        return False
+    finally:
+        await db.commit()
+    info = await catalog.describe(config, model, seconds=MODEL_CHECK_TIMEOUT_SECONDS)
+    return info is not None and info.reasoning is True
+
+
+def _without_reasoning() -> Exception:
+    return api_error(
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        CODE_WITHOUT_REASONING,
+        "The model cannot reason before it answers",
+    )
+
+
 # --- sessions ------------------------------------------------------------------------
 
 
@@ -210,9 +262,11 @@ async def list_sessions(
     scope: Annotated[Literal["mine", "shared", "all"], Query()] = "all",
     include_archived: bool = False,
     q: Annotated[str | None, Query(max_length=SEARCH_MAX_CHARS)] = None,
+    label: uuid.UUID | None = None,
+    pinned: bool | None = None,
 ) -> Page[ChatSessionOut]:
     """``q`` keeps the sessions whose title, or a question or answer the caller may read,
-    matches."""
+    matches. ``label`` and ``pinned`` are the caller's own; pinned sessions come first."""
     me = ctx.user.id
     conditions: list[object] = [session_access.readable_by(me)]
     if q and (text := q.strip()):
@@ -223,6 +277,11 @@ async def list_sessions(
     elif scope == "shared":
         # Sessions of others the caller may read.
         conditions.append(session_access.shared_with(me))
+    if label is not None:
+        conditions.append(session_labels.labelled(me, label))
+    if pinned is not None:
+        is_pinned = session_labels.pinned_by(me)
+        conditions.append(is_pinned if pinned else ~is_pinned)
     if not include_archived:
         conditions.append(ChatSession.archived_at.is_(None))
     total = (
@@ -233,11 +292,16 @@ async def list_sessions(
             select(ChatSession, User.display_name, raw_level(me), User.deleted_at)
             .join(User, User.id == ChatSession.owner_id)
             .where(*conditions)  # type: ignore[arg-type]
-            .order_by(ChatSession.updated_at.desc(), ChatSession.id)
+            .order_by(
+                session_labels.pinned_by(me).desc(),
+                ChatSession.updated_at.desc(),
+                ChatSession.id,
+            )
             .limit(page.limit)
             .offset(page.offset)
         )
     ).all()
+    mine = await session_labels.of_sessions(db, me, [chat.id for chat, *_ in rows])
     return Page(
         items=[
             _out(
@@ -245,6 +309,7 @@ async def list_sessions(
                 name,
                 effective_level(raw, ctx.permissions),
                 owner_deleted=gone is not None,
+                mine=mine.get(chat.id, session_labels.NOTHING),
             )
             for chat, name, raw, gone in rows
         ],
@@ -275,6 +340,9 @@ async def create_session(
             "The template names no model: choose one",
         )
     await validate_selection(db, provider, model)
+    reasoning = body.reasoning == "on"
+    if reasoning and not await _reasons(db, provider, model):
+        raise _without_reasoning()
     await hold_account(db, ctx)
     if template is not None:
         # That ended the transaction: the template may have changed or gone meanwhile.
@@ -298,6 +366,8 @@ async def create_session(
             else instance_settings.effective().model_knowledge_default
         ),
         suggestions_enabled=True if suggestions is None else suggestions,
+        answer_language=body.answer_language,
+        reasoning=reasoning,
         instructions=(template.instructions or None) if template is not None else None,
         template_id=template.id if template is not None else None,
     )
@@ -338,6 +408,8 @@ async def create_session(
             "model": chat.model,
             "model_knowledge": chat.model_knowledge,
             "suggestions_enabled": chat.suggestions_enabled,
+            "answer_language": chat.answer_language,
+            "reasoning": chat.reasoning,
             **(
                 {
                     "template_id": str(chat.template_id),
@@ -353,8 +425,52 @@ async def create_session(
     )
     await db.commit()
     await db.refresh(chat)
-    out = _out(chat, ctx.user.display_name, Level.OWNER)
+    out = _out(chat, ctx.user.display_name, Level.OWNER, files=attachments.Counts())
     return ChatSessionCreatedOut(**out.model_dump(), template=taken)
+
+
+# Declared before ``/{session_id}``: "ownerless" must not be taken for a session id.
+@router.get("/ownerless")
+async def list_ownerless_sessions(
+    ctx: UserDeleter, db: DbSession, page: Pagination
+) -> Page[OwnerlessSessionOut]:
+    """The sessions of deleted users that nobody took over, for whoever may delete them.
+    They may not read them: no title, nothing of what they hold."""
+    total = (
+        await db.execute(
+            select(func.count()).select_from(ChatSession).where(session_access.of_deleted_owner())
+        )
+    ).scalar_one()
+    # Ids, dates and counts only: the caller may delete these sessions, not read them.
+    rows = (
+        await db.execute(
+            select(
+                ChatSession.id,
+                ChatSession.archived_at,
+                select(func.count())
+                .select_from(SessionMember)
+                .where(SessionMember.session_id == ChatSession.id)
+                .scalar_subquery(),
+                select(func.count())
+                .select_from(Message)
+                .where(Message.session_id == ChatSession.id)
+                .scalar_subquery(),
+            )
+            .where(session_access.of_deleted_owner())
+            .order_by(ChatSession.created_at, ChatSession.id)
+            .limit(page.limit)
+            .offset(page.offset)
+        )
+    ).all()
+    return Page(
+        items=[
+            OwnerlessSessionOut(id=i, archived_at=archived, members=m, messages=n)
+            for i, archived, m, n in rows
+        ],
+        total=total,
+        limit=page.limit,
+        offset=page.offset,
+    )
 
 
 # Declared before ``/{session_id}``: "search" must not be taken for a session id.
@@ -411,7 +527,15 @@ async def search_sessions(
 @router.get("/{session_id}")
 async def get_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> ChatSessionOut:
     found = await session_access.load(db, ctx, session_id)
-    return _out(found.chat, found.owner_name, found.level, owner_deleted=found.owner_deleted)
+    mine = await session_labels.of_sessions(db, ctx.user.id, [session_id])
+    return _out(
+        found.chat,
+        found.owner_name,
+        found.level,
+        owner_deleted=found.owner_deleted,
+        mine=mine.get(session_id, session_labels.NOTHING),
+        files=await attachments.count_sent(db, session_id),
+    )
 
 
 @router.patch("/{session_id}")
@@ -419,14 +543,20 @@ async def update_session(
     session_id: uuid.UUID, body: ChatSessionUpdate, ctx: Member, db: DbSession
 ) -> ChatSessionOut:
     fields = body.model_fields_set
-    if fields & {"provider", "model"}:
+    # Whether the model that will answer can reason; asked only when it matters.
+    reasons = True
+    if fields & {"provider", "model", "reasoning"}:
         current = (await session_access.load(db, ctx, session_id)).chat
         require_owner(current, ctx)
-        await validate_selection(
-            db,
-            body.provider if body.provider is not None else current.provider,
-            body.model if body.model is not None else current.model,
-        )
+        provider = body.provider if body.provider is not None else current.provider
+        model = body.model if body.model is not None else current.model
+        moved = (provider, model) != (current.provider, current.model)
+        if fields & {"provider", "model"}:
+            await validate_selection(db, provider, model)
+        if body.reasoning == "on" or (body.reasoning is None and moved and current.reasoning):
+            reasons = await _reasons(db, provider, model)
+        if body.reasoning == "on" and not reasons:
+            raise _without_reasoning()
     found = await session_access.load(db, ctx, session_id, lock=True)
     chat = found.chat
     require_owner(chat, ctx)
@@ -485,6 +615,16 @@ async def update_session(
     ):
         chat.suggestions_enabled = body.suggestions_enabled
         updated.append("suggestions_enabled")
+    if "answer_language" in fields and body.answer_language != chat.answer_language:
+        chat.answer_language = body.answer_language
+        updated.append("answer_language")
+    wanted = chat.reasoning if body.reasoning is None else body.reasoning == "on"
+    # A change to a model that cannot reason switches it off.
+    if wanted and not reasons:
+        wanted = False
+    if wanted != chat.reasoning:
+        chat.reasoning = wanted
+        updated.append("reasoning")
     if "archived" in fields and body.archived is not None:
         if body.archived and chat.archived_at is None:
             chat.archived_at = ctx.now
@@ -508,6 +648,12 @@ async def update_session(
                     if "suggestions_enabled" in updated
                     else {}
                 ),
+                **(
+                    {"answer_language": chat.answer_language}
+                    if "answer_language" in updated
+                    else {}
+                ),
+                **({"reasoning": chat.reasoning} if "reasoning" in updated else {}),
             },
             at=ctx.now,
             personal=private(chat),
@@ -547,14 +693,25 @@ async def update_session(
     if sharing_changed:
         await live.drop_lost_drafts(db, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=acknowledged)
+    if sharing_changed:
+        await attachments.drop_unreachable(db, chat, ctx.user, ctx.now)
     await db.commit()
+    if sharing_changed:
+        await storage.run_removals()
     # Live listeners refetch; a sharing change re-checks each of them at once.
     live.hub.session_changed(chat.id, members=sharing_changed)
     if sharing_changed:
         # Unsharing or lowering the team level stops an answer its asker may no longer ask.
         await live.enforce_asker(chat.id)
     await db.refresh(chat)
-    return _out(chat, found.owner_name, found.level)
+    mine = await session_labels.of_sessions(db, ctx.user.id, [chat.id])
+    return _out(
+        chat,
+        found.owner_name,
+        found.level,
+        mine=mine.get(chat.id, session_labels.NOTHING),
+        files=await attachments.count_sent(db, chat.id),
+    )
 
 
 @router.delete("/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -587,9 +744,12 @@ async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> R
         at=ctx.now,
         personal=private(chat),
     )
+    files = await db.execute(select(Attachment.stored_path).where(Attachment.session_id == chat.id))
+    await storage.ask_removal(db, [p for p in files.scalars() if p is not None])
     await db.delete(chat)
     await db.commit()
     live.hub.session_deleted(session_id)
+    await storage.run_removals()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -726,7 +886,9 @@ async def delete_member(
     )
     await live.drop_lost_drafts(db, chat)
     await _sync_visibility(db, ctx, chat, acknowledged=False)
+    await attachments.drop_unreachable(db, chat, ctx.user, ctx.now)
     await db.commit()
+    await storage.run_removals()
     live.hub.session_changed(chat.id, members=True)
     # Removed: a running answer of theirs stops (as cancelled).
     await live.enforce_asker(chat.id)

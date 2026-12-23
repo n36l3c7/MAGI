@@ -102,6 +102,7 @@ class User(Base):
     __table_args__ = (
         Index("uq_users_username_lower", func.lower(text("username")), unique=True),
         UniqueConstraint("external_issuer", "external_subject", name="uq_users_external"),
+        CheckConstraint("answer_language IN ('auto', 'it', 'en')", name="ck_users_answer_language"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -130,6 +131,11 @@ class User(Base):
     # Deleted account (``magi.casper.user_deletion``): the row stays as a tombstone, inactive
     # and without name or credentials, for what still refers to it. Never usable again.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # ``auto``, ``it`` or ``en``; NULL: the instance setting applies.
+    answer_language: Mapped[str | None] = mapped_column(String(8))
+    # The user's own preferences for the answers to their questions. Sent with their turns;
+    # shown to nobody else.
+    personal_instructions: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
 
     role: Mapped[Role] = relationship(lazy="raise")
 
@@ -257,6 +263,9 @@ class ChatSession(Base):
     __table_args__ = (
         CheckConstraint("visibility IN ('private', 'shared')", name="ck_sessions_visibility"),
         CheckConstraint("team_access IN ('none', 'read', 'write')", name="ck_sessions_team_access"),
+        CheckConstraint(
+            "answer_language IN ('auto', 'it', 'en')", name="ck_sessions_answer_language"
+        ),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -286,6 +295,10 @@ class ChatSession(Base):
     suggestions_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default="true"
     )
+    # The language of the answers; NULL: the asker's preference, then the instance's.
+    answer_language: Mapped[str | None] = mapped_column(String(8))
+    # Whether a model that can reason is asked to, before it answers.
+    reasoning: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     # Copied from the template the session was created from, whatever happens to it later.
     instructions: Mapped[str | None] = mapped_column(Text)
     template_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -414,6 +427,8 @@ class Grounding(enum.StrEnum):
     SOURCED = "sourced"
     PARTIAL = "partial"
     NONE = "none"
+    # No source was given to the model and none cited: the answer rests on attached files.
+    ATTACHMENTS = "attachments"
 
 
 class FeedbackRating(enum.StrEnum):
@@ -450,6 +465,14 @@ class Message(Base):
             unique=True,
             postgresql_where=text("status = 'streaming'"),
         ),
+        # One active variant per turn (see ``replaces_id``).
+        Index(
+            "uq_messages_active_variant",
+            text("coalesce(replaces_id, id)"),
+            unique=True,
+            postgresql_where=text("active"),
+        ),
+        Index("ix_messages_run_by_id", "run_by_id", postgresql_where=text("run_by_id IS NOT NULL")),
         # Search in past sessions: words (``tsv``) and identifiers (trigrams).
         Index("ix_messages_tsv", "tsv", postgresql_using="gin"),
         Index(
@@ -477,6 +500,8 @@ class Message(Base):
     model: Mapped[str | None] = mapped_column(String(200))
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
+    # The part of ``output_tokens`` spent reasoning; NULL when the provider did not say.
+    reasoning_tokens: Mapped[int | None] = mapped_column(Integer)
     stop_reason: Mapped[str | None] = mapped_column(String(64))
     error_kind: Mapped[str | None] = mapped_column(String(32))
     # Answers: computed from the saved text when the answer closes; NULL for questions,
@@ -493,6 +518,24 @@ class Message(Base):
     # Last write while streaming; a stale `streaming` row is a crashed stream.
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Variants of a turn (asked again, edited, compared): each is a question and its answer,
+    # so an answer always replies to the message right before it, whoever ran the variant.
+    # The first question (or answer) of the turn; NULL on the first ones themselves.
+    replaces_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("messages.id", ondelete="CASCADE", name="fk_messages_replaces_id"),
+        index=True,
+    )
+    # Answers: who had it written, when it is not who asked the question (asked again or
+    # compared by somebody else). The answer was prepared with their rights and is theirs
+    # wherever that matters (``store.asked_by``).
+    run_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_messages_run_by_id"),
+    )
+    # The variant the session goes on from: the only one that enters the history, the
+    # summary, the searches, the counts and the export.
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
     # Words of the text in Italian and English (stemmed), for the search in sessions.
     # Kept by a database trigger (migration 0012): computed when a message is written
     # with any status but ``streaming`` (an answer gets it once, when it ends), from the
@@ -502,6 +545,136 @@ class Message(Base):
 
 # Characters of a message fed to its search vector (the trigger of migration 0012).
 SEARCH_TEXT_LIMIT = 200_000
+
+
+class AttachmentKind(enum.StrEnum):
+    IMAGE = "image"
+    FILE = "file"
+
+
+class AttachmentText(enum.StrEnum):
+    """What is known of the text of an attachment."""
+
+    NONE = "none"  # an image, or a file without text
+    PENDING = "pending"
+    READY = "ready"
+    ERROR = "error"  # it could not be read
+    TRUNCATED = "truncated"  # only its beginning is kept
+
+
+class AttachmentStatus(enum.StrEnum):
+    """What became of a file in the request that was sent (``context.Assembly``)."""
+
+    SENT = "sent"
+    CUT = "cut"
+    LEFT_OUT = "left_out"
+    UNREADABLE = "unreadable"
+
+
+class Attachment(Base):
+    """A file attached to a question. It belongs to the session: it is never searched and
+    never part of the knowledge base. Before it is sent only its author sees it; after, who
+    reads the session does.
+
+    Removed after it was sent, it leaves its name and its TLP (answers were built from it),
+    and nothing of its content."""
+
+    __tablename__ = "attachments"
+    __table_args__ = (
+        CheckConstraint(_in("kind", AttachmentKind), name="ck_attachments_kind"),
+        CheckConstraint(
+            "tlp IN ('clear', 'green', 'amber', 'amber_strict', 'red')", name="ck_attachments_tlp"
+        ),
+        CheckConstraint(_in("text_status", AttachmentText), name="ck_attachments_text_status"),
+        CheckConstraint(
+            "tlp_marked IN ('clear', 'green', 'amber', 'amber_strict', 'red')",
+            name="ck_attachments_tlp_marked",
+        ),
+        CheckConstraint(
+            "CASE WHEN removed_at IS NULL THEN stored_path IS NOT NULL AND sha256 IS NOT NULL "
+            "ELSE stored_path IS NULL AND sha256 IS NULL AND extracted_text IS NULL END",
+            name="ck_attachments_removed",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # The question it was first sent with; NULL until then.
+    message_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), index=True
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Found in the content, never taken from the name or the client.
+    media_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # NULL, like ``stored_path``, only once removed.
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    tlp: Mapped[str] = mapped_column(String(16), nullable=False, server_default="amber")
+    # The strictest marking read in the file: ``tlp`` is never lower. NULL: none found.
+    tlp_marked: Mapped[str | None] = mapped_column(String(16))
+    # The marking raised the level that was asked for.
+    tlp_raised: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    stored_path: Mapped[str | None] = mapped_column(String(200), index=True)
+    text_status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="none")
+    # Large: loaded only where it is needed.
+    extracted_text: Mapped[str | None] = mapped_column(Text, deferred=True)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = _created_at()
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def removed(self) -> bool:
+        return self.removed_at is not None
+
+
+class MessageAttachment(Base):
+    """A question carries an attachment. A variant of the question may carry it again."""
+
+    __tablename__ = "message_attachments"
+    __table_args__ = (
+        CheckConstraint(_in("status", AttachmentStatus), name="ck_message_attachments_status"),
+    )
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    attachment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("attachments.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    # NULL until a request was prepared with the question.
+    status: Mapped[str | None] = mapped_column(String(16))
+
+
+class MessageAttachmentProvenance(Base):
+    """An attachment whose content may have reached the model for an answer: of its own
+    question, or in the provenance of an earlier answer sent with it. Its TLP decides which
+    provider may receive that answer later, as the documents' does."""
+
+    __tablename__ = "message_attachment_provenance"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    attachment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("attachments.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
 
 
 FEEDBACK_NOTE_MAX_CHARS = 2000
@@ -564,3 +737,50 @@ class AuditEvent(Base):
 
 
 Index("ix_audit_events_target", AuditEvent.target_type, AuditEvent.target_id)
+
+
+class SessionLabel(Base):
+    """A name a user gives to group sessions. Theirs alone: nobody else sees it."""
+
+    __tablename__ = "session_labels"
+    __table_args__ = (
+        Index("uq_session_labels_user_name", "user_id", text("lower(name)"), unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(50), nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+
+
+class SessionLabelLink(Base):
+    __tablename__ = "session_label_links"
+
+    label_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("session_labels.id", ondelete="CASCADE"), primary_key=True
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+
+
+class SessionPin(Base):
+    """A session a user keeps at the top of their own list."""
+
+    __tablename__ = "session_pins"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    pinned_at: Mapped[datetime] = _created_at()

@@ -24,7 +24,13 @@ from magi.casper.models import User
 from magi.casper.routes.common import Pagination
 from magi.casper.schemas import StrictModel
 from magi.melchior import access, evaluation
-from magi.melchior.eval_models import EvalCase, EvalCaseKind, EvalResult, EvalRun
+from magi.melchior.eval_models import (
+    EvalCase,
+    EvalCaseKind,
+    EvalResult,
+    EvalRun,
+    EvalRunStatus,
+)
 from magi.melchior.evaluation import CaseBody, EvaluationError, Kind, Mode
 from magi.melchior.models import Document
 from magi.orchestrator import feedback as feedback_queries
@@ -623,3 +629,27 @@ async def get_run(run_id: uuid.UUID, ctx: Reader, db: DbSession) -> RunOut:
     if row is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "eval_run_not_found", "Run not found")
     return (await _run_out(db, [(row[0], row[1], row[2])], with_results=True))[0]
+
+
+@router.delete("/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_run(run_id: uuid.UUID, ctx: Manager, db: DbSession, clock: ClockDep) -> Response:
+    """A finished run and its results. A run still going is refused. What it cost stays
+    in the usage ledger."""
+    await hold_account(db, ctx)
+    run = await db.get(EvalRun, run_id, with_for_update=True)
+    if run is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, "eval_run_not_found", "Run not found")
+    if run.status in (EvalRunStatus.PENDING.value, EvalRunStatus.RUNNING.value):
+        raise api_error(status.HTTP_409_CONFLICT, "run_in_progress", "The run is still in progress")
+    audit.record(
+        db,
+        ctx.user,
+        AuditAction.EVALUATION_RUN_DELETED,
+        AuditTarget.EVALUATION_RUN,
+        run.id,
+        {"status": run.status, "mode": run.mode},
+        at=clock.now(),
+    )
+    await db.delete(run)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

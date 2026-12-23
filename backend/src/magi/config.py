@@ -108,6 +108,11 @@ class Settings(BaseSettings):
     model_knowledge_default: bool = Field(
         default=True, validation_alias="MAGI_MODEL_KNOWLEDGE_DEFAULT"
     )
+    # Language of the answers where neither the session nor the asker chose one; ``auto``:
+    # nothing is asked of the model.
+    answer_language: Literal["auto", "it", "en"] = Field(
+        default="auto", validation_alias="MAGI_ANSWER_LANGUAGE"
+    )
     chat_max_tokens: int = Field(
         default=2048, ge=1, le=32000, validation_alias="MAGI_CHAT_MAX_TOKENS"
     )
@@ -181,12 +186,42 @@ class Settings(BaseSettings):
     # Knowledge base: where original files are kept, and the upload size limit.
     data_dir: Path = Field(default=Path("./data"), validation_alias="MAGI_DATA_DIR")
     max_upload_mb: int = Field(default=50, ge=1, le=1024, validation_alias="MAGI_MAX_UPLOAD_MB")
+    # Largest file attached to a question. The number of files is not limited.
+    max_attachment_mb: int = Field(
+        default=400, ge=1, le=2048, validation_alias="MAGI_MAX_ATTACHMENT_MB"
+    )
+    # Bytes one user may keep in files uploaded and not sent yet, all sessions together, in
+    # GB; 0: no limit.
+    max_unsent_attachment_gb: int = Field(
+        default=10, ge=0, le=10_000, validation_alias="MAGI_MAX_UNSENT_ATTACHMENT_GB"
+    )
+    # Files one user may upload at the same time, on each API process: the others wait for
+    # their turn. A file that takes longer than this to arrive is refused.
+    attachment_uploads_per_user: int = Field(
+        default=4, ge=1, le=100, validation_alias="MAGI_ATTACHMENT_UPLOADS_PER_USER"
+    )
+    attachment_upload_timeout_seconds: float = Field(
+        default=1800.0, gt=0, le=86_400, validation_alias="MAGI_ATTACHMENT_UPLOAD_TIMEOUT_SECONDS"
+    )
+    # Attachments whose text is read at the same time, apart from the imports of documents
+    # (``extraction_concurrency``): neither makes the other wait.
+    attachment_extraction_concurrency: int = Field(
+        default=2, ge=1, le=32, validation_alias="MAGI_ATTACHMENT_EXTRACTION_CONCURRENCY"
+    )
+    # A file uploaded and never sent with a question is removed after this many hours.
+    unsent_attachment_hours: int = Field(
+        default=24, ge=1, le=24 * 365, validation_alias="MAGI_UNSENT_ATTACHMENT_HOURS"
+    )
     # PDF extraction runs in a subprocess, killed after this many seconds.
     extraction_timeout_seconds: float = Field(
         default=60.0, gt=0, validation_alias="MAGI_EXTRACTION_TIMEOUT_SECONDS"
     )
     extraction_concurrency: int = Field(
         default=2, ge=1, le=32, validation_alias="MAGI_EXTRACTION_CONCURRENCY"
+    )
+    # Memory (address space) of the process that reads a PDF, in MB; 0: no limit. POSIX only.
+    extraction_memory_mb: Annotated[int, AfterValidator(_off_or_at_least_256)] = Field(
+        default=2048, ge=0, le=65536, validation_alias="MAGI_EXTRACTION_MEMORY_MB"
     )
     pdf_max_pages: int = Field(default=2000, ge=1, validation_alias="MAGI_PDF_MAX_PAGES")
     # OCR for PDF pages without text (needs tesseract and poppler-utils; without them the

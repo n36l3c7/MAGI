@@ -15,12 +15,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any
 
-import anyio
 from sqlalchemy import and_, any_, case, exists, func, literal, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.balthasar import tlp_policy
-from magi.balthasar.registry import ProviderLease, registry
+from magi.balthasar import catalog, tlp_policy
+from magi.balthasar.provider_config import ResolvedProvider
+from magi.balthasar.registry import ProviderLease
 from magi.balthasar.types import ContextItem
 from magi.casper import api_keys, instance_settings, permissions
 from magi.casper.api_keys import KeyRef
@@ -39,8 +39,8 @@ from magi.melchior.models import (
     VersionChunk,
 )
 from magi.melchior.search import MAX_CONTEXT_LIMIT, SearchHit, SearchRequest, search
-from magi.orchestrator import context, prompt, store
-from magi.orchestrator.context import Assembly, Passage, PinnedDocument
+from magi.orchestrator import attachments, context, prompt, store
+from magi.orchestrator.context import Assembly, AttachedFile, Passage, PinnedDocument
 from magi.orchestrator.history import Pair, collect_pairs, estimate_tokens
 from magi.orchestrator.models import (
     MessageContext,
@@ -127,6 +127,18 @@ class TurnInput:
     acknowledged_authors: Sequence[uuid.UUID] | None = None
     # ``ChatSession.owner_transferred_at``: older answers are not the owner's own.
     owner_since: datetime | None = None
+    # The attachments of the question.
+    attachment_ids: tuple[uuid.UUID, ...] = ()
+    # Kind of the provider, and whether the model reads images (None: unknown): which images
+    # may go with the request.
+    provider_kind: str = ""
+    vision: bool | None = None
+    # ``auto``, ``it`` or ``en``, resolved from the session, the asker and the instance.
+    answer_language: str = "auto"
+    # The asker's own preferences.
+    personal_instructions: str = ""
+    # The session asks for reasoning (it is requested only from a model that can).
+    reasoning: bool = False
 
     @property
     def own_personal(self) -> bool:
@@ -154,6 +166,12 @@ class Retrieval:
     # ``queries.provenance_of``).
     history_provenance: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
     dropped: dict[str, int] = field(default_factory=dict)
+    # Attachments of the question, and of older questions by answer.
+    files: list[AttachedFile] = field(default_factory=list)
+    history_files: dict[uuid.UUID, list[AttachedFile]] = field(default_factory=dict)
+    max_images: int = 0
+    # Closure of attachments of each answer in ``pairs`` or in ``summary``.
+    history_attachments: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
 
 
 class AskerRevoked(Exception):
@@ -175,6 +193,15 @@ class PreparedContext:
         ids = {item.passage.document_id for item in self.assembly.items}
         for message_id in self.assembly.past_answer_ids:
             ids |= self.retrieval.history_provenance.get(message_id, set())
+        return frozenset(ids)
+
+    @property
+    def attachments(self) -> frozenset[uuid.UUID]:
+        """Every attachment whose content may reach the model with this request: those of the
+        question, whether they fit or not, and the closure of each earlier answer sent."""
+        ids = set(self.input.attachment_ids)
+        for message_id in self.assembly.past_answer_ids:
+            ids |= self.retrieval.history_attachments.get(message_id, set())
         return frozenset(ids)
 
 
@@ -220,17 +247,18 @@ async def embed_query(query: str) -> tuple[list[float] | None, list[dict[str, st
     return None, [dict(WARNING_SEMANTIC_UNAVAILABLE)]
 
 
+async def reads_images(config: ResolvedProvider, model: str) -> bool | None:
+    """Whether the model reads images, as far as the provider says."""
+    info = await catalog.describe(config, model, seconds=MODEL_INFO_TIMEOUT_SECONDS)
+    return info.vision if info is not None else None
+
+
 async def context_budget(lease: ProviderLease, model: str, max_tokens: int) -> int:
     """The model's context window minus the answer and a safety margin, capped."""
     settings = instance_settings.effective()
     cap = settings.context_token_budget
-    window: int | None = None
-    try:
-        with anyio.fail_after(MODEL_INFO_TIMEOUT_SECONDS):
-            models = await registry.list_models(lease.config)
-        window = next((m.context_window for m in models if m.id == model), None)
-    except Exception as exc:
-        log.info("Model information unavailable (%s); using the budget cap", type(exc).__name__)
+    info = await catalog.describe(lease.config, model, seconds=MODEL_INFO_TIMEOUT_SECONDS)
+    window = info.context_window if info is not None else None
     if not window:
         return cap
     return max(MIN_BUDGET_TOKENS, min(cap, window - max_tokens - settings.context_safety_margin))
@@ -606,6 +634,10 @@ class HistoryCheck:
     refused: dict[uuid.UUID, str]
     # Provenance closure of the others.
     provenance: dict[uuid.UUID, set[uuid.UUID]]
+    # Their closure of attachments.
+    attachments: dict[uuid.UUID, set[uuid.UUID]] = field(default_factory=dict)
+    # Attachments the provider may not receive, behind the refused ones.
+    blocked: set[uuid.UUID] = field(default_factory=set)
 
 
 async def check_history(
@@ -614,7 +646,8 @@ async def check_history(
     """The one rule for earlier answers, whether sent as they are, summarized, or already
     part of a stored summary. Refused: an answer with no saved context (what it was built
     from is unknown), one withheld from the asker, and one whose sources (its provenance
-    closure) are archived or may not reach this provider, read fresh."""
+    closure) are archived or may not reach this provider, read fresh; and one built from an
+    attachment whose TLP does not allow this provider."""
     refused: dict[uuid.UUID, str] = {}
     recorded = await _recorded_contexts(db, answer_ids)
     for answer in answer_ids:
@@ -660,18 +693,32 @@ async def check_history(
             refused[answer] = context.DROP_HISTORY_ARCHIVED
         elif not all(_allowed(e, inp.provider_id) for e in sources):
             refused[answer] = context.DROP_HISTORY_AT_FIELD
-    return HistoryCheck(refused, {a: set(used.get(a, ())) for a in answer_ids if a not in refused})
+    files = await attachments.provenance_of(db, [a for a in answer_ids if a not in refused])
+    wanted = {f for ids in files.values() for f in ids}
+    blocked = wanted - await attachments.allowed(db, inp.session_id, wanted, inp.provider_id)
+    for answer, ids in files.items():
+        if ids & blocked:
+            refused[answer] = context.DROP_HISTORY_ATTACHMENT
+    admitted = [a for a in answer_ids if a not in refused]
+    return HistoryCheck(
+        refused,
+        {a: set(used.get(a, ())) for a in admitted},
+        {a: files[a] for a in admitted if a in files},
+        blocked,
+    )
 
 
 def apply_history(result: Retrieval, pairs: Sequence[Pair], check: HistoryCheck) -> None:
     """Keep the admitted pairs in ``result`` and count the others by reason."""
     result.pairs = [p for p in pairs if p.answer_id in check.provenance]
     result.history_provenance = dict(check.provenance)
+    result.history_attachments = dict(check.attachments)
     for reason in (
         context.DROP_HISTORY_NO_CONTEXT,
         context.DROP_HISTORY_UNREADABLE,
         context.DROP_HISTORY_ARCHIVED,
         context.DROP_HISTORY_AT_FIELD,
+        context.DROP_HISTORY_ATTACHMENT,
     ):
         result.dropped[reason] = sum(
             1 for p in pairs if p.answer_id is not None and check.refused.get(p.answer_id) == reason
@@ -786,7 +833,23 @@ async def retrieve(
         # History, decided for the asker and this provider.
         pairs = [p for p in collect_pairs(inp.previous) if p.answer_id is not None]
         answer_ids = [p.answer_id for p in pairs if p.answer_id is not None]
-        apply_history(result, pairs, await check_history(db, inp, answer_ids))
+        check = await check_history(db, inp, answer_ids)
+        apply_history(result, pairs, check)
+        # Said openly: the files behind the turns that the provider may not receive.
+        result.at_field_excluded += attachments.tlp_entries(
+            await attachments.names(db, check.blocked)
+        )
+        loaded = await attachments.load(
+            db,
+            question_id=inp.question_message_id,
+            answer_ids=[p.answer_id for p in result.pairs if p.answer_id is not None],
+            provider_kind=inp.provider_kind,
+            model=inp.model,
+            vision=inp.vision,
+            budget=settings.context_token_budget,
+        )
+        result.files, result.history_files = loaded.files, loaded.history
+        result.max_images = loaded.max_images
     ranked = await rerank.rerank(query, main_hits, settings.context_retrieved_limit)
     result.retrieved = passages(ranked.hits, texts)
     return result
@@ -806,7 +869,12 @@ def assemble(inp: TurnInput, retrieval: Retrieval, budget: int) -> Assembly:
         at_field_excluded=retrieval.at_field_named,
         summary=retrieval.summary,
         template_instructions=inp.instructions,
+        answer_language=inp.answer_language,
+        personal_instructions=inp.personal_instructions,
         asker=inp.asker_name,
+        files=retrieval.files,
+        history_files=retrieval.history_files,
+        max_images=retrieval.max_images,
     )
     assembly.composition["warnings"] = [w["code"] for w in retrieval.warnings]
     return assembly
@@ -819,18 +887,26 @@ async def second_barrier(inp: TurnInput, assembly: Assembly) -> list[ContextItem
     """``barrier`` for the answer itself: the reference items, the history pairs and the
     answers behind the summary."""
     return await barrier(
-        inp, {item.passage.document_id for item in assembly.items}, assembly.past_answer_ids
+        inp,
+        {item.passage.document_id for item in assembly.items},
+        assembly.past_answer_ids,
+        inp.attachment_ids,
     )
 
 
 async def barrier(
-    inp: TurnInput, document_ids: Iterable[uuid.UUID], answer_ids: Sequence[uuid.UUID]
+    inp: TurnInput,
+    document_ids: Iterable[uuid.UUID],
+    answer_ids: Sequence[uuid.UUID],
+    attachment_ids: Iterable[uuid.UUID] = (),
 ) -> list[ContextItem]:
     """Re-read, immediately before sending, every document whose material is in a request
     made for this turn (``document_ids``, and the provenance of ``answer_ids``): deleted,
     visible to the asker with their current permissions, and the effective allowed
     providers, and whether the session is shared now (then no personal document
-    qualifies). Nothing carried from retrieval is trusted. The result feeds the AT Field
+    qualifies). The same goes for the attachments (``attachment_ids``, and those behind
+    ``answer_ids``): their TLP against the provider as it is now. Nothing carried from
+    retrieval is trusted. The result feeds the AT Field
     check inside ``dispatch``.
 
     The asker must still be allowed to ask in the session (the owner, or the ``write``
@@ -855,8 +931,20 @@ async def barrier(
         history = await _history_documents(db, answer_ids)
         for ids in history.values():
             doc_ids |= ids
+        file_ids = set(attachment_ids)
+        for ids in (await attachments.provenance_of(db, answer_ids)).values():
+            file_ids |= ids
+        admitted = await attachments.allowed(db, inp.session_id, file_ids, inp.provider_id)
+        items = [
+            ContextItem(
+                "attachments",
+                frozenset({inp.provider_id}) if file_id in admitted else frozenset(),
+                attachment_id=str(file_id),
+            )
+            for file_id in sorted(file_ids, key=str)
+        ]
         if not doc_ids:
-            return []
+            return items
         include_shared = granted is not None and permissions.DOCUMENTS_READ_SHARED in granted
         visibility = (
             await db.execute(select(ChatSession.visibility).where(ChatSession.id == inp.session_id))
@@ -869,7 +957,6 @@ async def barrier(
             doc_ids,
             include_own_personal=not (shared_now or inp.session_shared),
         )
-    items: list[ContextItem] = []
     for doc_id in sorted(doc_ids, key=str):
         entry = docs.get(doc_id)
         allowed = entry.effective if entry is not None and granted is not None else frozenset()
@@ -922,11 +1009,15 @@ async def add_context(
             budget_tokens=assembly.budget,
             composition=assembly.composition,
             at_field_excluded=prepared.retrieval.at_field_excluded,
+            attachments=[file.record() for file in assembly.files],
             search_query=prepared.retrieval.search_query,
             system_prompt=assembly.system,
             user_turn=assembly.user_turn if kept == wanted else "",
             summary_id=summary_id,
         )
+    )
+    await attachments.save_statuses(
+        db, inp.question_message_id, {f.file.id: f.status for f in assembly.files if f.current}
     )
     cited_set = set(cited)
     db.add_all(

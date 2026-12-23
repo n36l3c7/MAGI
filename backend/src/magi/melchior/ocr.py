@@ -82,6 +82,10 @@ def child_limiter(memory_mb: int) -> Callable[[], None] | None:
         cap(resource.RLIMIT_FSIZE, MAX_FILE_BYTES)
         if memory_mb > 0:
             cap(resource.RLIMIT_AS, memory_mb * 1024 * 1024)
+        else:
+            # Not the limit of the process that starts it.
+            _, hard = resource.getrlimit(resource.RLIMIT_AS)
+            resource.setrlimit(resource.RLIMIT_AS, (hard, hard))
 
     return limit
 
@@ -204,20 +208,26 @@ def _ocr_page(
 
 
 def read_pdf(
-    data: bytes,
+    data: bytes | Path,
     *,
     max_pages: int,
     max_chars: int,
     options: OcrOptions,
+    truncate: bool = False,
     run: Runner | None = None,
     which: Which = shutil.which,
     clock: Callable[[], float] = time.monotonic,
 ) -> PdfText:
-    """The text of a PDF: its text layer, completed by OCR for pages without text."""
+    """The text of a PDF (its bytes, or its path: then it is not read into memory): its
+    text layer, completed by OCR for pages without text. ``truncate``: a text over
+    ``max_chars`` is cut instead of refused."""
     if run is None:
         run = functools.partial(_run, memory_mb=options.memory_mb)
-    pages = extract_pdf_pages(data, max_pages=max_pages, max_chars=max_chars)
+    pages = extract_pdf_pages(data, max_pages=max_pages, max_chars=max_chars, truncate=truncate)
     layer = "\n\n".join(p for p in pages if p)
+    if truncate and len(layer) > max_chars:
+        # There is no room left for what OCR could add.
+        return PdfText(text=layer[:max_chars], truncated=True)
     candidates = [i for i, t in enumerate(pages) if non_space_chars(t) < OCR_MIN_PAGE_CHARS]
     if not candidates:
         return PdfText(text=layer)
@@ -237,13 +247,16 @@ def read_pdf(
     attempted = 0
     deadline = clock() + options.timeout
     try:
-        reader: PdfReader | None = PdfReader(io.BytesIO(data))
+        reader: PdfReader | None = PdfReader(io.BytesIO(data) if isinstance(data, bytes) else data)
     except Exception:
         reader = None
     with tempfile.TemporaryDirectory(prefix="magi-ocr-") as tmp:
         work = Path(tmp)
         pdf_path = work / "input.pdf"
-        pdf_path.write_bytes(data)
+        if isinstance(data, bytes):
+            pdf_path.write_bytes(data)
+        else:
+            pdf_path = data
         for index in candidates:
             if attempted >= options.max_pages:
                 limit_hit = "page limit reached"
@@ -281,6 +294,9 @@ def read_pdf(
             merged[index] = text
             used[index] = conf
     text_all = "\n\n".join(p for p in merged if p)
+    cut = truncate and len(text_all) > max_chars
+    if cut:
+        text_all = text_all[:max_chars]
     if len(text_all) > max_chars or len(text_all) > MAX_TEXT_CHARS * 2:
         raise ExtractionError("text_too_large", "The extracted text is too large")
 
@@ -310,4 +326,5 @@ def read_pdf(
         ocr_note=note,
         ocr_partial=partial,
         ocr_memory_pages=starved,
+        truncated=cut,
     )

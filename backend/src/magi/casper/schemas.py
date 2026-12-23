@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -139,6 +140,11 @@ class MeResponse(BaseModel):
     # Whether making a personal document shared needs somebody's review. Who holds
     # ``documents.review`` shares their own without one.
     sharing_review_required: bool
+    # The caller's own preferences. ``answer_language`` null: the instance's
+    # (``answer_language_default``).
+    answer_language: Literal["auto", "it", "en"] | None
+    answer_language_default: Literal["auto", "it", "en"]
+    personal_instructions: str
 
 
 class PasswordChangeRequest(BaseModel):
@@ -315,6 +321,51 @@ ProviderName = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 ModelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
+AnswerLanguage = Literal["auto", "it", "en"]
+ReasoningMode = Literal["off", "on"]
+
+LABEL_NAME_MAX = 50
+LabelName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=LABEL_NAME_MAX),
+    AfterValidator(no_nul),
+]
+
+
+PERSONAL_INSTRUCTIONS_MAX = 4000
+
+
+class PersonalInstructionsBody(StrictModel):
+    # Empty: none.
+    instructions: Annotated[
+        str, StringConstraints(max_length=PERSONAL_INSTRUCTIONS_MAX), AfterValidator(no_nul)
+    ]
+
+
+class PreferencesBody(StrictModel):
+    # Null: the instance setting.
+    answer_language: Literal["auto", "it", "en"] | None
+
+
+class SessionLabelOut(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
+class SessionLabelBody(StrictModel):
+    name: LabelName
+
+
+class OwnerlessSessionOut(BaseModel):
+    """A session whose owner was deleted and that nobody took over: enough to delete it,
+    and nothing of what it holds."""
+
+    id: uuid.UUID
+    archived_at: datetime | None
+    members: int
+    messages: int
+
+
 class ChatSessionCreate(StrictModel):
     """Without a template, ``title``, ``provider`` and ``model`` are required. With one, what
     is given here wins over the template's value (``provider`` and ``model`` together)."""
@@ -328,6 +379,11 @@ class ChatSessionCreate(StrictModel):
     model_knowledge: bool | None = None
     # Suggested follow-ups in this session, while the instance allows them. Omitted: on.
     suggestions_enabled: bool | None = None
+    # Language of the answers. Omitted or null: each asker's preference, then the
+    # instance setting.
+    answer_language: AnswerLanguage | None = None
+    # Ask the model to reason before it answers; only for a model that can.
+    reasoning: ReasoningMode | None = None
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
@@ -351,12 +407,15 @@ class ChatSessionUpdate(StrictModel):
     archived: bool | None = None
     model_knowledge: bool | None = None
     suggestions_enabled: bool | None = None
+    # Null: back to each asker's preference, then the instance setting.
+    answer_language: AnswerLanguage | None = None
+    reasoning: ReasoningMode | None = None
     # Needed to share a session whose answers used documents that are still personal.
     acknowledge_personal_sources: bool = False
 
     @model_validator(mode="after")
     def _no_null_fields(self) -> Self:
-        for name in self.model_fields_set:
+        for name in self.model_fields_set - {"answer_language"}:
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
         if {"visibility", "team_access"} <= self.model_fields_set:
@@ -385,11 +444,21 @@ class ChatSessionOut(BaseModel):
     suggestions_enabled: bool
     # Sent to the model with every question; copied from a template, null without them.
     instructions: str | None
+    # Null: each asker's preference, then the instance setting.
+    answer_language: AnswerLanguage | None
+    reasoning: ReasoningMode
+    # The caller's own: nobody sees another user's labels or pins.
+    labels: list[SessionLabelOut]
+    pinned: bool
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
     # When the session passed to its present owner, because the one before was deleted.
     owner_transferred_at: datetime | None
+    # Files anybody who reads the session can open, and how many of them only with variants
+    # that are not the active one. None in lists.
+    attachment_count: int | None = None
+    attachment_inactive_count: int | None = None
 
 
 class TemplateAppliedOut(BaseModel):
@@ -459,10 +528,14 @@ class MemberCandidateOut(BaseModel):
 # --- messages ------------------------------------------------------------------------
 
 MESSAGE_MAX_LENGTH = 100_000
+# Far above what a person attaches: it only bounds one request.
+ATTACHMENTS_MAX = 1000
 
 
 class MessageCreate(StrictModel):
     content: Annotated[str, StringConstraints(min_length=1, max_length=MESSAGE_MAX_LENGTH)]
+    # The caller's own attachments of the session, not sent yet, in order.
+    attachment_ids: list[uuid.UUID] = Field(default_factory=list, max_length=ATTACHMENTS_MAX)
 
     @field_validator("content")
     @classmethod
@@ -470,6 +543,57 @@ class MessageCreate(StrictModel):
         if not value.strip():
             raise ValueError("content must not be blank")
         return no_nul(value)
+
+
+class MessageEdit(MessageCreate):
+    # Also those of the question being edited. Omitted: the same as that question's.
+    attachment_ids: list[uuid.UUID] | None = Field(  # type: ignore[assignment]
+        default=None, max_length=ATTACHMENTS_MAX
+    )
+
+
+class CompareBody(StrictModel):
+    provider: Annotated[str, StringConstraints(min_length=1, max_length=32)]
+    model: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class AttachmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    # Untrusted text: show it, never interpret it.
+    filename: str
+    media_type: str
+    kind: Literal["image", "file"]
+    size: int
+    tlp: Literal["clear", "green", "amber", "amber_strict", "red"]
+    # The strictest marking found in the file (``tlp`` is never lower), and whether it
+    # raised the level asked for.
+    tlp_marked: Literal["clear", "green", "amber", "amber_strict", "red"] | None = None
+    tlp_raised: bool = False
+    # Its content is gone; the name and the TLP stay.
+    removed: bool = False
+    # With a question: what became of it in the request that was sent. None: not sent (yet),
+    # or the answer is withheld from the caller.
+    status: Literal["sent", "cut", "left_out", "unreadable"] | None = None
+    # Pixels; None for a file.
+    width: int | None
+    height: int | None
+    # ``none``: an image, or no text in the file; ``truncated``: only its beginning is kept.
+    text_status: Literal["none", "pending", "ready", "error", "truncated"]
+
+
+class VariantOut(BaseModel):
+    """One of several answers to a turn (asked again, edited, compared)."""
+
+    id: uuid.UUID
+    question_id: uuid.UUID
+    # None when the answer is withheld from the caller.
+    provider: str | None
+    model: str | None
+    status: Literal["complete", "streaming", "error", "cancelled"]
+    created_at: datetime
+    active: bool
 
 
 class CitationOut(BaseModel):
@@ -483,7 +607,7 @@ class CitationOut(BaseModel):
     last_reviewed_at: datetime | None = None
 
 
-GroundingName = Literal["sourced", "partial", "none"]
+GroundingName = Literal["sourced", "partial", "none", "attachments"]
 FeedbackRatingName = Literal["up", "down"]
 FeedbackReasonName = Literal["wrong_source", "missing_source", "invented", "incomplete", "other"]
 
@@ -521,12 +645,20 @@ class MessageOut(BaseModel):
     # Who asked: the author of a question, and for an answer whoever asked its question.
     # Known to every reader of the session, withheld answers included.
     asked_by: AskerOut | None = None
+    # Answers: who had it written again (or compared), when it is not who asked.
+    regenerated_by: AskerOut | None = None
     content: str
     status: Literal["complete", "streaming", "error", "cancelled"]
     provider: str | None
     model: str | None
     input_tokens: int | None
     output_tokens: int | None
+    # Part of ``output_tokens`` spent reasoning.
+    reasoning_tokens: int | None = None
+    # Answers: tokens at the price valid then, a decimal number in ``currency``. None when no
+    # price is known, or the answer is withheld.
+    cost: str | None = None
+    currency: str | None = None
     stop_reason: str | None
     error_kind: str | None
     created_at: datetime
@@ -547,6 +679,14 @@ class MessageOut(BaseModel):
     # Answers the caller may read: their own feedback and the counts of all feedback.
     my_feedback: MyFeedbackOut | None = None
     feedback_summary: FeedbackSummaryOut | None = None
+    # Questions: the files they carry.
+    attachments: list[AttachmentOut] = Field(default_factory=list)
+    # The first question (or answer) of the turn when this one is a later variant of it.
+    replaces_id: uuid.UUID | None = None
+    # False: another variant of the turn is the one the session goes on from.
+    active: bool = True
+    # Answers of a turn that has more than one: all of them, oldest first.
+    variants: list[VariantOut] = Field(default_factory=list)
 
 
 # --- audit ---------------------------------------------------------------------------

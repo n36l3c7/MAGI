@@ -200,7 +200,8 @@ def current_head() -> str | None:
 
 
 def original_paths() -> set[str]:
-    """The stored originals that a document uses."""
+    """The stored files that a document or an attachment sent with a question uses. A file
+    only uploaded so far is left out: it is temporary, and may never be sent."""
 
     async def _work(conn: AsyncConnection) -> set[str]:
         if "original_path" not in await _columns(conn, "documents"):
@@ -209,7 +210,16 @@ def original_paths() -> set[str]:
         rows = await conn.execute(
             text("SELECT DISTINCT original_path FROM documents WHERE original_path IS NOT NULL")
         )
-        return set(rows.scalars().all())
+        paths = set(rows.scalars().all())
+        if "stored_path" in await _columns(conn, "attachments"):
+            attached = await conn.execute(
+                text(
+                    "SELECT DISTINCT stored_path FROM attachments "
+                    "WHERE message_id IS NOT NULL AND stored_path IS NOT NULL"
+                )
+            )
+            paths |= set(attached.scalars().all())
+        return paths
 
     return _query(_work)
 
@@ -276,15 +286,23 @@ async def revoke_credentials(conn: AsyncConnection) -> dict[str, int]:
     return revoked
 
 
+async def forget_unsent_attachments(conn: AsyncConnection) -> None:
+    """Rows of files that were not in the archive (``original_paths``)."""
+    if "stored_path" in await _columns(conn, "attachments"):
+        await conn.execute(text("DELETE FROM attachments WHERE message_id IS NULL"))
+
+
 def record_event(action: str, details: Mapping[str, Any]) -> None:
     _query(lambda conn: insert_event(conn, action, details), write=True)
 
 
 def revoke_and_record(action: str, details: Mapping[str, Any]) -> dict[str, int]:
-    """After a restore: revoke credentials and record it, in one transaction."""
+    """After a restore: revoke credentials, drop what the archive leaves out and record it,
+    in one transaction."""
 
     async def _work(conn: AsyncConnection) -> dict[str, int]:
         revoked = await revoke_credentials(conn)
+        await forget_unsent_attachments(conn)
         await insert_event(conn, action, details)
         return revoked
 

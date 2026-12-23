@@ -104,6 +104,11 @@ class MessageContext(Base):
     at_field_excluded: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
+    # The attachments of the question and of the history, and what became of each:
+    # [{id, sha256, filename, kind, tlp, tokens, current, status}] (``orchestrator.context``).
+    attachments: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, server_default=text("'[]'::jsonb")
+    )
     search_query: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     # Exactly what was sent: the system prompt and the latest user turn (reference block
     # and question). Shown to the session owner only.

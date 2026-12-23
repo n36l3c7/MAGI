@@ -23,7 +23,7 @@ _NAMED = {
     "vulnerability": "Vulnerabilities",
     "course-of-action": "Courses of action",
 }
-_WELL_KNOWN_TLP = {
+WELL_KNOWN_TLP = {
     "613f2e26-407d-48c7-9eca-b8e91df99dc9": "clear",
     "94868c89-83c2-464b-929b-a1a8aa3c8487": "clear",
     "34098fce-860f-48ae-8e50-ebd3cc5e41da": "green",
@@ -150,7 +150,7 @@ def _external_ids(obj: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _marking_table(objects: list[dict[str, Any]]) -> dict[str, str]:
-    table = {f"marking-definition--{k}": v for k, v in _WELL_KNOWN_TLP.items()}
+    table = {f"marking-definition--{k}": v for k, v in WELL_KNOWN_TLP.items()}
     for obj in objects:
         if obj.get("type") != "marking-definition" or not isinstance(obj.get("id"), str):
             continue

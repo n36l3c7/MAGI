@@ -54,10 +54,27 @@ class AuditAction(enum.StrEnum):
     SESSION_COLLECTIONS_UPDATED = "session.collections_updated"
     SESSION_SAVED_AS_DOCUMENT = "session.saved_as_document"
     SESSION_EXPORTED = "session.exported"
+    ATTACHMENT_UPLOADED = "attachment.uploaded"
+    # Before it was sent; after, it is removed and leaves its name.
+    ATTACHMENT_DELETED = "attachment.deleted"
+    ATTACHMENT_REMOVED = "attachment.removed"
+    # Files never sent, deleted together: they expired, or their author lost the session.
+    ATTACHMENTS_UNSENT_REMOVED = "attachment.unsent_removed"
+    ATTACHMENT_TLP_CHANGED = "attachment.tlp_changed"
+    ATTACHMENT_SAVED_AS_DOCUMENT = "attachment.saved_as_document"
+    # Variants of the last turn of a session (the target is the new, or chosen, answer).
+    ANSWER_REGENERATED = "answer.regenerated"
+    QUESTION_EDITED = "question.edited"
+    ANSWER_COMPARED = "answer.compared"
+    ANSWER_ACTIVATED = "answer.activated"
     # The owner was deleted: ``to`` is who took the session over, null for nobody.
     SESSION_OWNER_CHANGED = "session.owner_changed"
     PROVIDER_UPDATED = "provider.updated"
     PROVIDER_TESTED = "provider.tested"
+    # Models added by hand, and capability overrides.
+    PROVIDER_MODEL_ADDED = "provider.model_added"
+    PROVIDER_MODEL_UPDATED = "provider.model_updated"
+    PROVIDER_MODEL_REMOVED = "provider.model_removed"
     COLLECTION_CREATED = "collection.created"
     COLLECTION_UPDATED = "collection.updated"
     COLLECTION_DELETED = "collection.deleted"
@@ -87,6 +104,7 @@ class AuditAction(enum.StrEnum):
     EVALUATION_CASE_DELETED = "evaluation.case_deleted"
     EVALUATION_CASES_IMPORTED = "evaluation.cases_imported"
     EVALUATION_RUN_STARTED = "evaluation.run_started"
+    EVALUATION_RUN_DELETED = "evaluation.run_deleted"
     API_KEY_CREATED = "api_key.created"
     API_KEY_REVOKED = "api_key.revoked"
     DOCUMENT_REVIEWED = "document.reviewed"

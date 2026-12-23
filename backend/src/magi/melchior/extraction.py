@@ -6,6 +6,7 @@ separate process with a timeout. The synchronous helpers are CPU-bound.
 """
 
 import asyncio
+import codecs
 import contextlib
 import functools
 import io
@@ -15,13 +16,14 @@ import re
 import shutil
 import sys
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import anyio
 import anyio.to_thread
 from pypdf import PdfReader
 
+from magi.melchior.file_marking import marking_in_file
 from magi.melchior.formats import FormatError, StructuredImport, detect_and_parse
 from magi.melchior.formats.base import (
     FORMAT_IOC_LIST,
@@ -94,6 +96,8 @@ class PdfText:
     ocr_partial: bool = False
     # Pages lost because an OCR program ran into its memory limit.
     ocr_memory_pages: int = 0
+    # The text was cut at the limit (only where the caller asked for that).
+    truncated: bool = False
 
 
 class ExtractionError(Exception):
@@ -129,8 +133,13 @@ def clean_filename(raw: str | None) -> str:
     return name[:255]
 
 
+# Halves of a character, which a PDF can hold: neither UTF-8 nor the database takes them.
+_SURROGATES = re.compile("[\ud800-\udfff]")
+
+
 def normalize_text(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    return _SURROGATES.sub("\ufffd", text)
 
 
 def _extension(name: str) -> str:
@@ -163,12 +172,16 @@ def _decode(data: bytes) -> str:
 
 
 def extract_pdf_pages(
-    data: bytes, *, max_pages: int = MAX_PDF_PAGES, max_chars: int = MAX_TEXT_CHARS
+    data: bytes | Path,
+    *,
+    max_pages: int = MAX_PDF_PAGES,
+    max_chars: int = MAX_TEXT_CHARS,
+    truncate: bool = False,
 ) -> list[str]:
     """The text of every page of a PDF (empty strings for pages without text); stops as
-    soon as the text exceeds ``max_chars``."""
+    soon as the text exceeds ``max_chars``: refused, or with ``truncate`` the pages so far."""
     try:
-        reader = PdfReader(io.BytesIO(data))
+        reader = PdfReader(io.BytesIO(data) if isinstance(data, bytes) else data)
         if reader.is_encrypted:
             raise ExtractionError("pdf_encrypted", "Encrypted PDFs are not supported")
         if len(reader.pages) > max_pages:
@@ -181,6 +194,8 @@ def extract_pdf_pages(
             if text:
                 total += len(text) + 2
             if total > max_chars:
+                if truncate:
+                    break
                 raise ExtractionError("text_too_large", "The extracted text is too large")
     except ExtractionError:
         raise
@@ -204,6 +219,8 @@ def worker_command(
     ocr_max_pages: int = 0,
     ocr_timeout: float = 0.0,
     ocr_memory_mb: int = 0,
+    memory_mb: int = 0,
+    path: Path | None = None,
 ) -> list[str]:
     """Command line of the isolated PDF extraction process (replaceable in tests)."""
     return [
@@ -217,6 +234,8 @@ def worker_command(
         str(ocr_max_pages),
         str(ocr_timeout),
         str(ocr_memory_mb),
+        str(memory_mb),
+        *([] if path is None else [str(path)]),
     ]
 
 
@@ -231,37 +250,54 @@ def _note_missing_memory_limit(options: OcrOptions) -> None:
         log.info("The OCR memory limit is not supported on this system and is not applied")
 
 
-_limiter: anyio.CapacityLimiter | None = None
+# One for the imports, one for the attachments: neither waits for the other.
+_limiters: dict[str, anyio.CapacityLimiter] = {}
 
 
-def _get_limiter(size: int) -> anyio.CapacityLimiter:
-    global _limiter
-    if _limiter is None:
-        _limiter = anyio.CapacityLimiter(size)
-    elif _limiter.total_tokens != size:
-        _limiter.total_tokens = size
-    return _limiter
+def _get_limiter(what: str, size: int) -> anyio.CapacityLimiter:
+    limiter = _limiters.get(what)
+    if limiter is None:
+        limiter = _limiters[what] = anyio.CapacityLimiter(size)
+    elif limiter.total_tokens != size:
+        limiter.total_tokens = size
+    return limiter
 
 
 async def _extract_pdf_isolated(
-    data: bytes, *, max_pages: int, max_chars: int, time_limit: float, ocr: OcrOptions
+    data: bytes | Path,
+    *,
+    max_pages: int,
+    max_chars: int,
+    time_limit: float,
+    ocr: OcrOptions,
+    memory_mb: int = 0,
 ) -> PdfText:
     """Run the PDF reader (text layer, then OCR) in a separate process, killed after
-    ``time_limit`` seconds (plus the OCR budget): a malicious PDF can neither hang nor
-    exhaust the API process."""
+    ``time_limit`` seconds (plus the OCR budget) and held to ``memory_mb``: a malicious PDF
+    can neither hang nor exhaust the API process, nor the system."""
     if ocr.enabled and shutil.which("tesseract") and shutil.which("pdftoppm"):
         time_limit += ocr.timeout + 10
         _note_missing_memory_limit(ocr)
     proc = await asyncio.create_subprocess_exec(
         *worker_command(
-            max_pages, max_chars, ocr.enabled, ocr.max_pages, ocr.timeout, ocr.memory_mb
+            max_pages,
+            max_chars,
+            ocr.enabled,
+            ocr.max_pages,
+            ocr.timeout,
+            ocr.memory_mb,
+            memory_mb,
+            # The process reads a file by itself: nothing of it passes through here.
+            **({} if isinstance(data, bytes) else {"path": data}),
         ),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(data), time_limit)
+        out, _ = await asyncio.wait_for(
+            proc.communicate(data if isinstance(data, bytes) else b""), time_limit
+        )
     except TimeoutError:
         with contextlib.suppress(ProcessLookupError):
             proc.kill()
@@ -299,6 +335,7 @@ async def _extract_pdf_isolated(
         ocr_note=str(note) if isinstance(note, str) else None,
         ocr_partial=result.get("ocr_partial") is True,
         ocr_memory_pages=starved if isinstance(starved, int) else 0,
+        truncated=result.get("truncated") is True,
     )
 
 
@@ -375,12 +412,13 @@ async def extract_isolated(
     time_limit: float = 60.0,
     concurrency: int = 2,
     ocr: OcrOptions | None = None,
+    memory_mb: int = 0,
 ) -> Extracted:
     """``extract`` for the API: PDFs are read in a subprocess with a wall-clock time limit,
     at most ``concurrency`` extractions at a time."""
     mime = detect_mime(filename, data)
     options = ocr or OcrOptions()
-    async with _get_limiter(concurrency):
+    async with _get_limiter("import", concurrency):
         if mime == MIME_PDF:
             pdf = await _extract_pdf_isolated(
                 data,
@@ -388,6 +426,7 @@ async def extract_isolated(
                 max_chars=MAX_TEXT_CHARS,
                 time_limit=time_limit,
                 ocr=options,
+                memory_mb=memory_mb,
             )
             return await anyio.to_thread.run_sync(
                 functools.partial(
@@ -404,3 +443,72 @@ def extract(filename: str, data: bytes) -> Extracted:
     if mime == MIME_PDF:
         return _finish(mime, extract_pdf_text(data), MAX_TEXT_CHARS)
     return _structured(filename, mime, data)
+
+
+# --- attachments ---------------------------------------------------------------------
+
+_READ_BYTES = 1024 * 1024
+
+
+def check_text_file(path: Path) -> None:
+    """Refuse a file that is not UTF-8 text. Reads all of it, a piece at a time."""
+    decoder = codecs.getincrementaldecoder("utf-8-sig")()
+    try:
+        with path.open("rb") as handle:
+            while piece := handle.read(_READ_BYTES):
+                if b"\x00" in piece:
+                    raise ExtractionError(
+                        "unsupported_file_type",
+                        "Only PNG, JPEG, GIF and WebP images, PDF and text files are accepted",
+                    )
+                decoder.decode(piece)
+        decoder.decode(b"", final=True)
+    except UnicodeDecodeError:
+        raise ExtractionError("invalid_encoding", "Text files must be UTF-8") from None
+
+
+def _text_head(path: Path, max_chars: int) -> tuple[str, bool]:
+    # A character takes at most four bytes; the mark at the start, three.
+    with path.open("rb") as handle:
+        head = handle.read(max_chars * 4 + 3)
+        more = bool(handle.read(1))
+    text = normalize_text(codecs.getincrementaldecoder("utf-8-sig")().decode(head))
+    return text[:max_chars], more or len(text) > max_chars
+
+
+async def text_of_file(
+    path: Path,
+    mime: str,
+    *,
+    max_chars: int,
+    max_pages: int,
+    time_limit: float,
+    concurrency: int,
+    ocr: OcrOptions,
+    memory_mb: int = 0,
+) -> tuple[str, bool]:
+    """The text of a PDF or of a text file already checked, at most ``max_chars``, and
+    whether there was more. The file is never held in memory."""
+    async with _get_limiter("attachment", concurrency):
+        if mime != MIME_PDF:
+            return await anyio.to_thread.run_sync(_text_head, path, max_chars)
+        pdf = await _extract_pdf_isolated(
+            path,
+            max_pages=max_pages,
+            max_chars=max_chars,
+            time_limit=time_limit,
+            ocr=ocr,
+            memory_mb=memory_mb,
+        )
+    return normalize_text(pdf.text), pdf.truncated or pdf.ocr_partial
+
+
+async def marking_of_file(
+    path: Path, filename: str, mime: str, text: str | None, *, concurrency: int
+) -> str | None:
+    """The strictest TLP marking of a file ``text_of_file`` returned ``text`` of. A text file
+    is read to its end, also past what was kept of it; of a PDF there is only ``text``."""
+    async with _get_limiter("attachment", concurrency):
+        if mime != MIME_PDF:
+            return await anyio.to_thread.run_sync(marking_in_file, path, filename)
+        return (await anyio.to_thread.run_sync(read_markings, text or "")).level

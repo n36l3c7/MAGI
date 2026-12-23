@@ -41,7 +41,7 @@ server {
 
     # Answer streaming, live session events and live notifications: no buffering, long read
     # timeout, no compression.
-    location ~ ^/api/v1/(sessions/[^/]+/(messages|events)|notifications/stream)$ {
+    location ~ ^/api/v1/(sessions/[^/]+/(messages(/[^/]+/(regenerate|edit|compare))?|events)|notifications/stream)$ {
         proxy_pass ${MAGI_API_UPSTREAM};
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -55,6 +55,27 @@ server {
         gzip off;
         proxy_read_timeout 3600s;
         proxy_send_timeout 3600s;
+        add_header Cache-Control "no-store" always;
+        include /etc/nginx/snippets/security-headers.conf;
+    }
+
+    # Upload of an attachment: large, passed on while it arrives instead of kept on this
+    # server's disk first.
+    location ~ ^/api/v1/sessions/[^/]+/attachments$ {
+        # The API applies MAGI_MAX_ATTACHMENT_MB, from Content-Length and while it reads; this
+        # is only a ceiling above the largest value it accepts (2048).
+        client_max_body_size 2100m;
+        proxy_pass ${MAGI_API_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $magi_forwarded_proto;
+        proxy_request_buffering off;
+        # Reading the text of the file may take minutes after the last byte.
+        proxy_read_timeout 600s;
+        proxy_send_timeout 600s;
         add_header Cache-Control "no-store" always;
         include /etc/nginx/snippets/security-headers.conf;
     }

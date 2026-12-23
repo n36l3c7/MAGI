@@ -8,24 +8,32 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 import anyio
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, StringConstraints, field_validator, model_validator
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import any_, exists, literal, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.balthasar import catalog, model_ids, provider_settings
 from magi.balthasar import health as health_service
-from magi.balthasar import provider_settings
 from magi.balthasar.health import HEALTH_TIMEOUT_SECONDS
 from magi.balthasar.locality import effective_base_url, host_is_local
-from magi.balthasar.models import Locality, ProviderRow
+from magi.balthasar.models import Locality, ModelSetting, ProviderRow, UsagePurpose
 from magi.balthasar.provider_config import ResolvedProvider, encrypt_api_key, resolve
 from magi.balthasar.registry import ProviderUnavailable, registry
-from magi.balthasar.types import ModelInfo, ProviderError
-from magi.casper import audit, permissions
+from magi.balthasar.types import ChatMessage, ChatRequest, ContextItem, ModelInfo, ProviderError
+from magi.casper import audit, budget, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
-from magi.casper.schemas import StrictModel
+from magi.casper.schemas import StrictModel, no_nul
 from magi.melchior.models import Collection, Document
+from magi.orchestrator import calls
 
 router = APIRouter(prefix="/providers", tags=["providers"])
 
@@ -81,6 +89,53 @@ class ModelOut(BaseModel):
     id: str
     display_name: str
     context_window: int | None
+    # None: the provider does not say. An admin's override, when there is one.
+    vision: bool | None = None
+    reasoning: bool | None = None
+    # Added by hand: the provider may not list it.
+    manual: bool = False
+    # What an admin set over the provider's own answer; None: nothing.
+    vision_override: bool | None = None
+    reasoning_override: bool | None = None
+
+
+ModelId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+ModelName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(no_nul),
+]
+# The call that verifies a model added by hand.
+MODEL_CHECK_MAX_TOKENS = 64
+MODEL_CHECK_CALL_SECONDS = 30.0
+
+
+class ModelAdd(StrictModel):
+    model_id: ModelId
+    display_name: ModelName | None = None
+    vision: bool | None = None
+    reasoning: bool | None = None
+
+
+class ModelPatch(StrictModel):
+    """A field left out is unchanged; null goes back to what the provider says."""
+
+    display_name: ModelName | None = None
+    vision: bool | None = None
+    reasoning: bool | None = None
+
+
+def _model_out(model: catalog.Model) -> ModelOut:
+    return ModelOut(
+        id=model.info.id,
+        display_name=model.info.display_name,
+        context_window=model.info.context_window,
+        vision=model.info.vision,
+        reasoning=model.info.reasoning,
+        manual=model.manual,
+        vision_override=model.vision_override,
+        reasoning_override=model.reasoning_override,
+    )
 
 
 # Cloud metadata endpoints. Loopback and private ranges stay allowed: a local model
@@ -257,18 +312,21 @@ async def list_providers(ctx: Member, db: DbSession) -> list[ProviderOut]:
     return [_out(c, manager=manager) for c in configs]
 
 
-@router.get("/{provider_id}/models")
-async def list_provider_models(provider_id: str, _: Member, db: DbSession) -> list[ModelOut]:
+async def _usable(db: DbSession, provider_id: str) -> ResolvedProvider:
+    """The provider, ready to be asked; ends the read transaction."""
     config = await _load(db, provider_id)
     await db.commit()
     try:
         registry.check_usable(config)
     except ProviderUnavailable as exc:
         raise api_error(status.HTTP_409_CONFLICT, exc.code, exc.message) from None
-    models: list[ModelInfo]
+    return config
+
+
+async def _models(config: ResolvedProvider) -> list[catalog.Model]:
     try:
         with anyio.fail_after(HEALTH_TIMEOUT_SECONDS * 2):
-            models = await registry.list_models(config)
+            return await catalog.list_models(config)
     except (ProviderError, TimeoutError) as exc:
         message = exc.message if isinstance(exc, ProviderError) else "The provider did not answer"
         raise api_error(status.HTTP_502_BAD_GATEWAY, "provider_unavailable", message) from None
@@ -276,10 +334,169 @@ async def list_provider_models(provider_id: str, _: Member, db: DbSession) -> li
         raise api_error(
             status.HTTP_502_BAD_GATEWAY, "provider_unavailable", "The provider request failed"
         ) from None
-    return [
-        ModelOut(id=m.id, display_name=m.display_name, context_window=m.context_window)
-        for m in models
-    ]
+
+
+@router.get("/{provider_id}/models")
+async def list_provider_models(provider_id: str, _: Member, db: DbSession) -> list[ModelOut]:
+    config = await _usable(db, provider_id)
+    return [_model_out(m) for m in await _models(config)]
+
+
+async def _no_documents() -> list[ContextItem]:
+    return []
+
+
+async def _verify_model(config: ResolvedProvider, model: str, ctx: AuthContext) -> None:
+    """One minimal call with no content of anybody: 422 unless the model answers it. It
+    counts like any other: refused over the provider's budget, and in the usage ledger."""
+    request = ChatRequest(
+        model=model,
+        system=None,
+        messages=[ChatMessage(role="user", content="Reply with OK.")],
+        max_tokens=MODEL_CHECK_MAX_TOKENS,
+    )
+    try:
+        lease = await registry.acquire(config)
+        try:
+            await calls.complete(
+                lease,
+                request,
+                _no_documents,
+                purpose=UsagePurpose.MODEL_CHECK,
+                user_id=ctx.user.id,
+                now=ctx.now,
+                timeout_seconds=MODEL_CHECK_CALL_SECONDS,
+            )
+        finally:
+            await lease.release()
+        return
+    except budget.BudgetExceeded:
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            budget.CODE_BUDGET_EXCEEDED,
+            "The monthly budget of this provider is exhausted",
+        ) from None
+    except ProviderError as exc:
+        failed = exc.message
+    raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, "model_check_failed", failed)
+
+
+def _model_audit(
+    db: DbSession,
+    ctx: AuthContext,
+    action: AuditAction,
+    provider_id: str,
+    details: dict[str, object],
+) -> None:
+    audit.record(db, ctx.user, action, AuditTarget.PROVIDER, provider_id, details, at=ctx.now)
+
+
+def _model_exists() -> Exception:
+    return api_error(
+        status.HTTP_409_CONFLICT, "model_exists", "The provider already has this model"
+    )
+
+
+def _model_not_found() -> Exception:
+    return api_error(status.HTTP_404_NOT_FOUND, "model_not_found", "Model not found")
+
+
+@router.post("/{provider_id}/models", status_code=status.HTTP_201_CREATED)
+async def add_model(provider_id: str, body: ModelAdd, ctx: Manager, db: DbSession) -> ModelOut:
+    """A model the provider does not list, verified with one minimal call."""
+    config = await _usable(db, provider_id)
+    if not model_ids.is_valid(config.kind, body.model_id):
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "invalid_model",
+            "The model id is not acceptable",
+        )
+    listed: list[ModelInfo] = []
+    try:
+        with anyio.fail_after(HEALTH_TIMEOUT_SECONDS * 2):
+            listed = await registry.list_models(config)
+    except Exception:
+        # A provider that lists nothing is why a model may be added by hand.
+        listed = []
+    if any(m.id == body.model_id for m in listed) or await catalog.is_manual(
+        provider_id, body.model_id
+    ):
+        raise _model_exists()
+    await _verify_model(config, body.model_id, ctx)
+
+    await hold_account(db, ctx)
+    row = await db.get(ModelSetting, (provider_id, body.model_id), with_for_update=True)
+    if row is None:
+        row = ModelSetting(provider_id=provider_id, model_id=body.model_id)
+        db.add(row)
+    elif row.manual:
+        raise _model_exists()
+    row.manual = True
+    row.display_name, row.vision, row.reasoning = body.display_name, body.vision, body.reasoning
+    _model_audit(
+        db,
+        ctx,
+        AuditAction.PROVIDER_MODEL_ADDED,
+        provider_id,
+        {"model": body.model_id, "vision": body.vision, "reasoning": body.reasoning},
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise _model_exists() from None
+    return _model_out(catalog.merge([], [row])[0])
+
+
+@router.patch("/{provider_id}/models/{model_id:path}")
+async def update_model(
+    provider_id: str, model_id: str, body: ModelPatch, ctx: Manager, db: DbSession
+) -> ModelOut:
+    """Override what a model can do (``vision``, ``reasoning``), or rename it."""
+    config = await _usable(db, provider_id)
+    known = {m.info.id: m for m in await _models(config)}
+    if model_id not in known:
+        raise _model_not_found()
+    await hold_account(db, ctx)
+    row = await db.get(ModelSetting, (provider_id, model_id), with_for_update=True)
+    if row is None:
+        row = ModelSetting(provider_id=provider_id, model_id=model_id, manual=False)
+        db.add(row)
+    changed: dict[str, object] = {}
+    for name in sorted(body.model_fields_set):
+        value = getattr(body, name)
+        if value != getattr(row, name):
+            setattr(row, name, value)
+            changed[name] = value
+    if not row.manual and (row.display_name, row.vision, row.reasoning) == (None, None, None):
+        if row in db.new:
+            db.expunge(row)
+        else:
+            await db.delete(row)
+    if changed:
+        _model_audit(
+            db,
+            ctx,
+            AuditAction.PROVIDER_MODEL_UPDATED,
+            provider_id,
+            {"model": model_id, **changed},
+        )
+    await db.commit()
+    return _model_out({m.info.id: m for m in await _models(config)}[model_id])
+
+
+@router.delete("/{provider_id}/models/{model_id:path}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_model(provider_id: str, model_id: str, ctx: Manager, db: DbSession) -> Response:
+    """Remove a model added by hand. Sessions that use it keep its id."""
+    await _load(db, provider_id)
+    await hold_account(db, ctx)
+    row = await db.get(ModelSetting, (provider_id, model_id), with_for_update=True)
+    if row is None or not row.manual:
+        raise _model_not_found()
+    await db.delete(row)
+    _model_audit(db, ctx, AuditAction.PROVIDER_MODEL_REMOVED, provider_id, {"model": model_id})
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/{provider_id}")

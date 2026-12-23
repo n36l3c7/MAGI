@@ -7,6 +7,7 @@ other words must all match the stemmed Italian or English form, through ``messag
 
 Every rule is applied inside the SQL, for the hits and for ``total`` alike:
 
+- only the active variant of a turn is searched;
 - the session is readable by the caller (``session_access.readable_by``), with no
   bypass for any role;
 - a question is always readable inside a readable session (as in the message list);
@@ -120,6 +121,7 @@ def _conditions(
     me = viewer.user_id
     conditions: list[ColumnElement[bool]] = [
         session_access.readable_by(me),
+        Message.active.is_(True),
         or_(
             Message.role == "user",
             and_(

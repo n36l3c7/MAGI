@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from magi.casper.deps import guard_api_key_routes
 from magi.casper.routes import (
     api_keys,
+    attachments,
     audit,
     auth,
     chat_sessions,
@@ -21,6 +22,7 @@ from magi.casper.routes import (
     providers,
     roles,
     search,
+    session_labels,
     session_templates,
     settings,
     share_requests,
@@ -38,8 +40,10 @@ api_router.include_router(users.router)
 api_router.include_router(roles.router)
 api_router.include_router(settings.router)
 api_router.include_router(chat_sessions.router)
+api_router.include_router(session_labels.router)
 api_router.include_router(session_templates.router)
 api_router.include_router(messages.router)
+api_router.include_router(attachments.router)
 api_router.include_router(feedback.router)
 api_router.include_router(evaluation.router)
 api_router.include_router(exports.router)

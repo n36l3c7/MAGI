@@ -184,6 +184,8 @@ class UsagePurpose(enum.StrEnum):
     # Evaluation runs: the answers, and the judge that scores them.
     EVAL_ANSWER = "eval_answer"
     JUDGE = "judge"
+    # The call that verifies a model added by hand.
+    MODEL_CHECK = "model_check"
 
 
 class ModelCallInFlight(Base):
@@ -203,6 +205,26 @@ class ModelCallInFlight(Base):
     purpose: Mapped[str] = mapped_column(String(16), nullable=False)
     max_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ModelSetting(Base):
+    """What an admin said about one model of a provider: that it exists although the
+    provider does not list it (``manual``), and whether it reads images or reasons
+    (NULL: as the provider says)."""
+
+    __tablename__ = "model_settings"
+
+    provider_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("providers.id", ondelete="CASCADE"), primary_key=True
+    )
+    model_id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    manual: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    display_name: Mapped[str | None] = mapped_column(String(200))
+    vision: Mapped[bool | None] = mapped_column(Boolean)
+    reasoning: Mapped[bool | None] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
 
 
 class UsageEvent(Base):
@@ -230,6 +252,8 @@ class UsageEvent(Base):
     )
     input_tokens: Mapped[int | None] = mapped_column(Integer)
     output_tokens: Mapped[int | None] = mapped_column(Integer)
+    # Part of ``output_tokens``, so the cost includes it.
+    reasoning_tokens: Mapped[int | None] = mapped_column(Integer)
     purpose: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=UsagePurpose.ANSWER.value
     )

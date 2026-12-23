@@ -1,10 +1,13 @@
-"""Markdown export of a session, as its reader sees it.
+"""Export of a session, or of one answer, as its reader sees it (Markdown here, Word in
+``magi.orchestrator.docx``, from the same data).
 
 The export is built from the same reader-filtered queries as the message list and the
 sources endpoint (``magi.orchestrator.queries``): an answer withheld from the reader is
-one fixed line, a source the reader cannot read is left out without a trace, and the TLP
-in the header is the strictest over the readable documents in the context of the
-answers the reader may see.
+one fixed line, a source the reader cannot read is left out without a trace. The TLP in the
+header is the strictest over the readable documents in the context of the answers the reader
+may see, what was behind them, and every file attached to the questions. With a withheld
+answer it is RED, whatever that answer used: the true level would tell the reader something
+of documents they may not read, a lower one would be wrong.
 
 Everything written by someone else is untrusted (rule 3): titles and names are escaped
 to one line; questions and answers go through ``untrusted_markdown``, which keeps code
@@ -16,17 +19,19 @@ level 1 to 3. The number of queries does not depend on the number of messages.
 
 import re
 import uuid
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper.models import ChatSession, Message, MessageStatus, User
+from magi.casper.models import Attachment, ChatSession, Message, MessageStatus, User
 from magi.melchior import access
 from magi.melchior.export import inline, iso, strictest_tlp, tlp_label
-from magi.melchior.models import Collection, Document, DocumentVersion
-from magi.orchestrator import queries
+from magi.melchior.models import Collection as DocumentCollection
+from magi.melchior.models import Document, DocumentVersion, Tlp
+from magi.orchestrator import attachments, queries
 from magi.orchestrator.models import MessageContextItem
 from magi.orchestrator.queries import SourceUsage, Viewer
 
@@ -39,11 +44,16 @@ NO_TLP = "none"
 GROUNDING_LABELS = {
     "partial": "Partially based on sources",
     "none": "Not based on sources (model knowledge)",
+    "attachments": "Based on the attached files",
 }
 
 
 class TooLarge(Exception):
     """The session has more messages than ``MAX_MESSAGES``."""
+
+
+class NoSuchAnswer(Exception):
+    """The session has no answer with this id."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +72,8 @@ class ExportMessage:
     message: Message
     author: str | None
     withheld: bool = False
+    # Names of the files a question carries. Never their content.
+    attachments: list[str] = field(default_factory=list)
     sources: list[ExportSource] = field(default_factory=list)
 
 
@@ -73,41 +85,67 @@ class SessionExport:
     exported_at: datetime
     messages: list[ExportMessage]
     tlp: str | None
+    # An answer is withheld from the reader: ``tlp`` is then the strictest there is.
+    withheld: bool
     # None when sources were not asked for.
     usage: list[SourceUsage] | None
+
+
+async def _header(
+    db: AsyncSession,
+    messages: Sequence[Message],
+    withheld: Collection[uuid.UUID],
+    viewer: queries.Viewer,
+) -> str | None:
+    """The TLP of the exported ``messages``; None: they used neither documents nor files."""
+    if withheld:
+        return Tlp.RED.value
+    answers = [m.id for m in messages if m.role == "assistant"]
+    attached = await attachments.of_questions(db, [m.id for m in messages if m.role == "user"])
+    return strictest_tlp(
+        [
+            *(a.tlp for group in attached.values() for a in group),
+            *(await _context_tlps(db, answers, viewer) if answers else ()),
+        ]
+    )
 
 
 async def _context_tlps(
     db: AsyncSession, readable_answers: list[uuid.UUID], viewer: queries.Viewer
 ) -> list[str]:
-    """The header's TLP values: every readable document in the context of an answer the
-    reader may see, pinned or retrieved, cited or not."""
-    return list(
-        (
+    """The header's TLP values: every readable document and every attachment behind an
+    answer the reader may see, cited or not, also when it reached the answer only through
+    the history (an earlier answer that is not in the export)."""
+    used = await queries.provenance_of(db, readable_answers)
+    files = await attachments.provenance_of(db, readable_answers)
+    levels = await attachments.tlps(db, {f for ids in files.values() for f in ids})
+    return [
+        *levels,
+        *(
             await db.execute(
                 select(Document.tlp)
-                .select_from(MessageContextItem)
-                .join(Document, Document.id == MessageContextItem.document_id)
                 .where(
-                    MessageContextItem.message_id.in_(readable_answers),
+                    Document.id.in_({d for ids in used.values() for d in ids}),
                     access.readable_in_sessions(
                         viewer.user_id, include_shared=viewer.include_shared
                     ),
                 )
                 .distinct()
             )
-        ).scalars()
-    )
+        ).scalars(),
+    ]
 
 
-async def header_tlp(db: AsyncSession, chat: ChatSession, viewer: queries.Viewer) -> str | None:
-    """The TLP the Markdown export shows in its header for this reader (None: no
-    document was used), computed by the same rule as ``collect``."""
+async def header_tlp(
+    db: AsyncSession, chat: ChatSession, viewer: queries.Viewer
+) -> tuple[str | None, bool]:
+    """The TLP the export shows in its header for this reader (None: no document or file was
+    used), computed by the same rule as ``collect``, and whether an answer is withheld."""
     rows = (
         (
             await db.execute(
                 select(Message)
-                .where(Message.session_id == chat.id)
+                .where(Message.session_id == chat.id, Message.active)
                 .order_by(Message.seq)
                 .limit(MAX_MESSAGES + 1)
             )
@@ -119,10 +157,7 @@ async def header_tlp(db: AsyncSession, chat: ChatSession, viewer: queries.Viewer
         raise TooLarge
     messages = list(rows)
     withheld = await queries.withheld_answers(db, chat, viewer, messages)
-    readable = [m.id for m in messages if m.role == "assistant" and m.id not in withheld]
-    if not readable:
-        return None
-    return strictest_tlp(await _context_tlps(db, readable, viewer))
+    return await _header(db, messages, withheld, viewer), bool(withheld)
 
 
 async def collect(
@@ -134,12 +169,29 @@ async def collect(
     exported_by: str,
     exported_at: datetime,
     with_sources: bool,
+    answer_id: uuid.UUID | None = None,
 ) -> SessionExport:
+    """The active conversation, or with ``answer_id`` one answer (active or not) and its
+    question."""
+    which: ColumnElement[bool] = Message.active.expression
+    if answer_id is not None:
+        seq = (
+            await db.execute(
+                select(Message.seq).where(
+                    Message.id == answer_id,
+                    Message.session_id == chat.id,
+                    Message.role == "assistant",
+                )
+            )
+        ).scalar_one_or_none()
+        if seq is None:
+            raise NoSuchAnswer
+        which = Message.seq.in_([seq - 1, seq])
     rows = (
         await db.execute(
             select(Message, User.display_name)
             .outerjoin(User, User.id == Message.author_id)
-            .where(Message.session_id == chat.id)
+            .where(Message.session_id == chat.id, which)
             .order_by(Message.seq)
             .limit(MAX_MESSAGES + 1)
         )
@@ -148,13 +200,16 @@ async def collect(
         raise TooLarge
     messages = [m for m, _ in rows]
     withheld = await queries.withheld_answers(db, chat, viewer, messages)
-    items = [ExportMessage(m, name, m.id in withheld) for m, name in rows]
+    attached = await attachments.of_questions(db, [m.id for m in messages if m.role == "user"])
+    items = [
+        ExportMessage(m, name, m.id in withheld, [_file_name(a) for a in attached.get(m.id, [])])
+        for m, name in rows
+    ]
 
     readable_answers = [
         i.message.id for i in items if i.message.role == "assistant" and not i.withheld
     ]
     by_message: dict[uuid.UUID, list[ExportSource]] = {}
-    tlps: list[str] = []
     if readable_answers:
         cited = (
             await db.execute(
@@ -165,12 +220,12 @@ async def collect(
                     MessageContextItem.title,
                     MessageContextItem.reasons,
                     DocumentVersion.number,
-                    Collection.name,
+                    DocumentCollection.name,
                     Document.tlp,
                 )
                 .join(Document, Document.id == MessageContextItem.document_id)
                 .join(DocumentVersion, DocumentVersion.id == MessageContextItem.version_id)
-                .join(Collection, Collection.id == Document.collection_id)
+                .join(DocumentCollection, DocumentCollection.id == Document.collection_id)
                 .where(
                     MessageContextItem.message_id.in_(readable_answers),
                     MessageContextItem.cited.is_(True),
@@ -181,7 +236,6 @@ async def collect(
                 .order_by(MessageContextItem.message_id, MessageContextItem.ordinal)
             )
         ).all()
-        tlps = await _context_tlps(db, readable_answers, viewer)
         seen: set[tuple[uuid.UUID, str]] = set()
         for mid, label, doc_id, title, reasons, number, collection, tlp in cited:
             if (mid, label) in seen:
@@ -195,23 +249,31 @@ async def collect(
         sources.sort(key=lambda s: (int(s.label[1:]) if s.label[1:].isdigit() else 0, s.label))
         item.sources = sources
 
-    usage = await queries.session_sources(db, chat.id, viewer) if with_sources else None
+    usage = None
+    if with_sources and answer_id is None:
+        usage = await queries.session_sources(db, chat.id, viewer)
     return SessionExport(
         chat=chat,
         owner=owner_name,
         exported_by=exported_by,
         exported_at=exported_at,
         messages=items,
-        tlp=strictest_tlp(tlps),
+        tlp=await _header(db, messages, withheld, viewer),
+        withheld=bool(withheld),
         usage=usage,
     )
+
+
+def _file_name(attachment: Attachment) -> str:
+    return attachment.filename + (" (removed)" if attachment.removed else "")
 
 
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _HEADING = re.compile(r"^( {0,3})(#{1,3})(?=[ \t]|$)")
 _SETEXT = re.compile(r"^( {0,3})(=+|-+)[ \t]*$")
-# A ``<`` that could open a tag, with the backslashes before it.
-_HTML_TAG = re.compile(r"(\\*)<(?=[A-Za-z/!?])")
+# A ``<`` that could open a tag, with the backslashes before it: all of them, so that a long
+# run of backslashes is tried once and not from each of them.
+_HTML_TAG = re.compile(r"(?<!\\)(\\*)<(?=[A-Za-z/!?])")
 _TICKS = re.compile(r"`+")
 _LEADING_EMPHASIS = re.compile(r"^( {0,3})([_*])(?=\S)")
 
@@ -343,6 +405,9 @@ def render(export: SessionExport, *, with_sources: bool) -> str:
             who = inline(item.author) if item.author else "?"
             out += [f"## Domanda {turn}", "", f"_{who} · {iso(m.created_at)}_", ""]
             out += _quote(m.content) + [""]
+            if item.attachments:
+                out += ["Allegati:", ""]
+                out += [f"- {inline(name)}" for name in item.attachments] + [""]
             continue
         out += [f"## Risposta {turn}", ""]
         if item.withheld:

@@ -49,7 +49,7 @@ BUDGETS_TARGET_ID = "budgets"
 
 OwnGroup = Literal["day", "model", "purpose"]
 AllGroup = Literal["day", "provider", "model", "user", "purpose"]
-Purpose = Literal["answer", "judge", "summary", "suggestions", "eval_answer"]
+Purpose = Literal["answer", "judge", "summary", "suggestions", "eval_answer", "model_check"]
 UNKNOWN_USER = "unknown"
 
 

@@ -1,7 +1,9 @@
 """Claude adapter on the official ``anthropic`` SDK (async streaming)."""
 
+import base64
 import logging
 from collections.abc import AsyncIterator, Callable
+from typing import Any
 
 import anthropic
 import httpx2
@@ -10,6 +12,7 @@ from anthropic import AsyncAnthropic
 from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reason, provider_error
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.types import (
+    ChatMessage,
     ChatRequest,
     Done,
     HealthStatus,
@@ -30,6 +33,8 @@ KIND = "claude"
 TIMEOUT = anthropic.Timeout(connect=5.0, read=60.0, write=30.0, pool=10.0)
 MAX_RETRIES = 1
 MODELS_PAGE_SIZE = 100
+# The smallest thinking budget the models that need one accept.
+MIN_THINKING_BUDGET = 1024
 
 
 _ERROR_TYPES: dict[str, ProviderErrorKind] = {
@@ -63,6 +68,30 @@ def map_error(exc: BaseException) -> ProviderError:
     return provider_error("unknown")
 
 
+def to_content(message: ChatMessage) -> str | list[dict[str, object]]:
+    """The images first, then the text."""
+    if not message.images:
+        return message.content
+    blocks: list[dict[str, object]] = [
+        {
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image.media_type,
+                "data": base64.b64encode(image.data).decode("ascii"),
+            },
+        }
+        for image in message.images
+    ]
+    return [*blocks, {"type": "text", "text": message.content}]
+
+
+def _supports(capabilities: object, name: str) -> bool | None:
+    """None when the listing does not say: responses are not validated by the client."""
+    supported = getattr(getattr(capabilities, name, None), "supported", None)
+    return supported if isinstance(supported, bool) else None
+
+
 class ClaudeProvider:
     kind = KIND
 
@@ -91,6 +120,8 @@ class ClaudeProvider:
                         id=m.id,
                         display_name=m.display_name or m.id,
                         context_window=m.max_input_tokens,
+                        vision=_supports(m.capabilities, "image_input"),
+                        reasoning=_supports(m.capabilities, "thinking"),
                     )
                 )
         except Exception as exc:
@@ -102,7 +133,7 @@ class ClaudeProvider:
         params: dict[str, object] = {
             "model": request.model,
             "max_tokens": request.max_tokens,
-            "messages": [{"role": m.role, "content": m.content} for m in request.messages],
+            "messages": [{"role": m.role, "content": to_content(m)} for m in request.messages],
         }
         if request.system:
             params["system"] = request.system
@@ -113,9 +144,10 @@ class ClaudeProvider:
 
         input_tokens: int | None = None
         output_tokens: int | None = None
+        reasoning_tokens: int | None = None
         stop_reason: str | None = None
         try:
-            raw = await self._client.messages.create(stream=True, **params)  # type: ignore[call-overload]
+            raw = await self._open(params, request)
             async with raw:
                 async for event in raw:
                     if event.type == "message_start":
@@ -130,12 +162,36 @@ class ClaudeProvider:
                             output_tokens = event.usage.output_tokens
                         if event.usage.input_tokens is not None:
                             input_tokens = event.usage.input_tokens
+                        details = getattr(event.usage, "output_tokens_details", None)
+                        thought = getattr(details, "thinking_tokens", None)
+                        if isinstance(thought, int):
+                            reasoning_tokens = thought
         except Exception as exc:
             log.info("Claude stream failed: %s", type(exc).__name__)
             raise map_error(exc) from None
         if input_tokens is not None or output_tokens is not None:
-            yield Usage(input_tokens, output_tokens)
+            yield Usage(input_tokens, output_tokens, reasoning_tokens)
         yield Done(normalize_stop_reason(stop_reason))
+
+    async def _open(self, params: dict[str, object], request: ChatRequest) -> Any:
+        """Open the stream. With reasoning, ask for adaptive thinking; a model that
+        rejects it (400) takes a budget out of ``max_tokens`` instead, and one that takes
+        neither answers without being asked to think. Thinking blocks are never read, and
+        sampling parameters do not go with thinking."""
+        create = self._client.messages.create
+        if not request.reasoning:
+            return await create(stream=True, **params)  # type: ignore[call-overload]
+        plain = {k: v for k, v in params.items() if k != "extra_body"}
+        budget = max(MIN_THINKING_BUDGET, request.max_tokens // 2)
+        ways: list[dict[str, object]] = [{"type": "adaptive"}]
+        if budget < request.max_tokens:
+            ways.append({"type": "enabled", "budget_tokens": budget})
+        for thinking in ways:
+            try:
+                return await create(stream=True, thinking=thinking, **plain)  # type: ignore[call-overload]
+            except anthropic.BadRequestError:
+                continue
+        return await create(stream=True, **params)  # type: ignore[call-overload]
 
     async def health(self) -> ProviderHealth:
         try:

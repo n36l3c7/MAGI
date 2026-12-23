@@ -64,6 +64,12 @@ def readable_by(user_id: uuid.UUID) -> ColumnElement[bool]:
     )
 
 
+def of_deleted_owner() -> ColumnElement[bool]:
+    """Sessions whose owner was deleted and that nobody took over. It says nothing about
+    reading them: a holder of ``users.delete`` may only delete them."""
+    return ChatSession.owner_id.in_(select(User.id).where(User.deleted_at.is_not(None)))
+
+
 def shared_with(user_id: uuid.UUID) -> ColumnElement[bool]:
     """Sessions of someone else that ``user_id`` may read."""
     return and_(ChatSession.owner_id != user_id, readable_by(user_id))

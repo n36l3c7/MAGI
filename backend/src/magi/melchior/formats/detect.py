@@ -24,6 +24,16 @@ def _load_json(text: str, *, strict: bool) -> Any | None:
         return None
 
 
+def parse_json(data: Any) -> StructuredImport | None:
+    """The parsed import when decoded JSON is STIX or MISP. Raises ``FormatError`` when it
+    breaks a limit."""
+    if stix.looks_like(data):
+        return stix.parse(data)
+    if misp.looks_like(data):
+        return misp.parse(data)
+    return None
+
+
 def detect_and_parse(filename: str, text: str) -> StructuredImport | None:
     """The parsed import when ``text`` is STIX, MISP or an indicator list, else ``None``.
 
@@ -35,11 +45,7 @@ def detect_and_parse(filename: str, text: str) -> StructuredImport | None:
     if ext in (".json", ".txt"):
         data = _load_json(text, strict=ext == ".json")
         if data is not None:
-            if stix.looks_like(data):
-                return stix.parse(data)
-            if misp.looks_like(data):
-                return misp.parse(data)
-            return None
+            return parse_json(data)
     if ext in (".csv", ".txt"):
         return ioc_list.parse(text)
     return None

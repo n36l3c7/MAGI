@@ -3,23 +3,27 @@
 A file lives at ``<data_dir>/originals/<aa>/<bb>/<sha256>``. The path is derived only
 from the SHA-256 of the bytes, never from anything the client sent.
 
+Two kinds of row use a file: an imported document and an attachment of a session.
+Attachments may be large: they are written here piece by piece (``Incoming``).
+
 A file is removed only through ``file_removals``: asked for in the transaction that deletes
-its document, done after the commit and tried again (at start-up, then every hour) until it
-succeeds. While a backup reads the files none is removed (``REMOVALS_LOCK``).
-"""
+its document or attachment, done after the commit and tried again (at start-up, then every hour)
+until it succeeds. While a backup reads the files none is removed (``REMOVALS_LOCK``)."""
 
 import hashlib
 import logging
 import os
 import re
 import tempfile
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
 import anyio.to_thread
-from sqlalchemy import delete, exists, func, literal_column, select
+from sqlalchemy import delete, exists, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from magi.casper.models import Attachment
 from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.melchior.models import Document, FileRemoval
@@ -31,6 +35,11 @@ log = logging.getLogger(__name__)
 REMOVALS_LOCK = "hashtextextended('magi.originals', 0)"
 
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+# Files still being received, inside ``originals`` so that they are moved, not copied.
+_INCOMING = ".incoming"
+# One this old was left by a process that ended while it received it.
+_INCOMING_MAX_AGE_SECONDS = 24 * 3600
 
 
 def sha256_hex(data: bytes) -> str:
@@ -81,8 +90,8 @@ async def ask_removal(db: AsyncSession, paths: Iterable[str]) -> None:
 
 
 async def abandon(db: AsyncSession, stored_path: str) -> None:
-    """Undo the transaction of ``db``, which was to save the document of a file already
-    stored, and have the file removed if nothing uses it. Never raises."""
+    """Undo the transaction of ``db``, which was to save the row of a file already stored, and
+    have the file removed if nothing uses it. Never raises."""
     try:
         await db.rollback()
         await ask_removal(db, [stored_path])
@@ -92,13 +101,14 @@ async def abandon(db: AsyncSession, stored_path: str) -> None:
 
 
 async def run_removals() -> int:
-    """Remove the files waiting for it that no document uses (files are stored by content:
-    another document may have the same). One that cannot be removed now keeps its row and
-    does not hold up the others. Returns how many rows were worked off."""
+    """Remove the files waiting for it that nothing uses (files are stored by content:
+    another document or attachment may have the same). One that cannot be removed now keeps its
+    row and does not hold up the others. Returns how many rows were worked off."""
     async with get_sessionmaker()() as db:
         waiting = list(
             (await db.execute(select(FileRemoval.id).order_by(FileRemoval.id))).scalars()
         )
+    await anyio.to_thread.run_sync(_clean_incoming)
     done = 0
     for removal_id in waiting:
         try:
@@ -119,7 +129,12 @@ async def run_removals() -> int:
                 # An import of the same bytes must not rely on a file about to go.
                 await lock_path(db, path)
                 # access: internal — whether any document at all uses the file; only acted on
-                used = select(exists().where(Document.original_path == path))
+                used = select(
+                    or_(
+                        exists().where(Document.original_path == path),
+                        exists().where(Attachment.stored_path == path),
+                    )
+                )
                 if not (await db.execute(used)).scalar_one():
                     await anyio.to_thread.run_sync(remove, path)
                 await db.execute(delete(FileRemoval).where(FileRemoval.id == removal_id))
@@ -150,3 +165,59 @@ def store(data: bytes) -> tuple[str, str]:
         Path(tmp_name).unlink(missing_ok=True)
         raise
     return digest, stored
+
+
+class Incoming:
+    """A file being received: written and hashed piece by piece, never held in memory.
+    Blocking: call from a worker thread. Ends with ``keep`` or ``discard``."""
+
+    def __init__(self) -> None:
+        folder = _root() / "originals" / _INCOMING
+        folder.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(dir=folder, prefix="upload-")
+        self.path = Path(name)
+        self.size = 0
+        self._handle = os.fdopen(fd, "wb")
+        self._hash = hashlib.sha256()
+
+    def write(self, data: bytes) -> None:
+        self._handle.write(data)
+        self._hash.update(data)
+        self.size += len(data)
+
+    def close(self) -> None:
+        self._handle.close()
+
+    @property
+    def digest(self) -> str:
+        return self._hash.hexdigest()
+
+    def keep(self) -> str:
+        """Move the file to its place, unless it is stored already; its stored path. Hold
+        ``lock_path`` meanwhile."""
+        self.close()
+        stored = relative_path(self.digest)
+        target = _root() / stored
+        if target.exists():
+            self.discard()
+            return stored
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(self.path, target)
+        return stored
+
+    def discard(self) -> None:
+        self.close()
+        self.path.unlink(missing_ok=True)
+
+
+def _clean_incoming() -> None:
+    folder = _root() / "originals" / _INCOMING
+    if not folder.is_dir():
+        return
+    oldest = time.time() - _INCOMING_MAX_AGE_SECONDS
+    for path in folder.iterdir():
+        try:
+            if path.stat().st_mtime < oldest:
+                path.unlink()
+        except OSError:  # in use, or removed by another process
+            continue

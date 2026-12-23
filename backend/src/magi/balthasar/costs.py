@@ -14,11 +14,13 @@ no such row (or whose row is an end marker, NULL prices) has an unknown cost:
 Months are calendar months in UTC.
 """
 
+import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, literal, select
+from sqlalchemy import func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
@@ -33,23 +35,43 @@ def answer_cost() -> ColumnElement[Decimal | None]:
     """SQL expression: the cost of a ``UsageEvent`` row (correlated to ``UsageEvent``) at
     the price valid when the answer was created; NULL when no price is known. Missing
     token counts count as 0."""
+    return _cost_of(UsageEvent, UsageEvent.provider_id)
+
+
+def _cost_of(row: Any, provider_id: Any) -> ColumnElement[Decimal | None]:
     price = aliased(ModelPrice)
     cost = (
-        func.coalesce(UsageEvent.input_tokens, 0) * price.input_per_million
-        + func.coalesce(UsageEvent.output_tokens, 0) * price.output_per_million
+        func.coalesce(row.input_tokens, 0) * price.input_per_million
+        + func.coalesce(row.output_tokens, 0) * price.output_per_million
     ) / literal(TOKENS_PER_UNIT)
     return (
         select(cost)
         .where(
-            price.provider_id == UsageEvent.provider_id,
-            price.model == UsageEvent.model,
-            price.valid_from <= UsageEvent.created_at,
+            price.provider_id == provider_id,
+            price.model == row.model,
+            price.valid_from <= row.created_at,
         )
         .order_by(price.valid_from.desc())
         .limit(1)
-        .correlate(UsageEvent)
+        .correlate(row)
         .scalar_subquery()
     )
+
+
+async def message_costs(
+    db: AsyncSession, message_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, Decimal]:
+    """The cost of each answer itself (not of the calls around it), by the rule of
+    ``answer_cost``. One without tokens or a known price is absent."""
+    if not message_ids:
+        return {}
+    rows = await db.execute(
+        select(Message.id, _cost_of(Message, Message.provider)).where(
+            Message.id.in_(list(message_ids)),
+            or_(Message.input_tokens.is_not(None), Message.output_tokens.is_not(None)),
+        )
+    )
+    return {row[0]: Decimal(row[1]) for row in rows.all() if row[1] is not None}
 
 
 def month_start(now: datetime) -> datetime:

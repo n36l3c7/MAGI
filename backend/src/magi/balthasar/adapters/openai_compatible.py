@@ -3,9 +3,10 @@
 The official OpenAI adapter reuses this class with a fixed base URL.
 """
 
+import base64
 import logging
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, Final
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx2
@@ -16,6 +17,7 @@ from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reas
 from magi.balthasar.adapters._reasoning import ReasoningStripper
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.types import (
+    ChatMessage,
     ChatRequest,
     Done,
     HealthStatus,
@@ -41,6 +43,8 @@ MAX_RETRIES = 1
 # models answer with an unopened reasoning block. Servers that reject it get the request
 # again without it.
 NO_REASONING = {"reasoning_effort": "none"}
+# A value every reasoning model of the hosted API accepts.
+REASONING: Final = {"reasoning_effort": "high"}
 
 
 def normalize_base_url(url: str) -> str:
@@ -60,6 +64,23 @@ def map_error(exc: BaseException) -> ProviderError:
     if isinstance(exc, openai.APIConnectionError):  # includes timeouts
         return provider_error("unavailable")
     return provider_error("unknown")
+
+
+def to_content(message: ChatMessage) -> str | list[dict[str, object]]:
+    """The images first, then the text. ``detail`` bounds what an image costs (see
+    ``magi.balthasar.images``)."""
+    if not message.images:
+        return message.content
+    parts: list[dict[str, object]] = []
+    for image in message.images:
+        data = base64.b64encode(image.data).decode("ascii")
+        parts.append(
+            {
+                "type": "image_url",
+                "image_url": {"url": f"data:{image.media_type};base64,{data}", "detail": "high"},
+            }
+        )
+    return [*parts, {"type": "text", "text": message.content}]
 
 
 class OpenAICompatibleProvider:
@@ -108,10 +129,10 @@ class OpenAICompatibleProvider:
             raise map_error(exc) from None
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
-        messages: list[dict[str, str]] = []
+        messages: list[dict[str, object]] = []
         if request.system:
             messages.append({"role": "system", "content": request.system})
-        messages.extend({"role": m.role, "content": m.content} for m in request.messages)
+        messages.extend({"role": m.role, "content": to_content(m)} for m in request.messages)
         params: dict[str, object] = {
             "model": request.model,
             "messages": messages,
@@ -124,13 +145,20 @@ class OpenAICompatibleProvider:
 
         usage: Usage | None = None
         finish_reason: str | None = None
-        stripper = ReasoningStripper() if self._strip_reasoning else None
+        # Reasoning text is never passed on: a server asked to reason is always filtered.
+        local_reasoning = request.reasoning and self.kind == KIND
+        stripper = ReasoningStripper() if self._strip_reasoning or local_reasoning else None
         try:
-            raw = await self._open(params)
+            raw = await self._open(params, request.reasoning)
             async with raw:
                 async for chunk in raw:
                     if chunk.usage is not None:
-                        usage = Usage(chunk.usage.prompt_tokens, chunk.usage.completion_tokens)
+                        details = chunk.usage.completion_tokens_details
+                        usage = Usage(
+                            chunk.usage.prompt_tokens,
+                            chunk.usage.completion_tokens,
+                            details.reasoning_tokens if details else None,
+                        )
                     for choice in chunk.choices:
                         if choice.delta.content:
                             if stripper is None:
@@ -152,13 +180,17 @@ class OpenAICompatibleProvider:
             yield usage
         yield Done(normalize_stop_reason(finish_reason))
 
-    async def _open(self, params: dict[str, object]) -> Any:
-        """Open the stream; with ``strip_reasoning`` first ask for no reasoning, and on a
-        rejection (400 or 422) ask again without that option."""
-        if not self._strip_reasoning:
+    async def _open(self, params: dict[str, object], reasoning: bool = False) -> Any:
+        """Open the stream. With ``reasoning`` ask for it; else with ``strip_reasoning``
+        ask for none. On a rejection (400 or 422) ask again without the option."""
+        if reasoning:
+            option = REASONING
+        elif self._strip_reasoning:
+            option = NO_REASONING
+        else:
             return await self._client.chat.completions.create(**params)  # type: ignore[call-overload]
         try:
-            return await self._client.chat.completions.create(**params, **NO_REASONING)  # type: ignore[call-overload]
+            return await self._client.chat.completions.create(**params, **option)  # type: ignore[call-overload]
         except openai.APIStatusError as exc:
             if exc.status_code not in (400, 422):
                 raise

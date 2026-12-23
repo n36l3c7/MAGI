@@ -287,7 +287,7 @@ def answer_not_withheld(viewer: Viewer) -> ColumnElement[bool]:
         .where(
             question.session_id == Message.session_id,
             question.seq == Message.seq - 1,
-            question.author_id == ChatSession.owner_id,
+            store.asked_by(question) == ChatSession.owner_id,
         )
         .correlate(Message, ChatSession)
     )
@@ -376,8 +376,9 @@ async def personal_source_count(
     db: AsyncSession, session_id: uuid.UUID, owner_id: uuid.UUID
 ) -> int:
     """Personal documents of the session owner held by the saved contexts of the
-    session. Documents of other authors that became personal since are not counted:
-    their existence is not the owner's to know."""
+    session, variants that are not active included: whoever joins can read them.
+    Documents of other authors that became personal since are not counted: their
+    existence is not the owner's to know."""
     return int(
         (
             await db.execute(
@@ -415,6 +416,9 @@ def viewer_composition(
     # The session's own instructions, which every reader of the session sees.
     template = int(saved.get("template_instructions", 0))
     question = int(saved.get("question", 0))
+    # Attachments are seen by whoever reads the session; how much of them went with an
+    # answer (its history included) is for whoever may read it.
+    attached = 0 if answer_withheld else int(saved.get("attachments", 0))
     return {
         "instructions": instructions,
         "template_instructions": template,
@@ -423,7 +427,15 @@ def viewer_composition(
         "summary": summary,
         "history": history,
         "question": question,
-        "total": instructions + template + pinned + retrieved + summary + history + question,
+        **({"attachments": attached} if attached else {}),
+        "total": instructions
+        + template
+        + pinned
+        + retrieved
+        + summary
+        + history
+        + question
+        + attached,
         "history_pairs": 0 if answer_withheld else int(saved.get("history_pairs", 0)),
     }
 
@@ -480,6 +492,7 @@ async def session_sources(
             .join(Document, Document.id == MessageContextItem.document_id)
             .where(
                 Message.session_id == session_id,
+                Message.active,
                 _readable(viewer),
                 answer_not_withheld(viewer),
             )

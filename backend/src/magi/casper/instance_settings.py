@@ -70,6 +70,8 @@ _GROUPS: dict[str, str] = {
     "rerank_model": "search",
     "rerank_top_n": "search",
     "max_upload_mb": "uploads",
+    "max_attachment_mb": "uploads",
+    "max_unsent_attachment_gb": "uploads",
     "ocr_enabled": "uploads",
     "ocr_max_pages": "uploads",
     "ocr_timeout_seconds": "uploads",
@@ -83,6 +85,7 @@ _GROUPS: dict[str, str] = {
     "model_knowledge_default": "chat",
     "chat_max_tokens": "chat",
     "suggestions_enabled": "chat",
+    "answer_language": "chat",
     "history_summary_enabled": "chat",
     "eval_judge_provider": "evaluation",
     "eval_judge_model": "evaluation",
@@ -97,7 +100,10 @@ EDITABLE_MIN: dict[str, int] = {"draft_min_interval_ms": 50}
 
 # Keys whose own validator allows "off", or else at least a minimum: (off, minimum), as
 # the metadata states them.
-_OFF_OR_AT_LEAST: dict[str, tuple[int, int]] = {"ocr_memory_mb": (0, OCR_MEMORY_MIN_MB)}
+_OFF_OR_AT_LEAST: dict[str, tuple[int, int]] = {
+    "ocr_memory_mb": (0, OCR_MEMORY_MIN_MB),
+    "max_unsent_attachment_gb": (0, 1),
+}
 
 # Groups of the read-only settings, by name or prefix.
 _READONLY_GROUPS: tuple[tuple[str, str], ...] = (
@@ -111,6 +117,8 @@ _READONLY_GROUPS: tuple[tuple[str, str], ...] = (
     ("ollama_", "providers"),
     ("google_", "providers"),
     ("chat_", "chat"),
+    ("unsent_attachment_hours", "uploads"),
+    ("attachment_", "uploads"),
     ("live_", "live"),
     ("embed", "embeddings"),
     ("model_cache_dir", "embeddings"),
@@ -140,7 +148,7 @@ def _kind(field: FieldInfo) -> SettingType:
         return "int"
     if annotation is float:
         return "float"
-    if annotation is str:
+    if annotation is str or get_origin(annotation) is Literal:
         return "string"
     raise TypeError(f"Setting {field} has no editable type")  # pragma: no cover
 
@@ -163,7 +171,10 @@ def _build() -> dict[str, Spec]:
         off = None
         if key in _OFF_OR_AT_LEAST:
             off, low = _OFF_OR_AT_LEAST[key]
-        specs[key] = Spec(key, group, kind, low, high, None, adapter, off)
+        choices = None
+        if get_origin(field.annotation) is Literal:
+            choices = get_args(field.annotation)
+        specs[key] = Spec(key, group, kind, low, high, choices, adapter, off)
     return specs
 
 
