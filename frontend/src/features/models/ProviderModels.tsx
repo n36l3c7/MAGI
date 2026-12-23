@@ -1,12 +1,26 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useId, useState } from 'react';
 import { isApiError } from '../../api/errors';
 import { queryKeys } from '../../api/keys';
-import { providersApi } from '../../api/resources';
+import { providerModelsApi, providersApi } from '../../api/resources';
 import type { Provider } from '../../api/types';
-import { Button, ContextMenu, Icon, Skeleton, useContextMenu, useToast } from '../../components';
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  ContextMenu,
+  Icon,
+  Menu,
+  Skeleton,
+  useContextMenu,
+  useToast,
+  type MenuItem,
+} from '../../components';
 import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
+import { modelsErrorMessage } from './messages';
+import { ModelDialog, type ModelTarget } from './ModelDialog';
 import styles from './Models.module.css';
 
 /** Models of one provider, asked of the provider only while `wanted`. */
@@ -25,15 +39,31 @@ interface ProviderModelsProps {
   open: boolean;
   onToggle: () => void;
   query: ReturnType<typeof useProviderModels>;
+  /** `providers.manage`: add models, override capabilities, delete the manual ones. */
+  canManage: boolean;
 }
 
 type Model = NonNullable<ReturnType<typeof useProviderModels>['data']>[number];
 
-export function ProviderModels({ provider, open, onToggle, query }: ProviderModelsProps) {
+export function ProviderModels({
+  provider,
+  open,
+  onToggle,
+  query,
+  canManage,
+}: ProviderModelsProps) {
   const regionId = useId();
   const toast = useToast();
   const menu = useContextMenu<Model>();
   const unusable = isApiError(query.error) && query.error.status === 409;
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState<ModelTarget>(null);
+  const [deleting, setDeleting] = useState<Model | null>(null);
+  const remove = useMutation({
+    mutationFn: (model: Model) => providerModelsApi.remove(provider.id, model.id),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.providerModels(provider.id) }),
+  });
 
   const copy = async (model: Model) => {
     try {
@@ -43,6 +73,24 @@ export function ProviderModels({ provider, open, onToggle, query }: ProviderMode
       toast.show(t('models.menu.copyFailed'));
     }
   };
+
+  const items = (model: Model): MenuItem[] => [
+    { id: 'copy', label: t('models.menu.copyId'), onSelect: () => void copy(model) },
+    ...(canManage
+      ? [{ id: 'edit', label: t('common.edit'), onSelect: () => setEditing({ model }) }]
+      : []),
+    ...(canManage && model.manual
+      ? [
+          {
+            id: 'delete',
+            label: t('common.delete'),
+            separated: true,
+            danger: true,
+            onSelect: () => setDeleting(model),
+          },
+        ]
+      : []),
+  ];
 
   return (
     <div className={styles.models}>
@@ -74,6 +122,13 @@ export function ProviderModels({ provider, open, onToggle, query }: ProviderMode
               )}
             </div>
           ) : null}
+          {canManage && !unusable ? (
+            <div className={styles.row}>
+              <Button size="sm" onClick={() => setEditing({})}>
+                <Icon name="plus" size={14} /> {t('models.manual.add')}
+              </Button>
+            </div>
+          ) : null}
           {query.data && query.data.length === 0 ? <p>{t('models.models.empty')}</p> : null}
           {query.data && query.data.length > 0 ? (
             <ul
@@ -94,18 +149,43 @@ export function ProviderModels({ provider, open, onToggle, query }: ProviderMode
                       · {t('models.models.context', { tokens: formatNumber(model.context_window) })}
                     </span>
                   ) : null}
+                  <span className={styles.caps}>
+                    {model.manual ? <Badge tone="solid">{t('models.manual.mark')}</Badge> : null}
+                    {model.vision ? <Badge>{t('models.manual.visionMark')}</Badge> : null}
+                    {model.reasoning ? <Badge>{t('models.manual.reasoningMark')}</Badge> : null}
+                  </span>
+                  {canManage ? (
+                    <div className={styles.modelActions}>
+                      <Menu
+                        label={t('models.manual.actionsFor', { name: model.id })}
+                        trigger={<Icon name="more" size={20} />}
+                        alignEnd
+                        items={items(model)}
+                      />
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ul>
           ) : null}
-          <ContextMenu
-            menu={menu}
-            label={t('models.menu.model')}
-            items={(model) => [
-              { id: 'copy', label: t('models.menu.copyId'), onSelect: () => void copy(model) },
-            ]}
-          />
+          <ContextMenu menu={menu} label={t('models.menu.model')} items={items} />
         </div>
+      ) : null}
+      <ModelDialog providerId={provider.id} target={editing} onClose={() => setEditing(null)} />
+      {deleting ? (
+        <ConfirmDialog
+          title={t('models.manual.deleteTitle')}
+          objectName={deleting.id}
+          confirmLabel={t('common.delete')}
+          danger
+          onClose={() => setDeleting(null)}
+          onConfirm={async () => {
+            await remove.mutateAsync(deleting);
+          }}
+          errorMessage={modelsErrorMessage}
+        >
+          <p>{t('models.manual.deleteBody')}</p>
+        </ConfirmDialog>
       ) : null}
     </div>
   );

@@ -15,9 +15,12 @@ const RECENT = 8;
 const PARAMS: SessionListParams = {
   scope: 'all',
   include_archived: false,
+  pinned: false,
   limit: RECENT,
   offset: 0,
 };
+/** Every pinned session, up to the server's page size the sidebar can take. */
+const PINNED: SessionListParams = { ...PARAMS, pinned: true, limit: 50 };
 
 /** The latest sessions in the sidebar, with the same context menu as the list rows. */
 export function RecentSessions() {
@@ -27,20 +30,29 @@ export function RecentSessions() {
     queryKey: queryKeys.sessionList(PARAMS),
     queryFn: ({ signal }) => sessionsApi.list(PARAMS, { signal }),
   });
+  const pinned = useQuery({
+    queryKey: queryKeys.sessionList(PINNED),
+    queryFn: ({ signal }) => sessionsApi.list(PINNED, { signal }),
+  });
+  const row = (session: ChatSession) => (
+    <li key={session.id} {...menu.bind(session)}>
+      <SidebarSlotLink to={sessionPath(session.id)} anyQuery>
+        <span className={styles.slotDate} aria-hidden="true">
+          {formatShortStamp(session.updated_at)}
+        </span>
+        <span>{session.title}</span>
+      </SidebarSlotLink>
+    </li>
+  );
+  const pinnedRows = pinned.data?.items ?? [];
   return (
     <>
+      <SidebarSlot label={t('sessions.labels.pinnedSection')} hidden={pinnedRows.length === 0}>
+        <SidebarSlotList>{pinnedRows.map(row)}</SidebarSlotList>
+      </SidebarSlot>
       <SidebarSlot label={t('sessions.recent.title')}>
         <SidebarSlotList>
-          {(recent.data?.items ?? []).map((session) => (
-            <li key={session.id} {...menu.bind(session)}>
-              <SidebarSlotLink to={sessionPath(session.id)} anyQuery>
-                <span className={styles.slotDate} aria-hidden="true">
-                  {formatShortStamp(session.updated_at)}
-                </span>
-                <span>{session.title}</span>
-              </SidebarSlotLink>
-            </li>
-          ))}
+          {(recent.data?.items ?? []).map(row)}
           <li>
             <SidebarSlotLink to={paths.sessionTemplates} anyQuery>
               {t('teamwork.templates.title')}

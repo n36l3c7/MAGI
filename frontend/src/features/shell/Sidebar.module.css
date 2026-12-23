@@ -380,3 +380,7 @@
     transition: none;
   }
 }
+
+.slotSection[hidden] {
+  display: none;
+}

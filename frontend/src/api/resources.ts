@@ -53,7 +53,10 @@ import type {
   PageParams,
   PermissionOut,
   Provider,
+  OwnerlessSession,
   ProviderModel,
+  ProviderModelAdd,
+  ProviderModelPatch,
   ProviderPatch,
   ProviderTestResult,
   RelatedDocuments,
@@ -65,6 +68,7 @@ import type {
   SearchRequest,
   SearchResponse,
   SecuritySettings,
+  SessionLabel,
   SessionListParams,
   SessionMember,
   SessionSearchPage,
@@ -97,6 +101,29 @@ export const providersApi = {
   update: (id: string, body: ProviderPatch) =>
     api.patch<Provider>(`/providers/${encodeURIComponent(id)}`, body),
   test: (id: string) => api.post<ProviderTestResult>(`/providers/${encodeURIComponent(id)}/test`),
+};
+
+const modelPath = (providerId: string, modelId: string) =>
+  `/providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}`;
+
+/** Models added by hand and capability overrides (`providers.manage`). */
+export const providerModelsApi = {
+  add: (providerId: string, body: ProviderModelAdd) =>
+    api.post<ProviderModel>(`/providers/${encodeURIComponent(providerId)}/models`, body),
+  update: (providerId: string, modelId: string, body: ProviderModelPatch) =>
+    api.patch<ProviderModel>(modelPath(providerId, modelId), body),
+  remove: (providerId: string, modelId: string) => api.delete(modelPath(providerId, modelId)),
+};
+
+// --- personal labels and pins -----------------------------------------------------------
+export const labelsApi = {
+  list: (o?: Signal) => api.get<SessionLabel[]>('/session-labels', undefined, withSignal(o)),
+  create: (name: string) => api.post<SessionLabel>('/session-labels', { name }),
+  rename: (id: Uuid, name: string) => api.patch<SessionLabel>(`/session-labels/${id}`, { name }),
+  remove: (id: Uuid) => api.delete(`/session-labels/${id}`),
+  attach: (id: Uuid, sessionId: Uuid) =>
+    api.put<void>(`/session-labels/${id}/sessions/${sessionId}`),
+  detach: (id: Uuid, sessionId: Uuid) => api.delete(`/session-labels/${id}/sessions/${sessionId}`),
 };
 
 // --- collections ------------------------------------------------------------------------
@@ -180,6 +207,11 @@ export const sessionsApi = {
   create: (body: ChatSessionCreate) => api.post<ChatSession>('/sessions', body),
   update: (id: Uuid, body: ChatSessionUpdate) => api.patch<ChatSession>(`/sessions/${id}`, body),
   remove: (id: Uuid) => api.delete(`/sessions/${id}`),
+  pin: (id: Uuid) => api.put<void>(`/sessions/${id}/pin`),
+  unpin: (id: Uuid) => api.delete(`/sessions/${id}/pin`),
+  /** Archived sessions of deleted users that nobody took over (`users.delete`). */
+  ownerless: (params: PageParams = {}, o?: Signal) =>
+    api.get<Page<OwnerlessSession>>('/sessions/ownerless', { ...params }, withSignal(o)),
   /** Sending a message is streamed: use `streamMessage` from `api/sse`. */
   messages: (id: Uuid, params: PageParams = {}, o?: Signal) =>
     api.get<Page<Message>>(`/sessions/${id}/messages`, { ...params }, withSignal(o)),
@@ -205,6 +237,11 @@ export const sessionsApi = {
       undefined,
       withSignal(o),
     ),
+  /** Every question and answer of the turn of a message, oldest first. */
+  variants: (id: Uuid, messageId: Uuid, o?: Signal) =>
+    api.get<Message[]>(`/sessions/${id}/messages/${messageId}/variants`, undefined, withSignal(o)),
+  activate: (id: Uuid, answerId: Uuid) =>
+    api.post<Message[]>(`/sessions/${id}/messages/${answerId}/activate`),
   saveAsDocument: (id: Uuid, body: SaveAsDocumentBody) =>
     api.post<DocumentSummary>(`/sessions/${id}/save-as-document`, body),
   // Collaboration: members, draft, floor, stop.
@@ -355,4 +392,5 @@ export const evaluationApi = {
   run: (id: Uuid, o?: Signal) =>
     api.get<EvalRun>(`/evaluation/runs/${id}`, undefined, withSignal(o)),
   createRun: (body: EvalRunCreate) => api.post<EvalRun>('/evaluation/runs', body),
+  removeRun: (id: Uuid) => api.delete(`/evaluation/runs/${id}`),
 };

@@ -16,6 +16,7 @@ export const qualityStrings = {
     sourced: 'Con fonti',
     partial: 'Fonti parziali',
     none: 'Senza fonti',
+    attachments: 'Dagli allegati',
     unknown: '—',
   },
   errors: {
@@ -193,6 +194,10 @@ export const qualityStrings = {
   runs: {
     tableCaption: 'Esecuzioni della valutazione',
     empty: 'Non ci sono ancora esecuzioni.',
+    deleteNamed: 'Elimina {name}',
+    deleteTitle: 'Eliminare l’esecuzione?',
+    deleteBody: 'L’esecuzione e i suoi risultati verranno eliminati. I casi restano.',
+    deleteRunning: 'L’esecuzione è in corso: si può eliminare quando è finita.',
     new: 'Nuova esecuzione',
     modes: { retrieval: 'Solo ricerca', answer: 'Risposte' },
     compareSelected: 'Confronta ({count} di 2)',
@@ -244,6 +249,7 @@ export const qualityStrings = {
       start: 'Avvia',
     },
     columns: {
+      actions: 'Azioni',
       date: 'Data',
       label: 'Etichetta',
       status: 'Stato',

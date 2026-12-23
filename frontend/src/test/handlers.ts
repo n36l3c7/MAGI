@@ -29,6 +29,7 @@ export const handlers = [
   http.get('/api/v1/documents/review-counts', () =>
     HttpResponse.json({ due: 0, overdue: 0, none: 0 }),
   ),
+  http.get('/api/v1/session-labels', () => HttpResponse.json([])),
   http.get('/api/v1/session-templates', () =>
     HttpResponse.json({ items: [], total: 0, limit: 50, offset: 0 }),
   ),

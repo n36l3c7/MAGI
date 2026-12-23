@@ -59,6 +59,13 @@ export function ShareDialog({ open, onClose, session }: Props) {
   const toast = useToast();
   const [error, setError] = useState<string | null>(null);
   const [ack, setAck] = useState<{ action: Action; count: number | null } | null>(null);
+  // The files that become visible with the first share, asked about before it.
+  const [reveal, setReveal] = useState<{
+    action: Action;
+    total: number;
+    inactive: number;
+  } | null>(null);
+  const [checking, setChecking] = useState(false);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [newLevel, setNewLevel] = useState<MemberLevel>('read');
@@ -129,14 +136,32 @@ export function ShareDialog({ open, onClose, session }: Props) {
     onError: (failure) => setError(apiErrorText(failure)),
   });
 
-  const run = (action: Action) => {
+  const run = async (action: Action) => {
     setError(null);
+    const opens = action.kind === 'member' || action.access !== 'none';
+    if (session.visibility === 'private' && opens) {
+      setChecking(true);
+      try {
+        // Read now: the list of sessions does not count the files.
+        const fresh = await sessionsApi.get(session.id);
+        const total = fresh.attachment_count ?? 0;
+        if (total > 0) {
+          setReveal({ action, total, inactive: fresh.attachment_inactive_count ?? 0 });
+          return;
+        }
+      } catch (failure) {
+        setError(apiErrorText(failure));
+        return;
+      } finally {
+        setChecking(false);
+      }
+    }
     apply.mutate({ action, acknowledge: false });
   };
 
   const memberIds = new Set((members.data ?? []).map((m) => m.user_id));
   const available = (candidates.data?.items ?? []).filter((c) => !memberIds.has(c.id));
-  const busy = apply.isPending || remove.isPending;
+  const busy = checking || apply.isPending || remove.isPending;
 
   /** Same actions as the row's select and button, from the context menu. */
   const memberItems = (member: SessionMember): MenuItem[] => [
@@ -147,7 +172,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
         label: t('sessions.share.setLevel', { level: t(`sessions.share.levelOptions.${level}`) }),
         disabled: busy,
         onSelect: () =>
-          run({
+          void run({
             kind: 'member',
             userId: member.user_id,
             name: nameOf(member),
@@ -168,7 +193,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
   return (
     <>
       <Dialog
-        open={open && ack === null}
+        open={open && ack === null && reveal === null}
         onClose={onClose}
         title={t('sessions.share.title')}
         variant="wide"
@@ -181,7 +206,9 @@ export function ShareDialog({ open, onClose, session }: Props) {
             value={session.team_access}
             disabled={busy}
             options={teamOptions()}
-            onChange={(event) => run({ kind: 'team', access: event.target.value as TeamAccess })}
+            onChange={(event) =>
+              void run({ kind: 'team', access: event.target.value as TeamAccess })
+            }
           />
 
           <section className={styles.section} aria-labelledby="share-people">
@@ -219,7 +246,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
                       disabled={busy}
                       options={levelOptions()}
                       onChange={(event) =>
-                        run({
+                        void run({
                           kind: 'member',
                           userId: member.user_id,
                           name: nameOf(member),
@@ -275,7 +302,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
                       disabled={busy}
                       aria-label={t('sessions.share.addFor', { name: candidate.display_name })}
                       onClick={() =>
-                        run({
+                        void run({
                           kind: 'member',
                           userId: candidate.id,
                           name: candidate.display_name,
@@ -295,6 +322,40 @@ export function ShareDialog({ open, onClose, session }: Props) {
           <FormError>{error}</FormError>
         </div>
         <ContextMenu menu={memberMenu} label={t('sessions.share.memberMenu')} items={memberItems} />
+      </Dialog>
+
+      <Dialog
+        open={open && reveal !== null}
+        onClose={() => setReveal(null)}
+        title={t('sessions.share.filesTitle')}
+        footer={
+          <>
+            <Button onClick={() => setReveal(null)}>{t('common.cancel')}</Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                if (!reveal) return;
+                setReveal(null);
+                apply.mutate({ action: reveal.action, acknowledge: false });
+              }}
+            >
+              {t('sessions.share.ackConfirm')}
+            </Button>
+          </>
+        }
+      >
+        {reveal ? (
+          <div className={styles.body}>
+            <p>
+              {reveal.total === 1
+                ? t('sessions.share.filesOne')
+                : t('sessions.share.filesMany', { count: reveal.total })}
+            </p>
+            {reveal.inactive > 0 ? (
+              <p>{t('sessions.share.filesInactive', { count: reveal.inactive })}</p>
+            ) : null}
+          </div>
+        ) : null}
       </Dialog>
 
       <Dialog

@@ -172,3 +172,13 @@
 .swatch[data-part='summary'] {
   --level: #8fd8cc;
 }
+
+.segment[data-part='personal_instructions'],
+.swatch[data-part='personal_instructions'] {
+  --level: #ffc58a;
+}
+
+.segment[data-part='attachments'],
+.swatch[data-part='attachments'] {
+  --level: #8a8a8a;
+}

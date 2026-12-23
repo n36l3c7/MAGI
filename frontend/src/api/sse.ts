@@ -113,6 +113,8 @@ export interface StreamCallbacks {
   onDone?: (event: DoneEvent) => void;
   /** An `error` event from the server, or `interrupted` when the stream ended without a result. */
   onError?: (error: StreamError) => void;
+  /** The server accepted the request: the stream is open. */
+  onAccepted?: () => void;
 }
 
 function parseJson(text: string): unknown {
@@ -125,27 +127,45 @@ function parseJson(text: string): unknown {
 
 /**
  * Sends a message and streams the answer (`POST /sessions/{id}/messages`).
- *
- * Resolves when the stream ends. HTTP errors (409 `stream_in_progress`, 429
- * `too_many_streams`, ...) reject with an ApiError before any callback runs. An abort
- * resolves quietly without calling `onError`.
+ * `attachmentIds` are the sender's uploaded files that go with it.
  */
 export async function streamMessage(
   sessionId: string,
   content: string,
   callbacks: StreamCallbacks = {},
+  attachmentIds: readonly string[] = [],
 ): Promise<void> {
-  const { signal, onPhase, onDelta, onReset, onDone, onError } = callbacks;
+  await streamTurn(
+    `/sessions/${encodeURIComponent(sessionId)}/messages`,
+    { content, ...(attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}) },
+    callbacks,
+  );
+}
+
+/**
+ * Streams an answer: a new question, or a variant of the last turn (`.../regenerate`,
+ * `.../edit`, `.../compare`).
+ *
+ * Resolves when the stream ends. HTTP errors (409 `stream_in_progress`, 429
+ * `too_many_streams`, ...) reject with an ApiError before any callback runs. An abort
+ * resolves quietly without calling `onError`.
+ */
+export async function streamTurn(
+  path: string,
+  body: unknown,
+  callbacks: StreamCallbacks = {},
+): Promise<void> {
+  const { signal, onPhase, onDelta, onReset, onDone, onError, onAccepted } = callbacks;
   let response: Response;
   try {
-    response = await fetch(`${API_BASE}/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    response = await fetch(`${API_BASE}${path}`, {
       method: 'POST',
       headers: {
         Accept: 'text/event-stream',
         'Content-Type': 'application/json',
         ...baseHeaders('POST'),
       },
-      body: JSON.stringify({ content }),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       credentials: 'same-origin',
       cache: 'no-store',
       signal: signal ?? null,
@@ -166,6 +186,7 @@ export async function streamMessage(
       'The response is not an event stream',
     );
   }
+  onAccepted?.();
 
   let finished = false;
   const finish = (action: () => void) => {

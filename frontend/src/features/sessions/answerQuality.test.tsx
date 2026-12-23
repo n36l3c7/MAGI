@@ -300,9 +300,12 @@ describe('answer feedback', () => {
     expect(labels).toEqual([
       'Copia il testo',
       'Mostra il contesto',
+      'Esporta risposta…',
       'Segna come utile',
       'Segna come non utile…',
       'Rimuovi il riscontro',
+      'Rigenera',
+      'Confronta con…',
     ]);
     await user.click(within(menu).getByRole('menuitem', { name: 'Rimuovi il riscontro' }));
     await waitFor(() => expect(calls[0]?.method).toBe('DELETE'));

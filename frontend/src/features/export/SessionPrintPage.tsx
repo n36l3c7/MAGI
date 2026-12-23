@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { exportsApi } from '../../api/exports';
 import { isApiError } from '../../api/errors';
@@ -13,7 +13,7 @@ import { personName } from '../../lib/person';
 import styles from './Print.module.css';
 import { PrintFrame, PrintStatus } from './PrintFrame';
 
-function MessageBlock({ message }: { message: Message }) {
+function MessageBlock({ message, sources }: { message: Message; sources: boolean }) {
   if (message.role === 'user') {
     return (
       <li className={styles.message}>
@@ -39,7 +39,7 @@ function MessageBlock({ message }: { message: Message }) {
       ) : (
         <>
           {message.content.trim() ? <Markdown>{message.content}</Markdown> : null}
-          {message.citations.length > 0 ? (
+          {sources && message.citations.length > 0 ? (
             <>
               <p className={styles.sourcesTitle}>{t('exports.printPage.sources')}</p>
               <ul className={styles.sources}>
@@ -66,6 +66,10 @@ export function SessionPrintPage() {
   const { id = '' } = useParams();
   const session = useChatSession(id);
   const messages = useMessages(id);
+  // `?risposta=` prints one answer with its question; `?fonti=0` leaves the sources out.
+  const [query] = useSearchParams();
+  const answerId = query.get('risposta');
+  const withSources = query.get('fonti') !== '0';
 
   // The banner is the export's own: same value as the Markdown file, from the server.
   const meta = useQuery({
@@ -95,6 +99,14 @@ export function SessionPrintPage() {
   }
 
   const { data } = session;
+  let printed = messages.data;
+  if (answerId) {
+    const at = printed.findIndex((m) => m.id === answerId && m.role === 'assistant');
+    if (at < 0) {
+      return <PrintStatus alert>{t('exports.printPage.answerNotFound')}</PrintStatus>;
+    }
+    printed = printed.slice(printed[at - 1]?.role === 'user' ? at - 1 : at, at + 1);
+  }
   return (
     <PrintFrame
       title={data.title}
@@ -109,12 +121,12 @@ export function SessionPrintPage() {
         { label: t('exports.printPage.date'), value: formatDateTime(data.created_at) },
       ]}
     >
-      {messages.data.length === 0 ? (
+      {printed.length === 0 ? (
         <p>{t('exports.printPage.emptySession')}</p>
       ) : (
         <ol className={styles.thread} aria-label={data.title}>
-          {messages.data.map((message) => (
-            <MessageBlock key={message.id} message={message} />
+          {printed.map((message) => (
+            <MessageBlock key={message.id} message={message} sources={withSources} />
           ))}
         </ol>
       )}

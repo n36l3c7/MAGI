@@ -1,4 +1,4 @@
-/** Markdown exports (`GET /sessions/{id}/export`, `GET /documents/{id}/export`). */
+/** File exports (`GET /sessions/{id}/export`, `GET /documents/{id}/export`). */
 import { api, baseHeaders, buildUrl, failureFromResponse } from './client';
 import { networkError } from './errors';
 import type { Uuid } from './types';
@@ -25,12 +25,16 @@ export function filenameFromDisposition(header: string | null): string | null {
   return name ? name : null;
 }
 
-async function fetchExport(path: string, query: Record<string, string | boolean>) {
+async function fetchExport(
+  path: string,
+  query: Record<string, string | boolean>,
+  accept = 'text/markdown',
+) {
   let response: Response;
   try {
     response = await fetch(buildUrl(path, query), {
       method: 'GET',
-      headers: { Accept: 'text/markdown', ...baseHeaders('GET') },
+      headers: { Accept: accept, ...baseHeaders('GET') },
       credentials: 'same-origin',
       cache: 'no-store',
     });
@@ -44,9 +48,13 @@ async function fetchExport(path: string, query: Record<string, string | boolean>
   } satisfies ExportedFile;
 }
 
+export type ServerExportFormat = 'markdown' | 'docx';
+
 export interface SessionExportMeta {
   /** The banner of the export: the strictest level among its sources, null when none. */
   tlp: 'red' | 'amber_strict' | 'amber' | 'green' | 'clear' | null;
+  /** An answer is withheld from the reader: `tlp` is then `red`, whatever it used. */
+  withheld: boolean;
 }
 
 export const exportsApi = {
@@ -56,8 +64,18 @@ export const exportsApi = {
       undefined,
       o?.signal ? { signal: o.signal } : {},
     ),
-  session: (id: Uuid, sources: boolean): Promise<ExportedFile> =>
-    fetchExport(`/sessions/${id}/export`, { format: 'markdown', sources }),
+  /** The whole session, or one answer with its question. */
+  session: (
+    id: Uuid,
+    format: ServerExportFormat,
+    sources: boolean,
+    answerId?: Uuid,
+  ): Promise<ExportedFile> =>
+    fetchExport(
+      `/sessions/${id}${answerId ? `/messages/${answerId}` : ''}/export`,
+      { format, sources },
+      format === 'docx' ? '*/*' : 'text/markdown',
+    ),
   document: (id: Uuid, version?: number): Promise<ExportedFile> =>
     fetchExport(`/documents/${id}/export`, {
       format: 'markdown',

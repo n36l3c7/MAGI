@@ -7,9 +7,9 @@ export function safeFileName(title: string): string {
   return cleaned || 'export';
 }
 
-/** Saves an export through a temporary link; the name is the server's, else `<title>.md`. */
-export function saveExport(file: ExportedFile, fallbackTitle: string): string {
-  const name = file.filename ?? `${safeFileName(fallbackTitle)}.md`;
+/** Saves an export through a temporary link; the name is the server's, else `<title>.<ext>`. */
+export function saveExport(file: ExportedFile, fallbackTitle: string, extension = 'md'): string {
+  const name = file.filename ?? `${safeFileName(fallbackTitle)}.${extension}`;
   const url = URL.createObjectURL(file.blob);
   const link = document.createElement('a');
   link.href = url;

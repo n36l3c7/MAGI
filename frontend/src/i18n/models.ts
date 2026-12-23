@@ -60,6 +60,27 @@ export const modelsStrings = {
     context: 'contesto {tokens} token',
     list: 'Modelli di {name}',
   },
+  manual: {
+    add: 'Aggiungi modello manuale',
+    addTitle: 'Aggiungi modello manuale',
+    editTitle: 'Modifica modello',
+    modelId: 'ID del modello',
+    modelIdHint: 'Come lo scrive il provider, anche se non lo elenca.',
+    displayName: 'Nome mostrato',
+    vision: 'Legge le immagini (visione)',
+    reasoning: 'Ragionamento esteso',
+    tri: { auto: 'Automatico', yes: 'Sì', no: 'No' },
+    addHint:
+      '«Prova e aggiungi» fa una chiamata minima al provider: il modello è salvato solo se risponde.',
+    submit: 'Prova e aggiungi',
+    mark: 'manuale',
+    visionMark: 'visione',
+    reasoningMark: 'ragionamento',
+    actionsFor: 'Azioni sul modello {name}',
+    deleteTitle: 'Eliminare il modello?',
+    deleteBody:
+      'Il modello aggiunto a mano sparisce dall’elenco. Le sessioni che lo usano ne conservano l’ID.',
+  },
   manage: {
     open: 'Configura',
     openFor: 'Configura {name}',
@@ -161,5 +182,12 @@ export const modelsStrings = {
     baseUrlNotAllowed: 'Questo provider non accetta un indirizzo personalizzato.',
     validation: 'Un valore non è valido. Controlla i campi.',
     testUnavailable: 'La verifica non è riuscita: il server non ha risposto.',
+    invalidModel: 'L’ID del modello non è accettabile per questo provider.',
+    checkFailed: 'Il provider non ha risposto alla prova: il modello non è stato aggiunto.',
+    modelExists: 'Il modello è già nell’elenco.',
+    budgetExceeded:
+      'Il budget mensile del provider è esaurito: la prova non è stata inviata e il modello non è stato aggiunto.',
+    modelNotFound: 'Il modello non esiste più.',
+    providerUnavailable: 'Il provider non è raggiungibile. Riprova più tardi.',
   },
 } as const;

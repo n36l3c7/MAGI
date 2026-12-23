@@ -9,7 +9,14 @@ const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
 
 export type UsageGroup = 'day' | 'provider' | 'model' | 'user' | 'purpose';
 
-export const USAGE_PURPOSES = ['answer', 'judge', 'summary', 'suggestions', 'eval_answer'] as const;
+export const USAGE_PURPOSES = [
+  'answer',
+  'judge',
+  'summary',
+  'suggestions',
+  'eval_answer',
+  'model_check',
+] as const;
 export type UsagePurpose = (typeof USAGE_PURPOSES)[number];
 
 export interface UsageParams {

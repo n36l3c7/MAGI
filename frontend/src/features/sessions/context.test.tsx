@@ -54,6 +54,41 @@ describe('context view', () => {
     expect(within(dialog).getByText(/budget 8000 token/)).toBeInTheDocument();
   });
 
+  it('shows dashes and no personal-instructions line when the answer is withheld', async () => {
+    const { user } = renderSessions('/sessioni/s1', {
+      backend: backendWith(
+        makeContext({
+          provider: null,
+          model: null,
+          budget_tokens: null,
+          personal_instructions: null,
+          system_prompt: null,
+          user_turn: null,
+          prompt_withheld: true,
+        }),
+        false,
+      ),
+    });
+    const dialog = await openContext(user);
+    expect(
+      await within(dialog).findByText('Provider — · modello — · budget — token'),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/istruzioni personali/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+    [null, 0],
+  ])('with personal_instructions %s shows the line %i times', async (value, times) => {
+    const { user } = renderSessions('/sessioni/s1', {
+      backend: backendWith(makeContext({ personal_instructions: value })),
+    });
+    const dialog = await openContext(user);
+    await within(dialog).findByRole('table', { name: /Estratti inviati/ });
+    expect(within(dialog).queryAllByText(/istruzioni personali di chi/)).toHaveLength(times);
+  });
+
   it('distinguishes cited from retrieved-but-not-cited with text, and lists reasons and scores', async () => {
     const { user } = renderSessions('/sessioni/s1', { backend: backendWith() });
     const dialog = await openContext(user);

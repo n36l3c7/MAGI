@@ -20,6 +20,7 @@ import { ChipPopover } from './ChipPopover';
 import { KnowledgeChip } from './KnowledgeChip';
 import { ComposerRow, ComposerSpacer, ComposerSurface, SendButton } from './ComposerParts';
 import { apiErrorText } from './errors';
+import { AnswerSettingsFields, type LanguageChoice } from './settings/AnswerSettingsFields';
 import { sessionPath } from './links';
 import { MESSAGE_MAX_LENGTH } from './limits';
 import { ProviderModelPicker, useAutoSelect } from './ProviderModelPicker';
@@ -52,6 +53,8 @@ export function NewSessionPage() {
   // Untouched: the server's default applies and nothing is sent; the chip shows that default.
   const defaultKnowledge = useMe()?.model_knowledge_default ?? true;
   const [knowledge, setKnowledge] = useState<boolean | null>(null);
+  const [language, setLanguage] = useState<LanguageChoice>(null);
+  const [reasoning, setReasoning] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const models = useProviderModels(providerId || null);
@@ -94,6 +97,8 @@ export function NewSessionPage() {
       .map((c) => c.id);
   }
 
+  const canReason = models.data?.find((m) => m.id === modelId)?.reasoning === true;
+
   const create = useMutation({
     mutationFn: async (question: string) => {
       const session = await sessionsApi.create({
@@ -102,6 +107,8 @@ export function NewSessionPage() {
         model: modelId,
         ...(knowledge === null ? {} : { model_knowledge: knowledge }),
         ...(template ? { template_id: template.id } : {}),
+        ...(language === null ? {} : { answer_language: language }),
+        ...(reasoning && canReason ? { reasoning: 'on' as const } : {}),
       });
       // A failed selection must not lose the session: report it and carry on.
       let selectionFailed = false;
@@ -193,6 +200,14 @@ export function NewSessionPage() {
                   modelId={modelId}
                   onProviderChange={changeProvider}
                   onModelChange={setModelId}
+                />
+                <AnswerSettingsFields
+                  language={language}
+                  onLanguage={setLanguage}
+                  reasoning={reasoning}
+                  onReasoning={setReasoning}
+                  model={`${providerId} · ${modelId}`}
+                  canReason={canReason}
                 />
               </ChipPopover>
               <ChipPopover label={t('sessions.new.collections')} chip={collectionsChip}>

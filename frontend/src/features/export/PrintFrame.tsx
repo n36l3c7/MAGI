@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useMe } from '../../api/auth';
+import { StaticCodeContext } from '../../components/code/staticCode';
 import { cx } from '../../components/cx';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
@@ -62,7 +63,7 @@ export function PrintFrame({ title, tlp, meta, ready = true, children }: Props) 
             <p className={styles.hint}>{t('exports.printPage.hint')}</p>
           </div>
         </header>
-        {children}
+        <StaticCodeContext value>{children}</StaticCodeContext>
       </div>
     </div>
   );

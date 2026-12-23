@@ -1,6 +1,10 @@
 import { it } from '../../i18n';
 
-const REASONS: Readonly<Record<string, string>> = it.team.audit.revocationReasons;
+/** Actions whose `reason` detail is a code with an Italian name. */
+const REASONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'api_key.revoked': it.team.audit.revocationReasons,
+  'attachment.unsent_removed': it.team.audit.unsentRemovalReasons,
+};
 
 /** One line of an audit event's details: `key: value` as plain text. */
 export interface DetailLine {
@@ -27,9 +31,10 @@ export function detailLines(
 ): DetailLine[] {
   if (!details || typeof details !== 'object') return [];
   return Object.entries(details).map(([key, value]) => {
-    if (action === 'api_key.revoked' && key === 'reason') {
+    const reasons = action !== undefined && key === 'reason' ? REASONS[action] : undefined;
+    if (reasons) {
       const text = show(value);
-      return { key: it.team.audit.reasonLabel, value: REASONS[text] ?? text };
+      return { key: it.team.audit.reasonLabel, value: reasons[text] ?? text };
     }
     return { key, value: show(value) };
   });

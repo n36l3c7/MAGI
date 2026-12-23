@@ -1,6 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
-import type { ChatSession, FeedbackReason, Message } from '../../api/types';
+import { queryKeys } from '../../api/keys';
+import { sessionsApi } from '../../api/resources';
+import type { AttachmentStatus, ChatSession, FeedbackReason, Message, Uuid } from '../../api/types';
+import { formatCost } from '../governance/usageFormat';
+import { CodeScopeContext, type CodeScope } from '../../components/code/staticCode';
+import { formatNumber } from '../../lib/format';
+import { ExportSessionDialog } from '../export/ExportSessionDialog';
 import { reviewNote } from '../reviews/reviewNote';
 import {
   AtFieldMark,
@@ -11,20 +18,31 @@ import {
   PhaseIndicator,
   phaseStates,
   useContextMenu,
-  useToast,
   type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerBody } from './AnswerBody';
 import { AnswerMarkdown, type CitationInfo } from './AnswerMarkdown';
-import { searchWarningText, streamErrorText } from './errors';
+import { apiErrorText, searchWarningText, streamErrorText } from './errors';
 import { GroundingTag } from './GroundingTag';
 import { useSources } from './queries';
 import { formatStamp } from './stamps';
 import { useSourceItems } from './sourceActions';
 import { canGiveFeedback, useAnswerFeedback } from './useAnswerFeedback';
-import { atFieldCountText, isTlpExclusion, tlpExclusionText } from './atField';
+import {
+  atFieldCountText,
+  attachmentExclusionText,
+  isAttachmentExclusion,
+  isCollectionExclusion,
+  isTlpExclusion,
+  tlpExclusionText,
+} from './atField';
+import { SentAttachments } from './attachments/SentAttachments';
+import attachmentStyles from './attachments/attachments.module.css';
+import { useCopy } from './useCopy';
+import { CompareView } from './variants/CompareView';
+import { VariantSwitcher } from './variants/VariantSwitcher';
 import styles from './Thread.module.css';
 import { Suggestions } from './Suggestions';
 import { SummaryStrip, useSessionSummary } from './SummaryStrip';
@@ -50,6 +68,26 @@ interface Props {
   onSuggest?: ((text: string) => void) | null;
   /** Suggestions that arrived on the live channel. */
   liveSuggestions?: { messageId: string; items: string[] } | null;
+  /** Variants of the last turn, and what the caller was told about attachments. */
+  turn: TurnControls;
+}
+
+export interface TurnControls {
+  /** The caller may rewrite the last turn now (level, floor, nothing streaming). */
+  canAct: boolean;
+  editingId: Uuid | null;
+  renderEditor: (question: Message, author: string) => ReactNode;
+  onEdit: (question: Message) => void;
+  onRegenerate: (answerId: Uuid) => void;
+  onCompare: (answerId: Uuid) => void;
+  onActivate: (answerId: Uuid) => void;
+  /** The variant shown beside the active answer. */
+  compareId: Uuid | null;
+  onCloseCompare: () => void;
+  /** The same from the end of the answer asked here, until the messages are read again. */
+  notes: ReadonlyMap<Uuid, readonly AttachmentStatus[]>;
+  /** Model named on the live answer when it is not the session's. */
+  liveModel: string | null;
 }
 
 /** Distance from the bottom, in pixels, within which the thread follows new text. */
@@ -62,19 +100,12 @@ interface MessageTarget {
   /** An answer with a saved context (not a question, not hidden, not still being written). */
   hasContext: boolean;
   live: boolean;
+  /** A finished answer the caller reads. */
+  exportable?: boolean;
   /** Feedback the caller may leave on this answer, and what they left. */
   feedback?: { rating: 'up' | 'down' | null };
-}
-
-/** Plain text of an answer, for the clipboard. */
-export function useCopy() {
-  const toast = useToast();
-  return (text: string) => {
-    const done = () => toast.show(t('common.copied'));
-    if (navigator.clipboard?.writeText)
-      void navigator.clipboard.writeText(text).then(done, () => undefined);
-    else done();
-  };
+  /** Actions on the turn, the same as its buttons. */
+  extra?: MenuItem[];
 }
 
 export function Thread({
@@ -89,6 +120,7 @@ export function Thread({
   onOpenContext,
   onSuggest = null,
   liveSuggestions = null,
+  turn,
 }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -105,6 +137,7 @@ export function Thread({
   const feedback = useAnswerFeedback(session.id);
   // The message whose reasons panel is open: one at a time, from the button or the menu.
   const [panelFor, setPanelFor] = useState<string | null>(null);
+  const [exportFor, setExportFor] = useState<Uuid | null>(null);
 
   // A link to a message (`#message-<id>`, from the feedback review) scrolls to it.
   const { hash } = useLocation();
@@ -132,6 +165,129 @@ export function Thread({
         : (last.suggestions ?? [])
       : [];
 
+  // The last turn, the only one that can be asked again.
+  const tail = !live && !waiting ? shown[shown.length - 1] : undefined;
+  const lastAnswer = tail?.role === 'assistant' ? tail : undefined;
+  const lastQuestion = lastAnswer ? shown[shown.length - 2] : undefined;
+
+  // Another variant: beside the active answer (comparison) or in its place (reading).
+  const [view, setView] = useState<{ answerId: Uuid; otherId: Uuid } | null>(null);
+  const compared = turn.compareId
+    ? shown.find((m) => m.variants?.some((v) => v.id === turn.compareId && !v.active))
+    : undefined;
+  const viewed =
+    !compared && view
+      ? shown.find((m) => m.id === view.answerId && m.variants?.some((v) => v.id === view.otherId))
+      : undefined;
+  const anchor = compared ?? viewed;
+  const otherId = compared ? turn.compareId : view?.otherId;
+  const turnOfAnchor = useQuery({
+    queryKey: queryKeys.variants(session.id, anchor?.id ?? ''),
+    queryFn: ({ signal }) => sessionsApi.variants(session.id, anchor?.id ?? '', { signal }),
+    enabled: anchor !== undefined,
+  });
+  const other = anchor ? turnOfAnchor.data?.find((m) => m.id === otherId) : undefined;
+  const otherVariant = anchor?.variants?.find((v) => v.id === otherId);
+  const otherQuestion = viewed
+    ? turnOfAnchor.data?.find((m) => m.id === otherVariant?.question_id)
+    : undefined;
+  const viewedQuestionId = viewed ? shown[shown.indexOf(viewed) - 1]?.id : undefined;
+
+  const [codeExpanded] = useState(() => new Map<string, boolean>());
+  const scopeOf = (id: string, streaming: boolean): CodeScope => ({
+    id,
+    streaming,
+    expanded: codeExpanded,
+  });
+
+  const showVariant = (answer: Message, id: Uuid) =>
+    setView(id === answer.id ? null : { answerId: answer.id, otherId: id });
+  const activate = (id: Uuid) => {
+    turn.onActivate(id);
+    setView(null);
+  };
+
+  /** Menu entries and buttons of an answer's place in its turn. */
+  const variantControls = (answer: Message, shownId: Uuid) => {
+    const list = answer.variants ?? [];
+    const index = list.findIndex((v) => v.id === shownId);
+    const isLast = answer.id === lastAnswer?.id;
+    const inactive = shownId !== answer.id;
+    const activatable = inactive && isLast && turn.canAct;
+    const redo = !inactive && isLast && turn.canAct;
+    const items: MenuItem[] = [];
+    if (list.length > 1) {
+      items.push(
+        {
+          id: 'previous',
+          label: t('sessions.variants.previousItem'),
+          separated: true,
+          disabled: index <= 0,
+          onSelect: () => showVariant(answer, list[index - 1]?.id ?? answer.id),
+        },
+        {
+          id: 'next',
+          label: t('sessions.variants.nextItem'),
+          disabled: index >= list.length - 1,
+          onSelect: () => showVariant(answer, list[index + 1]?.id ?? answer.id),
+        },
+      );
+    }
+    if (activatable) {
+      items.push({
+        id: 'activate',
+        label: t('sessions.variants.activate'),
+        separated: true,
+        onSelect: () => activate(shownId),
+      });
+    }
+    if (redo) {
+      items.push(
+        {
+          id: 'regenerate',
+          label: t('sessions.variants.regenerate'),
+          separated: true,
+          onSelect: () => turn.onRegenerate(answer.id),
+        },
+        {
+          id: 'compare',
+          label: t('sessions.variants.compare'),
+          onSelect: () => turn.onCompare(answer.id),
+        },
+      );
+    }
+    const buttons = (
+      <>
+        {list.length > 1 ? (
+          <VariantSwitcher
+            variants={list}
+            currentId={shownId}
+            onSelect={(id) => showVariant(answer, id)}
+          />
+        ) : null}
+        {activatable ? (
+          <Button variant="ghost" size="sm" onClick={() => activate(shownId)}>
+            {t('sessions.variants.activate')}
+          </Button>
+        ) : null}
+        {redo ? (
+          <>
+            <Button variant="ghost" size="sm" onClick={() => turn.onRegenerate(answer.id)}>
+              {t('sessions.variants.regenerate')}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => turn.onCompare(answer.id)}>
+              {t('sessions.variants.compare')}
+            </Button>
+          </>
+        ) : null}
+        {inactive ? (
+          <span className={styles.variantNote}>{t('sessions.variants.inactive')}</span>
+        ) : null}
+      </>
+    );
+    return { items, buttons };
+  };
+
   const toggleUp = (id: string, rating: 'up' | 'down' | null) => {
     if (rating === 'up') feedback.remove(id);
     else feedback.save(id, { rating: 'up' });
@@ -145,6 +301,15 @@ export function Thread({
             id: 'context',
             label: t('sessions.menu.context'),
             onSelect: () => onOpenContext(target.id),
+          },
+        ]
+      : []),
+    ...(target.exportable
+      ? [
+          {
+            id: 'export',
+            label: t('exports.answerAction'),
+            onSelect: () => setExportFor(target.id),
           },
         ]
       : []),
@@ -183,6 +348,7 @@ export function Thread({
           },
         ]
       : []),
+    ...(target.extra ?? []),
   ];
 
   const citationItems = (citation: CitationInfo): MenuItem[] => {
@@ -194,6 +360,72 @@ export function Thread({
       deleted: known?.deleted,
       version: citation.version,
     });
+  };
+
+  const notesOf = (question: Message, answerId: Uuid | undefined): string[] => {
+    const done = (answerId && turn.notes.get(answerId)) || [];
+    return (question.attachments ?? []).flatMap(({ id, filename: name, removed, ...file }) => {
+      const status = file.status ?? done.find((s) => s.id === id)?.status;
+      if (removed || !status || status === 'sent') return [];
+      const key = (
+        {
+          cut: 'sessions.attachments.cutNote',
+          left_out: 'sessions.attachments.leftOutNote',
+          unreadable: 'sessions.attachments.unreadableNote',
+        } as const
+      )[status];
+      return [t(key, { name })];
+    });
+  };
+
+  /**
+   * One answer: the active one (`of` itself), another variant read in its place (`of` the
+   * active one), or a column of the comparison.
+   */
+  const answerBubble = (answer: Message, place: { of?: Message; compare?: boolean }) => {
+    let controls: { items: MenuItem[]; buttons: ReactNode };
+    if (place.compare) {
+      const keep = () => (answer.active === false ? activate(answer.id) : turn.onCloseCompare());
+      controls = {
+        items: turn.canAct
+          ? [{ id: 'keep', label: t('sessions.variants.keep'), separated: true, onSelect: keep }]
+          : [],
+        buttons: (
+          <>
+            {turn.canAct ? (
+              <Button variant="ghost" size="sm" onClick={keep}>
+                {t('sessions.variants.keep')}
+              </Button>
+            ) : null}
+            {answer.active === false ? null : <Badge>{t('sessions.variants.active')}</Badge>}
+          </>
+        ),
+      };
+    } else {
+      controls = variantControls(place.of ?? answer, answer.id);
+    }
+    return (
+      <CodeScopeContext.Provider value={scopeOf(answer.id, false)}>
+        <AssistantBubble
+          key={answer.id}
+          message={answer}
+          menu={messageMenu}
+          citationMenu={citationMenu}
+          onOpenCitation={onOpenCitation}
+          onOpenContext={onOpenContext}
+          onExport={setExportFor}
+          onCopy={copy}
+          controls={controls}
+          usage={place.compare === true}
+          rateable={!place.compare && answer.id === (place.of?.id ?? answer.id)}
+          panelOpen={panelFor === answer.id}
+          onPanel={(open) => setPanelFor(open ? answer.id : null)}
+          onUp={() => toggleUp(answer.id, answer.my_feedback?.rating ?? null)}
+          onSaveDown={(body) => feedback.save(answer.id, { rating: 'down', ...body })}
+          onRemoveFeedback={() => feedback.remove(answer.id)}
+        />
+      </CodeScopeContext.Provider>
+    );
   };
 
   return (
@@ -217,42 +449,67 @@ export function Thread({
           </div>
         ) : null}
         <ol className={styles.list}>
-          {shown.map((message) => (
-            <li key={message.id} className={styles.item}>
-              {message.role === 'user' ? (
-                <UserBubble
-                  message={message}
-                  author={askerName(message, meId)}
-                  menu={messageMenu}
-                />
-              ) : (
-                <AssistantBubble
-                  message={message}
-                  menu={messageMenu}
-                  citationMenu={citationMenu}
-                  onOpenCitation={onOpenCitation}
-                  onOpenContext={onOpenContext}
-                  onCopy={copy}
-                  panelOpen={panelFor === message.id}
-                  onPanel={(open) => setPanelFor(open ? message.id : null)}
-                  onUp={() => toggleUp(message.id, message.my_feedback?.rating ?? null)}
-                  onSaveDown={(body) => feedback.save(message.id, { rating: 'down', ...body })}
-                  onRemoveFeedback={() => feedback.remove(message.id)}
-                />
-              )}
-              {onSuggest && suggestions.length > 0 && message.id === last?.id ? (
-                <Suggestions items={suggestions} onUse={onSuggest} onCopy={copy} />
-              ) : null}
-              {summary.data?.up_to_message_id === message.id ? (
-                <SummaryStrip summary={summary.data} onCopy={copy} bindSource={citationMenu.bind} />
-              ) : null}
-            </li>
-          ))}
+          {shown.map((message, index) => {
+            const asked = message.id === viewedQuestionId ? (otherQuestion ?? message) : message;
+            const answerId = message.id === viewedQuestionId ? other?.id : shown[index + 1]?.id;
+            return (
+              <li key={message.id} className={styles.item}>
+                {message.role === 'user' ? (
+                  turn.editingId === message.id ? (
+                    turn.renderEditor(message, askerName(message, meId))
+                  ) : (
+                    <UserBubble
+                      sessionId={session.id}
+                      message={asked}
+                      author={askerName(message, meId)}
+                      menu={messageMenu}
+                      onEdit={
+                        turn.canAct && message.id === lastQuestion?.id && !viewed
+                          ? () => turn.onEdit(message)
+                          : null
+                      }
+                      notes={notesOf(asked, answerId)}
+                      removable={session.owned || asked.author_id === meId}
+                    />
+                  )
+                ) : message.id === compared?.id && other ? (
+                  <CompareView
+                    answers={[message, other]}
+                    onClose={turn.onCloseCompare}
+                    render={(answer) => answerBubble(answer, { compare: true })}
+                  />
+                ) : message.id === viewed?.id ? (
+                  other ? (
+                    answerBubble(other, { of: message })
+                  ) : (
+                    <p role="status" className={styles.waiting}>
+                      {turnOfAnchor.isError
+                        ? apiErrorText(turnOfAnchor.error)
+                        : t('sessions.variants.loading')}
+                    </p>
+                  )
+                ) : (
+                  answerBubble(message, { of: message })
+                )}
+                {onSuggest && suggestions.length > 0 && message.id === last?.id ? (
+                  <Suggestions items={suggestions} onUse={onSuggest} onCopy={copy} />
+                ) : null}
+                {summary.data?.up_to_message_id === message.id ? (
+                  <SummaryStrip
+                    summary={summary.data}
+                    onCopy={copy}
+                    bindSource={citationMenu.bind}
+                  />
+                ) : null}
+              </li>
+            );
+          })}
           <li className={styles.item}>
             <LiveAnswerView
+              scope={live ? scopeOf(live.messageId, true) : null}
               live={live}
               waiting={waiting}
-              model={session.model}
+              model={turn.liveModel ?? session.model}
               modelKnowledge={session.model_knowledge}
               menu={messageMenu}
             />
@@ -263,6 +520,11 @@ export function Thread({
         menu={messageMenu}
         label={t('sessions.menu.messageLabel')}
         items={messageItems}
+      />
+      <ExportSessionDialog
+        session={exportFor ? session : null}
+        answerId={exportFor ?? undefined}
+        onClose={() => setExportFor(null)}
       />
       <ContextMenu
         menu={citationMenu}
@@ -285,21 +547,40 @@ function askerName(message: Message, meId: string): string {
 type MessageMenu = ReturnType<typeof useContextMenu<MessageTarget>>;
 
 function UserBubble({
+  sessionId,
   message,
   author,
   menu,
+  onEdit,
+  notes,
+  removable,
 }: {
+  sessionId: Uuid;
   message: Message;
   author: string;
   menu: MessageMenu;
+  /** The last question of a session the caller may rewrite. */
+  onEdit: (() => void) | null;
+  /** What became of its files. */
+  notes: readonly string[];
+  removable: boolean;
 }) {
+  const extra: MenuItem[] = onEdit
+    ? [{ id: 'edit', label: t('sessions.variants.edit'), separated: true, onSelect: onEdit }]
+    : [];
   return (
     <article
       id={`message-${message.id}`}
       className={styles.user}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
       tabIndex={0}
-      {...menu.bind({ id: message.id, text: message.content, hasContext: false, live: false })}
+      {...menu.bind({
+        id: message.id,
+        text: message.content,
+        hasContext: false,
+        live: false,
+        extra,
+      })}
     >
       <div className={styles.bubble}>
         <div className={styles.strip}>
@@ -307,7 +588,28 @@ function UserBubble({
           <Stamp at={message.created_at} />
         </div>
         <p className={styles.question}>{message.content}</p>
+        {message.attachments && message.attachments.length > 0 ? (
+          <SentAttachments
+            sessionId={sessionId}
+            attachments={message.attachments}
+            removable={removable}
+          />
+        ) : null}
+        {onEdit ? (
+          <div className={styles.actions}>
+            <Button variant="ghost" size="sm" onClick={onEdit}>
+              {t('sessions.variants.edit')}
+            </Button>
+          </div>
+        ) : null}
       </div>
+      {notes.length > 0 ? (
+        <ul className={attachmentStyles.notes} aria-label={t('sessions.attachments.statusLabel')}>
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      ) : null}
     </article>
   );
 }
@@ -340,7 +642,9 @@ function AnswerHead({
   grounding,
   modelKnowledge,
   at,
+  redoneBy,
 }: {
+  redoneBy?: Message['regenerated_by'];
   model?: string | null | undefined;
   grounding?: Message['grounding'];
   modelKnowledge?: boolean | null | undefined;
@@ -352,6 +656,14 @@ function AnswerHead({
         <span className={styles.brand}>{t('sessions.chat.assistant')}</span>
         {model ? <span className={styles.model}>· {model}</span> : null}
         <GroundingTag grounding={grounding} modelKnowledge={modelKnowledge} />
+        {redoneBy ? (
+          <span className={styles.model}>
+            ·{' '}
+            {t('sessions.variants.regeneratedBy', {
+              name: redoneBy.deleted ? t('common.deletedUser') : redoneBy.display_name,
+            })}
+          </span>
+        ) : null}
       </h3>
       <Stamp at={at} />
     </div>
@@ -368,7 +680,11 @@ function AssistantBubble({
   citationMenu,
   onOpenCitation,
   onOpenContext,
+  onExport,
   onCopy,
+  controls,
+  usage,
+  rateable,
   panelOpen,
   onPanel,
   onUp,
@@ -380,7 +696,13 @@ function AssistantBubble({
   citationMenu: ReturnType<typeof useContextMenu<CitationInfo>>;
   onOpenCitation: OpenCitation;
   onOpenContext: (messageId: string) => void;
+  onExport: (messageId: string) => void;
   onCopy: (text: string) => void;
+  controls: { items: MenuItem[]; buttons: ReactNode };
+  /** Show the tokens of the answer (comparison). */
+  usage: boolean;
+  /** Feedback is for the answer the session goes on from. */
+  rateable: boolean;
   panelOpen: boolean;
   onPanel: (open: boolean) => void;
   onUp: () => void;
@@ -400,12 +722,17 @@ function AssistantBubble({
     [message.citations],
   );
   const status = statusText(message);
+  const exportable = message.content !== '' && message.status !== 'streaming';
+  const reasoning = message.reasoning_tokens ?? null;
+  const cost = message.cost ?? null;
   const target: MessageTarget = {
+    exportable,
     id: message.id,
     text: message.content,
     hasContext: !message.redacted,
     live: false,
-    ...(canGiveFeedback(message)
+    extra: controls.items,
+    ...(rateable && canGiveFeedback(message)
       ? { feedback: { rating: message.my_feedback?.rating ?? null } }
       : {}),
   };
@@ -417,10 +744,17 @@ function AssistantBubble({
         aria-label={t('sessions.chat.answerLabel')}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        {...menu.bind({ id: target.id, text: '', hasContext: false, live: false })}
+        {...menu.bind({
+          id: target.id,
+          text: '',
+          hasContext: false,
+          live: false,
+          extra: controls.items,
+        })}
       >
-        <AnswerHead at={message.created_at} />
+        <AnswerHead at={message.created_at} redoneBy={message.regenerated_by} />
         <Redacted />
+        <div className={styles.actions}>{controls.buttons}</div>
       </article>
     );
   }
@@ -438,6 +772,7 @@ function AssistantBubble({
         grounding={message.grounding}
         modelKnowledge={message.model_knowledge}
         at={message.created_at}
+        redoneBy={message.regenerated_by}
       />
       {message.content ? (
         <AnswerBody
@@ -495,7 +830,17 @@ function AssistantBubble({
         <Button variant="ghost" size="sm" onClick={() => onOpenContext(message.id)}>
           {t('sessions.chat.context')}
         </Button>
-        {canGiveFeedback(message) ? (
+        {exportable ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={t('exports.answerButtonLabel')}
+            onClick={() => onExport(message.id)}
+          >
+            {t('exports.answerButton')}
+          </Button>
+        ) : null}
+        {rateable && canGiveFeedback(message) ? (
           <AnswerFeedback
             message={message}
             panelOpen={panelOpen}
@@ -505,7 +850,27 @@ function AssistantBubble({
             onRemove={onRemoveFeedback}
           />
         ) : null}
+        {controls.buttons}
       </div>
+      {(usage || reasoning !== null || cost !== null) &&
+      message.input_tokens !== null &&
+      message.output_tokens !== null ? (
+        <p className={styles.usage}>
+          {reasoning === null
+            ? t('sessions.variants.tokens', {
+                input: formatNumber(message.input_tokens),
+                output: formatNumber(message.output_tokens),
+              })
+            : t('sessions.usage.reasoning', {
+                input: formatNumber(message.input_tokens),
+                output: formatNumber(message.output_tokens),
+                reasoning: formatNumber(reasoning),
+              })}
+          {cost === null
+            ? ''
+            : ` · ${t('sessions.usage.cost', { cost: formatCost(cost, message.currency ?? '') })}`}
+        </p>
+      ) : null}
     </article>
   );
 }
@@ -533,7 +898,7 @@ function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
     return () => window.clearInterval(timer);
   }, [start, live.finished]);
 
-  const collections = live.excluded.filter((c) => !isTlpExclusion(c)).length;
+  const collections = live.excluded.filter(isCollectionExclusion).length;
   const tlpDocuments = live.excluded
     .filter(isTlpExclusion)
     .reduce((sum, c) => sum + (c.count ?? 0), 0);
@@ -576,7 +941,7 @@ function LivePhases({ live, model }: { live: LiveAnswer; model: string }) {
 
 /** What the AT Field kept out of the answer being written. */
 function AtFieldLines({ excluded }: { excluded: LiveAnswer['excluded'] }) {
-  const collections = excluded.filter((c) => !isTlpExclusion(c));
+  const collections = excluded.filter(isCollectionExclusion);
   return (
     <>
       {collections.length > 0 ? (
@@ -598,6 +963,13 @@ function AtFieldLines({ excluded }: { excluded: LiveAnswer['excluded'] }) {
           </AtFieldMark>
         </p>
       ))}
+      {excluded.filter(isAttachmentExclusion).map((c) => (
+        <p key={c.id} className={styles.atField}>
+          <AtFieldMark rings={1} state="raised">
+            {attachmentExclusionText(c)}
+          </AtFieldMark>
+        </p>
+      ))}
     </>
   );
 }
@@ -613,12 +985,14 @@ function Waiting() {
 }
 
 function LiveAnswerView({
+  scope,
   live,
   waiting,
   model,
   modelKnowledge,
   menu,
 }: {
+  scope: CodeScope | null;
   live: LiveAnswer | null;
   waiting: boolean;
   model: string;
@@ -688,7 +1062,11 @@ function LiveAnswerView({
         aria-busy={live ? !live.finished : false}
         data-testid="live-answer"
       >
-        {live && live.text ? <AnswerMarkdown>{live.text}</AnswerMarkdown> : null}
+        {live && live.text ? (
+          <CodeScopeContext.Provider value={scope}>
+            <AnswerMarkdown>{live.text}</AnswerMarkdown>
+          </CodeScopeContext.Provider>
+        ) : null}
       </div>
     </div>
   );

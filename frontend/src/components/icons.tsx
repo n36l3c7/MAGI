@@ -9,6 +9,7 @@ export type IconName =
   | 'user'
   | 'menu'
   | 'close'
+  | 'paperclip'
   | 'chevron-left'
   | 'chevron-right'
   | 'chevron-down'
@@ -23,6 +24,7 @@ export type IconName =
   | 'more'
   | 'list'
   | 'quote'
+  | 'pin'
   | 'bell';
 
 const PATHS: Record<IconName, string> = {
@@ -49,6 +51,9 @@ const PATHS: Record<IconName, string> = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   list: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
   quote: 'M5 6h6v6a5 5 0 0 1-5 5M14 6h6v6a5 5 0 0 1-5 5',
+  paperclip:
+    'M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.700 4.700l-8.400 8.400a1.700 1.700 0 0 1-2.400-2.400L14.500 7',
+  pin: 'M9 3h6l-1 6 4 4H6l4-4zM12 13v8',
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
 };
 

@@ -1,0 +1,158 @@
+.block {
+  margin: 0 0 var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius);
+  background: var(--color-black);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-surface-deep);
+  user-select: none;
+}
+
+.language {
+  margin-right: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-orange-label);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.language::before,
+.action::after,
+.more::before {
+  content: attr(data-label);
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  /* 44 px on touch screens. */
+  min-height: var(--target);
+  min-width: var(--control-lg);
+  padding: 0 10px;
+  background: transparent;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius);
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.action:hover {
+  background: var(--tint-orange);
+  color: var(--color-text);
+}
+
+.action[aria-pressed='true'] {
+  border-color: var(--color-orange);
+  background: var(--tint-orange-strong);
+  color: var(--color-text);
+}
+
+/* Doubled class: wins over the Markdown and prose rules for `pre`. */
+.block .code.code,
+.static.static {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  overflow-x: auto;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  white-space: pre;
+  counter-reset: line;
+}
+
+.block .code[data-wrap],
+.static.static {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A commented passage stays visible inside a closed block. */
+.code[data-collapsed] .line[data-extra]:not([data-passage], :has([data-passage])) {
+  display: none;
+}
+
+/* Generated content: never selected, never copied. */
+.code[data-numbers] .line::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 2.2rem;
+  margin-right: var(--space-3);
+  color: var(--color-text-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.keyword {
+  color: var(--color-orange);
+}
+
+.string {
+  color: var(--color-teal);
+}
+
+.comment {
+  color: var(--color-text-faint);
+}
+
+.number {
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.more {
+  display: block;
+  width: 100%;
+  min-height: var(--control-lg);
+  background: linear-gradient(180deg, var(--color-black), var(--color-surface-deep));
+  border: 0;
+  border-top: 1px dashed var(--color-line-strong);
+  color: var(--color-orange);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+/* The printed sheet is white: structure by weight and slant, no colour. */
+.static.static {
+  margin: 0 0 var(--space-3);
+  border: 1px solid var(--color-line);
+}
+
+.static .keyword,
+.static .number {
+  color: inherit;
+  font-weight: 700;
+}
+
+.static .string,
+.static .comment {
+  color: inherit;
+}
+
+.static .comment {
+  font-style: italic;
+}

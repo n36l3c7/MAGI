@@ -59,7 +59,10 @@ export function useSessionEvents(sessionId: Uuid) {
       switch (name) {
         case 'message': {
           const message = data['message'] as Message | undefined;
-          if (message && typeof message.id === 'string') {
+          // A variant takes the place of a turn (or stands beside it): appending it would
+          // show the turn twice, so the list is only read again.
+          const variant = Boolean(message?.replaces_id) || message?.active === false;
+          if (message && typeof message.id === 'string' && !variant) {
             queryClient.setQueryData<Message[]>(
               queryKeys.messages(sessionId, { limit: MESSAGE_PAGE }),
               (current) =>
@@ -81,6 +84,8 @@ export function useSessionEvents(sessionId: Uuid) {
           revoke();
           break;
         case 'session':
+          // The key of the session is the prefix of its messages: both are read again (a
+          // variant activated by someone else arrives here).
           void queryClient.invalidateQueries({ queryKey: queryKeys.chatSession(sessionId) });
           break;
         default:

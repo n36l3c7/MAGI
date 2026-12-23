@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession } from '../../api/types';
-import { Avatar, Button, Kbd } from '../../components';
+import { Avatar, Button, IconButton, Kbd } from '../../components';
 import { t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { personName } from '../../lib/person';
@@ -44,8 +44,18 @@ interface Props {
   takingFloor: boolean;
   /** Opens the model dialog (owner, no answer arriving). */
   onChangeModel: (() => void) | null;
+  /** Opens the session settings; null when the caller cannot change them. */
+  onOpenSettings: (() => void) | null;
   /** Opens the sources panel. */
   onOpenSources: () => void;
+  /** The tiles of the files waiting to be sent. */
+  attachments: ReactNode;
+  /** Files picked with the paperclip. */
+  onFiles: (files: File[]) => void;
+  /** Why the question cannot be sent yet (uploads running or failed), else null. */
+  waitingFor: string | null;
+  /** About attaching: a model without vision, a file that could not be restored. */
+  attachNote: string | null;
 }
 
 /** Tallest the field grows, in pixels, before it scrolls. */
@@ -69,9 +79,15 @@ export function Composer({
   onTakeFloor,
   takingFloor,
   onChangeModel,
+  onOpenSettings,
   onOpenSources,
+  attachments,
+  onFiles,
+  waitingFor,
+  attachNote,
 }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const counterId = useId();
   const wasLocked = useRef(false);
   const isOwner = session.my_level === 'owner';
@@ -139,7 +155,7 @@ export function Composer({
   }
 
   const submit = () => {
-    if (!locked && !blank && !over) onSend();
+    if (!locked && !blank && !over && !waitingFor) onSend();
   };
 
   return (
@@ -156,6 +172,7 @@ export function Composer({
           submit();
         }}
       >
+        {attachments}
         <label htmlFor={`${counterId}-input`} className="sr-only">
           {t('sessions.composer.label')}
         </label>
@@ -178,6 +195,25 @@ export function Composer({
           }}
         />
         <ComposerRow>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            disabled={locked}
+            aria-label={t('sessions.attachments.input')}
+            onChange={(event) => {
+              onFiles(Array.from(event.target.files ?? []));
+              event.target.value = '';
+            }}
+          />
+          <IconButton
+            icon="paperclip"
+            label={t('sessions.attachments.attach')}
+            className={styles.attach}
+            disabled={locked}
+            onClick={() => picker.current?.click()}
+          />
           {onChangeModel ? (
             <Chip
               menu
@@ -210,6 +246,22 @@ export function Composer({
             pending={knowledge.isPending}
             error={knowledge.isError ? apiErrorText(knowledge.error) : null}
           />
+          {[
+            session.reasoning === 'on' ? t('sessions.answerSettings.reasoningChip') : null,
+            session.answer_language
+              ? t('sessions.answerSettings.languageChip', {
+                  language: t(`sessions.answerSettings.languages.${session.answer_language}`),
+                })
+              : null,
+          ].map((chip) =>
+            chip === null ? null : onOpenSettings ? (
+              <Chip key={chip} onClick={onOpenSettings}>
+                {chip}
+              </Chip>
+            ) : (
+              <StaticChip key={chip}>{chip}</StaticChip>
+            ),
+          )}
           <ComposerSpacer />
           {showCounter ? (
             <p id={counterId} className={styles.counter} role={over ? 'alert' : undefined}>
@@ -237,12 +289,18 @@ export function Composer({
             <SendButton
               type="submit"
               label={t('sessions.composer.send')}
-              disabled={blank || over}
+              disabled={blank || over || waitingFor !== null}
             />
           )}
         </ComposerRow>
       </ComposerSurface>
+      {waitingFor || attachNote ? (
+        <p className={styles.attachNote} role="status">
+          {waitingFor ?? attachNote}
+        </p>
+      ) : null}
       <p id={`${counterId}-hint`} className={styles.hint}>
+        {t('sessions.attachments.hint')} ·{' '}
         {session.visibility === 'shared' ? <>{t('sessions.composer.sharedNote')} · </> : null}
         {streaming && !canStop ? <>{t('sessions.composer.answering')} · </> : null}
         <Kbd>{t('sessions.composer.keyEnter')}</Kbd> {t('sessions.composer.hintSend')} ·{' '}

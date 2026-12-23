@@ -57,8 +57,11 @@ describe('context menu on a message', () => {
     expect(labels(menu)).toEqual([
       'Copia il testo',
       'Mostra il contesto',
+      'Esporta risposta…',
       'Segna come utile',
       'Segna come non utile…',
+      'Rigenera',
+      'Confronta con…',
     ]);
     await user.click(within(menu).getByRole('menuitem', { name: 'Mostra il contesto' }));
     expect(
@@ -66,13 +69,13 @@ describe('context menu on a message', () => {
     ).toBeInTheDocument();
   });
 
-  it('opens with Shift+F10 on a question, which only offers to copy', async () => {
+  it('opens with Shift+F10 on a question, which offers to copy and to edit the last one', async () => {
     const { user } = renderSessions('/sessioni/s1', { backend: backend() });
     const question = (await screen.findByText('Come isolo l’host?')).closest('article')!;
     question.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
     const menu = await screen.findByRole('menu', { name: 'Azioni sul messaggio' });
-    expect(labels(menu)).toEqual(['Copia il testo']);
+    expect(labels(menu)).toEqual(['Copia il testo', 'Modifica']);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     expect(question).toHaveFocus();

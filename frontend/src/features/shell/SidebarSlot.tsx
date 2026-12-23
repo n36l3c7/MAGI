@@ -37,6 +37,8 @@ interface SidebarSlotProps {
   label: string;
   /** The list itself: links with the `slotLink` look are plain `<a>`/`<Link>` in a `<ul>`. */
   children: ReactNode;
+  /** Keeps its place without showing: a section that appears later stays in order. */
+  hidden?: boolean;
 }
 
 /**
@@ -46,12 +48,12 @@ interface SidebarSlotProps {
  *
  *   <SidebarSlot label="Sessioni recenti"><ul>{recent.map(...)}</ul></SidebarSlot>
  */
-export function SidebarSlot({ label, children }: SidebarSlotProps) {
+export function SidebarSlot({ label, children, hidden }: SidebarSlotProps) {
   const slot = useContext(SidebarSlotContext);
   const headingId = useId();
   if (!slot?.node) return null;
   return createPortal(
-    <section aria-labelledby={headingId} className={styles.slotSection}>
+    <section aria-labelledby={headingId} className={styles.slotSection} hidden={hidden}>
       <h2 id={headingId} className={styles.label}>
         {label}
       </h2>

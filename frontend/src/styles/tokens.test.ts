@@ -106,6 +106,12 @@ describe('design tokens', () => {
     }
   });
 
+  it('the colours of highlighted code read on the code background', () => {
+    for (const name of ['color-text', 'color-orange', 'color-teal', 'color-text-faint']) {
+      expect(contrast(token(name), token('color-black'))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('destructive text is readable on every surface', () => {
     for (const surface of surfaces) {
       expect(contrast(token('color-danger-text'), token(surface))).toBeGreaterThanOrEqual(4.5);

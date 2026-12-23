@@ -183,6 +183,7 @@ export function ProviderCard({ provider, collections, canManage, onManage }: Pro
         open={open}
         onToggle={() => setOpen((v) => !v)}
         query={models}
+        canManage={canManage}
       />
 
       <FormError>{toggle.error ? modelsErrorMessage(toggle.error) : null}</FormError>
