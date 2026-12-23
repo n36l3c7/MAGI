@@ -961,6 +961,55 @@ last step writes the answer. The built-in tools are:
 - **Models.** A model that cannot call tools answers without them, and the answer says so. Tools
   are left out also when declaring them would take over a quarter of the context.
 
+### Nik integration
+
+MAGI can work on the incidents of [Nik](https://n36l3c7.github.io/Nik/): the model reads and, with
+a confirmation, changes them, and a playbook of Nik can start a session of MAGI and read its
+answer. It was written from the public documentation of Nik and tested against a mock only: try
+it on a test instance first.
+
+**In Nik**: create an account for MAGI (for example `magi`, with the role `analyst`; not an
+administrator) and an API key for it.
+
+**In MAGI**, with `integrations.manage`:
+
+1. Give the address (HTTPS only, private addresses are fine) and the key. With a self-signed
+   certificate, look at it first (probe), compare its SHA-256 fingerprint with the one on the
+   server of Nik, and accept it: from then on only that certificate is trusted, and a renewed one
+   has to be accepted again. There is no way to connect without a check.
+2. Choose the TLP of the data of Nik (default AMBER), test, and refresh the operations.
+3. Switch on the operations the model may use: all are off at first. All the ones that read can
+   be switched on together. Sign-in, keys, users, roles, settings, backups and webhooks are never
+   offered.
+4. For playbooks: choose a service user, a MAGI account made for this. It needs `sessions.use`,
+   `sessions.autonomy`, `documents.read_shared`, `api_keys.use`, `integrations.nik.use`,
+   `integrations.nik.write` and `integrations.nik.sessions`; MAGI warns about anything more.
+   Create an API key of that user with the single scope `integrations.nik.sessions` and give it
+   to the connector of Nik. Set `MAGI_PUBLIC_URL`, and raise `MAGI_CHAT_MAX_STREAMS_PER_USER`
+   (default 3) if more playbooks than that run at once: a run that waits for a person counts.
+
+What to know:
+
+- **Rights.** Nik has no access control for single incidents and sees one key: who may use it is
+  decided by MAGI. `integrations.nik.use` is needed for its tools and to see what they were asked
+  and returned, `integrations.nik.write` for those that change something. Nik gets the name of
+  who asked, and of who confirmed.
+- **What leaves MAGI.** To Nik: the arguments of the calls, the usernames above and the ids of
+  session and answer. To the model provider of the session: what the calls return, if the TLP
+  policy admits that provider for it.
+- **TLP.** A result has the stricter of the TLP of the integration and the strictest one it
+  states. A part of an incident that states none takes that of its incident; one that cannot be
+  read, or that nobody knows, counts as RED. Files are never downloaded.
+- **Confirmations.** Every write waits for a person, as above; what deletes, archives, merges or
+  works in bulk is confirmed each time. An operation that changes with a new version of Nik asks
+  again, and one that now does something else is off again.
+- **Playbooks.** The session belongs to the service user. The assignee of the incident (by the
+  account mapping) and the holders of `integrations.nik.sessions.follow` take part in it and are
+  notified. A playbook can reply to a question of the model, but cannot confirm a change. The
+  provider of the session must be admitted for the TLP of the incident.
+- **Operations left out.** One whose arguments MAGI cannot check in full (a file to upload, a
+  pattern, a schema that contains itself) is listed with the reason and cannot be switched on.
+
 ## Sources and citations
 
 All of these need `sessions.use`; changes belong to the session owner. A private session
@@ -1579,6 +1628,21 @@ Upgrading to 0.22.0 (migration 0027) changes what operators and members see in s
 Migration 0027 adds the steps and calls of the answers, the settings of the tools, approvals and
 verdicts. `alembic downgrade 0026` drops them: the answers stay, but without the restrictions
 that came from the results of tools and not from documents.
+
+Upgrading to 0.23.0 (migration 0028) adds the integration with Nik; until an administrator sets
+it up nothing changes and nothing is sent anywhere. See "Nik integration".
+
+- **Permissions.** `integrations.manage`, `integrations.nik.use`, `integrations.nik.write`,
+  `integrations.nik.sessions` and `integrations.nik.sessions.follow` are new. Every role that
+  holds `users.manage` gets all five, the default `editor` gets `integrations.nik.use`, the
+  default `reader` none. Other custom roles do not get them: add them where needed.
+- **Setting.** `MAGI_PUBLIC_URL` is the address in the links given to Nik.
+- **Notifications.** Members of a session a playbook started are told when it waits for a
+  confirmation or an answer, and when it ends.
+- **Secret key.** `rotate-secret-key` encrypts the API key of Nik again too.
+
+`alembic downgrade 0027` drops the integration, its key and the link between sessions and
+incidents; the sessions stay.
 
 ## Layout
 
