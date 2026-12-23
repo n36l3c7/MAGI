@@ -1,11 +1,12 @@
-"""OCR for PDF pages without a text layer.
+"""OCR for PDF pages without a text layer, and for images.
 
 Runs inside the isolated extraction worker. After the normal text extraction, pages with
 fewer than ``OCR_MIN_PAGE_CHARS`` non-space characters are rasterised one at a time with
 ``pdftoppm`` into a private temporary directory (removed afterwards) and read with
 ``tesseract``. Both programs are started without a shell, with timeouts, bounded output
 and, on POSIX, a memory limit (address space). When they are missing, OCR is disabled or a
-limit is reached, the result is the text layer alone plus a note saying why.
+limit is reached, the result is the text layer alone plus a note saying why. An image has no
+text layer: it goes to ``tesseract`` as it is (``read_image``), under the same limits.
 """
 
 import functools
@@ -23,6 +24,7 @@ from typing import Any
 
 from pypdf import PdfReader
 
+from magi.casper import image_header
 from magi.melchior.extraction import (
     MAX_TEXT_CHARS,
     OCR_MIN_PAGE_CHARS,
@@ -327,4 +329,65 @@ def read_pdf(
         ocr_partial=partial,
         ocr_memory_pages=starved,
         truncated=cut,
+    )
+
+
+def read_image(
+    data: bytes | Path,
+    *,
+    max_chars: int,
+    options: OcrOptions,
+    run: Runner | None = None,
+    which: Which = shutil.which,
+) -> PdfText:
+    """The text OCR finds in an image (its type already checked); empty, with a note saying
+    why, when OCR cannot be used or finds nothing."""
+    if run is None:
+        run = functools.partial(_run, memory_mb=options.memory_mb)
+    if not options.enabled:
+        return PdfText(text="", ocr_note="OCR is disabled.")
+    tesseract = which("tesseract")
+    if tesseract is None:
+        return PdfText(text="", ocr_note="OCR is not available: tesseract is not installed.")
+    raw = data if isinstance(data, bytes) else data.read_bytes()
+    kind = image_header.media_type(raw[:16])
+    if kind is None:
+        raise ExtractionError("image_invalid", "The image cannot be read")
+    try:
+        width, height = image_header.dimensions(io.BytesIO(raw), kind)
+    except image_header.ImageInvalid:
+        raise ExtractionError("image_invalid", "The image cannot be read") from None
+    if width * height > MAX_PAGE_PIXELS:
+        return PdfText(text="", ocr_note="The image is too large for OCR.")
+    with tempfile.TemporaryDirectory(prefix="magi-ocr-") as tmp:
+        # A name of our own: nothing of the client's reaches a command line.
+        image = Path(tmp) / "image"
+        image.write_bytes(raw)
+        try:
+            out = run(
+                [tesseract, str(image), "stdout", "-l", OCR_LANGUAGES, "--psm", "3", "tsv"],
+                min(options.timeout, STEP_TIMEOUT),
+            )
+        except OcrStepError as exc:
+            return PdfText(
+                text="",
+                ocr_note="OCR could not read the image.",
+                ocr_memory_pages=int(isinstance(exc, OcrMemoryError)),
+            )
+    text, conf = parse_tsv(out.decode("utf-8", errors="replace"))
+    text = text.replace("\x00", "").strip()
+    if not text:
+        return PdfText(text="", ocr_note="OCR found no text in the image.")
+    if len(text) > max_chars:
+        raise ExtractionError("text_too_large", "The extracted text is too large")
+    confidence = round(conf if conf is not None else 0.0, 1)
+    return PdfText(
+        text=text,
+        text_source="ocr",
+        ocr={
+            "pages": 1,
+            "ocr_pages": 1,
+            "mean_confidence": confidence,
+            "page_confidence": {"1": confidence},
+        },
     )

@@ -24,6 +24,22 @@ class PageParams:
 
 Pagination = Annotated[PageParams, Depends()]
 
+# For lists that used to come whole, and are short in practice.
+LIST_DEFAULT_LIMIT = 200
+LIST_MAX_LIMIT = 500
+
+
+class ListParams(PageParams):
+    def __init__(
+        self,
+        limit: Annotated[int, Query(ge=1, le=LIST_MAX_LIMIT)] = LIST_DEFAULT_LIMIT,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> None:
+        super().__init__(limit, offset)
+
+
+ListPagination = Annotated[ListParams, Depends()]
+
 
 def raise_service_error(exc: AuthServiceError) -> NoReturn:
     raise api_error(exc.status_code, exc.code, exc.message) from exc

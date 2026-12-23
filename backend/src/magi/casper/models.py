@@ -20,6 +20,8 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    any_,
+    false,
     func,
     or_,
     text,
@@ -129,7 +131,8 @@ class User(Base):
     updated_at: Mapped[datetime] = _updated_at()
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Deleted account (``magi.casper.user_deletion``): the row stays as a tombstone, inactive
-    # and without name or credentials, for what still refers to it. Never usable again.
+    # and without name or credentials, for what still refers to it. Usable again only if it
+    # is restored while a ``UserDeletion`` keeps its material.
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # ``auto``, ``it`` or ``en``; NULL: the instance setting applies.
     answer_language: Mapped[str | None] = mapped_column(String(8))
@@ -142,6 +145,32 @@ class User(Base):
     @property
     def mfa_enabled(self) -> bool:
         return self.totp_enabled_at is not None
+
+
+class UserDeletion(Base):
+    """A deleted user whose personal material is still kept, and may be restored with the
+    account until ``purge_at`` (``magi.casper.user_deletion``). Holds what the tombstone lost;
+    never a credential. Gone once the account is restored or purged."""
+
+    __tablename__ = "user_deletions"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    username: Mapped[str] = mapped_column(String(150), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    email: Mapped[str | None] = mapped_column(String(320))
+    # NULL: the role was deleted meanwhile.
+    role_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("roles.id", ondelete="SET NULL")
+    )
+    answer_language: Mapped[str | None] = mapped_column(String(8))
+    personal_instructions: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    deleted_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    purge_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 
 
 class RecoveryCode(Base):
@@ -533,6 +562,12 @@ class Message(Base):
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT", name="fk_messages_run_by_id"),
     )
+    # Answers: what ``ChatSession.acknowledged_authors`` said, for an answer that was being
+    # written when the session's owner was deleted. It stays as readable as it would have
+    # been; the documents behind it do not become readable to anybody.
+    acknowledged_author_ids: Mapped[list[uuid.UUID] | None] = mapped_column(
+        ARRAY(UUID(as_uuid=True))
+    )
     # The variant the session goes on from: the only one that enters the history, the
     # summary, the searches, the counts and the export.
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
@@ -541,6 +576,11 @@ class Message(Base):
     # with any status but ``streaming`` (an answer gets it once, when it ends), from the
     # first ``SEARCH_TEXT_LIMIT`` characters. Never loaded with the row.
     tsv: Mapped[Any] = mapped_column(TSVECTOR, deferred=True)
+
+    @classmethod
+    def acknowledges(cls, author_id: SQLColumnExpression[uuid.UUID]) -> ColumnElement[bool]:
+        """``author_id`` is among ``acknowledged_author_ids``; false, never NULL, without."""
+        return func.coalesce(author_id == any_(cls.acknowledged_author_ids), false())
 
 
 # Characters of a message fed to its search vector (the trigger of migration 0012).

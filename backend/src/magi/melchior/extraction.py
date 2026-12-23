@@ -1,8 +1,8 @@
-"""Turn an uploaded file into text: PDF, Markdown or plain text.
+"""Turn an uploaded file into text: PDF, image, Markdown or plain text.
 
 The file type is decided from the bytes and the extension together. The client's MIME
-type is never used. ``extract_isolated`` is what the API calls: PDFs are parsed in a
-separate process with a timeout. The synchronous helpers are CPU-bound.
+type is never used. ``extract_isolated`` is what the API calls: PDFs and images are read in
+a separate process with a timeout. The synchronous helpers are CPU-bound.
 """
 
 import asyncio
@@ -23,6 +23,8 @@ import anyio
 import anyio.to_thread
 from pypdf import PdfReader
 
+from magi.balthasar.images import GIF, JPEG, PNG, WEBP
+from magi.casper import image_header
 from magi.melchior.file_marking import marking_in_file
 from magi.melchior.formats import FormatError, StructuredImport, detect_and_parse
 from magi.melchior.formats.base import (
@@ -56,6 +58,11 @@ _EXTENSIONS = {
     ".text": MIME_TEXT,
     ".json": MIME_JSON,
     ".csv": MIME_CSV,
+    ".png": PNG,
+    ".jpg": JPEG,
+    ".jpeg": JPEG,
+    ".gif": GIF,
+    ".webp": WEBP,
 }
 FILE_EXTENSION_FOR_MIME = {
     MIME_PDF: ".pdf",
@@ -63,7 +70,13 @@ FILE_EXTENSION_FOR_MIME = {
     MIME_TEXT: ".txt",
     MIME_JSON: ".json",
     MIME_CSV: ".csv",
+    PNG: ".png",
+    JPEG: ".jpg",
+    GIF: ".gif",
+    WEBP: ".webp",
 }
+# Read by OCR only: the text of an image is what tesseract finds on it.
+IMAGE_MIMES = frozenset({PNG, JPEG, GIF, WEBP})
 # JSON and CSV files are accepted only when they turn out to be an indicator format.
 _STRUCTURED_ONLY = {MIME_JSON, MIME_CSV}
 
@@ -152,8 +165,12 @@ def detect_mime(filename: str, data: bytes) -> str:
     if expected is None:
         raise ExtractionError(
             "unsupported_file_type",
-            "Only PDF, Markdown, text, STIX, MISP and indicator list files are accepted",
+            "Only PDF, image (PNG, JPEG, GIF, WebP), Markdown, text, STIX, MISP and "
+            "indicator list files are accepted",
         )
+    if expected in IMAGE_MIMES:
+        _check_image(expected, data)
+        return expected
     is_pdf = data[:1024].lstrip().startswith(b"%PDF-")
     if expected == MIME_PDF and not is_pdf:
         raise ExtractionError("file_type_mismatch", "The file is not a PDF")
@@ -162,6 +179,15 @@ def detect_mime(filename: str, data: bytes) -> str:
     if expected != MIME_PDF and b"\x00" in data:
         raise ExtractionError("file_type_mismatch", "The file is not a text file")
     return expected
+
+
+def _check_image(expected: str, data: bytes) -> None:
+    if image_header.media_type(data[:16]) != expected:
+        raise ExtractionError("file_type_mismatch", "The file content does not match its extension")
+    try:
+        image_header.dimensions(io.BytesIO(data), expected)
+    except image_header.ImageInvalid:
+        raise ExtractionError("image_invalid", "The image cannot be read") from None
 
 
 def _decode(data: bytes) -> str:
@@ -271,11 +297,17 @@ async def _extract_pdf_isolated(
     time_limit: float,
     ocr: OcrOptions,
     memory_mb: int = 0,
+    image: bool = False,
 ) -> PdfText:
-    """Run the PDF reader (text layer, then OCR) in a separate process, killed after
+    """Run the PDF reader (text layer, then OCR), or for an image the OCR alone, in a
+    separate process, killed after
     ``time_limit`` seconds (plus the OCR budget) and held to ``memory_mb``: a malicious PDF
     can neither hang nor exhaust the API process, nor the system."""
-    if ocr.enabled and shutil.which("tesseract") and shutil.which("pdftoppm"):
+    # What a failure is called: the worker tells an image from a PDF by its content.
+    invalid = "image_invalid" if image else "pdf_invalid"
+    unreadable = f"The {'image' if image else 'PDF'} could not be read"
+    tools = ("tesseract",) if image else ("tesseract", "pdftoppm")
+    if ocr.enabled and all(shutil.which(tool) for tool in tools):
         time_limit += ocr.timeout + 10
         _note_missing_memory_limit(ocr)
     proc = await asyncio.create_subprocess_exec(
@@ -303,7 +335,8 @@ async def _extract_pdf_isolated(
             proc.kill()
         await proc.wait()
         raise ExtractionError(
-            "extraction_timeout", "The PDF took too long to read and was rejected"
+            "extraction_timeout",
+            f"The {'image' if image else 'PDF'} took too long to read and was rejected",
         ) from None
     except BaseException:
         with contextlib.suppress(ProcessLookupError):
@@ -313,15 +346,15 @@ async def _extract_pdf_isolated(
     try:
         result = json.loads(out.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
-        raise ExtractionError("pdf_invalid", "The PDF could not be read") from None
+        raise ExtractionError(invalid, unreadable) from None
     if not isinstance(result, dict):
-        raise ExtractionError("pdf_invalid", "The PDF could not be read")
+        raise ExtractionError(invalid, unreadable)
     if "error" in result:
         code = str(result["error"])
         known = {"pdf_encrypted", "pdf_too_large", "pdf_invalid", "text_too_large"}
         if code not in known:
-            code = "pdf_invalid"
-        raise ExtractionError(code, str(result.get("message", "The PDF could not be read")))
+            code = invalid
+        raise ExtractionError(code, str(result.get("message", unreadable)))
     source = str(result.get("text_source", "extracted"))
     if source not in ("extracted", "ocr", "mixed"):
         source = "extracted"
@@ -346,6 +379,16 @@ def _finish(
     if len(text) > max_chars:
         raise ExtractionError("text_too_large", "The extracted text is too large")
     note: str | None = None
+    warnings: list[Notice] = []
+    if mime in IMAGE_MIMES:
+        reason = (pdf.ocr_note if pdf is not None else "OCR was not used.") or (
+            "OCR found no text in the image."
+        )
+        if not text.strip():
+            warnings.append(notice("image_no_text", reason=reason))
+            note = warnings[0].message
+    if pdf is not None and pdf.ocr_memory_pages:
+        warnings.append(notice("ocr_memory_limit", pages=pdf.ocr_memory_pages, limit_mb=memory_mb))
     if mime == MIME_PDF:
         ocr_note = pdf.ocr_note if pdf is not None else "OCR was not used."
         if not text.strip():
@@ -359,9 +402,7 @@ def _finish(
         note=note,
         text_source=pdf.text_source if pdf is not None else "extracted",
         ocr=pdf.ocr if pdf is not None else None,
-        warnings=(notice("ocr_memory_limit", pages=pdf.ocr_memory_pages, limit_mb=memory_mb),)
-        if pdf is not None and pdf.ocr_memory_pages
-        else (),
+        warnings=tuple(warnings),
         text_tlp=markings.level,
         tlp_mention=markings.mention,
         tlp_passage=markings.passage,
@@ -414,12 +455,12 @@ async def extract_isolated(
     ocr: OcrOptions | None = None,
     memory_mb: int = 0,
 ) -> Extracted:
-    """``extract`` for the API: PDFs are read in a subprocess with a wall-clock time limit,
-    at most ``concurrency`` extractions at a time."""
+    """``extract`` for the API: PDFs and images are read in a subprocess with a wall-clock time
+    limit, at most ``concurrency`` extractions at a time."""
     mime = detect_mime(filename, data)
     options = ocr or OcrOptions()
     async with _get_limiter("import", concurrency):
-        if mime == MIME_PDF:
+        if mime == MIME_PDF or mime in IMAGE_MIMES:
             pdf = await _extract_pdf_isolated(
                 data,
                 max_pages=max_pages,
@@ -427,6 +468,7 @@ async def extract_isolated(
                 time_limit=time_limit,
                 ocr=options,
                 memory_mb=memory_mb,
+                image=mime in IMAGE_MIMES,
             )
             return await anyio.to_thread.run_sync(
                 functools.partial(
@@ -442,6 +484,8 @@ def extract(filename: str, data: bytes) -> Extracted:
     mime = detect_mime(filename, data)
     if mime == MIME_PDF:
         return _finish(mime, extract_pdf_text(data), MAX_TEXT_CHARS)
+    if mime in IMAGE_MIMES:
+        return _finish(mime, "", MAX_TEXT_CHARS)
     return _structured(filename, mime, data)
 
 

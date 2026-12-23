@@ -212,6 +212,12 @@ class Settings(BaseSettings):
     unsent_attachment_hours: int = Field(
         default=24, ge=1, le=24 * 365, validation_alias="MAGI_UNSENT_ATTACHMENT_HOURS"
     )
+    # How long the personal material of a deleted user is kept, for an administrator to
+    # restore the account; then it is purged. 0: purged with the deletion. A change applies
+    # to later deletions.
+    deleted_user_days: int = Field(
+        default=30, ge=0, le=3650, validation_alias="MAGI_DELETED_USER_DAYS"
+    )
     # PDF extraction runs in a subprocess, killed after this many seconds.
     extraction_timeout_seconds: float = Field(
         default=60.0, gt=0, validation_alias="MAGI_EXTRACTION_TIMEOUT_SECONDS"

@@ -53,6 +53,7 @@ _DUMMY_HASH = security.hash_token("no such key")
 _EXCLUDED_PATHS = re.compile(
     r"/api/v1/(?:"
     r"auth|api-keys"
+    r"|users/deletions"
     r"|users/[^/]+/(?:api-keys|reset-password|reset-mfa|deletion-preview)"
     r"|sessions/[^/]+/(?:draft|floor)"
     r")(?:/|$)"
@@ -211,14 +212,22 @@ def mfa_code_needed(user: User, mfa_required: bool) -> bool:
     return user.mfa_enabled or mfa_required
 
 
-async def list_keys(db: AsyncSession, user_id: uuid.UUID) -> Sequence[ApiKey]:
-    """Every key of the user, revoked and expired ones included, newest first."""
+async def list_keys(
+    db: AsyncSession, user_id: uuid.UUID, *, limit: int, offset: int
+) -> tuple[Sequence[ApiKey], int]:
+    """The keys of the user, revoked and expired ones included, newest first, and how many
+    there are in all."""
+    total = await db.execute(
+        select(func.count()).select_from(ApiKey).where(ApiKey.user_id == user_id)
+    )
     stmt = (
         select(ApiKey)
         .where(ApiKey.user_id == user_id)
         .order_by(ApiKey.created_at.desc(), ApiKey.id)
+        .limit(limit)
+        .offset(offset)
     )
-    return (await db.execute(stmt)).scalars().all()
+    return (await db.execute(stmt)).scalars().all(), total.scalar_one()
 
 
 async def _new_public_id(db: AsyncSession) -> str:

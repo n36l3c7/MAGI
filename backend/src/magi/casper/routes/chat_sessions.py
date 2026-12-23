@@ -725,8 +725,7 @@ async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> R
         chat = (
             await db.execute(
                 select(ChatSession)
-                .join(User, User.id == ChatSession.owner_id)
-                .where(ChatSession.id == session_id, User.deleted_at.is_not(None))
+                .where(ChatSession.id == session_id, session_access.of_deleted_owner())
                 .with_for_update(of=ChatSession)
             )
         ).scalar_one_or_none()

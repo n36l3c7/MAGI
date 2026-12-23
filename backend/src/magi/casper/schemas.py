@@ -742,8 +742,8 @@ class IdentityConfirmation(StrictModel):
 
 class DeletionPreviewOut(BaseModel):
     """What stays (shared with the team, shown as written by a deleted user) and which
-    accesses end. Personal documents, private sessions and private notes are deleted too:
-    how many there are is known to their author only, and never returned."""
+    accesses end. Personal documents, private sessions and private notes go too: how many
+    there are is not returned while the user is there."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -761,6 +761,53 @@ class DeletionPreviewOut(BaseModel):
     # What ``DELETE`` asks the caller for: a TOTP code, or else their password.
     mfa_required: bool
     password_required: bool
+    # How long what is personal is kept before it is purged; 0: not at all.
+    retention_days: int
+
+
+class UserDeletionOut(BaseModel):
+    """A deleted user whose personal material is still kept."""
+
+    user_id: uuid.UUID
+    username: str
+    display_name: str
+    # Null: the role does not exist any more, and a restore has to name one.
+    role_id: uuid.UUID | None
+    role_name: str | None
+    deleted_at: datetime
+    deleted_by_name: str | None
+    purge_at: datetime
+    # Null when the user's role holds more than the caller's.
+    item_count: int | None
+    total_bytes: int | None
+    # What restoring or purging asks the caller for, as in ``DeletionPreviewOut``.
+    mfa_required: bool
+    password_required: bool
+
+
+class RetainedItemOut(BaseModel):
+    """What a kept item is, never what it says."""
+
+    id: uuid.UUID
+    # ``document``: written in MAGI; ``file``: imported.
+    kind: Literal["document", "file", "session", "template"]
+    title: str
+    # Bytes of the original file or of the text; of the attachments, for a session. Null for
+    # a template.
+    size: int | None
+    created_at: datetime
+    updated_at: datetime
+    # The user had already deleted the document.
+    trashed: bool
+
+
+class UserRestoreRequest(IdentityConfirmation):
+    # Temporary: the user must change it at first login. Nothing of the old credentials
+    # comes back.
+    password: Password
+    # Omitted: the one the user had.
+    username: Username | None = None
+    role_id: uuid.UUID | None = None
 
 
 class ApiKeyOut(BaseModel):
@@ -784,6 +831,7 @@ class ApiKeyCreatedOut(ApiKeyOut):
 
 class ApiKeyListOut(BaseModel):
     items: list[ApiKeyOut]
+    total: int
     # Permissions no key can carry, whatever its owner holds.
     forbidden_scopes: list[str]
     max_days: int
@@ -796,3 +844,4 @@ class ApiKeyListOut(BaseModel):
 
 class UserApiKeysOut(BaseModel):
     items: list[ApiKeyOut]
+    total: int

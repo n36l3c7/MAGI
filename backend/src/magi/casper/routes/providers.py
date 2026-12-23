@@ -16,7 +16,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from sqlalchemy import any_, exists, literal, or_, select
+from sqlalchemy import any_, exists, literal, not_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,6 +32,7 @@ from magi.casper import audit, budget, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.schemas import StrictModel, no_nul
+from magi.melchior import access
 from magi.melchior.models import Collection, Document
 from magi.orchestrator import calls
 
@@ -168,13 +169,17 @@ def strip_userinfo(url: str) -> str:
 
 
 async def _named_in_allowed_lists(db: AsyncSession, provider_id: str) -> bool:
-    """Whether any collection or document lists the provider as allowed (AT Field)."""
+    """Whether any collection or document lists the provider as allowed (AT Field). What a
+    deleted user left does not count, and does not need to: its collection has to allow the
+    provider too, and that counts."""
     named = literal(provider_id)
     # access: internal — a yes/no over every allowed list; no document leaves this function
     stmt = select(
         or_(
             exists().where(named == any_(Collection.allowed_providers)),
-            exists().where(named == any_(Document.allowed_providers)),
+            exists().where(
+                named == any_(Document.allowed_providers), not_(access.left_by_deleted_user())
+            ),
         )
     )
     return bool((await db.execute(stmt)).scalar_one())

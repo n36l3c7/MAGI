@@ -20,12 +20,20 @@ from dataclasses import dataclass
 from typing import Any
 
 from fastapi import status
-from sqlalchemy import ColumnElement, and_, case, exists, literal, or_, select
+from sqlalchemy import ColumnElement, and_, case, exists, literal, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import permissions
 from magi.casper.deps import AuthContext, api_error, hold_account
-from magi.casper.models import ChatSession, MemberLevel, SessionMember, TeamAccess, User
+from magi.casper.models import (
+    ChatSession,
+    MemberLevel,
+    SessionMember,
+    SessionVisibility,
+    TeamAccess,
+    User,
+    UserDeletion,
+)
 
 
 class Level(enum.StrEnum):
@@ -64,10 +72,22 @@ def readable_by(user_id: uuid.UUID) -> ColumnElement[bool]:
     )
 
 
+def retained() -> ColumnElement[bool]:
+    """Private sessions of a deleted user while their material is kept: nobody's to read,
+    list or delete one by one (``magi.casper.user_deletion``)."""
+    return and_(
+        ChatSession.visibility == SessionVisibility.PRIVATE.value,
+        ChatSession.owner_id.in_(select(UserDeletion.user_id)),
+    )
+
+
 def of_deleted_owner() -> ColumnElement[bool]:
-    """Sessions whose owner was deleted and that nobody took over. It says nothing about
-    reading them: a holder of ``users.delete`` may only delete them."""
-    return ChatSession.owner_id.in_(select(User.id).where(User.deleted_at.is_not(None)))
+    """Shared sessions whose owner was deleted and that nobody took over. It says nothing
+    about reading them: a holder of ``users.delete`` may only delete them."""
+    return and_(
+        ChatSession.owner_id.in_(select(User.id).where(User.deleted_at.is_not(None))),
+        not_(retained()),
+    )
 
 
 def shared_with(user_id: uuid.UUID) -> ColumnElement[bool]:

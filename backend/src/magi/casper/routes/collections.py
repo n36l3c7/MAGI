@@ -13,16 +13,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, Field, StringConstraints, model_validator
-from sqlalchemy import ColumnElement, and_, exists, func, not_, select, update
+from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import audit, live, permissions
+from magi.casper import audit, live, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require, require_any
-from magi.casper.models import User
+from magi.casper.models import ChatSession, User
 from magi.casper.schemas import StrictModel
-from magi.melchior import access, review, service
+from magi.melchior import access, folders, review, service
 from magi.melchior.models import Collection, Document
 from magi.orchestrator.models import SessionCollection
 
@@ -134,9 +134,19 @@ def _last_active() -> Exception:
     )
 
 
+def _held() -> Exception:
+    return api_error(
+        status.HTTP_409_CONFLICT,
+        "collection_held",
+        "The collection holds material you may not be able to see, or is searched by sessions "
+        "you may not be able to see",
+    )
+
+
 async def _inheriting_documents(db: AsyncSession, collection_id: uuid.UUID) -> int:
     """How many documents (any author, deleted included) follow the collection's list
-    because they have none of their own: written to the audit log as a number only."""
+    because they have none of their own: written to the audit log as a number only. What a
+    deleted user left is not among them."""
     return int(
         (
             await db.execute(
@@ -146,6 +156,7 @@ async def _inheriting_documents(db: AsyncSession, collection_id: uuid.UUID) -> i
                 .where(
                     Document.collection_id == collection_id,
                     Document.allowed_providers.is_(None),
+                    not_(access.left_by_deleted_user()),
                 )
             )
         ).scalar_one()
@@ -162,7 +173,8 @@ def _emptied() -> ColumnElement[bool]:
 async def _move_emptied(db: AsyncSession, row: Collection, target: Collection) -> None:
     """The emptied documents of deleted users exist only so that the answers made from them
     stay withheld from whom they are: they move to ``target``, and keep the providers they
-    had, so that nothing reaches a provider it could not reach before."""
+    had, so that nothing reaches a provider it could not reach before. Their folder goes with
+    the collection."""
     # access: internal — ids and provider lists of emptied documents; nothing leaves
     found = await db.execute(
         select(Document.id, Document.allowed_providers).where(
@@ -177,6 +189,7 @@ async def _move_emptied(db: AsyncSession, row: Collection, target: Collection) -
             .where(Document.id == doc_id)
             .values(
                 collection_id=target.id,
+                folder_id=None,
                 allowed_providers=[] if row.archived_at is not None else kept,
                 updated_at=Document.updated_at,
             )
@@ -323,20 +336,26 @@ async def update_collection(
 
 @router.delete("/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_collection(collection_id: uuid.UUID, ctx: Manager, db: DbSession) -> Response:
-    """Only an empty collection (no document at all, soft-deleted ones included) can be
-    deleted, and never the last active one. What is left of the documents of deleted users
-    does not count: see ``_move_emptied``."""
+    """Only an empty collection (no document at all, soft-deleted ones included) that no
+    session searches can be deleted, and never the last active one. What is left of the
+    documents of deleted users does not count: see ``_move_emptied``. Its folders go with it.
+
+    A refusal names its cause only when the caller can see it; otherwise one answer for
+    everything (``_held``), so that it tells nothing of what is somebody else's."""
     await hold_account(db, ctx)
+    await folders.lock_tree(db, collection_id)
     rows = await _lock_all(db)
     row = next((r for r in rows if r.id == collection_id), None)
     if row is None:
         raise _not_found()
-    # access: internal — an emptiness check over every document; only a yes/no leaves,
-    # as a 409 that names no document
-    holds_documents = (
-        await db.execute(select(exists().where(Document.collection_id == row.id, not_(_emptied()))))
+    seen = or_(
+        access.visible_to(ctx.user.id, include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED)),
+        access.deleted_for(ctx.user.id, edit_shared=ctx.has(permissions.DOCUMENTS_EDIT_SHARED)),
+    )
+    holds_seen = (
+        await db.execute(select(exists().where(Document.collection_id == row.id, seen)))
     ).scalar_one()
-    if holds_documents:
+    if holds_seen:
         raise api_error(
             status.HTTP_409_CONFLICT,
             "collection_not_empty",
@@ -344,8 +363,13 @@ async def delete_collection(collection_id: uuid.UUID, ctx: Manager, db: DbSessio
         )
     if _only_active(rows, row):
         raise _last_active()
+    selecting = (
+        select(ChatSession.id)
+        .join(SessionCollection, SessionCollection.session_id == ChatSession.id)
+        .where(SessionCollection.collection_id == row.id)
+    )
     in_use = (
-        await db.execute(select(exists().where(SessionCollection.collection_id == row.id)))
+        await db.execute(select(selecting.where(session_access.readable_by(ctx.user.id)).exists()))
     ).scalar_one()
     if in_use:
         raise api_error(
@@ -353,6 +377,22 @@ async def delete_collection(collection_id: uuid.UUID, ctx: Manager, db: DbSessio
             "collection_in_use",
             "Sessions still search this collection; remove it from their selection first",
         )
+    # The private sessions kept of a deleted user do not hold a collection: their selection
+    # of it goes with it (the foreign key).
+    # access: internal — an emptiness check over every document; only a yes/no leaves, in an
+    # answer that does not say what it was
+    held = (
+        await db.execute(
+            select(
+                or_(
+                    exists().where(Document.collection_id == row.id, not_(_emptied())),
+                    selecting.where(not_(session_access.retained())).exists(),
+                )
+            )
+        )
+    ).scalar_one()
+    if held:
+        raise _held()
     await _move_emptied(db, row, next(r for r in rows if r is not row and r.archived_at is None))
     audit.record(
         db,

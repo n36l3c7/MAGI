@@ -44,7 +44,7 @@ from magi.casper.routes.documents import DocTypeName, ImportOut, Title, TlpName,
 from magi.casper.schemas import AttachmentOut, StrictModel
 from magi.casper.upload_limit import MULTIPART_OVERHEAD
 from magi.melchior import storage
-from magi.melchior.extraction import MIME_PDF
+from magi.melchior.extraction import FILE_EXTENSION_FOR_MIME, IMAGE_MIMES, MIME_PDF
 from magi.melchior.formats import base as base_formats
 from magi.melchior.models import Tlp
 from magi.orchestrator import store
@@ -389,11 +389,17 @@ class SaveAttachmentBody(StrictModel):
     tlp: TlpName | None = None
     visibility: VisibilityName = "personal"
     tags: list[str] = Field(default_factory=list, max_length=100)
+    # A folder of that collection.
+    folder_id: uuid.UUID | None = None
 
 
 def _import_name(attachment: Attachment) -> str:
     """The importer goes by the extension; here the type is known from the content."""
     name = attachment.filename
+    if attachment.media_type in IMAGE_MIMES:
+        extension = FILE_EXTENSION_FOR_MIME[attachment.media_type]
+        suffixes = (".jpg", ".jpeg") if extension == ".jpg" else (extension,)
+        return name if name.lower().endswith(suffixes) else name[:250] + extension
     pdf = attachment.media_type == MIME_PDF
     if name.lower().endswith((".pdf",) if pdf else _TEXT_SUFFIXES):
         return name
@@ -413,17 +419,11 @@ async def save_attachment(
     db: DbSession,
 ) -> ImportOut:
     """An explicit request, never automatic: the file becomes a document by the ordinary
-    import, for whoever may see the attachment."""
+    import, for whoever may see the attachment. The text of an image is what OCR reads."""
     chat = (await session_access.load(db, ctx, session_id)).chat
     attachment = await attachments.load(db, session_id, attachment_id, ctx.user.id)
     if attachment.stored_path is None:
         raise attachments.removed()
-    if attachment.kind == AttachmentKind.IMAGE.value:
-        raise api_error(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "unsupported_file_type",
-            "An image cannot be saved as a document",
-        )
     if body.tlp is not None and base_formats.is_stricter(attachment.tlp, body.tlp):
         raise api_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -462,5 +462,6 @@ async def save_attachment(
         tlp=body.tlp or _TLP.validate_python(attachment.tlp),
         visibility=body.visibility,
         tags=body.tags,
+        folder_id=body.folder_id,
         saved=saved,
     )

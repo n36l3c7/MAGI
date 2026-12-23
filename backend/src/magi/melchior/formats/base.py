@@ -93,6 +93,9 @@ WARNINGS: dict[str, str] = {
     "ocr_memory_limit": (
         "OCR ran out of its {limit_mb} MB of memory on {pages} page(s), which were not read"
     ),
+    "image_no_text": (
+        "No text was read from the image: {reason} The original is kept and the text is empty"
+    ),
 }
 
 

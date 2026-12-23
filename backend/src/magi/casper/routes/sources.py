@@ -876,6 +876,7 @@ async def save_as_document(
             "kind": doc.kind,
             "visibility": doc.visibility,
             "collection_id": str(doc.collection_id),
+            "folder_id": None,
             "source_session_id": str(chat.id),
             "allowed_providers": allowed,
             "tlp": limits.tlp,
