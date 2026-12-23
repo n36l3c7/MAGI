@@ -100,7 +100,7 @@ async def test_rotation_end_to_end(
 
     (event,) = await audit_events(db_session, "settings.encryption_key_rotated")
     assert event.actor_username == "cli"
-    assert event.details == {"providers": 1, "authenticators": 1}
+    assert event.details == {"providers": 1, "authenticators": 1, "integrations": 0}
 
 
 async def test_an_unreadable_secret_changes_nothing(

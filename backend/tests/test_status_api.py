@@ -142,7 +142,7 @@ async def test_detail_shape(boss: AsyncClient, db_session: AsyncSession) -> None
     body = await get(boss)
     casper = body["casper"]["details"]
     assert casper["migrations"]["up_to_date"] is True
-    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0027"
+    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0028"
     melchior = body["melchior"]["details"]
     assert melchior["embedding"]["state"] == "loaded"
     assert melchior["indexer"] == {"enabled": False, "alive": False}

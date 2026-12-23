@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Annotated, Any
 
+import anyio
 import httpx
 import pytest
 from fastapi import Depends, FastAPI
@@ -24,12 +25,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.casper import deps
 from magi.casper.clock import FakeClock
 from magi.casper.models import AuditEvent, Message, MessageStatus, User
+from magi.integrations import client
+from magi.integrations.client import Certificate
 from magi.main import create_app
 from magi.orchestrator.models import MessageStep, SessionToolApproval, ToolCallRecord
 from magi.orchestrator.tools import fingerprint
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.helpers import role_id
+from tests.mock_nik import MockNik, served
+from tests.nik_helpers import set_up
 from tests.test_auth_mfa import code_for
 
 pytestmark = pytest.mark.integration
@@ -641,18 +646,19 @@ async def _activate(env: Env) -> httpx.Response:
 async def _waiting_call(e: Env, **values: Any) -> tuple[str, str]:
     """A session with an answer whose write tool waits for a confirmation."""
     sid, mid = await _answer(e)
+    kind, state = values.get("kind", "write"), values.get("status", "awaiting_confirmation")
+    return sid, await _waiting_in(e, uuid.UUID(mid), kind, state, values.get("question"))
+
+
+async def _waiting_in(e: Env, mid: uuid.UUID, kind: str, state: str, question: Any) -> str:
+    """The answer ``mid`` is made to wait for a call."""
     now = e.clock.now()
-    await e.db.execute(
-        update(Message).where(Message.id == uuid.UUID(mid)).values(status="streaming")
-    )
-    e.db.add(
-        MessageStep(message_id=uuid.UUID(mid), step=1, status="complete", started_at=now, text="")
-    )
+    await e.db.execute(update(Message).where(Message.id == mid).values(status="streaming"))
+    e.db.add(MessageStep(message_id=mid, step=90, status="complete", started_at=now, text=""))
     await e.db.flush()
-    waiting = {"kind": "write", "status": "awaiting_confirmation", **values}
     call = ToolCallRecord(
-        message_id=uuid.UUID(mid),
-        step=1,
+        message_id=mid,
+        step=90,
         ordinal=1,
         tool="isolate_host",
         title="Isolate",
@@ -661,11 +667,13 @@ async def _waiting_call(e: Env, **values: Any) -> tuple[str, str]:
         fingerprint="0" * 64,
         requested_at=now,
         expires_at=now + timedelta(hours=1),
-        **waiting,
+        kind=kind,
+        status=state,
+        question=question,
     )
     e.db.add(call)
     await e.db.commit()
-    return sid, str(call.id)
+    return str(call.id)
 
 
 async def _decide_call(e: Env) -> httpx.Response:
@@ -722,7 +730,112 @@ async def _continue_answer(e: Env) -> httpx.Response:
     return await e.c.post(f"{API}/sessions/{sid}/messages/{mid}/continue")
 
 
+NIK = f"{API}/integrations/nik"
+
+
+async def _nik(e: Env) -> None:
+    """Nik is set up, with the administrator as its service user."""
+    body = {"service_user_id": str(e.admin.id), "default_provider": "local"}
+    await set_up(e.c, reads=False, default_model="llama3", **body)
+
+
+def _nik_recipe(method: str, path: str, body: Any = None) -> Recipe:
+    async def recipe(e: Env) -> httpx.Response:
+        with served(MockNik()):
+            await _nik(e)
+            url = NIK + path.format(user=e.admin.id)
+            return await e.c.request(method, url, json=body)
+
+    return recipe
+
+
+async def _nik_set_up(e: Env) -> httpx.Response:
+    return await e.c.patch(NIK, json={"base_url": "https://nik.test:8443"})
+
+
+async def _nik_probe(e: Env) -> httpx.Response:
+    now = e.clock.now()
+
+    async def probe(origin: str) -> Certificate:
+        return Certificate("ab" * 32, "CN=nik", "CN=nik", now, now, (), False)
+
+    original, client.probe = client.probe, probe
+    try:
+        return await e.c.post(f"{NIK}/probe", json={"base_url": "https://nik.test"})
+    finally:
+        client.probe = original
+
+
+PLAYBOOK = {"question": "What is it?", "playbook_run_id": "r", "playbook_step_id": "s"}
+
+
+def _playbook_recipe(path: str) -> Recipe:
+    """As the service user, with the API key a playbook has."""
+
+    async def recipe(e: Env) -> httpx.Response:
+        with served(MockNik()):
+            await _nik(e)
+            made = await e.ok(
+                await e.c.post(
+                    f"{API}/api-keys",
+                    json={
+                        "name": "nik",
+                        "expires_in_days": 5,
+                        "current_password": DEFAULT_PASSWORD,
+                        "scopes": ["integrations.nik.sessions"],
+                    },
+                )
+            )
+            by_key = {"Authorization": f"Bearer {made['key']}"}
+            start = PLAYBOOK | {"incident_id": "inc-1"}
+            if path == "/sessions":
+                return await e.c.post(NIK + path, json=start, headers=by_key)
+            started = await e.ok(await e.c.post(f"{NIK}/sessions", json=start, headers=by_key))
+            run = uuid.UUID(started["run_id"])
+            while (await live_status(e.db, run)) == "streaming":  # noqa: ASYNC110
+                await anyio.sleep(0.02)
+            if path == "/sessions/{session_id}/questions":
+                body: Any = PLAYBOOK | {"playbook_step_id": "t"}
+            else:
+                question = {"question": "Which?", "options": []}
+                await _waiting_in(e, run, "interaction", "awaiting_answer", question)
+                body = {"text": "SECRET"} if path.endswith("answer") else None
+            url = NIK + path.format(session_id=started["session_id"], run_id=run)
+            return await e.c.post(url, json=body, headers=by_key)
+
+    return recipe
+
+
+async def live_status(db: AsyncSession, message_id: uuid.UUID) -> str:
+    found = (await db.execute(select(Message.status).where(Message.id == message_id))).scalar_one()
+    await db.commit()
+    return str(found)
+
+
 RECIPES: dict[str, Recipe] = {
+    "PATCH /api/v1/integrations/nik": _nik_set_up,
+    "DELETE /api/v1/integrations/nik": _nik_recipe("DELETE", ""),
+    "POST /api/v1/integrations/nik/probe": _nik_probe,
+    "POST /api/v1/integrations/nik/test": _nik_recipe("POST", "/test"),
+    "POST /api/v1/integrations/nik/refresh": _nik_recipe("POST", "/refresh"),
+    "PATCH /api/v1/integrations/nik/operations/{name}": _nik_recipe(
+        "PATCH", "/operations/nik__search", {"enabled": True}
+    ),
+    "POST /api/v1/integrations/nik/operations/bulk": _nik_recipe(
+        "POST", "/operations/bulk", {"enabled": True, "kind": "read"}
+    ),
+    "PUT /api/v1/integrations/nik/accounts/{user_id}": _nik_recipe(
+        "PUT", "/accounts/{user}", {"external_username": "x"}
+    ),
+    **{
+        f"POST /api/v1/integrations/nik{path}": _playbook_recipe(path)
+        for path in (
+            "/sessions",
+            "/sessions/{session_id}/questions",
+            "/runs/{run_id}/stop",
+            "/runs/{run_id}/answer",
+        )
+    },
     "POST /api/v1/sessions/{session_id}/tool-calls/{call_id}/decision": _decide_call,
     "DELETE /api/v1/sessions/{session_id}/tool-approvals/{tool}": _revoke_approval,
     "PATCH /api/v1/tools/{name}": _update_tool,

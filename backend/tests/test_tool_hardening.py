@@ -33,7 +33,7 @@ from magi.orchestrator.tools import (
 )
 from magi.orchestrator.tools.builtin import TOOLS
 from tests.conftest import DEFAULT_PASSWORD, AuthHeaders, ClientFor, MakeUser
-from tests.fake_provider import FakeProvider
+from tests.fake_provider import FakeProvider, Turn
 from tests.helpers import set_locality
 from tests.live_helpers import live, of, wait_for
 from tests.sse_driver import parse_sse
@@ -470,10 +470,10 @@ async def test_at_most_five_questions_in_an_answer(
 ) -> None:
     sid = await new_session(ann)
     await ann.patch(f"{API}/sessions/{sid}", json={"autonomy": True})
-    fake_provider.turns = [
-        *([call("ask_user", question=f"Q{i}?", options=["A", "B"])] for i in range(6)),
-        "ok",
+    questions: list[Turn] = [
+        [call("ask_user", question=f"Q{i}?", options=["A", "B"])] for i in range(6)
     ]
+    fake_provider.turns = [*questions, "ok"]
     async with Asking(ann, sid) as asking:
         for i in range(5):
             item = await wait_pending(ann, partial(asks, i))
@@ -652,7 +652,7 @@ async def test_an_approval_stays_when_somebody_else_leaves(
 
 
 def _tool(**values: Any) -> Tool:
-    base = {
+    base: dict[str, Any] = {
         "name": "ext__x",
         "description": "X.",
         "parameters": TARGET,

@@ -93,7 +93,7 @@ class FakeProvider:
             self.streams_closed += 1
             raise scripted
         if scripted is not None:
-            deltas = [scripted] if isinstance(scripted, str) else scripted
+            deltas = list[str | ToolCall]([scripted] if isinstance(scripted, str) else scripted)
         called = False
         try:
             for i, text in enumerate(deltas):
