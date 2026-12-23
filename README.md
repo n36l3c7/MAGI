@@ -1014,10 +1014,10 @@ What to know:
   person, unless an administrator marked it as safe.
 - **Playbooks.** The session belongs to the service user. The assignee of the incident (by the
   account mapping) and the holders of `integrations.nik.sessions.follow` take part in it and are
-  notified. An assignee without `integrations.nik.use` is not added. A playbook can reply to a
+  notified. Neither is added without `integrations.nik.use`. A playbook can reply to a
   question of the model, but cannot confirm a change; the model is told that no person replied,
   and the text of the reply is untrusted like any other of Nik. Personal documents, those of the
-  service user included, are never used there. Switching the integration off, or changing or
+  service user included, are never used there. Switching the integration off, giving it another address, or changing or
   disabling the service user, stops the runs going on. No evaluation case can be made from such a
   session. The
   provider of the session must be admitted for the TLP of the incident.
