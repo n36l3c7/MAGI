@@ -13,7 +13,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.balthasar.adapters import gemini
+from magi.balthasar.adapters import claude, gemini
 from magi.balthasar.costs import answer_cost
 from magi.balthasar.models import ModelPrice, UsageEvent
 from magi.balthasar.types import ModelInfo, TextDelta, Usage
@@ -186,12 +186,18 @@ async def test_claude_switches_thinking_off_when_reasoning_is_off() -> None:
             return json_response(error, 400)
         return claude_stream(["ok"])
 
+    claude._CANNOT_SWITCH_OFF.clear()  # noqa: SLF001
     await collect(claude_provider(handle), REQUEST)
     assert seen[-1]["thinking"] == {"type": "disabled"} and len(seen) == 1
     rejects = True
     seen.clear()
     await collect(claude_provider(handle), REQUEST)
     assert "thinking" not in seen[-1] and len(seen) == 2
+    # The refusal is remembered: the next answer costs one request.
+    seen.clear()
+    await collect(claude_provider(handle), REQUEST)
+    assert "thinking" not in seen[-1] and len(seen) == 1
+    claude._CANNOT_SWITCH_OFF.clear()  # noqa: SLF001
 
 
 async def test_local_server_is_asked_and_its_reasoning_is_never_passed_on() -> None:

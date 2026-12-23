@@ -35,6 +35,9 @@ MAX_RETRIES = 1
 MODELS_PAGE_SIZE = 100
 # The smallest thinking budget the models that need one accept.
 MIN_THINKING_BUDGET = 1024
+# Models seen to reject ``thinking: disabled`` and then answer a plain request; they
+# are asked plainly from then on, to save the refused request on every answer.
+_CANNOT_SWITCH_OFF: set[str] = set()
 
 
 _ERROR_TYPES: dict[str, ProviderErrorKind] = {
@@ -182,10 +185,15 @@ class ClaudeProvider:
         sampling parameters do not go with thinking."""
         create = self._client.messages.create
         if not request.reasoning:
+            model = str(params.get("model"))
+            if model in _CANNOT_SWITCH_OFF:
+                return await create(stream=True, **params)  # type: ignore[call-overload]
             try:
                 return await create(stream=True, thinking={"type": "disabled"}, **params)  # type: ignore[call-overload]
             except anthropic.BadRequestError:
-                return await create(stream=True, **params)  # type: ignore[call-overload]
+                raw = await create(stream=True, **params)  # type: ignore[call-overload]
+                _CANNOT_SWITCH_OFF.add(model)
+                return raw
         plain = {k: v for k, v in params.items() if k != "extra_body"}
         budget = max(MIN_THINKING_BUDGET, request.max_tokens // 2)
         ways: list[dict[str, object]] = [{"type": "adaptive"}]
