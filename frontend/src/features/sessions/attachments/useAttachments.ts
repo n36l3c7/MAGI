@@ -281,6 +281,8 @@ export function useAttachments({ sessionId, enabled, images }: Options) {
   const take = (scope: Scope) => {
     const taken = current.current.filter((item) => item.scope === scope);
     commit((list) => list.filter((item) => item.scope !== scope));
+    // What was said about a file being prepared no longer applies once it is sent.
+    setNotice(null);
     return taken;
   };
   const restore = (taken: readonly PendingFile[]) => commit((list) => [...taken, ...list]);
