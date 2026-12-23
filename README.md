@@ -939,15 +939,15 @@ last step writes the answer. The built-in tools are:
   write level and `sessions.tools.approve` allows it: once, or for the rest of the session. An
   API key never can. What runs is exactly what was shown: a tool that changed meanwhile asks
   again. An approval for the session is deleted when who gave it leaves the session or loses the
-  right to give it. Holders of `settings.manage` can switch tools off, or mark a write tool as
-  safe so that it does not ask; the mark is lost when the tool changes. What cannot be undone is
+  right to give it. Holders of `settings.manage` (for the tools of Nik, `integrations.manage`) can
+  switch tools off, or mark a write tool as safe so that it does not ask; the mark is lost when the tool changes. What cannot be undone is
   confirmed call by call. No built-in tool changes anything outside MAGI.
 - **Effect not known.** A write that began and whose end could not be recorded is said to be so,
   to the model and to people. That very call is not made again unless a person confirms it.
 - **Who sees a call.** Its arguments and its result are for who holds the permission of the tool
   and may read the documents behind it.
-- **Tools of other sources.** They are off until an administrator switches them on, one by one or
-  a whole source at once. An administrator can make them stricter than declared, never less.
+- **Tools of other sources.** They are off until an administrator switches them on, one by one
+  or, but for Nik, a whole source at once. An administrator can make them stricter than declared, never less.
 - **Limits.** Steps, minutes, size of the context, tokens of all the steps together, time spent
   waiting for people, the monthly budget, and the same call made three times; at most five
   questions to people. The answer says which limit ended it and can be continued. Steps are few
@@ -979,11 +979,14 @@ administrator) and an API key for it.
    has to be accepted again. There is no way to connect without a check.
 2. Choose the TLP of the data of Nik (default AMBER), test, and refresh the operations.
 3. Switch on the operations the model may use: all are off at first. All the ones that read can
-   be switched on together. Sign-in, keys, users, roles, settings, backups and webhooks are never
-   offered.
+   be switched on together; those that write are switched on one by one. Sign-in, keys, tokens,
+   users, roles, policies, settings, backups, webhooks, metrics and the connector instances of the
+   automation are never offered.
 4. For playbooks: choose a service user, a MAGI account made for this. It needs `sessions.use`,
-   `sessions.autonomy`, `documents.read_shared`, `api_keys.use`, `integrations.nik.use`,
-   `integrations.nik.write` and `integrations.nik.sessions`; MAGI warns about anything more.
+   `documents.read_shared`, `api_keys.use`, `integrations.nik.use`, `integrations.nik.write` and
+   `integrations.nik.sessions`; MAGI warns about anything more, and the runs of playbooks never
+   use it. Whether these runs may go on by themselves is a setting of the integration (on by
+   default), not a permission of that user.
    Create an API key of that user with the single scope `integrations.nik.sessions` and give it
    to the connector of Nik. Set `MAGI_PUBLIC_URL`, and raise `MAGI_CHAT_MAX_STREAMS_PER_USER`
    (default 3) if more playbooks than that run at once: a run that waits for a person counts.
@@ -999,16 +1002,30 @@ What to know:
   policy admits that provider for it.
 - **TLP.** A result has the stricter of the TLP of the integration and the strictest one it
   states. A part of an incident that states none takes that of its incident; one that cannot be
-  read, or that nobody knows, counts as RED. Files are never downloaded.
+  read, or that nobody knows, counts as RED. In a session about an incident the incident is read
+  again before each question and each step: a TLP raised in Nik counts at once and is never
+  lowered again there, and while the incident cannot be read it counts as RED. Files are never
+  downloaded.
 - **Confirmations.** Every write waits for a person, as above; what deletes, archives, merges or
-  works in bulk is confirmed each time. An operation that changes with a new version of Nik asks
-  again, and one that now does something else is off again.
+  works in bulk is confirmed each time. Who confirms sees the method and address that will
+  be called next to the title Nik gives it. An operation whose definition changed is off, and
+  marked as to be reviewed, until an administrator switches it on again. In a session of a
+  playbook an approval "for this session" does not count for its runs: each write waits for a
+  person, unless an administrator marked it as safe.
 - **Playbooks.** The session belongs to the service user. The assignee of the incident (by the
   account mapping) and the holders of `integrations.nik.sessions.follow` take part in it and are
-  notified. A playbook can reply to a question of the model, but cannot confirm a change. The
+  notified. An assignee without `integrations.nik.use` is not added. A playbook can reply to a
+  question of the model, but cannot confirm a change; the model is told that no person replied,
+  and the text of the reply is untrusted like any other of Nik. Personal documents, those of the
+  service user included, are never used there. Switching the integration off, or changing or
+  disabling the service user, stops the runs going on. No evaluation case can be made from such a
+  session. The
   provider of the session must be admitted for the TLP of the incident.
-- **Operations left out.** One whose arguments MAGI cannot check in full (a file to upload, a
-  pattern, a schema that contains itself) is listed with the reason and cannot be switched on.
+- **What only Nik checks.** Patterns, formats and the like, and what lies under a schema that
+  contains itself, are not checked by MAGI: the operation is offered, marked with what was
+  loosened, and Nik refuses what it does not accept.
+- **Operations left out.** One that takes a file or anything else that is not JSON, or needs a
+  header or cookie of its own, is listed with the reason and cannot be switched on.
 
 ## Sources and citations
 
@@ -1629,7 +1646,7 @@ Migration 0027 adds the steps and calls of the answers, the settings of the tool
 verdicts. `alembic downgrade 0026` drops them: the answers stay, but without the restrictions
 that came from the results of tools and not from documents.
 
-Upgrading to 0.23.0 (migration 0028) adds the integration with Nik; until an administrator sets
+Upgrading to 0.23.0 (migrations 0028 and 0029) adds the integration with Nik; until an administrator sets
 it up nothing changes and nothing is sent anywhere. See "Nik integration".
 
 - **Permissions.** `integrations.manage`, `integrations.nik.use`, `integrations.nik.write`,
@@ -1641,7 +1658,9 @@ it up nothing changes and nothing is sent anywhere. See "Nik integration".
   confirmation or an answer, and when it ends.
 - **Secret key.** `rotate-secret-key` encrypts the API key of Nik again too.
 
-`alembic downgrade 0027` drops the integration, its key and the link between sessions and
+`alembic downgrade 0028` drops the addresses recorded with the calls to Nik and the marks "to be
+reviewed" (those operations stay off), and a question answered by a playbook becomes one answered
+without a name. `alembic downgrade 0027` drops the integration, its key and the link between sessions and
 incidents; the sessions stay.
 
 ## Layout

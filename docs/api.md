@@ -148,7 +148,7 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/auth/login` | public | no | Sign in with username and password. |
 | POST | `/api/v1/auth/mfa/verify` | pending MFA | no | Complete a login with a code or a recovery code. |
 | POST | `/api/v1/auth/logout` | login session | no | End the current login session. |
-| GET | `/api/v1/auth/me` | signed in (restricted too) | no | The caller, their permissions and restrictions, and the instance settings the application needs (steps of an answer included). |
+| GET | `/api/v1/auth/me` | signed in (restricted too) | no | The caller, their permissions and restrictions, and the instance settings the application needs (steps of an answer included). `nik_origin`: `scheme://host[:port]` of the Nik in use, null when there is none or the login is restricted. |
 | PUT | `/api/v1/auth/me/instructions` | signed in | no | Set one's personal instructions. |
 | PUT | `/api/v1/auth/me/preferences` | signed in | no | Set one's preferences. |
 | POST | `/api/v1/auth/password` | signed in (restricted too) | no | Change one's password. |
@@ -211,7 +211,7 @@ whether a personal API key may call the route (its scopes still apply).
 
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
-| GET | `/api/v1/sessions` | sessions.use | yes | Sessions the caller may read, each with the verdict that stands (null when its answer is withheld from the caller). |
+| GET | `/api/v1/sessions` | sessions.use | yes | Sessions the caller may read, each with the verdict that stands (null when its answer is withheld from the caller) and, when it is about one, the `incident` (`number`, `severity`, `tlp`, `web_url`). |
 | POST | `/api/v1/sessions` | sessions.use | yes | Create a session. |
 | GET | `/api/v1/sessions/ownerless` | users.delete | no | Sessions of deleted users nobody took over (no content). |
 | GET | `/api/v1/sessions/search` | sessions.use | yes | Search questions and answers. |
@@ -275,9 +275,9 @@ whether a personal API key may call the route (its scopes still apply).
 | DELETE | `/api/v1/sessions/{session_id}/tool-approvals/{tool}` | sessions.use | no | Ask again before each call (write level). |
 | GET | `/api/v1/sessions/{session_id}/verdict` | sessions.use | yes | Verdict of the session and its history, of the model and of people. |
 | PUT | `/api/v1/sessions/{session_id}/verdict` | sessions.use | no | Set or correct the verdict (write level). |
-| GET | `/api/v1/tools` | settings.manage | no | Every tool, its source, and how it is set. |
-| PATCH | `/api/v1/tools/{name}` | settings.manage | no | Enable a tool, mark a write tool as safe, or make it stricter than declared. |
-| PATCH | `/api/v1/tools/sources/{source}` | settings.manage | no | Enable or disable every tool a source offers now. |
+| GET | `/api/v1/tools` | settings.manage | no | Every tool but those of Nik, its source, and how it is set. |
+| PATCH | `/api/v1/tools/{name}` | settings.manage; for the tools of Nik integrations.manage | no | Enable a tool, mark a write tool as safe, or make it stricter than declared. |
+| PATCH | `/api/v1/tools/sources/{source}` | settings.manage | no | Enable or disable every tool a source offers now. Not for `nik` (`404 source_not_found`). |
 
 The arguments and the result of a call are shown only to who holds the permission of its tool
 and may read every document behind it: `withheld` otherwise. A withheld call can not be decided
@@ -293,15 +293,16 @@ answers say `has_api_key`.
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
 | GET | `/api/v1/integrations/nik` | integrations.manage | no | Settings, state of the catalogue, last test. `null`: never set up. |
-| PATCH | `/api/v1/integrations/nik` | integrations.manage | no | Create or change it. Another `base_url` needs `api_key` again and forgets the pinned certificate and the operations. |
-| DELETE | `/api/v1/integrations/nik` | integrations.manage | no | Forget the key, the operations and the accounts. Sessions stay. |
+| PATCH | `/api/v1/integrations/nik` | integrations.manage | no | Create or change it. Switching it off, or another service user, stops the runs going on. Another `base_url` needs `api_key` again and forgets the pinned certificate and the operations. |
+| DELETE | `/api/v1/integrations/nik` | integrations.manage | no | Forget the key, the operations and the accounts, and stop the runs going on. Sessions stay. |
 | POST | `/api/v1/integrations/nik/probe` | integrations.manage | no | The certificate the address shows, to be compared and accepted. Nothing is sent or accepted. |
 | POST | `/api/v1/integrations/nik/test` | integrations.manage | no | Connection, health, account behind the key, API description. |
-| POST | `/api/v1/integrations/nik/refresh` | integrations.manage | no | Read the API description again (`502` with a code when it fails). |
-| GET | `/api/v1/integrations/nik/operations` | integrations.manage | no | Operations of Nik as tools. Filters `tag`, `kind`, `enabled`, `available`, `q`. |
+| POST | `/api/v1/integrations/nik/refresh` | integrations.manage | no | Read the API description again (`502` with a code when it fails). `needs_review`: operations switched off because their definition changed. |
+| GET | `/api/v1/integrations/nik/service-user-candidates` | integrations.manage | no | Active users of MAGI, with the permissions each lacks for playbooks. Nik is not asked. |
+| GET | `/api/v1/integrations/nik/operations` | integrations.manage | no | Operations of Nik as tools, by tag and then by name, as Nik declares them and as they are set. Filters `tag`, `kind`, `enabled`, `available`, `needs_review`, `q`. |
 | PATCH | `/api/v1/integrations/nik/operations/{name}` | integrations.manage | no | Switch one on or off. |
-| POST | `/api/v1/integrations/nik/operations/bulk` | integrations.manage | no | Switch those of a `tag`, of a `kind`, or of both. |
-| GET | `/api/v1/integrations/nik/accounts` | integrations.manage | no | People of MAGI, their name in Nik and whether it exists there. |
+| POST | `/api/v1/integrations/nik/operations/bulk` | integrations.manage | no | Switch many off (by `tag`, by `kind`, or all), or on those that read (`kind: "read"`, a `tag` narrows). What writes is switched on one by one. |
+| GET | `/api/v1/integrations/nik/accounts` | integrations.manage | no | People of MAGI, their name in Nik and whether it exists there, asked now for the page shown. `user_id` checks one. |
 | PUT | `/api/v1/integrations/nik/accounts/{user_id}` | integrations.manage | no | Set the name in Nik by hand; `null` goes back to the username. |
 
 Called by the playbooks of Nik, only with an API key of the service user of the integration that
@@ -315,13 +316,19 @@ has the scope `integrations.nik.sessions` (the only one it needs). Any other cal
 | POST | `/api/v1/integrations/nik/sessions/{session_id}/questions` | integrations.nik.sessions | only | Ask again in a session a playbook started. |
 | GET | `/api/v1/integrations/nik/runs/{run_id}` | integrations.nik.sessions | only | State, answer, verdict and what the run waits for. |
 | POST | `/api/v1/integrations/nik/runs/{run_id}/stop` | integrations.nik.sessions | only | Stop it. |
-| POST | `/api/v1/integrations/nik/runs/{run_id}/answer` | integrations.nik.sessions | only | Reply to a question of the model. A confirmation is never given here. |
+| POST | `/api/v1/integrations/nik/runs/{run_id}/answer` | integrations.nik.sessions | only | Reply to a question of the model: `option` (an index) or `text`. The model is told that no person replied. A confirmation is never given here. |
 
 `playbook_run_id` with `playbook_step_id` make a request the same one: a retry returns the run
 that exists (`created: false`), and another question with the same two is `409 request_conflict`.
 A `429` (`too_many_streams` too: the service user has as many answers running as a user may) can
 be repeated as it is. `status` of a run is `running`, `waiting`, `done`, `failed` or `stopped`;
-`withheld: true` replaces an answer made from material the service user may no longer read.
+`withheld: true` replaces an answer made from material the service user may no longer read. `tlp`
+of a run is the strictest of the incident and of what the answer was built from.
+
+The TLP of a session about an incident is at least that of the incident, which is read again
+before each question and each step. It is only ever raised, also by the `tlp` a playbook sends;
+while the incident cannot be read it counts as `red`. A call to Nik carries `http` (`method`,
+`path`), the request that is really made, wherever a call is shown.
 
 ### Attachments
 
@@ -461,7 +468,7 @@ be repeated as it is. `status` of a run is `running`, `waiting`, `done`, `failed
 | GET | `/api/v1/evaluation/cases/{case_id}` | evaluation.read and documents.read_shared | yes | One case. |
 | POST | `/api/v1/evaluation/cases` | evaluation.manage and documents.read_shared | yes | Create a case. |
 | POST | `/api/v1/evaluation/cases/import` | evaluation.manage and documents.read_shared | yes | Import YAML (raw body). |
-| POST | `/api/v1/evaluation/cases/from-feedback` | evaluation.manage and documents.read_shared | yes | Draft a case from feedback. |
+| POST | `/api/v1/evaluation/cases/from-feedback` | evaluation.manage and documents.read_shared | yes | Draft a case from feedback. `409 incident_session` for an answer of a session about an incident. |
 | PATCH | `/api/v1/evaluation/cases/{case_id}` | evaluation.manage and documents.read_shared | yes | Change a case. |
 | DELETE | `/api/v1/evaluation/cases/{case_id}` | evaluation.manage and documents.read_shared | yes | Delete a case. |
 | POST | `/api/v1/evaluation/runs` | evaluation.manage and documents.read_shared | yes | Start a run (202). |
