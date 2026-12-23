@@ -22,11 +22,10 @@ from magi.casper import audit, instance_settings, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, Message, MessageStatus, SessionVisibility
-from magi.casper.routes.chat_sessions import private
+from magi.casper.routes.chat_sessions import incident_tlp, private
 from magi.casper.routes.documents import DocumentOut, Title, document_out
 from magi.casper.schemas import StrictModel
 from magi.casper.session_access import require_owner
-from magi.integrations.models import IntegrationSession
 from magi.melchior import access, entities, entity_queries, extraction, service
 from magi.melchior.models import (
     Collection,
@@ -724,7 +723,7 @@ _TLP_ORDER = [t.value for t in Tlp]
 
 
 async def _transcript(
-    db: AsyncSession, chat: ChatSession, title: str, viewer: Viewer
+    db: AsyncSession, chat: ChatSession, title: str, viewer: Viewer, incident: str | None
 ) -> tuple[str, _Restrictions]:
     """The transcript, and the restrictions it inherits from the documents its answers
     (and the attachments) were built from. A question and answer whose provenance closure (its
@@ -803,11 +802,6 @@ async def _transcript(
         if _TLP_ORDER.index(level) > _TLP_ORDER.index(tlp):
             tlp = level
     # The questions of a playbook hold text of its incident.
-    incident = (
-        await db.execute(
-            select(IntegrationSession.tlp).where(IntegrationSession.session_id == chat.id)
-        )
-    ).scalar_one_or_none()
     if incident is not None and _TLP_ORDER.index(incident) > _TLP_ORDER.index(tlp):
         tlp = incident
 
@@ -863,13 +857,14 @@ async def save_as_document(
 ) -> DocumentOut:
     """An explicit request, never automatic: a personal ``research`` document with the
     transcript of the session and the sources its answers cited."""
+    incident = await incident_tlp(db, ctx, session_id)
     chat = (await session_access.load(db, ctx, session_id, lock=True)).chat
     require_owner(chat, ctx)
     try:
         collection = await service.get_open_collection(db, body.collection_id)
     except service.MelchiorError as exc:
         raise api_error(exc.status_code, exc.code, exc.message) from None
-    transcript, limits = await _transcript(db, chat, body.title, _viewer(ctx))
+    transcript, limits = await _transcript(db, chat, body.title, _viewer(ctx), incident)
     content = service.normalize_content(transcript)
     if len(content) > extraction.MAX_TEXT_CHARS:
         raise api_error(

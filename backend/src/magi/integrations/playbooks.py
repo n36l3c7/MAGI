@@ -92,8 +92,8 @@ async def answer_of(run_row_id: uuid.UUID) -> uuid.UUID | None:
 
 async def people_for(db: AsyncSession, row: Integration, assignee: str | None) -> list[uuid.UUID]:
     """Who takes part in a session about an incident, by the rule of the integration: whoever is
-    its assignee in Nik, if they may use Nik from here (``integrations.nik.use``), and the holders
-    of ``integrations.nik.sessions.follow``."""
+    its assignee in Nik, and the holders of ``integrations.nik.sessions.follow``; of both, only
+    who may use Nik from here (``integrations.nik.use``)."""
     wanted: list[ColumnElement[bool]] = []
     if row.add_assignee and assignee:
         name = assignee.strip().lower()
@@ -105,7 +105,7 @@ async def people_for(db: AsyncSession, row: Integration, assignee: str | None) -
             # Without a name of their own there, theirs is the same.
             (func.lower(User.username) == name) & not_(User.id.in_(mapped)),
         )
-        wanted.append(named & (literal(permissions.NIK_USE) == any_(Role.permissions)))
+        wanted.append(named)
     if row.add_followers:
         wanted.append(literal(permissions.NIK_SESSIONS_FOLLOW) == any_(Role.permissions))
     if not wanted:
@@ -119,6 +119,7 @@ async def people_for(db: AsyncSession, row: Integration, assignee: str | None) -
             User.deleted_at.is_(None),
             User.id != row.service_user_id,
             literal(permissions.SESSIONS_USE) == any_(Role.permissions),
+            literal(permissions.NIK_USE) == any_(Role.permissions),
         )
         .order_by(User.id)
     )

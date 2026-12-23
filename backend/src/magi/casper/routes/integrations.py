@@ -13,7 +13,7 @@ from typing import Annotated, Any, Literal, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import AfterValidator, BaseModel, Field, SecretStr, StringConstraints, model_validator
-from sqlalchemy import ColumnElement, delete, func, or_, select
+from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, live, permissions
@@ -30,6 +30,7 @@ from magi.integrations.models import (
     Integration,
     IntegrationAccount,
     IntegrationRun,
+    IntegrationSession,
     IntegrationSnapshot,
     TlsTrust,
 )
@@ -282,6 +283,16 @@ async def _forget_instance(db: AsyncSession, row: Integration) -> None:
     await nik.drop_settings(db)
 
 
+async def _leave_sessions(db: AsyncSession, row: Integration) -> None:
+    """The sessions and runs so far are about incidents of the instance before, and the ids mean
+    something else on another: they belong to no integration, as when it is deleted. Their
+    incident is never looked up again (``nik.tlp_of_session``: the strictest TLP)."""
+    for table in (IntegrationSession, IntegrationRun):
+        await db.execute(
+            update(table).where(table.integration_id == row.id).values(integration_id=None)
+        )
+
+
 @router.patch("")
 async def update_integration(body: IntegrationPatch, ctx: Admin, db: DbSession) -> IntegrationOut:
     given = body.model_fields_set
@@ -293,6 +304,7 @@ async def update_integration(body: IntegrationPatch, ctx: Admin, db: DbSession) 
     row = await nik.load(db, lock=True)
     origin = None if body.base_url is None else _origin(body.base_url)
     created = row is None
+    running: list[uuid.UUID] = []
     if row is None:
         if origin is None:
             raise _unprocessable("url_required", "Give the address of Nik first")
@@ -317,7 +329,9 @@ async def update_integration(body: IntegrationPatch, ctx: Admin, db: DbSession) 
             row.base_url = origin
             row.tls_trust, row.certificate_fingerprint = TlsTrust.SYSTEM.value, None
             row.last_check = row.last_check_at = None
+            running = await _running(db, row)
             await _forget_instance(db, row)
+            await _leave_sessions(db, row)
     key_changed = "api_key" in given
     if key_changed:
         key = None if body.api_key is None else body.api_key.get_secret_value().strip()
@@ -360,7 +374,8 @@ async def update_integration(body: IntegrationPatch, ctx: Admin, db: DbSession) 
         )
     # Off, or of somebody else: what playbooks asked for with the rights of before ends.
     ended = [n for n in ("enabled", "service_user_id") if before.get(n) and before[n] != after[n]]
-    running = await _running(db, row) if ended else []
+    if ended:
+        running += await _running(db, row)
     await db.commit()
     await _stop(running)
     return await _out(db, await _loaded(db))

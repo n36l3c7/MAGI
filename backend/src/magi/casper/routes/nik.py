@@ -447,6 +447,17 @@ async def _create(
     if (first := await playbooks.find_start(db, row.id, key)) is not None:
         _same(first, request_hash)
         return first
+    # The incident was read with no transaction open: it has to be of the same instance still.
+    integration_id, origin = row.id, row.base_url
+    current = await nik.load(db, lock=True)
+    if (
+        current is None
+        or (current.id, current.base_url) != (integration_id, origin)
+        or not current.enabled
+    ):
+        raise api_error(
+            status.HTTP_409_CONFLICT, "integration_disabled", "The Nik integration was changed"
+        )
     name = f"#{number} " if number else ""
     chat = ChatSession(
         owner_id=ctx.user.id,
@@ -662,9 +673,10 @@ _ENDED: dict[str, Literal["done", "failed", "stopped"]] = {
 }
 
 
-async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: uuid.UUID) -> RunOut:
-    """What the service user may read of a run a playbook started. 404 for any other run."""
-    ctx = caller.ctx
+async def _own_run(
+    db: AsyncSession, caller: Caller, run_id: uuid.UUID
+) -> tuple[Message, ChatSession]:
+    """A run a playbook started. 404 for any other."""
     row = (
         await db.execute(
             select(Message, ChatSession)
@@ -673,15 +685,30 @@ async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: u
             .where(
                 Message.id == run_id,
                 IntegrationRun.integration_id == caller.row.id,
-                session_access.owned_by(ctx.user.id),
+                session_access.owned_by(caller.ctx.user.id),
             )
             .execution_options(populate_existing=True)
         )
     ).one_or_none()
     if row is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "run_not_found", "Run not found")
-    message, chat = row
-    link = await db.get(Link, chat.id)
+    return row[0], row[1]
+
+
+async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: uuid.UUID) -> RunOut:
+    """What the service user may read of a run a playbook started, with the TLP the incident has
+    now: Nik is asked with no transaction open, and the run is read after it."""
+    _, chat = await _own_run(db, caller, run_id)
+    await db.commit()
+    of_incident = await nik.tlp_of_session(chat.id) or results.STRICTEST
+    return await _run_state(db, caller, request, run_id, of_incident)
+
+
+async def _run_state(
+    db: AsyncSession, caller: Caller, request: Request, run_id: uuid.UUID, of_incident: str
+) -> RunOut:
+    ctx = caller.ctx
+    message, chat = await _own_run(db, caller, run_id)
     viewer = Viewer(
         ctx.user.id,
         ctx.has(permissions.DOCUMENTS_READ_SHARED),
@@ -725,7 +752,6 @@ async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: u
                 )
             )
     behind = await export.tlp_of_answer(db, message.id, viewer)
-    of_incident = results.STRICTEST if link is None else link.tlp
     verdict = (await run_state.readable_verdicts(db, [chat.id], viewer)).get(chat.id)
     steps, _ = (await run_state.sizes(db, [message.id])).get(message.id, (0, 0))
     return out.model_copy(
@@ -754,9 +780,9 @@ async def get_run(run_id: uuid.UUID, caller: Playbook, request: Request, db: DbS
 @router.post("/runs/{run_id}/stop")
 async def stop_run(run_id: uuid.UUID, caller: Playbook, request: Request, db: DbSession) -> RunOut:
     """Stop a run. One that ended stays as it is."""
-    out = await _run_out(db, caller, request, run_id)
-    if out.status not in ("running", "waiting"):
-        return out
+    message, chat = await _own_run(db, caller, run_id)
+    if message.status != MessageStatus.STREAMING.value:
+        return await _run_out(db, caller, request, run_id)
     await hold_account(db, caller.ctx)
     audit.record(
         db,
@@ -764,7 +790,7 @@ async def stop_run(run_id: uuid.UUID, caller: Playbook, request: Request, db: Db
         AuditAction.INTEGRATION_RUN_STOPPED,
         AuditTarget.MESSAGE,
         run_id,
-        {"integration": caller.row.kind, "session_id": str(out.session_id)},
+        {"integration": caller.row.kind, "session_id": str(chat.id)},
         at=caller.ctx.now,
         personal=False,
     )
@@ -784,7 +810,8 @@ async def answer_run(
 ) -> RunOut:
     """Reply to a question of the model: recorded as the reply of a playbook, not of a person, and
     untrusted but for the choice of an option. A confirmation is never given here."""
-    out = await _run_out(db, caller, request, run_id)
+    # Only to find the question: nothing of it is told, so Nik is not asked for the TLP.
+    out = await _run_state(db, caller, request, run_id, results.STRICTEST)
     asked = [p.call_id for p in out.pending if p.kind == "answer"]
     if body.call_id is not None:
         asked = [c for c in asked if c == body.call_id]

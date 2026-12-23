@@ -28,7 +28,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.models import Attachment, ChatSession, Message, MessageStatus, User
 from magi.casper.run_views import StepOut, ToolCallOut, steps_out
-from magi.integrations.models import IntegrationSession
 from magi.melchior import access
 from magi.melchior.export import inline, iso, strictest_tlp, tlp_label
 from magi.melchior.models import Collection as DocumentCollection
@@ -100,21 +99,17 @@ async def _header(
     messages: Sequence[Message],
     withheld: Collection[uuid.UUID],
     viewer: queries.Viewer,
+    incident: str | None,
 ) -> str | None:
-    """The TLP of the exported ``messages``; None: they used neither documents nor files."""
+    """The TLP of the exported ``messages``; None: they used neither documents nor files.
+    ``incident``: that of the incident the session is about, whose text its questions hold."""
     if withheld:
         return Tlp.RED.value
-    # The questions of a playbook hold text of its incident.
-    incident = await db.execute(
-        select(IntegrationSession.tlp).where(
-            IntegrationSession.session_id.in_({m.session_id for m in messages})
-        )
-    )
     answers = [m.id for m in messages if m.role == "assistant"]
     attached = await attachments.of_questions(db, [m.id for m in messages if m.role == "user"])
     return strictest_tlp(
         [
-            *incident.scalars(),
+            *(() if incident is None else (incident,)),
             *(a.tlp for group in attached.values() for a in group),
             *(await _context_tlps(db, answers, viewer) if answers else ()),
         ]
@@ -158,7 +153,7 @@ async def tlp_of_answer(
 
 
 async def header_tlp(
-    db: AsyncSession, chat: ChatSession, viewer: queries.Viewer
+    db: AsyncSession, chat: ChatSession, viewer: queries.Viewer, *, incident: str | None
 ) -> tuple[str | None, bool]:
     """The TLP the export shows in its header for this reader (None: no document or file was
     used), computed by the same rule as ``collect``, and whether an answer is withheld."""
@@ -178,7 +173,7 @@ async def header_tlp(
         raise TooLarge
     messages = list(rows)
     withheld = await queries.withheld_answers(db, chat, viewer, messages)
-    return await _header(db, messages, withheld, viewer), bool(withheld)
+    return await _header(db, messages, withheld, viewer, incident), bool(withheld)
 
 
 async def collect(
@@ -191,9 +186,10 @@ async def collect(
     exported_at: datetime,
     with_sources: bool,
     answer_id: uuid.UUID | None = None,
+    incident: str | None,
 ) -> SessionExport:
     """The active conversation, or with ``answer_id`` one answer (active or not) and its
-    question."""
+    question. ``incident``: the TLP, now, of the incident the session is about."""
     which: ColumnElement[bool] = Message.active.expression
     if answer_id is not None:
         seq = (
@@ -286,7 +282,7 @@ async def collect(
         exported_by=exported_by,
         exported_at=exported_at,
         messages=items,
-        tlp=await _header(db, messages, withheld, viewer),
+        tlp=await _header(db, messages, withheld, viewer, incident),
         withheld=bool(withheld),
         usage=usage,
     )
