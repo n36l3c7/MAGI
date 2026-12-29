@@ -982,6 +982,13 @@ administrator) and an API key for it.
    be switched on together; those that write are switched on one by one. Sign-in, keys, tokens,
    users, roles, policies, settings, backups, webhooks, metrics and the connector instances of the
    automation are never offered.
+   Two of the ones that read ask the systems Nik is connected to (an EDR, a SIEM, threat
+   intelligence) through the read commands of its connectors: "list queries"
+   (`GET /api/playground/queries`) and "run query" (`POST /api/playground/query`, Nik 7.1 or
+   later). Nik refuses there every command that changes something outside, so they need no
+   confirmation, and once switched on the model sees them from the start: asked about an alert
+   that is not an incident of Nik, it looks for it in those systems. What they return is data of
+   the TLP of the integration, like everything else read from Nik.
 4. For playbooks: choose a service user, a MAGI account made for this. It needs `sessions.use`,
    `documents.read_shared`, `api_keys.use`, `integrations.nik.use`, `integrations.nik.write` and
    `integrations.nik.sessions`; MAGI warns about anything more, and the runs of playbooks never
@@ -1645,6 +1652,10 @@ Upgrading to 0.22.0 (migration 0027) changes what operators and members see in s
 Migration 0027 adds the steps and calls of the answers, the settings of the tools, approvals and
 verdicts. `alembic downgrade 0026` drops them: the answers stay, but without the restrictions
 that came from the results of tools and not from documents.
+
+Upgrading to 0.24.0 changes no data. With a Nik that has them, the two operations that ask the
+systems Nik is connected to are shown to the model from the start once an administrator
+switches them on (refresh the operations first); they are off until then.
 
 Upgrading to 0.23.0 (migrations 0028 and 0029) adds the integration with Nik; until an administrator sets
 it up nothing changes and nothing is sent anywhere. See "Nik integration".

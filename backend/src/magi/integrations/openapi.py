@@ -73,8 +73,14 @@ PINNED = frozenset(
         "/api/model-view/search",
         "/api/model-view/{}",
         "/api/model-view/{}/{}",
+        # What the systems Nik is connected to can be asked (an EDR, a SIEM): the read commands
+        # of its connectors, which ``PINNED_QUERIES`` runs.
+        "/api/playground/queries",
     }
 )
+# The same for a POST that only reads: declared only while it is a read, so a hint of Nik that
+# makes it a write takes it away from the start as well.
+PINNED_QUERIES = frozenset({"/api/playground/query"})
 
 
 class Unrepresentable(Exception):
@@ -103,7 +109,10 @@ class Operation:
 
     @property
     def pinned(self) -> bool:
-        return self.method == "GET" and shape(self.template) in PINNED
+        place = shape(self.template)
+        if self.method == "POST":
+            return place in PINNED_QUERIES and self.kind is ToolKind.READ
+        return self.method == "GET" and place in PINNED
 
 
 @dataclass(frozen=True, slots=True)
