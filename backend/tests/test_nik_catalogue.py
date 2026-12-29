@@ -260,6 +260,60 @@ def test_only_a_few_operations_are_shown_from_the_start(built: openapi.Catalogue
     }
 
 
+def _with_queries(**hint: object) -> openapi.Catalogue:
+    """The document of a Nik that lets its connected systems be asked (read commands only)."""
+    doc = document()
+    line = {"type": "object", "properties": {"line": {"type": "string"}}, "required": ["line"]}
+    doc["paths"]["/api/playground/queries"] = {
+        "get": {"operationId": "list_queries", "tags": ["playground"], "responses": {"200": {}}}
+    }
+    doc["paths"]["/api/playground/query"] = {
+        "post": {
+            "operationId": "run_query_outside",
+            "tags": ["playground"],
+            "requestBody": {"content": {"application/json": {"schema": line}}},
+            "responses": {"200": {}},
+            **({"x-nik-tool": hint} if hint else {}),
+        }
+    }
+    doc["paths"]["/api/playground/command"] = {
+        "post": {
+            "operationId": "run_line",
+            "tags": ["playground"],
+            "requestBody": {"content": {"application/json": {"schema": line}}},
+            "responses": {"201": {}},
+        }
+    }
+    return openapi.build(doc)
+
+
+def test_asking_the_systems_nik_is_connected_to_is_a_read_shown_from_the_start() -> None:
+    built = _with_queries()
+    listing, query, command = (
+        op(built, n) for n in ("list_queries", "run_query_outside", "run_line")
+    )
+    assert (listing.kind, listing.pinned) == (ToolKind.READ, True)
+    # A POST that only reads: no confirmation is asked, and the model sees it without searching.
+    assert (query.kind, query.destructive, query.pinned) == (ToolKind.READ, False, True)
+    # The command line that can change something outside stays a write, found by searching.
+    assert (command.kind, command.pinned) == (ToolKind.WRITE, False)
+
+
+@pytest.mark.parametrize(
+    "hint", [{"kind": "write"}, {"changes_outside": True}, {"destructive": True}]
+)
+def test_a_query_nik_declares_stricter_is_a_write_and_is_not_shown_from_the_start(
+    hint: dict[str, object],
+) -> None:
+    query = op(_with_queries(**hint), "run_query_outside")
+    assert (query.kind, query.pinned) == (ToolKind.WRITE, False)
+
+
+def test_a_query_nik_hides_is_no_tool() -> None:
+    built = _with_queries(exclude=True)
+    assert "nik__run_query_outside" not in {o.name for o in built.operations}
+
+
 @pytest.mark.parametrize(
     ("doc", "code"),
     [
