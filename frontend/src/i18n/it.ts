@@ -176,6 +176,25 @@ export const it = {
       usernameRequired: 'Inserisci il nome utente.',
       passwordRequired: 'Inserisci la password.',
     },
+    setup: {
+      title: 'Primo avvio',
+      subtitle:
+        'Questo account è l’amministratore. La pagina esiste solo finché non c’è un primo account.',
+      username: 'Nome utente',
+      displayName: 'Nome visualizzato',
+      password: 'Password',
+      confirm: 'Ripeti la password',
+      submit: 'Crea l’amministratore',
+      submitting: 'Creazione in corso…',
+      created: 'Account creato. Ora puoi accedere.',
+      alreadySetUp:
+        'MAGI ha già un amministratore. Se non l’hai creato tu, non usare questa istanza e reimpostala.',
+      usernameRequired: 'Inserisci il nome utente.',
+      displayNameRequired: 'Inserisci il nome visualizzato.',
+      tooShort: 'La password deve avere almeno 12 caratteri.',
+      policy: 'La password non rispetta i requisiti.',
+      invalidField: 'Il valore non è valido.',
+    },
     mfa: {
       title: 'Verifica in due passaggi',
       subtitle: 'Inserisci il codice dell’app di autenticazione.',

@@ -10,6 +10,7 @@ export const ErrorCode = {
   invalidPassword: 'invalid_password',
   invalidCurrentPassword: 'invalid_current_password',
   passwordPolicy: 'password_policy',
+  hostNotAllowed: 'host_not_allowed',
   streamInProgress: 'stream_in_progress',
   tooManyStreams: 'too_many_streams',
   validation: 'validation_error',

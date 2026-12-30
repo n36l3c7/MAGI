@@ -34,6 +34,10 @@ export function mockAuthServer(initial: ServerSession = 'anonymous') {
     totp: '123456',
     recoveryCode: 'abcd-efgh-ijkl',
     lockedOut: false,
+    /** No account yet: the first-run page is open. */
+    bootstrapNeeded: false,
+    /** How often the bootstrap state was read. Kept apart from `calls`. */
+    bootstrapChecks: 0,
   };
 
   const record = async (request: Request) => {
@@ -68,6 +72,21 @@ export function mockAuthServer(initial: ServerSession = 'anonymous') {
         return HttpResponse.json(errorBody('mfa_verification_required'), { status: 403 });
       }
       return HttpResponse.json(api.session);
+    }),
+
+    http.get('/api/v1/auth/bootstrap', () => {
+      api.bootstrapChecks += 1;
+      return HttpResponse.json({ needed: api.bootstrapNeeded });
+    }),
+
+    http.post('/api/v1/auth/bootstrap', async ({ request }) => {
+      const body = await record(request);
+      if (!api.bootstrapNeeded) {
+        return HttpResponse.json(errorBody('already_set_up'), { status: 409 });
+      }
+      api.bootstrapNeeded = false;
+      api.validPassword = String(body?.['password']);
+      return HttpResponse.json({ username: body?.['username'] }, { status: 201 });
     }),
 
     http.post('/api/v1/auth/login', async ({ request }) => {

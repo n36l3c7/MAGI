@@ -395,3 +395,15 @@ async def test_event_time_comes_from_the_clock(
     await c.post("/api/v1/users", json=await new_user_body(db_session))
     event = (await audit_events(db_session, "user.created"))[0]
     assert event.at == clock.now()
+
+
+async def test_a_nul_in_a_display_name_is_refused(
+    make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
+) -> None:
+    c = await client_for(await make_user(role="admin"))
+    body = await new_user_body(db_session, display_name="a\x00b")
+    assert (await c.post("/api/v1/users", json=body)).status_code == 422
+    created = await c.post("/api/v1/users", json=await new_user_body(db_session))
+    assert created.status_code == 201, created.text
+    r = await c.patch(f"/api/v1/users/{created.json()['id']}", json={"display_name": "a\x00b"})
+    assert r.status_code == 422, r.text

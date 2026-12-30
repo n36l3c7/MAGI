@@ -5,6 +5,7 @@ import { ForcedMfaPage } from '../features/auth/ForcedMfaPage';
 import { ForcedPasswordPage } from '../features/auth/ForcedPasswordPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { MfaPage } from '../features/auth/MfaPage';
+import { SetupPage } from '../features/auth/SetupPage';
 import { AppShell } from '../features/shell/AppShell';
 import { RouteProgress } from '../components';
 import { t } from '../i18n';
@@ -59,6 +60,10 @@ function Lazy({ children, section }: { children: ReactNode; section?: string }) 
  * without touching this file.
  */
 const pageRoutes: RouteObject[] = [
+  {
+    element: <AreaGuard area="setup" />,
+    children: [{ path: paths.setup, element: <SetupPage /> }],
+  },
   {
     element: <AreaGuard area="login" />,
     children: [{ path: paths.login, element: <LoginPage /> }],

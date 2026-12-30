@@ -44,6 +44,7 @@ MUTATING = ("post", "put", "patch", "delete")
 
 # Mutating routes with no audit event of their own, and why.
 NOT_AUDITED: dict[str, str] = {
+    "POST /api/v1/auth/bootstrap": "no caller: writes user.created itself (test_bootstrap)",
     "POST /api/v1/auth/login": "writes login.succeeded / login.failed itself (no caller yet)",
     "POST /api/v1/auth/mfa/verify": "completes a login: login events, no caller identity yet",
     "POST /api/v1/auth/logout": "ends the caller's own login session; changes nothing else",
