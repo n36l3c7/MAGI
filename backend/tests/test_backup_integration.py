@@ -16,6 +16,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from magi.backup import cli as backup_cli
 from magi.backup import database, service
 from magi.backup.errors import BackupError
 from magi.config import get_settings
@@ -203,3 +204,23 @@ async def test_revoke_and_record_on_the_real_schema(db_session: AsyncSession) ->
         assert (await database.revoke_credentials(conn))["login_sessions"] == 1
         await database.insert_event(conn, "backup.restored", {"archive_created_at": "x"})
         await conn.commit()
+
+
+def test_a_database_without_users_is_warned_about(
+    test_database: URL,
+    clean_db: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(get_settings(), "database_url", test_database.render_as_string(False))
+    backup_cli.warn_without_users()
+    assert "has no users" in capsys.readouterr().err
+    asyncio.run(
+        _execute(
+            test_database,
+            "INSERT INTO users (username, display_name, role_id) "
+            "SELECT 'present', 'Present', id FROM roles LIMIT 1",
+        )
+    )
+    backup_cli.warn_without_users()
+    assert capsys.readouterr().err == ""

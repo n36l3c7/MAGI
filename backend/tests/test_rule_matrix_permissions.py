@@ -141,6 +141,8 @@ def test_the_table_is_complete() -> None:
     assert public == {
         "GET /health",
         "GET /health/ready",
+        "GET /api/v1/auth/bootstrap",
+        "POST /api/v1/auth/bootstrap",
         "POST /api/v1/auth/login",
     }
     assert len(PROTECTED) >= 40

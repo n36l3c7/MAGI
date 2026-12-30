@@ -145,6 +145,8 @@ whether a personal API key may call the route (its scopes still apply).
 
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
+| GET | `/api/v1/auth/bootstrap` | public | no | First run: `{"needed": true}` while there is no user at all (disabled and deleted accounts count). |
+| POST | `/api/v1/auth/bootstrap` | public | no | First run: `{"username", "display_name", "password"}` creates the administrator (`201 {"username"}`), signing nobody in. `409 already_set_up` once any user exists; `403 host_not_allowed` when the `Host` is not `localhost`, an IP address or the host of `MAGI_PUBLIC_URL` (DNS rebinding); `400 password_policy`. |
 | POST | `/api/v1/auth/login` | public | no | Sign in with username and password. |
 | POST | `/api/v1/auth/mfa/verify` | pending MFA | no | Complete a login with a code or a recovery code. |
 | POST | `/api/v1/auth/logout` | login session | no | End the current login session. |
