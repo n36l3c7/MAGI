@@ -144,7 +144,7 @@ async def get_steps(
 ) -> AnswerStepsOut:
     chat, answer = await _answer(db, ctx, session_id, message_id)
     viewer = _viewer(ctx)
-    state = (await runs.load(db, [answer.id]))[answer.id]
+    state = (await runs.load(db, [answer.id], views=True))[answer.id]
     steps = (await steps_out(db, [state], viewer, results=True))[0]
     if not await _may_read(db, chat, answer, viewer):
         return AnswerStepsOut(message_id=answer.id, status=answer.status, withheld=True)  # type: ignore[arg-type]
@@ -219,6 +219,29 @@ def _nik_call(message_id: uuid.UUID, call: ToolCallOut, row: ToolCallRecord) -> 
     )
 
 
+async def _not_shown(
+    db: AsyncSession, chat: ChatSession, viewer: Viewer, message_ids: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Of ``message_ids``, answers of ``chat``, those the viewer may not read now, and those
+    that are not there any more."""
+    answers = list(
+        (
+            await db.execute(
+                select(Message)
+                .where(Message.id.in_(message_ids))
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+    )
+    ended = [a for a in answers if a.status != MessageStatus.STREAMING.value]
+    hidden = await queries.withheld_answers(db, chat, viewer, ended)
+    for answer in answers:
+        if answer.status == MessageStatus.STREAMING.value:
+            if not await _may_read(db, chat, answer, viewer):
+                hidden.add(answer.id)
+    return hidden | (message_ids - {a.id for a in answers})
+
+
 @router.get("/sessions/{session_id}/nik-activity")
 async def nik_activity(
     session_id: uuid.UUID, ctx: Member, db: DbSession, page: Pagination
@@ -244,29 +267,32 @@ async def nik_activity(
             )
         )
     ).all()
-    states = await runs.load(db, list({row[1] for row in found}))
-    # Asked after the calls were read: the documents behind them are recorded first.
-    answers = list((await db.execute(select(Message).where(Message.id.in_(states)))).scalars())
-    ended = [a for a in answers if a.status != MessageStatus.STREAMING.value]
-    hidden = await queries.withheld_answers(db, chat, viewer, ended)
-    for answer in answers:
-        if answer.status == MessageStatus.STREAMING.value:
-            if not await _may_read(db, chat, answer, viewer):
-                hidden.add(answer.id)
-    listed = [(call_id, message_id) for call_id, message_id in found if message_id not in hidden]
+    hidden_or_gone = await _not_shown(db, chat, viewer, {row[1] for row in found})
+    listed = [(call_id, m) for call_id, m in found if m not in hidden_or_gone]
     shown = listed[page.offset : page.offset + page.limit]
-    wanted = list({message_id for _, message_id in shown})
-    steps = await steps_out(db, [states[m] for m in wanted], viewer, results=True)
+    states = await runs.load(
+        db, list({m for _, m in shown}), only=[call_id for call_id, _ in shown], views=True
+    )
+    steps = await steps_out(db, list(states.values()), viewer, results=True)
     calls = {
         call.id: (message_id, call)
-        for message_id, of_answer in zip(wanted, steps, strict=True)
+        for message_id, of_answer in zip(states, steps, strict=True)
         for step in of_answer
         for call in step.calls
     }
-    rows = {c.row.id: c.row for m in wanted for s in states[m].steps for c in s.calls}
+    rows = {c.row.id: c.row for state in states.values() for s in state.steps for c in s.calls}
+    # Asked again after what is shown was read: the documents behind it are recorded first.
+    lost = await _not_shown(db, chat, viewer, set(states))
+    # A session deleted or taken away meanwhile answers like one that never was.
+    await session_access.load(db, ctx, session_id)
+    items = [
+        _nik_call(*calls[call_id], rows[call_id])
+        for call_id, m in shown
+        if call_id in calls and m not in lost
+    ]
     return Page(
-        items=[_nik_call(*calls[call_id], rows[call_id]) for call_id, _ in shown],
-        total=len(listed),
+        items=items,
+        total=len(listed) - (len(shown) - len(items)),
         limit=page.limit,
         offset=page.offset,
     )
