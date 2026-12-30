@@ -89,6 +89,17 @@ export type NotificationPreferences = Record<NotificationKind, boolean> & {
   [TEAM_SHARED_PREFERENCE]?: boolean;
 };
 
+export interface EmailSwitch {
+  email: boolean;
+  /** The kind can be sent by e-mail at all. */
+  email_available: boolean;
+}
+
+export type EmailPreferences = Partial<Record<NotificationKind, EmailSwitch>> & {
+  /** Alert mails can go out from this instance. */
+  mail_enabled?: boolean;
+};
+
 type Signal = { signal?: AbortSignal };
 const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
 
@@ -106,4 +117,8 @@ export const notificationsApi = {
     ),
   savePreferences: (body: NotificationPreferences) =>
     api.put<Partial<NotificationPreferences>>('/notifications/preferences', body),
+  emailPreferences: (o?: Signal) =>
+    api.get<EmailPreferences>('/notifications/preferences/email', undefined, withSignal(o)),
+  saveEmailPreferences: (body: Partial<Record<NotificationKind, boolean>>) =>
+    api.put<EmailPreferences>('/notifications/preferences/email', body),
 };

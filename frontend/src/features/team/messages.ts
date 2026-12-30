@@ -20,6 +20,7 @@ export const TEAM_ERROR_CODES: Record<string, StringKey> = {
   user_not_found: 'team.errors.notFound',
   answer_in_progress: 'team.errors.answerInProgress',
   invalid_password: 'team.errors.invalidPassword',
+  use_your_profile: 'team.errors.useYourProfile',
   mfa_code_required: 'team.errors.mfaCodeRequired',
   invalid_mfa_code: 'team.errors.invalidMfaCode',
   too_many_requests: 'team.errors.tooManyRequests',

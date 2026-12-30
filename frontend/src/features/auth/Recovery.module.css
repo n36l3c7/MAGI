@@ -1,0 +1,15 @@
+.link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target);
+}
+
+.message:focus {
+  outline: none;
+}
+
+.message:focus-visible {
+  outline: 2px solid var(--color-orange);
+  outline-offset: 4px;
+}

@@ -791,13 +791,38 @@ describe('Team: context menus and detail', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['Change role', 'Deactivate', 'Reset password', 'Reset MFA']);
+    ).toEqual(['Change role', 'Change e-mail', 'Deactivate', 'Reset password', 'Reset MFA']);
     await user.keyboard('{Escape}');
 
     row.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
     await user.click(await screen.findByRole('menuitem', { name: 'Change role' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('offers no e-mail or password change on one’s own row', async () => {
+    install(ALL_PERMISSIONS);
+    const { user } = renderApp('/team');
+    const table = await screen.findByRole('table', { name: 'Member list' });
+    const own = within(table)
+      .getByText(/\(you\)/)
+      .closest('tr')!;
+    await user.pointer({ keys: '[MouseRight]', target: own });
+    const menu = await screen.findByRole('menu', { name: 'Member actions' });
+    expect(within(menu).queryByRole('menuitem', { name: 'Change e-mail' })).toBeNull();
+    expect(within(menu).queryByRole('menuitem', { name: 'Reset password' })).toBeNull();
+  });
+
+  it("changes a member's e-mail address", async () => {
+    install(ALL_PERMISSIONS);
+    const { user } = renderApp('/team');
+    await openMenu(user, 'Actions for Bruno Verdi', 'Change e-mail');
+    const field = await screen.findByLabelText('E-mail address');
+    await user.clear(field);
+    await user.type(field, 'bruno@example.org');
+    await user.click(screen.getByRole('button', { name: 'Save address' }));
+    await waitFor(() => expect(callsTo('PATCH', `/users/${BRUNO_ID}`)).toHaveLength(1));
+    expect(callsTo('PATCH', `/users/${BRUNO_ID}`)[0]!.body).toEqual({ email: 'bruno@example.org' });
   });
 
   it('does not offer the member menu to a role without users.manage', async () => {

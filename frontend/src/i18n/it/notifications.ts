@@ -50,6 +50,18 @@ export const notificationsStrings: Translation<typeof en> = {
     loadFailed: 'Non riesco a caricare le preferenze.',
     group: 'Eventi',
   },
+  email: {
+    content: "Un'e-mail contiene solo il tipo di evento, l'ora e un link, mai il contenuto.",
+    inApp: "Nell'applicazione",
+    column: 'E-mail',
+    for: 'E-mail: {kind}',
+    notMailed: 'Non inviato via e-mail: {kind}',
+    noAddress: "Gli avvisi via e-mail richiedono un indirizzo sull'account.",
+    setAddress: 'Imposta il tuo indirizzo',
+    mailOff: 'Gli avvisi via e-mail non sono disponibili su questa istanza.',
+    needsInApp: "Attiva prima la notifica nell'applicazione.",
+    loadFailed: 'Impossibile caricare le preferenze e-mail.',
+  },
   kinds: {
     session_invited: 'Inviti alle sessioni',
     session_level_changed: 'Cambi del tuo livello in una sessione',

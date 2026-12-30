@@ -1,4 +1,9 @@
-"""The SMTP server of the instance: ``settings.manage``."""
+"""The SMTP server of the instance: ``settings.manage``.
+
+Whoever says where mail goes can read a recovery link, and so take over an account. What
+changes that, and the test message, need what resetting anybody's password needs: every
+permission, and a fresh proof of identity (``current_password`` or ``mfa_code``).
+"""
 
 from datetime import timedelta
 from typing import Annotated, Any, Literal
@@ -6,11 +11,13 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
-from magi.casper import audit, mail, permissions
+from magi.casper import accounts, audit, auth_service, mail, permissions
 from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.auth_service import AuthServiceError
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.mail_models import MailSettings
-from magi.casper.schemas import Email, StrictModel
+from magi.casper.routes.common import raise_service_error
+from magi.casper.schemas import Email, IdentityConfirmation
 from magi.casper.security import SecretDecryptionError
 from magi.casper.shared_limits import SlidingWindow
 
@@ -19,6 +26,9 @@ router = APIRouter(prefix="/settings/mail", tags=["settings"])
 Manager = Annotated[AuthContext, Depends(require(permissions.SETTINGS_MANAGE))]
 
 TARGET_ID = "mail"
+# The fields that decide where mail goes, or whether it goes.
+GUARDED = ("enabled", "host", "port", "security", "allow_insecure", "username", "from_address")
+AUDITED_IN_CLEAR = ("host", "port", "security", "from_address")
 TESTS = SlidingWindow("mail_test", limit=5, window=timedelta(minutes=10))
 
 
@@ -42,8 +52,9 @@ def _host(value: str) -> str:
     return value
 
 
-class MailSettingsIn(StrictModel):
-    """A partial set: only the fields sent change. ``username: null`` removes it."""
+class MailSettingsIn(IdentityConfirmation):
+    """A partial set: only the fields sent change. ``username: null`` removes it.
+    ``current_password`` and ``mfa_code`` are the caller's own, not of the server."""
 
     enabled: bool | None = None
     host: Annotated[str, Field(max_length=253), AfterValidator(_host)] | None = None
@@ -82,7 +93,7 @@ class MailSettingsOut(BaseModel):
     recovery_available: bool
 
 
-class TestIn(StrictModel):
+class TestIn(IdentityConfirmation):
     to: Email
 
 
@@ -136,6 +147,46 @@ def _unprocessable(code: str, message: str) -> HTTPException:
     return api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, code, message)
 
 
+def _may_redirect_mail(ctx: AuthContext) -> None:
+    """403 unless the caller could reset anybody's password anyway."""
+    try:
+        accounts.ensure_within(ctx.permissions, permissions.ALL_PERMISSIONS)
+    except AuthServiceError as exc:
+        raise_service_error(exc)
+
+
+async def _confirm(db: DbSession, ctx: AuthContext, body: IdentityConfirmation) -> None:
+    """Leaves the caller's account row locked."""
+    try:
+        await auth_service.confirm_identity(
+            db,
+            ctx.user,
+            ctx.login_session,
+            mfa_required=ctx.mfa_required,
+            mfa_code=body.mfa_code,
+            current_password=body.current_password,
+            now=ctx.now,
+        )
+    except AuthServiceError as exc:
+        if exc.persist:
+            await db.commit()
+        raise_service_error(exc)
+
+
+def _guarded_change(body: MailSettingsIn, row: MailSettings) -> bool:
+    if body.password is not None:
+        return True
+    for name in GUARDED:
+        if name in body.model_fields_set:
+            value = getattr(body, name)
+            if name == "username":
+                value = value or None
+            if value is not None or name == "username":
+                if value != getattr(row, name):
+                    return True
+    return False
+
+
 @router.get("")
 async def get_mail_settings(_: Manager, db: DbSession) -> MailSettingsOut:
     return _out(await mail.load(db) or _defaults())
@@ -143,12 +194,21 @@ async def get_mail_settings(_: Manager, db: DbSession) -> MailSettingsOut:
 
 @router.put("")
 async def put_mail_settings(body: MailSettingsIn, ctx: Manager, db: DbSession) -> MailSettingsOut:
-    await hold_account(db, ctx)
+    # The account first (locks are taken in that order), so look at the settings unlocked.
+    confirmed = _guarded_change(body, await mail.load(db) or _defaults())
+    if confirmed:
+        _may_redirect_mail(ctx)
+        await _confirm(db, ctx, body)
+    else:
+        await hold_account(db, ctx)
     row = await mail.load(db, lock=True)
+    if not confirmed and _guarded_change(body, row or _defaults()):  # changed meanwhile
+        _may_redirect_mail(ctx)
+        await _confirm(db, ctx, body)
     if row is None:
         row = _defaults()
         db.add(row)
-    sent = body.model_fields_set
+    sent = body.model_fields_set - {"mfa_code", "current_password"}
     for name in sent - {"username"}:
         if getattr(body, name) is None:
             raise _unprocessable("null_not_allowed", f"{name} cannot be null")
@@ -197,15 +257,17 @@ async def put_mail_settings(body: MailSettingsIn, ctx: Manager, db: DbSession) -
     if changed:
         audit.record(
             db, ctx.user, AuditAction.MAIL_SETTINGS_CHANGED, AuditTarget.SETTINGS, TARGET_ID,
-            {"changed": changed}, at=ctx.now,
+            {"changed": changed} | {name: getattr(row, name) for name in AUDITED_IN_CLEAR},
+            at=ctx.now,
         )  # fmt: skip
     await db.commit()
     return _out(row)
 
 
 @router.delete("/password", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_mail_password(ctx: Manager, db: DbSession) -> Response:
-    await hold_account(db, ctx)
+async def delete_mail_password(body: IdentityConfirmation, ctx: Manager, db: DbSession) -> Response:
+    _may_redirect_mail(ctx)
+    await _confirm(db, ctx, body)
     row = await mail.load(db, lock=True)
     if row is not None and row.password_encrypted is not None:
         row.password_encrypted = None
@@ -220,6 +282,7 @@ async def delete_mail_password(ctx: Manager, db: DbSession) -> Response:
 @router.post("/test")
 async def test_mail(body: TestIn, ctx: Manager, db: DbSession) -> TestOut:
     """Send a fixed message now, with the stored settings, switched on or not."""
+    _may_redirect_mail(ctx)
     row = await mail.load(db)
     if row is None or not (row.host and row.from_address):
         raise api_error(status.HTTP_409_CONFLICT, "mail_not_configured", "Set up the server first")
@@ -230,6 +293,8 @@ async def test_mail(body: TestIn, ctx: Manager, db: DbSession) -> TestOut:
             status.HTTP_409_CONFLICT, "password_unreadable", "Enter the password again"
         ) from None
     available = mail.recovery_available(row)
+    await _confirm(db, ctx, body)
+    await db.commit()  # the used code is kept; no lock is held while sending
     wait = await TESTS.take(db, str(ctx.user.id), ctx.now)
     if wait is not None:
         raise HTTPException(

@@ -90,6 +90,7 @@ from magi.casper import audit, auth_service, live, notify, permissions, session_
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.live_models import LiveDraft, LivePresence
+from magi.casper.mail_models import MailOutbox
 from magi.casper.models import (
     AnswerFeedback,
     ApiKey,
@@ -217,6 +218,7 @@ async def close_account(db: AsyncSession, user: User, actor: User, now: datetime
         user.is_active = False
         audit.record(db, actor, AuditAction.USER_DEACTIVATED, AuditTarget.USER, user.id, at=now)
     await auth_service.revoke_user_sessions(db, user.id, now)
+    await auth_service.invalidate_recovery(db, user.id, now)
     await auth_service.revoke_user_keys(db, user.id, actor, now, reason="account_deleted")
     await runs.drop_lost_approvals(
         db, SessionToolApproval.approved_by == user.id, actor=actor, now=now
@@ -505,6 +507,7 @@ async def restore(
     user.personal_instructions = kept.personal_instructions
     user.is_active = True
     user.deleted_at = None
+    await auth_service.invalidate_recovery(db, user.id, now)
     await db.delete(kept)
     try:
         await db.flush()
@@ -1147,6 +1150,8 @@ async def _delete_traces(db: AsyncSession, user_id: uuid.UUID, kept: Sequence[uu
 
 async def _wipe_account(db: AsyncSession, user: User, now: datetime) -> None:
     """The row becomes a tombstone."""
+    # Nothing more is mailed to them.
+    await db.execute(delete(MailOutbox).where(MailOutbox.user_id == user.id))
     # A role with few permissions, so that a custom one is not kept in use by a tombstone.
     user.role_id = (
         await db.execute(
