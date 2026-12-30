@@ -90,6 +90,7 @@ SEARCH_MAX_LIMIT = 50
 
 
 CODE_WITHOUT_REASONING = "model_without_reasoning"
+CODE_STEP_LIMIT_ABOVE_DEFAULT = "step_limit_above_default"
 
 
 def _viewer(ctx: AuthContext) -> Viewer:
@@ -136,6 +137,12 @@ def _out(
         answer_language=chat.answer_language,  # type: ignore[arg-type]  # database checked
         reasoning="on" if chat.reasoning else "off",
         autonomy=chat.autonomy,
+        step_limit=chat.step_limit,
+        step_allowance=(
+            instance_settings.effective().tool_steps_default
+            if chat.step_limit is None
+            else chat.step_limit
+        ),
         verdict=None if verdict is None else _brief(verdict),
         integration=(
             None
@@ -657,6 +664,24 @@ async def update_session(
         raise api_error(
             status.HTTP_403_FORBIDDEN, "permission_denied", "You do not have this permission"
         )
+    # Sending the value it already has changes nothing and asks for nothing: one set by an
+    # administrator stays when others edit the session.
+    limit_changed = "step_limit" in fields and body.step_limit != chat.step_limit
+    if limit_changed:
+        if not ctx.has(permissions.SESSIONS_AUTONOMY):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN, "permission_denied", "You do not have this permission"
+            )
+        if (
+            body.step_limit is not None
+            and body.step_limit > instance_settings.effective().tool_steps_default
+            and not ctx.has(permissions.SETTINGS_MANAGE)
+        ):
+            raise api_error(
+                status.HTTP_403_FORBIDDEN,
+                CODE_STEP_LIMIT_ABOVE_DEFAULT,
+                "Only who manages the settings may set more steps than the instance allows",
+            )
 
     # Sharing wanted after this request. ``visibility`` is the legacy switch.
     team_access = chat.team_access
@@ -725,6 +750,9 @@ async def update_session(
     if autonomy_changed:
         chat.autonomy = bool(body.autonomy)
         updated.append("autonomy")
+    if limit_changed:
+        chat.step_limit = body.step_limit
+        updated.append("step_limit")
     if "archived" in fields and body.archived is not None:
         if body.archived and chat.archived_at is None:
             chat.archived_at = ctx.now
@@ -755,6 +783,7 @@ async def update_session(
                 ),
                 **({"reasoning": chat.reasoning} if "reasoning" in updated else {}),
                 **({"autonomy": chat.autonomy} if autonomy_changed else {}),
+                **({"step_limit": chat.step_limit} if limit_changed else {}),
             },
             at=ctx.now,
             personal=private(chat),

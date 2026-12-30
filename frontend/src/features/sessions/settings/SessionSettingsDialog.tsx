@@ -4,13 +4,16 @@ import { usePermissions } from '../../../api/auth';
 import { queryKeys } from '../../../api/keys';
 import { sessionsApi } from '../../../api/resources';
 import { PERMISSIONS, type ChatSession, type ChatSessionUpdate } from '../../../api/types';
-import { Button, Dialog, FormError, Switch } from '../../../components';
+import { Button, Dialog, FormError, Switch, TextField } from '../../../components';
 import { t } from '../../../i18n';
 import { apiErrorText } from '../errors';
 import { ProviderModelPicker } from '../ProviderModelPicker';
 import { useChatSession, useProviderModels } from '../queries';
 import { AnswerSettingsFields, type LanguageChoice } from './AnswerSettingsFields';
 import styles from '../SessionDialogs.module.css';
+
+/** The most steps the server accepts for a session. */
+const STEP_LIMIT_MAX = 500;
 
 /** "Impostazioni sessione": model, answer language and extended reasoning (owner only). */
 export function SessionSettingsDialog({
@@ -50,6 +53,18 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
   const shownAutonomy = autonomy ?? session.autonomy === true;
   // Switching it off needs no permission; switching it on does.
   const cannotTurnOn = !has(PERMISSIONS.sessionsAutonomy) && session.autonomy !== true;
+  // Undefined until touched; empty: no limit of its own.
+  const [steps, setSteps] = useState<string | undefined>(undefined);
+  const ownSteps = session.step_limit ?? null;
+  const shownSteps = steps ?? (ownSteps === null ? '' : String(ownSteps));
+  const defaultSteps = me?.tool_steps_default;
+  // A value set by an administrator does not stop others from saving, as long as they leave it.
+  const maxSteps =
+    has(PERMISSIONS.settingsManage) || defaultSteps === undefined
+      ? STEP_LIMIT_MAX
+      : shownSteps === String(ownSteps)
+        ? Math.max(defaultSteps, ownSteps ?? 0)
+        : defaultSteps;
   const limits =
     me?.tool_steps_manual !== undefined &&
     me.tool_steps_default !== undefined &&
@@ -90,6 +105,8 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
         if (autonomy !== undefined && autonomy !== (session.autonomy === true)) {
           body.autonomy = autonomy;
         }
+        const limit = shownSteps === '' ? null : Number(shownSteps);
+        if (shownAutonomy && limit !== ownSteps) body.step_limit = limit;
         if (Object.keys(body).length === 0) onClose();
         else save.mutate(body);
       }}
@@ -121,6 +138,21 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
         disabled={cannotTurnOn}
         onChange={(event) => setAutonomy(event.target.checked)}
       />
+      {shownAutonomy ? (
+        <TextField
+          type="number"
+          min={2}
+          max={maxSteps}
+          step={1}
+          label={t('tools.stepLimit.label')}
+          hint={t('tools.stepLimit.hint', { steps: defaultSteps ?? '', max: maxSteps })}
+          placeholder={defaultSteps === undefined ? undefined : String(defaultSteps)}
+          value={shownSteps}
+          disabled={!has(PERMISSIONS.sessionsAutonomy)}
+          onChange={(event) => setSteps(event.target.value)}
+          mono
+        />
+      ) : null}
       <FormError>{save.isError ? apiErrorText(save.error) : null}</FormError>
       <div className={styles.buttons}>
         <Button onClick={onClose}>{t('common.cancel')}</Button>

@@ -497,6 +497,7 @@ export const sessionsStrings = {
     attachmentTlp: 'The TLP of an attachment does not allow sending it to this provider.',
     withoutVision: 'The session model does not read images.',
     withoutReasoning: 'The chosen model does not support extended reasoning.',
+    stepLimitAboveDefault: 'Only who manages the settings may set more steps than the default.',
     labelExists: 'You already have a label with this name.',
     tooManyLabels: 'You have reached the maximum number of labels.',
     labelNotFound: 'The label no longer exists.',

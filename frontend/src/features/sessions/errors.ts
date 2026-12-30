@@ -52,6 +52,7 @@ export const SESSION_ERROR_CODES: Record<string, StringKey> = {
   semantic_unavailable: 'sessions.errors.semanticUnavailable',
   not_last_turn: 'sessions.errors.notLastTurn',
   model_without_reasoning: 'sessions.errors.withoutReasoning',
+  step_limit_above_default: 'sessions.errors.stepLimitAboveDefault',
   label_exists: 'sessions.errors.labelExists',
   too_many_labels: 'sessions.errors.tooManyLabels',
   label_not_found: 'sessions.errors.labelNotFound',
