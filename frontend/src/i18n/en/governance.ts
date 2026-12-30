@@ -161,6 +161,15 @@ export const governanceStrings = {
     reset: 'Reset',
     overridden: 'changed',
     unsaved: 'not saved',
+    restoreRule: {
+      title: 'Confirm it is you',
+      offBody:
+        'With the approval off, one person alone can restore a deleted user and sign in as them. Everyone who manages members will be told.',
+      onBody:
+        'This decides whether restoring a deleted user takes two people. Everyone who manages members will be told of a change.',
+      confirm: 'Confirm',
+      privilege: 'Changing this setting needs every permission.',
+    },
     resetFor: 'Reset {name} to default',
     resetDone: 'Setting reset.',
     save: 'Save changes',
@@ -257,6 +266,7 @@ export const governanceStrings = {
       api_key_max_days: 'Maximum lifetime of API keys (days)',
       deleted_user_days: 'Retention of deleted users’ material (days)',
       public_url: 'Public address of MAGI',
+      user_restore_second_approver: 'Second person to restore a deleted user',
       sharing_review_required: 'Review before sharing',
       tool_steps_manual: 'Steps per question without autonomy',
       tool_steps_default: 'Steps per question with autonomy',
@@ -330,6 +340,8 @@ export const governanceStrings = {
       public_url: 'The address other systems use to reach MAGI, for the links it gives out.',
       deleted_user_days:
         'For how many days the personal material of a deleted user can be restored; 0 keeps nothing.',
+      user_restore_second_approver:
+        'One person asks and another approves; only the approver sees the temporary password. When off, one person restores alone. Changing it needs every permission.',
       sharing_review_required:
         'A personal document becomes shared only after another person approves it.',
       tool_steps_manual: 'How many steps at most an answer takes in a session without autonomy.',

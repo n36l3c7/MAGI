@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.balthasar import catalog, tlp_policy
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.registry import ProviderLease
-from magi.balthasar.types import ContextItem
+from magi.balthasar.types import ContextItem, ReasoningLevel
 from magi.casper import api_keys, instance_settings, permissions
 from magi.casper.api_keys import KeyRef
 from magi.casper.models import ChatSession, Message, Role, SessionVisibility, User
@@ -142,8 +142,8 @@ class TurnInput:
     answer_language: str = "auto"
     # The asker's own preferences.
     personal_instructions: str = ""
-    # The session asks for reasoning (it is requested only from a model that can).
-    reasoning: bool = False
+    # How much the session asks to reason (only of a model that can).
+    reasoning: ReasoningLevel = "off"
     # Fewer steps than the settings allow, asked for with the question.
     max_steps: int | None = None
     # The session is one a playbook started, whoever asks.

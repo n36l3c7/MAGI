@@ -639,6 +639,7 @@ EXPECTED_EDITABLE = {
         "currency": "string",
         "api_key_max_days": "int",
         "sharing_review_required": "bool",
+        "user_restore_second_approver": "bool",
     },
 }
 

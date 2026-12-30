@@ -38,6 +38,10 @@ _RECOVERY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/i/l
 _RECOVERY_GROUPS = 3
 _RECOVERY_GROUP_LEN = 4
 
+# No look-alike characters: a temporary password is read out or typed by a person.
+_TEMPORARY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+_TEMPORARY_LENGTH = 22
+
 _HKDF_INFO_TOTP = b"magi/totp-secret-encryption/v1"
 
 
@@ -46,6 +50,11 @@ _HKDF_INFO_TOTP = b"magi/totp-secret-encryption/v1"
 
 class PasswordPolicyError(ValueError):
     """The password does not satisfy the policy. The message is safe to show."""
+
+
+def new_temporary_password() -> str:
+    """For somebody else to hand over: it must be changed at the first login."""
+    return "".join(secrets.choice(_TEMPORARY_ALPHABET) for _ in range(_TEMPORARY_LENGTH))
 
 
 def check_password_policy(password: str, *, username: str | None = None) -> None:

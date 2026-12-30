@@ -12,8 +12,8 @@ What was the user's alone is then kept for ``deleted_user_days`` (``UserDeletion
 goes at once). Nobody can use the account, and every predicate asks for the author's or the
 owner's account, so none of it shows anywhere: search, lists, citations, counts, exports.
 Holders of ``users.manage`` see what is kept (``items``: titles, sizes and dates, never a
-content), give the account back (``restore``) or purge it at once (``purge``); ``sweep``
-purges it when its time is over.
+content), give the account back (``restore``; it takes two of them, ``magi.casper.user_restore``) or
+purge it at once (``purge``); ``sweep`` purges it when its time is over.
 
 Whoever writes something for a user holds their account until the commit, and fails when it
 is closed (``deps.hold_account``); a deletion holds it alone. ``sweep`` also clears what
@@ -86,7 +86,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from magi.casper import audit, auth_service, live, notify, permissions, session_access
+from magi.casper import (
+    audit,
+    auth_service,
+    live,
+    notify,
+    permissions,
+    session_access,
+    user_restore,
+)
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.live_models import LiveDraft, LivePresence
@@ -297,6 +305,8 @@ class Pending:
     kept: UserDeletion
     role_name: str | None
     deleted_by_name: str | None
+    # What restoring or purging takes.
+    needed: list[str]
     # None: not for this caller to know.
     items: int | None
     bytes: int | None
@@ -401,9 +411,10 @@ async def pending(
     ).all()
     result: list[Pending] = []
     for kept, role, by in rows:
-        open_to_caller = set(needed_over(role)) <= set(granted)
+        needed = needed_over(role)
+        open_to_caller = set(needed) <= set(granted)
         count, size = await _measure(db, kept.user_id) if open_to_caller else (None, None)
-        result.append(Pending(kept, None if role is None else role.name, by, count, size))
+        result.append(Pending(kept, None if role is None else role.name, by, needed, count, size))
     return result, int(total)
 
 
@@ -458,6 +469,7 @@ async def purge(
 ) -> Purged:
     """Delete for good what is kept (``hold_kept``). The caller commits, then calls
     ``finish``. ``actor`` is None when its time is over."""
+    await user_restore.drop(db, user.id, actor, now, user_restore.CAUSE_PURGED)
     done = await _clear(db, user, actor, now, keep=False)
     # How much there was is not said: see ``Preview``.
     audit.record(
@@ -475,6 +487,17 @@ async def purge(
     return done
 
 
+async def check_restorable(
+    db: AsyncSession, kept: UserDeletion, username: str, now: datetime
+) -> None:
+    if now >= kept.purge_at:
+        raise AuthServiceError(
+            409, "retention_over", "The time to restore this user is over; it is being purged"
+        )
+    if await auth_service.get_user_by_username(db, username) is not None:
+        raise AuthServiceError(409, "username_taken", "Username already exists")
+
+
 async def restore(
     db: AsyncSession,
     user: User,
@@ -484,21 +507,22 @@ async def restore(
     *,
     role: Role,
     previous_role: Role | None,
-    username: str | None,
+    username: str,
     password: str,
+    requested_by: str | None = None,
 ) -> None:
     """Give the account back with what is kept (``hold_kept``). The caller checked that the
     actor may give ``role``, and that they are who they say; it commits. ``previous_role``:
-    the one the user had, None when it is gone."""
-    if now >= kept.purge_at:
-        raise AuthServiceError(
-            409, "retention_over", "The time to restore this user is over; it is being purged"
-        )
-    name = username or kept.username
-    if await auth_service.get_user_by_username(db, name) is not None:
-        raise AuthServiceError(409, "username_taken", "Username already exists")
-    # First: the password must not be the name.
-    user.username = name
+    the one the user had, None when it is gone. ``requested_by``: who asked, when ``actor``
+    approved it."""
+    await check_restorable(db, kept, username, now)
+    try:
+        # Of a savepoint: the caller still has something to keep when the name is taken.
+        async with db.begin_nested():
+            user.username = username
+    except IntegrityError as exc:
+        raise AuthServiceError(409, "username_taken", "Username already exists") from exc
+    # After the name: the password must not be it.
     await auth_service.set_password(user, password, must_change=True)
     user.display_name = kept.display_name
     user.email = kept.email
@@ -509,14 +533,12 @@ async def restore(
     user.deleted_at = None
     await auth_service.invalidate_recovery(db, user.id, now)
     await db.delete(kept)
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise AuthServiceError(409, "username_taken", "Username already exists") from exc
-    details: dict[str, Any] = {"username": name, "role": role.name}
+    await db.flush()
+    details: dict[str, Any] = {"username": username, "role": role.name}
     if previous_role is None or previous_role.id != role.id:
         details["previous_role"] = None if previous_role is None else previous_role.name
+    if requested_by is not None:
+        details["requested_by"] = requested_by
     audit.record(
         db,
         actor,
@@ -559,6 +581,8 @@ async def sweep(user_id: uuid.UUID | None = None, now: datetime | None = None) -
                     if kept is not None and kept.purge_at <= now:
                         done = await purge(db, user, kept, None, now)
                     else:
+                        if kept is not None:
+                            await user_restore.expire(db, tombstone, now)
                         done = await _clear(db, user, None, now, keep=kept is not None)
                     await db.commit()
                 if done.deleted_sessions or done.changed_sessions:

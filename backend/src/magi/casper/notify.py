@@ -17,7 +17,7 @@ answer of a ``feedback.received`` only if it is not withheld from the reader
 
 import logging
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any, Literal
@@ -48,9 +48,12 @@ from magi.casper.models import (
     ChatSession,
     MemberLevel,
     Message,
+    RestoreRequest,
+    RestoreRequestStatus,
     Role,
     SessionMember,
     User,
+    UserDeletion,
 )
 from magi.casper.notification_models import (
     PREF_TEAM_SHARED,
@@ -84,8 +87,13 @@ MAILABLE: frozenset[NotificationKind] = frozenset(
         NotificationKind.SHARE_REQUEST_CREATED,
         NotificationKind.PROVIDER_DOWN,
         NotificationKind.BUDGET_WARNING,
+        NotificationKind.USER_RESTORE_REQUESTED,
+        NotificationKind.USER_RESTORE_RULE_CHANGED,
     }
 )
+
+# Security notices: nobody can switch them off in the app.
+ALWAYS_ON: frozenset[NotificationKind] = frozenset({NotificationKind.USER_RESTORE_RULE_CHANGED})
 
 _TARGETS = ("session_id", "message_id", "document_id", "run_id", "provider_id")
 
@@ -129,16 +137,17 @@ async def _emit(
         raise ValueError(f"Unknown notification targets: {sorted(unknown)}")
     found = recipients.subquery("recipients")
     uid = found.c[0]
-    conditions: list[ColumnElement[bool]] = [
-        User.is_active.is_(True),
-        not_(
-            exists().where(
-                NotificationPreference.user_id == uid,
-                NotificationPreference.kind == kind.value,
-                NotificationPreference.enabled.is_(False),
+    conditions: list[ColumnElement[bool]] = [User.is_active.is_(True)]
+    if kind not in ALWAYS_ON:
+        conditions.append(
+            not_(
+                exists().where(
+                    NotificationPreference.user_id == uid,
+                    NotificationPreference.kind == kind.value,
+                    NotificationPreference.enabled.is_(False),
+                )
             )
-        ),
-    ]
+        )
     if switch is not None:
         extra = aliased(NotificationPreference)
         conditions.append(
@@ -438,6 +447,19 @@ async def provider_down(
     )
 
 
+async def model_without_tools(db: AsyncSession, *, provider_id: str, model: str) -> None:
+    """A model refused a request with tools and is now used without them: to the holders
+    of ``providers.manage``. The caller calls it once, when that is first recorded."""
+    await _emit(
+        db,
+        NotificationKind.PROVIDER_MODEL_WITHOUT_TOOLS,
+        select(User.id),
+        permission=permissions.PROVIDERS_MANAGE,
+        data={"model": model},
+        provider_id=provider_id,
+    )
+
+
 async def budget_warning(
     db: AsyncSession, *, provider_id: str, percent: int, month: str
 ) -> list[uuid.UUID]:
@@ -601,6 +623,62 @@ async def document_review_due(
                 document_id=document_id,
             )
             return
+
+
+def restore_approvers(needed: Collection[str]) -> Select[Any]:
+    """Who may decide on a request to restore a deleted user: active, managing users, and
+    holding all that is ``needed`` over that user."""
+    held = sorted(permissions.effective((permissions.USERS_MANAGE, *needed)))
+    return (
+        select(User.id)
+        .join(Role, Role.id == User.role_id)
+        .where(User.is_active.is_(True), Role.permissions.contains(held))
+    )
+
+
+async def user_restore_requested(
+    db: AsyncSession, *, request_id: uuid.UUID, actor_id: uuid.UUID, needed: Collection[str]
+) -> None:
+    """A deleted user waits for a second person to approve their return: to whoever may."""
+    await _emit(
+        db,
+        NotificationKind.USER_RESTORE_REQUESTED,
+        restore_approvers(needed),
+        actor_id=actor_id,
+        data={"restore_request_id": str(request_id)},
+    )
+
+
+async def user_restore_decided(
+    db: AsyncSession,
+    *,
+    deleted_user_id: uuid.UUID,
+    requester_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    status: str,
+) -> None:
+    """How a request to restore a user ended (nobody in particular: it expired)."""
+    await _emit(
+        db,
+        NotificationKind.USER_RESTORE_DECIDED,
+        _user(requester_id),
+        actor_id=actor_id,
+        data={"deleted_user_id": str(deleted_user_id), "status": status},
+    )
+
+
+async def user_restore_rule_changed(
+    db: AsyncSession, *, actor_id: uuid.UUID, second_approver: bool
+) -> None:
+    """Whether a restore takes a second person was changed: to everybody who manages users."""
+    await _emit(
+        db,
+        NotificationKind.USER_RESTORE_RULE_CHANGED,
+        select(User.id),
+        actor_id=actor_id,
+        permission=permissions.USERS_MANAGE,
+        data={"status": "on" if second_approver else "off"},
+    )
 
 
 def _people_of_run(message_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Select[Any]:
@@ -844,6 +922,33 @@ async def render(
             ).scalars()
         }
 
+    # Requests to restore a user: the waiting ones, and the names of the deleted users.
+    waiting: dict[str, tuple[uuid.UUID, str]] = {}
+    kept_names: dict[str, str] = {}
+    restored_names: dict[str, str] = {}
+    restore_ids = {r.data.get("restore_request_id") for r in rows} - {None}
+    gone_ids = [uuid.UUID(str(i)) for i in {r.data.get("deleted_user_id") for r in rows} - {None}]
+    if permissions.USERS_MANAGE in granted:
+        if restore_ids:
+            found = await db.execute(
+                select(RestoreRequest.id, UserDeletion.user_id, UserDeletion.display_name)
+                .join(UserDeletion, UserDeletion.user_id == RestoreRequest.user_id)
+                .where(
+                    RestoreRequest.id.in_([uuid.UUID(str(k)) for k in restore_ids]),
+                    RestoreRequest.status == RestoreRequestStatus.PENDING.value,
+                )
+            )
+            waiting = {str(rid): (uid, name) for rid, uid, name in found.all()}
+        if gone_ids:
+            kept = await db.execute(
+                select(UserDeletion.user_id, UserDeletion.display_name).where(
+                    UserDeletion.user_id.in_(gone_ids)
+                )
+            )
+            kept_names = {str(uid): name for uid, name in kept.all()}
+            back = await people_of(db, gone_ids)
+            restored_names = {str(u): p.display_name for u, p in back.items() if not p.deleted}
+
     def one(r: Notification) -> Rendered:
         kind = r.kind
         person = actors.get(r.actor_id)
@@ -923,6 +1028,40 @@ async def render(
             if isinstance(r.data.get("status"), str):
                 params["status"] = r.data["status"]
             return Rendered(params, {"type": "share_request", "id": request_id})
+        if kind == NotificationKind.USER_RESTORE_REQUESTED.value:
+            request = waiting.get(str(r.data.get("restore_request_id")))
+            if request is None:
+                return Rendered()
+            params = {"user_name": request[1]}
+            if actor is not None:
+                params["actor_name"] = actor
+            return Rendered(params, {"type": "user_deletion", "id": str(request[0])})
+        if kind == NotificationKind.USER_RESTORE_DECIDED.value:
+            if permissions.USERS_MANAGE not in granted:
+                return Rendered()
+            gone = str(r.data.get("deleted_user_id"))
+            params = {"status": str(r.data.get("status"))}
+            name = kept_names.get(gone) or restored_names.get(gone)
+            if name is not None:
+                params["user_name"] = name
+            if actor is not None:
+                params["actor_name"] = actor
+            there = {"type": "user_deletion", "id": gone} if gone in kept_names else None
+            return Rendered(params, there)
+        if kind == NotificationKind.USER_RESTORE_RULE_CHANGED.value:
+            if permissions.USERS_MANAGE not in granted:
+                return Rendered()
+            params = {"status": str(r.data.get("status"))}
+            if actor is not None:
+                params["actor_name"] = actor
+            return Rendered(params)
+        if kind == NotificationKind.PROVIDER_MODEL_WITHOUT_TOOLS.value:
+            if r.provider_id not in providers:
+                return Rendered()
+            return Rendered(
+                {"provider_name": providers[r.provider_id], "model": str(r.data.get("model", ""))},
+                {"type": "provider", "id": str(r.provider_id)},
+            )
         if kind == NotificationKind.PROVIDER_DOWN.value:
             if r.provider_id not in providers:
                 return Rendered()

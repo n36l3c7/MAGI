@@ -1084,14 +1084,17 @@ async def record_usage(
     transaction: provider, model, tokens, its creation time and who asked. ``event_id``: its
     row is there already and gets the new tokens. Returns the row."""
     if event_id is not None:
-        tokens = select(Message).where(Message.id == message_id).subquery()
+        # Read by subqueries: the two tables have no column to join them on.
+        def of_answer(column: Any) -> Any:
+            return select(column).where(Message.id == message_id).scalar_subquery()
+
         await db.execute(
             update(UsageEvent)
-            .where(UsageEvent.id == event_id, tokens.c.id == message_id)
+            .where(UsageEvent.id == event_id, exists().where(Message.id == message_id))
             .values(
-                input_tokens=tokens.c.input_tokens,
-                output_tokens=tokens.c.output_tokens,
-                reasoning_tokens=tokens.c.reasoning_tokens,
+                input_tokens=of_answer(Message.input_tokens),
+                output_tokens=of_answer(Message.output_tokens),
+                reasoning_tokens=of_answer(Message.reasoning_tokens),
             )
         )
         return event_id

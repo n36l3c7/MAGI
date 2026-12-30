@@ -364,7 +364,7 @@ async def test_the_last_manager_stays_when_the_caller_loses_the_right_meanwhile(
     c = await client_for(actor)
     original = deps.hold_managers
 
-    async def narrowed(db: AsyncSession, ctx: Any) -> dict[str, int]:
+    async def narrowed(db: AsyncSession, ctx: Any, *also: uuid.UUID) -> dict[str, int]:
         await db_session.execute(
             text(
                 "UPDATE roles SET permissions = array_remove(permissions, 'roles.manage') "
@@ -373,7 +373,7 @@ async def test_the_last_manager_stays_when_the_caller_loses_the_right_meanwhile(
             {"r": actor.role_id},
         )
         await db_session.commit()
-        return await original(db, ctx)
+        return await original(db, ctx, *also)
 
     monkeypatch.setattr(users, "hold_managers", narrowed)
     r = await delete(c, only)

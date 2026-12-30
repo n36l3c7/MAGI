@@ -57,7 +57,7 @@ from magi.balthasar.types import (
     ToolCall,
     Usage,
 )
-from magi.casper import audit, budget, instance_settings
+from magi.casper import audit, budget, instance_settings, notify
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.clock import Clock
 from magi.casper.models import Grounding, MessageStatus, RunLimit, User
@@ -546,6 +546,32 @@ async def _model_info(turn: Turn) -> ModelInfo | None:
     )
 
 
+async def _record_refusal(turn: Turn, model: str) -> None:
+    """The model was offered tools and refused them: it is not offered them again. Never
+    fails the answer."""
+    try:
+        async with get_sessionmaker()() as db:
+            if not await catalog.record_tools_refused(db, turn.provider_id, model):
+                return
+            audit.record(
+                db,
+                None,
+                AuditAction.PROVIDER_MODEL_UPDATED,
+                AuditTarget.PROVIDER,
+                turn.provider_id,
+                {"model": model, "tools": False, "detected": True},
+                at=turn.clock.now(),
+            )
+            await notify.guarded(
+                db,
+                "model without tools",
+                lambda: notify.model_without_tools(db, provider_id=turn.provider_id, model=model),
+            )
+            await db.commit()
+    except Exception as exc:
+        log.warning("Could not record a model without tools: %s", type(exc).__name__)
+
+
 async def _generate(
     turn: Turn,
     prepared: PreparedContext,
@@ -556,7 +582,7 @@ async def _generate(
     """The steps of the answer, from ``state`` on. Raises on failure."""
     inp = turn.input
     info = await _model_info(turn)
-    reasoning = inp.reasoning and info is not None and info.reasoning is True
+    reasoning = inp.reasoning if info is not None and info.reasoning is True else "off"
     settings = instance_settings.effective()
     # How much the context may grow with the results of tools.
     most = max(settings.run_context_token_budget, prepared.assembly.budget)
@@ -649,6 +675,7 @@ async def _generate(
                 raise
             # The same context without the tools: what they took is kept free, so nothing
             # enters that the provenance does not know.
+            await _record_refusal(turn, inp.model)
             progress.tools = "unsupported"
             prepared.retrieval.tools = ()
             prepared.assembly = pipeline.assemble(inp, prepared.retrieval, prepared.assembly.budget)

@@ -263,8 +263,25 @@ async def _deleted_user(e: Env) -> uuid.UUID:
 
 async def _restore_user(e: Env) -> httpx.Response:
     path = f"{API}/users/deletions/{await _deleted_user(e)}/restore"
-    body = {"password": "temporary long passphrase", "current_password": DEFAULT_PASSWORD}
-    return await e.c.post(path, json=body)
+    return await e.c.post(path, json={"current_password": DEFAULT_PASSWORD})
+
+
+def _restore_decision(verdict: str) -> Recipe:
+    async def recipe(e: Env) -> httpx.Response:
+        path = f"{API}/users/deletions/{await _deleted_user(e)}/restore"
+        other = await e.client_for(await e.make_user(role="admin"))
+        proof = {"current_password": DEFAULT_PASSWORD}
+        asked = await e.ok(await other.post(path, json=proof))
+        body = proof | {"request_id": asked["request"]["id"]}
+        return await e.c.post(f"{path}-request/{verdict}", json=body)
+
+    return recipe
+
+
+async def _withdraw_restore(e: Env) -> httpx.Response:
+    path = f"{API}/users/deletions/{await _deleted_user(e)}/restore"
+    await e.ok(await e.c.post(path, json={"current_password": DEFAULT_PASSWORD}))
+    return await e.c.delete(f"{path}-request")
 
 
 async def _purge_user(e: Env) -> httpx.Response:
@@ -963,6 +980,9 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/users/{user_id}/reset-mfa": _reset_mfa,
     "POST /api/v1/users/deletions/{user_id}/restore": _restore_user,
     "DELETE /api/v1/users/deletions/{user_id}": _purge_user,
+    "DELETE /api/v1/users/deletions/{user_id}/restore-request": _withdraw_restore,
+    "POST /api/v1/users/deletions/{user_id}/restore-request/approve": _restore_decision("approve"),
+    "POST /api/v1/users/deletions/{user_id}/restore-request/reject": _restore_decision("reject"),
     "POST /api/v1/roles": _create_role,
     "PATCH /api/v1/roles/{role_id}": _update_role,
     "DELETE /api/v1/roles/{role_id}": _delete_role,

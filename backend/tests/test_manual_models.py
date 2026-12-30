@@ -61,6 +61,7 @@ async def test_add_use_and_remove(
         "manual": True,
         "vision_override": True,
         "reasoning_override": None,
+        "tools_override": None,
     }
     sent = fake_provider.requests[-1]
     assert (sent.model, sent.system, len(sent.messages)) == ("org/new:7b", None, 1)

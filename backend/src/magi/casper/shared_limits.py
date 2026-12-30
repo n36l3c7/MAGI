@@ -9,6 +9,13 @@ when the limit is reached. No connection is held between two questions to the da
 
 The tables are ``UNLOGGED`` (``live_models``): kept when an API process restarts, emptied by a
 database crash, never part of backups.
+
+The sweep (``purge_expired``) keeps at most ``SUBJECTS_PER_NAME`` windows of one limit, so a
+flood of distinct subjects (made-up names, many addresses) cannot grow the table without
+bound. Beyond it the windows with the fewest events go first, the oldest of them first: a
+subject that reached its limit outlives a flood of subjects seen once. A dropped subject
+starts counting again from nothing. The question being answered is never affected: ``take``
+writes and counts its own row.
 """
 
 import asyncio
@@ -33,6 +40,8 @@ log = logging.getLogger(__name__)
 
 PURGE_INTERVAL_SECONDS = 60.0
 LEASE_SECONDS = 60.0
+# Windows kept for one limit.
+SUBJECTS_PER_NAME = 10_000
 # How often a holder waiting for a place asks again.
 POLL_SECONDS = 0.25
 
@@ -231,8 +240,24 @@ class LeaseGate:
                     turn.release_on_behalf_of(holder)
 
 
+_TRIM = text(
+    """
+    DELETE FROM shared_windows WHERE (name, subject) IN (
+        SELECT name, subject FROM (
+            SELECT name, subject, row_number() OVER (
+                PARTITION BY name ORDER BY cardinality(hits) DESC, expires_at DESC
+            ) AS place FROM shared_windows
+        ) AS ranked
+        WHERE place > :cap
+    )
+    RETURNING name
+    """
+)
+
+
 async def purge_expired(now: datetime | None = None) -> int:
-    """Delete the counters and leases whose time is over. Returns how many rows."""
+    """Delete the counters and leases whose time is over, and the counters beyond the cap of
+    their limit. Returns how many rows."""
     async with get_sessionmaker()() as db:
         windows = await db.execute(
             delete(SharedWindow)
@@ -244,6 +269,7 @@ async def purge_expired(now: datetime | None = None) -> int:
             .where(SharedLease.expires_at <= func.clock_timestamp())
             .returning(SharedLease.id)
         )
-        removed = len(windows.all()) + len(leases.all())
+        trimmed = await db.execute(_TRIM, {"cap": SUBJECTS_PER_NAME})
+        removed = len(windows.all()) + len(leases.all()) + len(trimmed.all())
         await db.commit()
     return removed

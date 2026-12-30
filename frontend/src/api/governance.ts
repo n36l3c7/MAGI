@@ -1,6 +1,6 @@
 /** Wave 13: usage and costs, prices, budgets, instance settings and the TLP policy. */
-import { api } from './client';
-import type { Tlp } from './types';
+import { api, request } from './client';
+import type { IdentityConfirmation, Tlp } from './types';
 
 type Signal = { signal?: AbortSignal };
 const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
@@ -131,8 +131,13 @@ export type SettingValue = string | number | boolean;
 export const instanceSettingsApi = {
   get: (o?: Signal) => api.get<InstanceSettings>('/settings', undefined, withSignal(o)),
   /** Answers with the same body as `get`. */
-  put: (body: Record<string, SettingValue>) => api.put<InstanceSettings>('/settings', body),
-  reset: (key: string) => api.delete(`/settings/${encodeURIComponent(key)}`),
+  put: (body: Record<string, SettingValue>, identity?: IdentityConfirmation) =>
+    api.put<InstanceSettings>('/settings', { ...body, ...identity }),
+  reset: (key: string, identity?: IdentityConfirmation) =>
+    request<void>(`/settings/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+      ...(identity ? { body: identity } : {}),
+    }),
 };
 
 // --- TLP policy -------------------------------------------------------------------------

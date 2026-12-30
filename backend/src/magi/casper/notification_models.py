@@ -36,6 +36,7 @@ class NotificationKind(enum.StrEnum):
     DOCUMENT_INDEX_FAILED = "document.index_failed"
     FEEDBACK_RECEIVED = "feedback.received"
     PROVIDER_DOWN = "provider.down"
+    PROVIDER_MODEL_WITHOUT_TOOLS = "provider.model_without_tools"
     EVALUATION_RUN_FINISHED = "evaluation.run_finished"
     BUDGET_WARNING = "budget.warning"
     API_KEY_EXPIRING = "api_key.expiring"
@@ -50,6 +51,11 @@ class NotificationKind(enum.StrEnum):
     RUN_CONFIRMATION_WANTED = "run.confirmation_wanted"
     RUN_ANSWER_WANTED = "run.answer_wanted"
     RUN_FINISHED = "run.finished"
+    # A request to restore a deleted user waits for a second person; it ended; whether one is
+    # needed was changed.
+    USER_RESTORE_REQUESTED = "user_restore.requested"
+    USER_RESTORE_DECIDED = "user_restore.decided"
+    USER_RESTORE_RULE_CHANGED = "user_restore.rule_changed"
 
 
 # Switches that are not kinds. This one leaves the sessions opened to the whole team out of

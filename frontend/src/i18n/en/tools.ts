@@ -231,6 +231,7 @@ export const toolsStrings = {
     interrupted: 'Interrupted by a restart of the server.',
     resumed: 'Resumed after a restart.',
   },
+  withoutTools: 'This model does not call tools.',
   unsupported: 'This model does not use tools: it answered without them.',
   autonomy: {
     label: 'Autonomy',

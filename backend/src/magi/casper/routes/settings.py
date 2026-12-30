@@ -9,12 +9,31 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from magi.balthasar import service as provider_service
 from magi.balthasar.registry import ProviderUnavailable, registry
-from magi.casper import audit, auth_service, instance_settings, permissions, share_requests
+from magi.casper import (
+    accounts,
+    audit,
+    auth_service,
+    instance_settings,
+    notify,
+    permissions,
+    share_requests,
+    user_restore,
+)
 from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.auth_service import AuthServiceError
 from magi.casper.bus import bus
-from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
+from magi.casper.deps import (
+    AuthContext,
+    DbSession,
+    api_error,
+    hold_account,
+    hold_managers,
+    require,
+)
+from magi.casper.instance_settings import RESTORE_APPROVAL
 from magi.casper.models import InstanceSetting
-from magi.casper.schemas import SecuritySettings
+from magi.casper.routes.common import raise_service_error
+from magi.casper.schemas import IdentityConfirmation, SecuritySettings
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -55,6 +74,8 @@ async def put_security(body: SecuritySettings, ctx: Manager, db: DbSession) -> S
 CODE_UNKNOWN_SETTING = "unknown_setting"
 INSTANCE_TARGET_ID = "instance"
 SHARING_REVIEW = "sharing_review_required"
+# In the body of ``PUT``, beside the settings: the caller's own, for the guarded ones.
+PROOF = ("current_password", "mfa_code")
 
 
 class EditableOut(BaseModel):
@@ -137,17 +158,66 @@ async def _check_judge(db: DbSession, checked: dict[str, Any]) -> None:
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
 
 
+async def _hold_guarded(db: DbSession, ctx: AuthContext, proof: IdentityConfirmation) -> None:
+    """Before a guarded setting (``instance_settings.GUARDED``) is written: 403 unless the
+    caller holds every permission and proves who they are. Takes the place of
+    ``hold_account``, and holds who is told of the change too."""
+    try:
+        accounts.ensure_within(ctx.permissions, permissions.ALL_PERMISSIONS)
+        await hold_managers(db, ctx)
+        # Read again: their role may have changed since the request was let in.
+        held = await user_restore.held_by(db, ctx.user.id)
+        accounts.ensure_within(held, permissions.ALL_PERMISSIONS)
+        await auth_service.confirm_identity(
+            db,
+            ctx.user,
+            ctx.login_session,
+            mfa_required=ctx.mfa_required,
+            mfa_code=proof.mfa_code,
+            current_password=proof.current_password,
+            now=ctx.now,
+        )
+    except AuthServiceError as exc:
+        if exc.persist:
+            await db.commit()
+        raise_service_error(exc)
+
+
 @router.get("")
 async def get_instance_settings(_: Manager, db: DbSession) -> InstanceSettingsOut:
     await instance_settings.load(db)
     return _out()
 
 
+def _writes(key: str, value: Any) -> bool:
+    """Storing ``value`` changes something: the value, or that it is stored."""
+    stored = instance_settings.source_of(key) == "database"
+    return not stored or instance_settings.current_value(key) != value
+
+
+async def _tell_restore_rule(
+    db: DbSession, ctx: AuthContext, changes: list[dict[str, Any]]
+) -> None:
+    for change in changes:
+        if change["key"] == RESTORE_APPROVAL and change["before"] != change["after"]:
+            await notify.user_restore_rule_changed(
+                db, actor_id=ctx.user.id, second_approver=change["after"]
+            )
+
+
 @router.put("")
 async def put_instance_settings(
     body: dict[str, Any], ctx: Manager, db: DbSession
 ) -> InstanceSettingsOut:
-    """Every key is validated first; nothing is stored unless all are valid."""
+    """Every key is validated first; nothing is stored unless all are valid. A guarded
+    setting needs every permission and ``current_password`` or ``mfa_code`` beside it."""
+    given = {key: body.pop(key) for key in PROOF if key in body}
+    try:
+        proof = IdentityConfirmation.model_validate(given)
+    except ValidationError as exc:
+        raise RequestValidationError(
+            [{"type": e["type"], "loc": ("body", *e["loc"]), "msg": e["msg"]} for e in exc.errors()]
+        ) from None
     for key in body:
         if key not in instance_settings.EDITABLE:
             raise _unknown(key)
@@ -163,13 +233,23 @@ async def put_instance_settings(
         raise RequestValidationError(problems)
     await instance_settings.load(db)
     await _check_judge(db, checked)
-    await hold_account(db, ctx)
+    guarded = instance_settings.GUARDED & checked.keys()
+    if not any(_writes(key, checked[key]) for key in guarded):
+        await hold_account(db, ctx)
+        await instance_settings.load(db)
+    if any(_writes(key, checked[key]) for key in guarded):
+        await db.commit()  # nothing written yet: the accounts are locked together, in order
+        await _hold_guarded(db, ctx, proof)
+        # Under the lock: what it was, whatever another request did meanwhile.
+        await instance_settings.load(db)
+    else:
+        for key in guarded:
+            del checked[key]  # as it is: nothing to write
     changes: list[dict[str, Any]] = []
     for key, value in checked.items():
-        before = instance_settings.current_value(key)
-        stored = instance_settings.source_of(key) == "database"
-        if stored and before == value:
+        if not _writes(key, value):
             continue
+        before = instance_settings.current_value(key)
         stmt = pg_insert(InstanceSetting).values(key=key, value=value, updated_by=ctx.user.id)
         await db.execute(
             stmt.on_conflict_do_update(
@@ -185,6 +265,7 @@ async def put_instance_settings(
         )  # fmt: skip
     if checked.get(SHARING_REVIEW) is False:
         await share_requests.close_all_pending(db, ctx)
+    await _tell_restore_rule(db, ctx, changes)
     await db.commit()
     bus.send("settings")
     await instance_settings.load(db)
@@ -192,10 +273,16 @@ async def put_instance_settings(
 
 
 @router.delete("/{key}", status_code=status.HTTP_204_NO_CONTENT)
-async def reset_instance_setting(key: str, ctx: Manager, db: DbSession) -> Response:
+async def reset_instance_setting(
+    key: str, ctx: Manager, db: DbSession, body: IdentityConfirmation | None = None
+) -> Response:
+    """The body is for a guarded setting only."""
     if key not in instance_settings.EDITABLE:
         raise _unknown(key)
-    await hold_account(db, ctx)
+    if key in instance_settings.GUARDED:
+        await _hold_guarded(db, ctx, body or IdentityConfirmation())
+    else:
+        await hold_account(db, ctx)
     await instance_settings.load(db)
     row = await db.get(InstanceSetting, key, with_for_update=True)
     if row is not None:
@@ -209,6 +296,7 @@ async def reset_instance_setting(key: str, ctx: Manager, db: DbSession) -> Respo
             db, ctx.user, AuditAction.SETTINGS_RESET, AuditTarget.SETTINGS,
             INSTANCE_TARGET_ID, {"changes": [change]}, at=ctx.now,
         )  # fmt: skip
+        await _tell_restore_rule(db, ctx, [change])
         if key == SHARING_REVIEW and not instance_settings.base_value(key):
             await share_requests.close_all_pending(db, ctx)
     await db.commit()

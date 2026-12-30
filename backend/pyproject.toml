@@ -67,6 +67,8 @@ mypy_path = "src"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+# A statement SQLAlchemy finds wrong (a cartesian product, ...) is a bug.
+filterwarnings = ["error::sqlalchemy.exc.SAWarning"]
 markers = [
     "integration: tests that need a running PostgreSQL database",
 ]

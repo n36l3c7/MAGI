@@ -220,6 +220,30 @@
   color: var(--color-text-muted);
 }
 
+/* A form of a few fields: a readable width, not the width of the page. */
+.formColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: 100%;
+  max-width: 40rem;
+  margin-top: var(--space-4);
+}
+
+/* Host, port and security: one row where there is room. */
+.serverRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3);
+}
+
+@media (min-width: 48rem) {
+  .serverRow {
+    grid-template-columns: minmax(0, 1fr) 7rem 13rem;
+  }
+}
+
 .settingRow {
   display: flex;
   flex-direction: column;

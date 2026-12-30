@@ -34,25 +34,25 @@ describe('session settings', () => {
   it('sends only what changed: language and reasoning', async () => {
     const { user, backend } = open();
     const dialog = await openSettings(user);
-    const toggle = dialog.getByRole('switch', { name: /Extended reasoning/ });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    await user.click(toggle);
+    const level = dialog.getByRole('combobox', { name: /Extended reasoning/ });
+    await waitFor(() => expect(level).toBeEnabled());
+    await chooseOption(user, level, 'Medium');
     await chooseOption(user, dialog.getByRole('combobox', { name: 'Answer language' }), 'English');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(backend.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
         answer_language: 'en',
-        reasoning: 'on',
+        reasoning: 'medium',
       }),
     );
-    expect(await screen.findByRole('button', { name: 'Extended reasoning: yes' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Extended reasoning: Medium' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Language: English' })).toBeInTheDocument();
   });
 
-  it('keeps the switch off for a model that cannot reason, and says which', async () => {
+  it('keeps the selector off for a model that cannot reason, and says which', async () => {
     const { user } = open(undefined, null);
     const dialog = await openSettings(user);
-    expect(dialog.getByRole('switch', { name: /Extended reasoning/ })).toBeDisabled();
+    expect(dialog.getByRole('combobox', { name: /Extended reasoning/ })).toBeDisabled();
     expect(
       await dialog.findByText('claude · claude-test does not support extended reasoning.'),
     ).toBeInTheDocument();
@@ -66,9 +66,9 @@ describe('session settings', () => {
       ),
     );
     const dialog = await openSettings(user);
-    const toggle = dialog.getByRole('switch', { name: /Extended reasoning/ });
-    await waitFor(() => expect(toggle).toBeEnabled());
-    await user.click(toggle);
+    const level = dialog.getByRole('combobox', { name: /Extended reasoning/ });
+    await waitFor(() => expect(level).toBeEnabled());
+    await chooseOption(user, level, 'High');
     await user.click(dialog.getByRole('button', { name: 'Save' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
       'The chosen model does not support extended reasoning.',

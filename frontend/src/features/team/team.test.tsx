@@ -58,6 +58,8 @@ function event(n: number, overrides: Partial<AuditEvent> = {}): AuditEvent {
   };
 }
 
+const INPUT = { selector: 'input' };
+
 function install(permissions: string[], overrides: Partial<World> = {}) {
   world.users = [
     makeUser({ id: ME_ID, username: 'alice', display_name: 'Alice Rossi', mfa_enabled: true }),
@@ -382,10 +384,66 @@ describe('Team: Membri', () => {
     const { user } = renderApp('/team');
     await openMenu(user, 'Actions for Bruno Verdi', 'Change role');
     const dialog = within(screen.getByRole('dialog'));
-    await chooseOption(user, dialog.getByLabelText('Role'), 'admin');
+    expect(dialog.queryByLabelText(/current password/i, INPUT)).toBeNull();
+    await chooseOption(user, dialog.getByLabelText('Role'), 'custom');
     await user.click(dialog.getByRole('button', { name: 'Assign role' }));
     await waitFor(() =>
-      expect(callsTo('PATCH', `/users/${BRUNO_ID}`)[0]?.body).toEqual({ role_id: ADMIN_ID }),
+      expect(callsTo('PATCH', `/users/${BRUNO_ID}`)[0]?.body).toEqual({ role_id: CUSTOM_ID }),
+    );
+  });
+
+  it('asks who you are before making somebody a manager of users', async () => {
+    const { user } = renderApp('/team');
+    await openMenu(user, 'Actions for Bruno Verdi', 'Change role');
+    const dialog = within(screen.getByRole('dialog'));
+    await chooseOption(user, dialog.getByLabelText('Role'), 'admin');
+    const assign = dialog.getByRole('button', { name: 'Assign role' });
+    expect(assign).toBeDisabled();
+    await user.type(dialog.getByLabelText(/current password/i, INPUT), 'mine');
+    await user.click(assign);
+    await waitFor(() =>
+      expect(callsTo('PATCH', `/users/${BRUNO_ID}`)[0]?.body).toEqual({
+        role_id: ADMIN_ID,
+        current_password: 'mine',
+      }),
+    );
+  });
+
+  it('asks for it to create one too', async () => {
+    const { user } = renderApp('/team');
+    await user.click(await screen.findByRole('button', { name: 'New member' }));
+    const form = within(screen.getByRole('dialog'));
+    await user.type(form.getByLabelText('Username'), 'dario');
+    await user.type(form.getByLabelText('Display name'), 'Dario Gialli');
+    await chooseOption(user, form.getByLabelText('Role'), 'admin');
+    expect(form.getByRole('button', { name: 'Create member' })).toBeDisabled();
+    await user.type(form.getByLabelText(/current password/i, INPUT), 'mine');
+    await user.click(form.getByRole('button', { name: 'Create member' }));
+    await screen.findByRole('dialog', { name: /Temporary password of Dario Gialli/ });
+    expect(callsTo('POST', '/users')[0]!.body).toMatchObject({ current_password: 'mine' });
+  });
+
+  it.each([
+    ['Reset password', 'reset-password'],
+    ['Reset MFA', 'reset-mfa'],
+  ])('asks for it over a manager of users: %s', async (action, path) => {
+    world.fail[`POST ${path}`] = { status: 403, code: 'invalid_password' };
+    const { user } = renderApp('/team');
+    await openMenu(user, 'Actions for Carla Neri', action);
+    const dialog = within(screen.getByRole('dialog'));
+    const confirm = dialog.getByRole('button', { name: action });
+    expect(confirm).toBeDisabled();
+    await user.type(dialog.getByLabelText(/current password/i, INPUT), 'wrong');
+    await user.click(confirm);
+    expect(await dialog.findByRole('alert')).toHaveTextContent(/password is missing or wrong/);
+    expect(dialog.getByLabelText(/current password/i, INPUT)).toHaveValue('');
+    delete world.fail[`POST ${path}`];
+    await user.type(dialog.getByLabelText(/current password/i, INPUT), 'mine');
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(callsTo('POST', `/users/${CARLA_ID}/${path}`)[1]?.body).toMatchObject({
+        current_password: 'mine',
+      }),
     );
   });
 
@@ -394,7 +452,7 @@ describe('Team: Membri', () => {
     const { user } = renderApp('/team');
     await openMenu(user, 'Actions for Bruno Verdi', 'Change role');
     const dialog = within(screen.getByRole('dialog'));
-    await chooseOption(user, dialog.getByLabelText('Role'), 'admin');
+    await chooseOption(user, dialog.getByLabelText('Role'), 'custom');
     await user.click(dialog.getByRole('button', { name: 'Assign role' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
       'You cannot grant or change permissions you do not have',
@@ -431,6 +489,7 @@ describe('Team: Membri', () => {
   });
 
   it('reactivates a member', async () => {
+    world.users[2]!.role_id = EDITOR_ID;
     const { user } = renderApp('/team');
     await openMenu(user, 'Actions for Carla Neri', 'Reactivate');
     await user.click(
@@ -438,6 +497,41 @@ describe('Team: Membri', () => {
     );
     await waitFor(() =>
       expect(callsTo('PATCH', `/users/${CARLA_ID}`)[0]?.body).toEqual({ is_active: true }),
+    );
+  });
+
+  it('asks who you are before giving back an account that manages users', async () => {
+    const { user } = renderApp('/team');
+    await openMenu(user, 'Actions for Carla Neri', 'Reactivate');
+    const dialog = within(screen.getByRole('dialog'));
+    const confirm = dialog.getByRole('button', { name: 'Reactivate' });
+    expect(confirm).toBeDisabled();
+    await user.type(dialog.getByLabelText(/current password/i, INPUT), 'mine');
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(callsTo('PATCH', `/users/${CARLA_ID}`)[0]?.body).toEqual({
+        is_active: true,
+        current_password: 'mine',
+      }),
+    );
+  });
+
+  it('asks for it to change the address of a manager of users, not to clear it', async () => {
+    world.users[2]!.email = 'carla@example.org';
+    const { user } = renderApp('/team');
+    await openMenu(user, 'Actions for Carla Neri', 'Change e-mail');
+    const dialog = within(screen.getByRole('dialog'));
+    const field = dialog.getByRole('textbox');
+    await user.clear(field);
+    expect(dialog.queryByLabelText(/current password/i, INPUT)).toBeNull();
+    await user.type(field, 'new@example.org');
+    await user.type(dialog.getByLabelText(/current password/i, INPUT), 'mine');
+    await user.click(dialog.getByRole('button', { name: 'Save address' }));
+    await waitFor(() =>
+      expect(callsTo('PATCH', `/users/${CARLA_ID}`)[0]?.body).toEqual({
+        email: 'new@example.org',
+        current_password: 'mine',
+      }),
     );
   });
 
@@ -470,6 +564,26 @@ describe('Team: Membri', () => {
 });
 
 describe('Team: Membri without roles.manage', () => {
+  it('asks who you are when the server does: here the role does not tell', async () => {
+    install(['users.manage']);
+    world.fail['POST reset-mfa'] = { status: 403, code: 'mfa_code_required' };
+    const { user } = renderApp('/team');
+    await openMenu(user, 'Actions for Carla Neri', 'Reset MFA');
+    const dialog = within(screen.getByRole('dialog'));
+    const confirm = dialog.getByRole('button', { name: 'Reset MFA' });
+    await user.click(confirm);
+    const field = await dialog.findByLabelText(/code/i);
+    expect(confirm).toBeDisabled();
+    world.fail = {};
+    await user.type(field, '123 456');
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(callsTo('POST', `/users/${CARLA_ID}/reset-mfa`)[1]?.body).toEqual({
+        mfa_code: '123456',
+      }),
+    );
+  });
+
   it('uses the brief role list: every role is named and offered', async () => {
     install(['users.manage']);
     const { user } = renderApp('/team');
@@ -546,6 +660,30 @@ describe('Team: Ruoli', () => {
       }),
     );
     expect(await screen.findByText('analista')).toBeInTheDocument();
+  });
+
+  it('asks who you are when a role gains the management of users', async () => {
+    install(['roles.manage', 'users.manage', 'sessions.use']);
+    const { user } = renderApp('/team');
+    await user.click(await screen.findByRole('tab', { name: 'Roles' }));
+    await openMenu(user, 'Actions for role “custom”', 'Edit');
+    const dialog = within(screen.getByRole('dialog'));
+    const manage = dialog.getByRole('checkbox', { description: /^users\.manage/ });
+    const save = dialog.getByRole('button', { name: 'Save role' });
+    expect(dialog.queryByLabelText(/current password/i, INPUT)).toBeNull();
+    await user.click(manage);
+    expect(save).toBeDisabled();
+    await user.click(manage);
+    expect(save).toBeEnabled();
+    await user.click(manage);
+    await user.type(dialog.getByLabelText(/current password/i, INPUT), 'mine');
+    await user.click(save);
+    await waitFor(() =>
+      expect(callsTo('PATCH', `/roles/${CUSTOM_ID}`)[0]?.body).toMatchObject({
+        permissions: ['sessions.use', 'users.manage'],
+        current_password: 'mine',
+      }),
+    );
   });
 
   it('keeps a system role’s name fixed but lets the rest be edited', async () => {

@@ -1,21 +1,22 @@
 import { useMe } from '../../../api/auth';
-import type { AnswerLanguage } from '../../../api/types';
-import { Select, Switch } from '../../../components';
+import type { AnswerLanguage, ReasoningMode } from '../../../api/types';
+import { Select } from '../../../components';
 import { t } from '../../../i18n';
 
 /** Null: the session does not override the asker's preference or the instance setting. */
 export type LanguageChoice = AnswerLanguage | null;
 
 const INHERIT = 'inherit';
+const LEVELS = ['off', 'low', 'medium', 'high'] as const;
 
 interface Props {
   language: LanguageChoice;
   onLanguage: (value: LanguageChoice) => void;
-  reasoning: boolean;
-  onReasoning: (value: boolean) => void;
+  reasoning: ReasoningMode;
+  onReasoning: (value: ReasoningMode) => void;
   /** Provider and model, to say which one cannot reason. */
   model: string;
-  /** Whether the model can reason; only then the switch works. */
+  /** Whether the model can reason; only then the selector works. */
   canReason: boolean;
 }
 
@@ -49,16 +50,20 @@ export function AnswerSettingsFields({
           })),
         ]}
       />
-      <Switch
+      <Select
         label={t('sessions.answerSettings.reasoning')}
         hint={
           canReason
             ? t('sessions.answerSettings.reasoningHint')
             : t('sessions.answerSettings.reasoningUnsupported', { model })
         }
-        checked={canReason && reasoning}
+        value={canReason ? reasoning : 'off'}
         disabled={!canReason}
-        onChange={(event) => onReasoning(event.target.checked)}
+        onValueChange={(value) => onReasoning(value as ReasoningMode)}
+        options={LEVELS.map((value) => ({
+          value,
+          label: t(`sessions.answerSettings.levels.${value}`),
+        }))}
       />
     </>
   );

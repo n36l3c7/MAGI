@@ -224,6 +224,39 @@ export const teamStrings: Translation<typeof en> = {
     loadFailed: 'Impossibile caricare le impostazioni di sicurezza.',
   },
   deleted: {
+    request: {
+      column: 'Ripristino',
+      ask: 'Richiedi ripristino',
+      askOf: 'Richiedi il ripristino di {name}',
+      askTitle: 'Richiedere il ripristino di {name}?',
+      askBody:
+        'Un’altra persona che gestisce i membri deve approvare entro 72 ore. La password temporanea verrà mostrata a lei, non a te.',
+      asked: 'Ripristino richiesto.',
+      by: 'Richiesto da {name}',
+      expires: 'scade il {date}',
+      onlyYou:
+        'Nessun altro può approvare: serve un altro amministratore, oppure va disattivata l’approvazione in Stato, Impostazioni.',
+      notNow: 'Non puoi decidere su questa richiesta.',
+      approve: 'Approva',
+      approveOf: 'Approva il ripristino di {name}',
+      approveTitle: 'Approvare il ripristino di {name}?',
+      approveBody:
+        'La richiesta è di {requester}. L’account torna subito con il suo materiale personale e la password temporanea viene mostrata solo a te, una volta.',
+      approveConfirm: 'Approva e ripristina',
+      gets: 'Nome utente: {username}. Ruolo: {role}.',
+      noRole: 'eliminato',
+      reject: 'Respingi',
+      rejectOf: 'Respingi il ripristino di {name}',
+      rejectTitle: 'Respingere il ripristino di {name}?',
+      rejectBody:
+        'La richiesta è di {requester}, che verrà avvisato. Il materiale resta fino alla sua data.',
+      reason: 'Motivo (facoltativo)',
+      rejected: 'Richiesta respinta.',
+      rejectedBy: 'Respinto da {name}',
+      withdraw: 'Ritira richiesta',
+      withdrawOf: 'Ritira la richiesta di ripristinare {name}',
+      withdrawn: 'Richiesta ritirata.',
+    },
     caption: 'Utenti eliminati con materiale conservato',
     user: 'Utente',
     deletedAt: 'Eliminato il',
@@ -263,7 +296,6 @@ export const teamStrings: Translation<typeof en> = {
       'L’account torna con il suo materiale personale. La password temporanea andrà cambiata al primo accesso.',
     notRestored:
       'Non tornano: secondo fattore, chiavi API, accessi aperti, partecipazione alle sessioni di altri e sessioni passate a qualcun altro. Una sessione condivisa che nessuno ha preso in carico torna archiviata.',
-    password: 'Password temporanea',
     username: 'Nome utente',
     role: 'Ruolo',
     rolePlaceholder: 'Scegli un ruolo',
@@ -325,6 +357,12 @@ export const teamStrings: Translation<typeof en> = {
       'user.deleted': 'Utente eliminato',
       'user.deletion_viewed': 'Materiale di un utente eliminato consultato',
       'user.restored': 'Account ripristinato',
+      'user.restore_requested': 'Ripristino richiesto',
+      'user.restore_withdrawn': 'Richiesta di ripristino ritirata',
+      'user.restore_approved': 'Ripristino approvato',
+      'user.restore_rejected': 'Ripristino respinto',
+      'user.restore_expired': 'Richiesta di ripristino scaduta',
+      'user.restore_voided': 'Richiesta di ripristino annullata',
       'user.purged': 'Materiale di un utente eliminato definitivamente',
       'folder.created': 'Cartella creata',
       'folder.renamed': 'Cartella rinominata',
@@ -434,6 +472,12 @@ export const teamStrings: Translation<typeof en> = {
       session_template: 'Modello di sessione',
     },
     reasonLabel: 'motivo',
+    restoreVoidReasons: {
+      requester_not_entitled: 'chi l’ha fatta non può più ripristinare questo utente',
+      role_deleted: 'il ruolo richiesto è stato eliminato',
+      purged: 'il materiale è stato cancellato definitivamente',
+      restored_without_approval: 'l’account è stato ripristinato senza approvazione',
+    },
     revocationReasons: {
       requested: 'revoca richiesta',
       password_changed: 'password cambiata',
@@ -483,6 +527,15 @@ export const teamStrings: Translation<typeof en> = {
     rangeInvalid: 'La data iniziale è dopo quella finale.',
   },
   errors: {
+    secondPersonNeeded: 'Sulla tua richiesta deve decidere un’altra persona.',
+    restoreRequestPending: 'C’è già una richiesta di ripristino in attesa per questo utente.',
+    restoreRequestExpired: 'La richiesta è scaduta: ne serve una nuova.',
+    restoreRequestGone: 'La richiesta non è più in attesa. Aggiorna l’elenco.',
+    restoreRequestChanged:
+      'La richiesta è stata sostituita da un’altra: chiudi e controllala di nuovo.',
+    restoreRequestVoid:
+      'La richiesta non è più valida: chi l’ha fatta non ne ha più il diritto, o il ruolo è stato eliminato. Ne serve una nuova.',
+    notYourRequest: 'Solo chi ha fatto la richiesta può ritirarla.',
     retentionOver:
       'Il periodo di conservazione è terminato: l’account non si può più ripristinare.',
     deletionNotFound: 'Il materiale di questo utente non è più conservato.',

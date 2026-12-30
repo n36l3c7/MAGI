@@ -150,6 +150,18 @@ describe('manual models', () => {
     );
   });
 
+  it('marks what each model says about tools, and overrides it', async () => {
+    const { user, calls } = open(MANAGER);
+    const list = await showModels(user);
+    expect(list.getAllByText('tools not declared')).toHaveLength(2);
+    await user.click(list.getByRole('button', { name: 'Actions for model claude-manual' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit model' }));
+    await chooseOption(user, dialog.getByRole('combobox', { name: 'Calls tools' }), 'No');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls[0]?.body).toEqual({ tools: false }));
+  });
+
   it('deletes a manual model from the context menu, and only a manual one', async () => {
     const { user, calls } = open(MANAGER);
     const list = await showModels(user);

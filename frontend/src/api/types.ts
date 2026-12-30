@@ -125,7 +125,7 @@ export interface Me {
 }
 
 export type AnswerLanguage = 'auto' | 'it' | 'en';
-export type ReasoningMode = 'off' | 'on';
+export type ReasoningMode = 'off' | 'low' | 'medium' | 'high';
 
 /** What the client knows about the login session. Cached under one query key. */
 export type SessionStatus =
@@ -176,7 +176,8 @@ export interface RecoveryCodesResponse {
 
 // --- users and roles --------------------------------------------------------------------
 
-export interface UserCreate {
+/** The proof is asked for when the role manages users. */
+export interface UserCreate extends IdentityConfirmation {
   username: string;
   display_name: string;
   email?: string | null;
@@ -185,7 +186,8 @@ export interface UserCreate {
   password: string;
 }
 
-export interface UserUpdate {
+/** The proof is asked for when the new role makes the user manage users. */
+export interface UserUpdate extends IdentityConfirmation {
   display_name?: string;
   email?: string | null;
   role_id?: Uuid;
@@ -218,7 +220,8 @@ export interface RoleBrief {
   is_system: boolean;
 }
 
-export interface RoleCreate {
+/** The proof is asked for when the role gains `users.manage`. */
+export interface RoleCreate extends IdentityConfirmation {
   name: string;
   description?: string;
   mfa_required?: boolean;
@@ -312,6 +315,7 @@ export interface ProviderModel {
   /** What an administrator set over the provider's own answer; null: nothing. */
   vision_override?: boolean | null;
   reasoning_override?: boolean | null;
+  tools_override?: boolean | null;
 }
 
 /** A field left out is unchanged; null clears an override. */
@@ -319,6 +323,7 @@ export interface ProviderModelPatch {
   display_name?: string | null;
   vision?: boolean | null;
   reasoning?: boolean | null;
+  tools?: boolean | null;
 }
 
 export interface ProviderModelAdd extends ProviderModelPatch {
@@ -434,6 +439,46 @@ export interface UserDeletion {
   total_bytes: number | null;
   mfa_required: boolean;
   password_required: boolean;
+  /** Another person has to approve a restore. */
+  restore_needs_approval: boolean;
+  /** Somebody else could approve. Null, like the next two, for a user the caller cannot restore. */
+  second_approver_available: boolean | null;
+  restore_request: RestoreRequest | null;
+  /** The last request was rejected. */
+  restore_rejection: RestoreRejection | null;
+}
+
+/** A request to restore a deleted user, waiting for another person. */
+export interface RestoreRequest {
+  id: Uuid;
+  user_id: Uuid;
+  username: string;
+  /** Null: the role was deleted meanwhile, and the request cannot be approved. */
+  role_id: Uuid | null;
+  role_name: string | null;
+  requested_by_name: string;
+  requested_at: IsoDateTime;
+  expires_at: IsoDateTime;
+  mine: boolean;
+  may_decide: boolean;
+}
+
+export interface RestoreRejection {
+  rejected_by_name: string | null;
+  rejected_at: IsoDateTime;
+  reason: string;
+}
+
+/** 202: somebody else decides. */
+export interface RestoreRequested {
+  request: RestoreRequest;
+  second_approver_available: boolean;
+}
+
+/** The only answer that holds the temporary password. */
+export interface UserRestored {
+  user: User;
+  temporary_password: string;
 }
 
 /** Metadata of one kept item: never its content. */
@@ -448,10 +493,13 @@ export interface DeletedItem {
 }
 
 export interface UserRestore extends IdentityConfirmation {
-  /** The temporary password of the restored account. */
-  password: string;
   username?: string;
   role_id?: Uuid;
+}
+
+export interface RestoreDecision extends IdentityConfirmation {
+  /** The request that was shown. */
+  request_id: Uuid;
 }
 
 export interface DocumentSummary {

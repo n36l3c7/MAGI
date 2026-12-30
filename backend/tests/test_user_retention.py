@@ -35,7 +35,6 @@ from tests.test_user_deletion import PASSWORD, SECRET, code, delete, one, upload
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("fake_provider", "fake_embedder")]
 
 DELETIONS = f"{API}/users/deletions"
-NEW_PASSWORD = {"password": "a temporary passphrase"}
 IP = "203.0.113.77"
 DAYS = timedelta(days=30)
 
@@ -45,7 +44,14 @@ async def purge(c: AsyncClient, user: User, body: Any = PASSWORD) -> Any:
 
 
 async def restore(c: AsyncClient, user: User, **body: Any) -> Any:
-    return await c.post(f"{DELETIONS}/{user.id}/restore", json=NEW_PASSWORD | PASSWORD | body)
+    return await c.post(f"{DELETIONS}/{user.id}/restore", json=PASSWORD | body)
+
+
+@pytest.fixture(autouse=True)
+def one_person_restores(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a restore brings back does not depend on how it was decided: two people are the
+    subject of ``test_user_restore``."""
+    monkeypatch.setattr(get_settings(), "user_restore_second_approver", False)
 
 
 async def items(c: AsyncClient, user: User) -> list[dict[str, Any]]:
@@ -233,7 +239,7 @@ async def test_who_manages_users_sees_what_is_kept_and_never_what_it_says(
     for user_id in (bob_user.id, uuid.uuid4()):
         r = await boss.get(f"{DELETIONS}/{user_id}/items")
         assert (r.status_code, code(r)) == (404, "user_deletion_not_found")
-        r = await boss.post(f"{DELETIONS}/{user_id}/restore", json=NEW_PASSWORD | PASSWORD)
+        r = await boss.post(f"{DELETIONS}/{user_id}/restore", json=PASSWORD)
         assert (r.status_code, code(r)) == (404, "user_deletion_not_found")
         r = await boss.request("DELETE", f"{DELETIONS}/{user_id}", json=PASSWORD)
         assert (r.status_code, code(r)) == (404, "user_deletion_not_found")
@@ -275,18 +281,13 @@ async def test_who_may_restore_and_purge(
     for body, error in (({}, "invalid_password"), ({"current_password": "no"}, "invalid_password")):
         r = await purge(boss, ann_user, body)
         assert (r.status_code, code(r)) == (403, error)
-        r = await boss.post(f"{DELETIONS}/{ann_user.id}/restore", json=NEW_PASSWORD | body)
+        r = await boss.post(f"{DELETIONS}/{ann_user.id}/restore", json=body)
         assert (r.status_code, code(r)) == (403, error)
     mfa = await client_for(await make_user("mfa", role="admin", mfa=True))
     r = await restore(mfa, ann_user)  # a password is not enough for them
     assert (r.status_code, code(r)) == (403, "mfa_code_required")
-    # The rule on passwords looks at the name the account is about to have.
-    for body in (
-        {"password": "short"},
-        {"username": "ann-the-second", "password": "ann-the-second"},
-    ):
-        r = await restore(boss, ann_user, **body)
-        assert (r.status_code, code(r)) == (400, "password_policy")
+    # Nobody chooses the password.
+    assert (await restore(boss, ann_user, password="a chosen passphrase")).status_code == 422
     r = await restore(boss, ann_user, role_id=str(uuid.uuid4()))
     assert r.status_code == 422
     assert (await boss.get(DELETIONS)).json()["total"] == 1
@@ -379,8 +380,10 @@ async def test_a_restored_user_finds_what_was_theirs(
 
     r = await restore(boss, ann_user)
     assert r.status_code == 200, r.text
-    assert (r.json()["id"], r.json()["username"]) == (str(ann_user.id), "ann")
-    assert r.json()["is_active"] and r.json()["must_change_password"]
+    back_out, temporary = r.json()["user"], r.json()["temporary_password"]
+    assert r.headers["Cache-Control"] == "no-store"
+    assert (back_out["id"], back_out["username"]) == (str(ann_user.id), "ann")
+    assert back_out["is_active"] and back_out["must_change_password"]
     assert (await boss.get(DELETIONS)).json()["total"] == 0
     assert (await boss.get(f"{DELETIONS}/{ann_user.id}/items")).status_code == 404
     (event,) = await audit_events(db_session, "user.restored")
@@ -392,7 +395,7 @@ async def test_a_restored_user_finds_what_was_theirs(
     login = f"{API}/auth/login"
     r = await api_client.post(login, json={"username": "ann", "password": DEFAULT_PASSWORD})
     assert r.status_code == 401
-    r = await api_client.post(login, json={"username": "ann"} | NEW_PASSWORD)
+    r = await api_client.post(login, json={"username": "ann", "password": temporary})
     assert r.status_code == 200, r.text
     mfa = "SELECT count(*) FROM users WHERE id = :u AND totp_secret_encrypted IS NOT NULL"
     assert await one(db_session, mfa, u=ann_user.id) == 0
@@ -446,7 +449,7 @@ async def test_the_name_may_be_somebody_elses_by_now(
     r = await restore(boss, ann_user, username="Boss")
     assert (r.status_code, code(r)) == (409, "username_taken")
     r = await restore(boss, ann_user, username="ann-2")
-    assert r.status_code == 200 and r.json()["username"] == "ann-2"
+    assert r.status_code == 200 and r.json()["user"]["username"] == "ann-2"
 
     # A role that is gone: a new one has to be named.
     role = await one(

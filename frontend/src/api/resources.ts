@@ -21,7 +21,10 @@ import type {
   Folder,
   FolderList,
   UserDeletion,
+  RestoreDecision,
+  RestoreRequested,
   UserRestore,
+  UserRestored,
   DeletionPreview,
   BulkAction,
   BulkOut,
@@ -293,9 +296,11 @@ export const usersApi = {
   get: (id: Uuid) => api.get<User>(`/users/${id}`),
   create: (body: UserCreate) => api.post<User>('/users', body),
   update: (id: Uuid, body: UserUpdate) => api.patch<User>(`/users/${id}`, body),
-  resetPassword: (id: Uuid, password: string) =>
-    api.post<User>(`/users/${id}/reset-password`, { password }),
-  resetMfa: (id: Uuid) => api.post<User>(`/users/${id}/reset-mfa`),
+  /** The proof, here and below, is asked for over somebody who manages users. */
+  resetPassword: (id: Uuid, password: string, proof: IdentityConfirmation = {}) =>
+    api.post<User>(`/users/${id}/reset-password`, { password, ...proof }),
+  resetMfa: (id: Uuid, proof: IdentityConfirmation = {}) =>
+    api.post<User>(`/users/${id}/reset-mfa`, proof),
   deletionPreview: (id: Uuid, o?: Signal) =>
     api.get<DeletionPreview>(`/users/${id}/deletion-preview`, undefined, withSignal(o)),
   remove: (id: Uuid, body: IdentityConfirmation) =>
@@ -306,7 +311,14 @@ export const usersApi = {
   /** Audited by the server at every call. */
   deletionItems: (id: Uuid, params: PageParams = {}, o?: Signal) =>
     api.get<Page<DeletedItem>>(`/users/deletions/${id}/items`, { ...params }, withSignal(o)),
-  restore: (id: Uuid, body: UserRestore) => api.post<User>(`/users/deletions/${id}/restore`, body),
+  /** Asks for it, or restores at once where no second person is needed. */
+  restore: (id: Uuid, body: UserRestore) =>
+    api.post<RestoreRequested | UserRestored>(`/users/deletions/${id}/restore`, body),
+  approveRestore: (id: Uuid, body: RestoreDecision) =>
+    api.post<UserRestored>(`/users/deletions/${id}/restore-request/approve`, body),
+  rejectRestore: (id: Uuid, body: RestoreDecision & { reason?: string }) =>
+    api.post<void>(`/users/deletions/${id}/restore-request/reject`, body),
+  withdrawRestore: (id: Uuid) => api.delete(`/users/deletions/${id}/restore-request`),
   purge: (id: Uuid, body: IdentityConfirmation) =>
     request<void>(`/users/deletions/${id}`, { method: 'DELETE', body }),
 };

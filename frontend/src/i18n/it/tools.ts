@@ -235,6 +235,7 @@ export const toolsStrings: Translation<typeof en> = {
     interrupted: 'Interrotta da un riavvio del server.',
     resumed: 'Ripresa dopo un riavvio.',
   },
+  withoutTools: 'Questo modello non usa strumenti.',
   unsupported: 'Questo modello non usa strumenti: ha risposto senza.',
   autonomy: {
     label: 'Autonomia',

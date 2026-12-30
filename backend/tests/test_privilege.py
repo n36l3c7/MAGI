@@ -14,7 +14,7 @@ from sqlalchemy.pool import NullPool
 from magi.casper.deps import current_user, required_permission
 from magi.casper.models import LoginState, User
 from magi.main import create_app
-from tests.conftest import TEST_DATABASE_URL, ClientFor, MakeUser
+from tests.conftest import DEFAULT_PASSWORD, TEST_DATABASE_URL, ClientFor, MakeUser
 from tests.helpers import audit_events, role_id
 
 pytestmark = pytest.mark.integration
@@ -112,20 +112,23 @@ async def test_full_admin_can_do_everything(
     reader = await make_user("reader")
     c = await client_for(admin)
     admin_role = await role_id(db_session, "admin")
+    proof = {"current_password": DEFAULT_PASSWORD}
     assert (
-        await c.patch(f"/api/v1/users/{reader.id}", json={"role_id": admin_role})
+        await c.patch(f"/api/v1/users/{reader.id}", json={"role_id": admin_role} | proof)
     ).status_code == 200
     assert (
-        await c.post("/api/v1/users", json=await new_user_body(db_session, "admin"))
+        await c.post("/api/v1/users", json=await new_user_body(db_session, "admin") | proof)
     ).status_code == 201
-    assert (await c.post(f"/api/v1/users/{other.id}/reset-mfa")).status_code == 200
+    assert (await c.post(f"/api/v1/users/{other.id}/reset-mfa", json=proof)).status_code == 200
     assert (
         await c.patch(f"/api/v1/users/{other.id}", json={"is_active": False})
     ).status_code == 200
     r = await c.post("/api/v1/roles", json={"name": "auditors", "permissions": ["audit.read"]})
     assert r.status_code == 201
     rid = r.json()["id"]
-    r = await c.patch(f"/api/v1/roles/{rid}", json={"permissions": ["audit.read", "users.manage"]})
+    r = await c.patch(
+        f"/api/v1/roles/{rid}", json=proof | {"permissions": ["audit.read", "users.manage"]}
+    )
     assert r.status_code == 200
     assert (await c.delete(f"/api/v1/roles/{rid}")).status_code == 204
 

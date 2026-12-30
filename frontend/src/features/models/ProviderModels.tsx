@@ -153,7 +153,15 @@ export function ProviderModels({
                     {model.manual ? <Badge tone="solid">{t('models.manual.mark')}</Badge> : null}
                     {model.vision ? <Badge>{t('models.manual.visionMark')}</Badge> : null}
                     {model.reasoning ? <Badge>{t('models.manual.reasoningMark')}</Badge> : null}
-                    {model.tools ? <Badge>{t('models.manual.toolsMark')}</Badge> : null}
+                    <Badge tone={model.tools === true ? 'outline' : 'muted'}>
+                      {t(
+                        model.tools === true
+                          ? 'models.manual.toolsMark'
+                          : model.tools === false
+                            ? 'models.manual.noToolsMark'
+                            : 'models.manual.toolsUndeclaredMark',
+                      )}
+                    </Badge>
                   </span>
                   {canManage ? (
                     <div className={styles.modelActions}>

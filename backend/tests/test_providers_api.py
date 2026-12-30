@@ -205,6 +205,7 @@ async def test_models_listing(
             "manual": False,
             "vision_override": None,
             "reasoning_override": None,
+            "tools_override": None,
         },
         # The provider does not say: unknown, not "no".
         {
@@ -217,6 +218,7 @@ async def test_models_listing(
             "manual": False,
             "vision_override": None,
             "reasoning_override": None,
+            "tools_override": None,
         },
     ]
     assert (await c.get(f"{URL}/nope/models")).status_code == 404
@@ -489,6 +491,7 @@ async def test_chat_through_the_claude_adapter_with_a_key_set_by_the_api(
                 "manual": False,
                 "vision_override": None,
                 "reasoning_override": None,
+                "tools_override": None,
             }
         ]
         created = await c.post(
