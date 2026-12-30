@@ -30,13 +30,12 @@ from typing import Any
 
 import anyio
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from magi.backup import cli as backup_cli
 from magi.balthasar.adapters import register_all
 from magi.balthasar.registry import registry
-from magi.casper import audit, auth_service, instance_settings, key_rotation, permissions
+from magi.casper import audit, auth_service, bootstrap, instance_settings, key_rotation
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import Role, User
 from magi.config import ConfigurationError, get_settings
@@ -54,49 +53,36 @@ class CliError(Exception):
     """A user-facing error; the message is printed and the exit code is 1."""
 
 
+async def _notice_accounts(db: AsyncSession) -> None:
+    rows = (
+        await db.execute(
+            select(User.username, User.deleted_at, Role.is_admin_role)
+            .join(Role, Role.id == User.role_id)
+            .order_by(User.username)
+        )
+    ).all()
+    if not rows:
+        return
+    admins = [name for name, deleted_at, is_admin in rows if is_admin and deleted_at is None]
+    print(
+        f"notice: {len(rows)} account(s) already exist; administrators: "
+        f"{', '.join(map(repr, admins)) or 'none'}",
+        file=sys.stderr,
+    )
+
+
 async def create_admin(
     db: AsyncSession, username: str, password: str, *, display_name: str | None = None
 ) -> User:
-    """Create an active admin with the system admin role. Commits."""
-    username = username.strip()
-    if not username:
-        raise CliError("Username must not be empty")
-    if await auth_service.get_user_by_username(db, username) is not None:
-        raise CliError(f"User {username!r} already exists")
-    role = (await db.execute(select(Role).where(Role.is_admin_role))).scalar_one_or_none()
-    if role is None:
-        raise CliError("System admin role not found; run the database migrations first")
-    missing = permissions.ADMIN_LOCKED_PERMISSIONS - set(role.permissions)
-    if missing:
-        raise CliError("System admin role lacks required permissions: " + ", ".join(missing))
-
-    user = User(
-        username=username,
-        display_name=display_name or username,
-        role_id=role.id,
-        is_active=True,
-        must_change_password=False,
-    )
+    """Create an active admin with the system admin role. Commits. Says who was there
+    already, so that an operator notices an account they did not create."""
+    await _notice_accounts(db)
     try:
-        await auth_service.set_password(user, password, must_change=False)
+        user = await bootstrap.create_admin(
+            db, username, password, display_name=display_name, actor=CLI_ACTOR
+        )
     except auth_service.AuthServiceError as exc:
         raise CliError(exc.message) from exc
-    db.add(user)
-    try:
-        await db.flush()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise CliError(f"User {username!r} already exists") from exc
-    audit.record(
-        db,
-        None,
-        AuditAction.USER_CREATED,
-        AuditTarget.USER,
-        user.id,
-        {"username": user.username, "role": role.name},
-        actor_username=CLI_ACTOR,
-        at=datetime.now(UTC),
-    )
     await db.commit()
     return user
 

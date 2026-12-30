@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from magi.backup import archive, crypto, service
+from magi.backup import archive, crypto, database, service
 from magi.backup.errors import BackupError
 from magi.config import get_settings
 
@@ -37,6 +37,23 @@ def _summary(manifest: archive.Manifest) -> str:
         f"created {manifest.created_at}, MAGI {manifest.app_version}, "
         f"database revision {manifest.alembic_head}, {len(manifest.files)} original file(s), "
         f"{size} bytes"
+    )
+
+
+def warn_without_users() -> None:
+    """With no account, the first visitor of the web application becomes administrator."""
+    try:
+        if database.has_users():
+            return
+    except BackupError as exc:
+        print(f"warning: could not check that an account exists: {exc}", file=sys.stderr)
+        return
+    print(
+        "WARNING: the restored database has no users. MAGI has no administrator and whoever "
+        "opens it first can create one. Create it now, before starting the web application: "
+        "python -m magi.cli create-admin --username admin (with Compose: docker compose run "
+        "--rm api python -m magi.cli create-admin --username admin)",
+        file=sys.stderr,
     )
 
 
@@ -79,6 +96,7 @@ def run(args: argparse.Namespace) -> int:
                     f"The archive is older than this code (revision {done.code_head}): "
                     "run `alembic upgrade head` before starting MAGI."
                 )
+            warn_without_users()
     except BackupError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

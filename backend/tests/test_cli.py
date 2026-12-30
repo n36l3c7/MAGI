@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi import cli
-from magi.casper import security
+from magi.casper import auth_service, security
 from magi.casper.models import AuditEvent, Role, User
 from magi.cli import CliError, create_admin
 
@@ -152,3 +152,15 @@ def test_cli_fails_fast_on_bad_secret_key(key: str) -> None:
     )
     assert r.returncode == 1
     assert "MAGI_SECRET_KEY" in r.stderr and key not in r.stderr.replace("MAGI_SECRET_KEY", "")
+
+
+async def test_create_admin_names_who_is_already_there(
+    db_session: AsyncSession, capsys: pytest.CaptureFixture[str]
+) -> None:
+    await create_admin(db_session, "root", ADMIN_PASSWORD)
+    assert capsys.readouterr().err == ""
+    await create_admin(db_session, "second", ADMIN_PASSWORD)
+    assert capsys.readouterr().err == (
+        "notice: 1 account(s) already exist; administrators: 'root'\n"
+    )
+    assert await auth_service.get_user_by_username(db_session, "second") is not None

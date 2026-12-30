@@ -5,6 +5,9 @@ import { ErrorCode, isApiError } from './errors';
 import { queryKeys } from './keys';
 import type {
   AnswerLanguage,
+  BootstrapRequest,
+  BootstrapResponse,
+  BootstrapState,
   LoginRequest,
   LoginResponse,
   Me,
@@ -53,6 +56,22 @@ export function useSessionStatus() {
     staleTime: 60_000,
     retry: false,
     refetchOnWindowFocus: true,
+  });
+}
+
+/**
+ * Whether the first administrator is still to be made. Asked once per load, and only when
+ * `enabled` (anonymous visitors). A failure reads as "not needed": it never blocks sign-in.
+ */
+export function useBootstrapState(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.bootstrap,
+    queryFn: () => authApi.bootstrapState().catch((): BootstrapState => ({ needed: false })),
+    enabled,
+    staleTime: Infinity,
+    gcTime: Infinity,
+    retry: false,
+    refetchOnReconnect: false,
   });
 }
 
@@ -108,6 +127,10 @@ export function dropPrivateQueries(queryClient: QueryClient): void {
  * its variables (the passwords) in the cache. Secrets live only in the call.
  */
 export const authApi = {
+  bootstrapState: () => api.get<BootstrapState>('/auth/bootstrap', undefined, { silent: true }),
+  /** Creates the first administrator. It opens no session. */
+  createFirstAdmin: (body: BootstrapRequest) =>
+    api.post<BootstrapResponse>('/auth/bootstrap', body, { silent: true }),
   login: (username: string, password: string) =>
     api.post<LoginResponse>('/auth/login', {
       username,

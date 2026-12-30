@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useAuthActions } from '../../api/auth';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/keys';
@@ -22,7 +23,13 @@ export function LoginPage() {
       }),
     retry: false,
   });
-  const [username, setUsername] = useState('');
+  // Left in the router state (not the URL) by the first-run page.
+  const state = useLocation().state as {
+    createdUsername?: unknown;
+    alreadySetUp?: unknown;
+  } | null;
+  const created = typeof state?.createdUsername === 'string' ? state.createdUsername : null;
+  const [username, setUsername] = useState(created ?? '');
   const [password, setPassword] = useState('');
   const [missing, setMissing] = useState<{ username?: string; password?: string }>({});
 
@@ -55,6 +62,8 @@ export function LoginPage() {
       }
     >
       <form onSubmit={onSubmit} noValidate className="stack">
+        {created ? <p role="status">{t('auth.setup.created')}</p> : null}
+        {state?.alreadySetUp === true ? <p role="alert">{t('auth.setup.alreadySetUp')}</p> : null}
         <FormError>{error ? loginErrorMessage(error) : null}</FormError>
         <TextField
           label={t('auth.login.username')}

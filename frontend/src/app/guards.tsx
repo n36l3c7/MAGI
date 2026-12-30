@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { dropPrivateQueries, useMe, useSessionStatus } from '../api/auth';
+import { dropPrivateQueries, useBootstrapState, useMe, useSessionStatus } from '../api/auth';
 import { queryKeys } from '../api/keys';
 import { isApiError } from '../api/errors';
 import { Button, FullBleedPage, LoadingScreen } from '../components';
@@ -10,6 +10,7 @@ import { t } from '../i18n';
 import { resolveRedirect, type Area } from './access';
 import { canAccessRoute, homePath } from './navigation';
 import { ForbiddenPage, NoAccessPage } from './pages';
+import { paths } from './paths';
 
 /** Layout route: renders its children only when the session fits `area`, else redirects. */
 export function AreaGuard({ area }: { area: Area }) {
@@ -17,6 +18,9 @@ export function AreaGuard({ area }: { area: Area }) {
   const queryClient = useQueryClient();
   const { data, isPending, isError, error } = useSessionStatus();
   const anonymous = data?.kind === 'anonymous';
+  // The other areas send an anonymous visitor to the login, which asks.
+  const asksBootstrap = anonymous && (area === 'app' || area === 'login' || area === 'setup');
+  const bootstrap = useBootstrapState(asksBootstrap);
 
   // Runs after the signed-in pages have left the screen, so nothing can cache data again.
   useEffect(() => {
@@ -45,6 +49,11 @@ export function AreaGuard({ area }: { area: Area }) {
         </Button>
       </FullBleedPage>
     );
+  }
+  if (asksBootstrap) {
+    if (!bootstrap.data) return <LoadingScreen />;
+    if (bootstrap.data.needed && area !== 'setup') return <Navigate to={paths.setup} replace />;
+    if (!bootstrap.data.needed && area === 'setup') return <Navigate to={paths.login} replace />;
   }
   const target = resolveRedirect(data, area, location);
   if (target) return <Navigate to={target} replace />;

@@ -1,6 +1,7 @@
 /** Every route of the application, in one place. */
 export const paths = {
   home: '/',
+  setup: '/setup',
   login: '/login',
   loginMfa: '/login/mfa',
   forcedPassword: '/forced/password',

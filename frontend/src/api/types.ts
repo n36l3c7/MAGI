@@ -131,6 +131,20 @@ export type ReasoningMode = 'off' | 'on';
 export type SessionStatus =
   { kind: 'anonymous' } | { kind: 'mfa_pending' } | { kind: 'authenticated'; me: Me };
 
+export interface BootstrapState {
+  needed: boolean;
+}
+
+export interface BootstrapRequest {
+  username: string;
+  display_name: string;
+  password: string;
+}
+
+export interface BootstrapResponse {
+  username: string;
+}
+
 export interface LoginRequest {
   username: string;
   password: string;

@@ -3,9 +3,9 @@
 from datetime import datetime
 from typing import NoReturn
 
-from fastapi import APIRouter, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
-from magi.casper import auth_service, instance_settings, live
+from magi.casper import auth_service, bootstrap, instance_settings, live
 from magi.casper.auth_service import AuthServiceError, LoginOutcome
 from magi.casper.client_address import request_address
 from magi.casper.deps import (
@@ -21,6 +21,9 @@ from magi.casper.deps import (
 )
 from magi.casper.models import LoginState
 from magi.casper.schemas import (
+    BootstrapCreated,
+    BootstrapRequest,
+    BootstrapStatus,
     Capabilities,
     LoginRequest,
     LoginResponse,
@@ -109,6 +112,58 @@ def _state_response(ctx: AuthContext) -> SessionStateResponse:
 async def _refresh(db: DbSession, ctx: AuthContext) -> None:
     ctx.mfa_required = await auth_service.mfa_required_for(db, ctx.role)
     await auth_service.refresh_login_state(db, ctx.login_session, ctx.user, ctx.role)
+
+
+async def _not_set_up(db: DbSession) -> None:
+    """A dependency, so that it answers before the body is validated."""
+    if await bootstrap.users_exist(db):
+        raise api_error(status.HTTP_409_CONFLICT, "already_set_up", "MAGI is already set up")
+
+
+def _known_host(request: Request) -> None:
+    """``Host`` as the client sent it (the web server passes it on); never a forwarded one."""
+    if not bootstrap.host_allowed(request.headers.get("host", ""), get_settings().public_url):
+        raise api_error(
+            status.HTTP_403_FORBIDDEN,
+            "host_not_allowed",
+            "The first administrator cannot be created under this host name. Open MAGI by IP "
+            "address or as localhost, set MAGI_PUBLIC_URL to this address, or use the command "
+            "line: python -m magi.cli create-admin --username admin",
+        )
+
+
+@router.get("/bootstrap")
+async def bootstrap_status(db: DbSession) -> BootstrapStatus:
+    """Public: whether the first administrator has still to be created."""
+    return BootstrapStatus(needed=not await bootstrap.users_exist(db))
+
+
+@router.post(
+    "/bootstrap",
+    status_code=status.HTTP_201_CREATED,
+    # In this order: once set up, the answer is the same under any host name.
+    dependencies=[Depends(_not_set_up), Depends(_known_host)],
+)
+async def bootstrap_admin(
+    body: BootstrapRequest, request: Request, db: DbSession
+) -> BootstrapCreated:
+    """Public, while there is no user at all. Creates the administrator and signs nobody in."""
+    # The check again, under the lock: of two requests at once, one creates.
+    await bootstrap.lock(db)
+    await _not_set_up(db)
+    try:
+        user = await bootstrap.create_admin(
+            db,
+            body.username,
+            body.password,
+            display_name=body.display_name,
+            actor="bootstrap",
+            details={"ip": request_address(request)},
+        )
+    except AuthServiceError as exc:
+        raise api_error(exc.status_code, exc.code, exc.message) from exc
+    await db.commit()
+    return BootstrapCreated(username=user.username)
 
 
 @router.post("/login")

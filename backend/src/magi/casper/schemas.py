@@ -209,7 +209,11 @@ class Page[T](BaseModel):
 Username = Annotated[
     str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9._@+-]{0,149}$")
 ]
-DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+DisplayName = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+    AfterValidator(no_nul),
+]
 Email = Annotated[
     str,
     StringConstraints(strip_whitespace=True, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
@@ -227,6 +231,22 @@ class UserCreate(StrictModel):
     role_id: uuid.UUID
     # Temporary password chosen by the admin; the user must change it at first login.
     password: Password
+
+
+class BootstrapStatus(BaseModel):
+    needed: bool
+
+
+class BootstrapRequest(StrictModel):
+    """The first administrator, who chooses their own password."""
+
+    username: Username
+    display_name: DisplayName
+    password: Password
+
+
+class BootstrapCreated(BaseModel):
+    username: str
 
 
 class UserUpdate(StrictModel):

@@ -255,6 +255,17 @@ async def _columns(conn: AsyncConnection, table: str) -> set[str]:
     return set(rows.scalars().all())
 
 
+def has_users() -> bool:
+    """Any account at all, as the first-run setup counts them; False without the table."""
+
+    async def _work(conn: AsyncConnection) -> bool:
+        if not await _columns(conn, "users"):
+            return False
+        return bool((await conn.execute(text("SELECT EXISTS (SELECT 1 FROM users)"))).scalar_one())
+
+    return _query(_work)
+
+
 async def insert_event(conn: AsyncConnection, action: str, details: Mapping[str, Any]) -> None:
     """An audit event of the command line, in plain SQL: the schema may be older
     than this code."""

@@ -9,6 +9,8 @@ export const handlers = [
   http.get('/api/v1/auth/me', () =>
     HttpResponse.json(errorBody('not_authenticated', 'Not authenticated'), { status: 401 }),
   ),
+  // Read for anonymous visitors: MAGI already has its first account.
+  http.get('/api/v1/auth/bootstrap', () => HttpResponse.json({ needed: false })),
   // The bell polls this on every signed-in screen.
   http.get('/api/v1/notifications', () => HttpResponse.json({ items: [], total: 0, unread: 0 })),
   // No live stream unless a test serves one: the bell falls back to polling.

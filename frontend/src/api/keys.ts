@@ -11,6 +11,8 @@ import type {
 export const queryKeys = {
   session: ['auth', 'session'] as const,
   status: ['status'] as const,
+  /** Whether the first account is still to be made. Under `auth` like the session. */
+  bootstrap: ['auth', 'bootstrap'] as const,
   /** Public, under `auth`: signing out does not drop it. */
   health: ['auth', 'health'] as const,
   /** Under `status`, so that a refresh of the status reads the history again. */
