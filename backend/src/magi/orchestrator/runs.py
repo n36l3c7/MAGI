@@ -207,6 +207,7 @@ async def decide(
     running = exists().where(
         Message.id == ToolCallRecord.message_id, Message.status == MessageStatus.STREAMING.value
     )
+    # access: internal — whether a stop was asked for the answer of the call
     stopping = exists().where(
         MessageRun.message_id == ToolCallRecord.message_id,
         MessageRun.stop_requested_at.is_not(None),
