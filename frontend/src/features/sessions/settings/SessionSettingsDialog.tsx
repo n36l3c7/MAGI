@@ -3,7 +3,12 @@ import { useCallback, useState } from 'react';
 import { usePermissions } from '../../../api/auth';
 import { queryKeys } from '../../../api/keys';
 import { sessionsApi } from '../../../api/resources';
-import { PERMISSIONS, type ChatSession, type ChatSessionUpdate } from '../../../api/types';
+import {
+  PERMISSIONS,
+  type ChatSession,
+  type ChatSessionUpdate,
+  type ReasoningMode,
+} from '../../../api/types';
 import { Button, Dialog, FormError, Switch, TextField } from '../../../components';
 import { t } from '../../../i18n';
 import { apiErrorText } from '../errors';
@@ -42,12 +47,13 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
   const [model, setModel] = useState(session.model);
   // Undefined until touched, so that a newer value of the session still shows.
   const [language, setLanguage] = useState<LanguageChoice | undefined>(undefined);
-  const [reasoning, setReasoning] = useState<boolean | undefined>(undefined);
+  const [reasoning, setReasoning] = useState<ReasoningMode | undefined>(undefined);
   const changeProvider = useCallback((id: string) => setProvider(id), []);
   const models = useProviderModels(provider || null);
-  const canReason = models.data?.find((m) => m.id === model)?.reasoning === true;
+  const chosen = models.data?.find((m) => m.id === model);
+  const canReason = chosen?.reasoning === true;
   const shownLanguage = language === undefined ? (session.answer_language ?? null) : language;
-  const shownReasoning = reasoning ?? session.reasoning === 'on';
+  const shownReasoning = reasoning ?? session.reasoning ?? 'off';
   const { me, has } = usePermissions();
   const [autonomy, setAutonomy] = useState<boolean | undefined>(undefined);
   const shownAutonomy = autonomy ?? session.autonomy === true;
@@ -99,8 +105,8 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
         if (shownLanguage !== (session.answer_language ?? null)) {
           body.answer_language = shownLanguage;
         }
-        if (reasoning !== undefined && reasoning !== (session.reasoning === 'on')) {
-          body.reasoning = reasoning ? 'on' : 'off';
+        if (reasoning !== undefined && reasoning !== (session.reasoning ?? 'off')) {
+          body.reasoning = reasoning;
         }
         if (autonomy !== undefined && autonomy !== (session.autonomy === true)) {
           body.autonomy = autonomy;
@@ -125,6 +131,7 @@ function Form({ session, onClose }: { session: ChatSession; onClose: () => void 
         model={`${provider} · ${model}`}
         canReason={canReason}
       />
+      {chosen?.tools === false ? <p role="note">{t('tools.withoutTools')}</p> : null}
       <Switch
         label={t('tools.autonomy.label')}
         hint={[

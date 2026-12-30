@@ -25,7 +25,7 @@ import { apiErrorText } from './errors';
 import { NikActivity } from './nik/NikActivity';
 import { useNikActivity } from './nik/useNikActivity';
 import { PanelBoundary } from './PanelBoundary';
-import { useCollections, useSources } from './queries';
+import { useCollections, useSources, useProviderModels } from './queries';
 import { SourceReader } from './SourceReader';
 import { useSourceChange, useSourceItems } from './sourceActions';
 import styles from './SourcesPanel.module.css';
@@ -93,6 +93,8 @@ function PanelTabs({
   const nik = useNikActivity(session.id);
   const [tab, setTab] = useState(nikFocus ? 'nik' : 'documents');
   const hasNik = (nik.data?.length ?? 0) > 0 || nikFocus !== null;
+  const models = useProviderModels(hasNik ? session.provider : null);
+  const withoutTools = models.data?.find((m) => m.id === session.model)?.tools === false;
   if (!session.owned && !hasNik) return list;
   const items: TabItem[] = [
     { id: 'documents', label: t('sessions.sources.listName'), content: list },
@@ -114,6 +116,7 @@ function PanelTabs({
       label: t('tools.nik.tab'),
       content: (
         <PanelBoundary name={t('tools.nik.tab')}>
+          {withoutTools ? <p className={styles.muted}>{t('tools.withoutTools')}</p> : null}
           <NikActivity activity={nik} focus={nikFocus} />
         </PanelBoundary>
       ),

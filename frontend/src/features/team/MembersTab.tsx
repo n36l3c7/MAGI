@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
@@ -8,7 +8,6 @@ import {
   Badge,
   Button,
   Card,
-  ConfirmDialog,
   ContextMenu,
   DataTable,
   Icon,
@@ -17,7 +16,6 @@ import {
   Pagination,
   Skeleton,
   useContextMenu,
-  useToast,
   type Column,
   type MenuItem,
 } from '../../components';
@@ -25,9 +23,11 @@ import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { DeleteUserDialog } from './DeleteUserDialog';
 import {
+  ActiveDialog,
   ChangeEmailDialog,
   ChangeRoleDialog,
   CreateMemberDialog,
+  ResetDialog,
   type PasswordReveal,
 } from './MemberDialogs';
 import { permissionsOf, useRoleList } from './hooks';
@@ -35,7 +35,6 @@ import { UserKeysCard } from '../apikeys';
 import { teamErrorMessage } from './messages';
 import styles from './Team.module.css';
 import { TemporaryPasswordDialog } from './TemporaryPasswordDialog';
-import { generateTemporaryPassword } from './temporaryPassword';
 
 const PAGE_SIZE = 25;
 
@@ -49,8 +48,6 @@ type Action =
 
 export function MembersTab() {
   const { me, has } = usePermissions();
-  const client = useQueryClient();
-  const toast = useToast();
   const [offset, setOffset] = useState(0);
   const [action, setAction] = useState<Action | null>(null);
   const [reveal, setReveal] = useState<PasswordReveal | null>(null);
@@ -69,11 +66,6 @@ export function MembersTab() {
     const known = roleList.roles?.find((r) => r.id === user.role_id)?.name;
     if (known) return known;
     return t('team.members.unknownRole');
-  };
-
-  const refresh = async () => {
-    await client.invalidateQueries({ queryKey: ['users'] });
-    await client.invalidateQueries({ queryKey: ['roles'] });
   };
 
   const userItems = (u: User): MenuItem[] => {
@@ -342,78 +334,31 @@ export function MembersTab() {
         />
       ) : null}
 
-      {action?.kind === 'email' ? <ChangeEmailDialog user={action.user} onClose={close} /> : null}
+      {action?.kind === 'email' ? (
+        <ChangeEmailDialog user={action.user} roles={roleList.roles} onClose={close} />
+      ) : null}
 
       {action?.kind === 'role' ? (
         <ChangeRoleDialog user={action.user} roles={roleList.roles} onClose={close} />
       ) : null}
 
       {action?.kind === 'deactivate' || action?.kind === 'reactivate' ? (
-        <ConfirmDialog
-          title={t(
-            action.kind === 'deactivate'
-              ? 'team.members.deactivateTitle'
-              : 'team.members.reactivateTitle',
-            { name: action.user.display_name },
-          )}
-          confirmLabel={t(
-            action.kind === 'deactivate' ? 'team.members.deactivate' : 'team.members.reactivate',
-          )}
-          danger={action.kind === 'deactivate'}
-          objectName={action.user.username}
-          errorMessage={teamErrorMessage}
+        <ActiveDialog
+          active={action.kind === 'reactivate'}
+          user={action.user}
+          roles={roleList.roles}
           onClose={close}
-          onConfirm={async () => {
-            const active = action.kind === 'reactivate';
-            await usersApi.update(action.user.id, { is_active: active });
-            await refresh();
-            toast.show(t(active ? 'team.members.reactivated' : 'team.members.deactivated'));
-          }}
-        >
-          <p>
-            {t(
-              action.kind === 'deactivate'
-                ? 'team.members.deactivateBody'
-                : 'team.members.reactivateBody',
-            )}
-          </p>
-        </ConfirmDialog>
+        />
       ) : null}
 
-      {action?.kind === 'resetPassword' ? (
-        <ConfirmDialog
-          title={t('team.members.resetPasswordTitle', { name: action.user.display_name })}
-          confirmLabel={t('team.members.resetPassword')}
-          objectName={action.user.username}
-          errorMessage={teamErrorMessage}
+      {action?.kind === 'resetPassword' || action?.kind === 'resetMfa' ? (
+        <ResetDialog
+          what={action.kind === 'resetMfa' ? 'mfa' : 'password'}
+          user={action.user}
+          roles={roleList.roles}
           onClose={close}
-          onConfirm={async () => {
-            const password = generateTemporaryPassword();
-            await usersApi.resetPassword(action.user.id, password);
-            await refresh();
-            setReveal({ mode: 'reset', displayName: action.user.display_name, password });
-          }}
-        >
-          <p>{t('team.members.resetPasswordBody')}</p>
-        </ConfirmDialog>
-      ) : null}
-
-      {action?.kind === 'resetMfa' ? (
-        <ConfirmDialog
-          title={t('team.members.resetMfaTitle', { name: action.user.display_name })}
-          confirmLabel={t('team.members.resetMfa')}
-          danger
-          objectName={action.user.username}
-          errorMessage={teamErrorMessage}
-          onClose={close}
-          onConfirm={async () => {
-            await usersApi.resetMfa(action.user.id);
-            await refresh();
-            toast.show(t('team.members.mfaReset'));
-          }}
-        >
-          <p>{t('team.members.resetMfaBody')}</p>
-        </ConfirmDialog>
+          onReveal={setReveal}
+        />
       ) : null}
 
       {action?.kind === 'delete' ? (

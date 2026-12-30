@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator, Iterator
+from dataclasses import replace
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -17,13 +18,16 @@ from magi.balthasar.adapters import gemini
 from magi.balthasar.dispatch import dispatch
 from magi.balthasar.provider_config import ResolvedProvider
 from magi.balthasar.types import (
+    TOOLS_UNSUPPORTED,
     ChatMessage,
     ChatRequest,
     Done,
     Provider,
     ProviderError,
     ProviderErrorKind,
+    ReasoningLevel,
     TextDelta,
+    ToolSpec,
     Usage,
 )
 from tests.sdk_mock import (
@@ -603,3 +607,74 @@ def test_the_http_client_ignores_the_environment(monkeypatch: pytest.MonkeyPatch
     p = gemini.factory(None, FakeCredentials())(config())
     assert isinstance(p, gemini.GeminiProvider)
     assert p._http._trust_env is False
+
+
+def refused(message: str = "Thinking level is not supported") -> dict[str, Any]:
+    return {"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}}
+
+
+async def thinking_asked(
+    handler: Handler, *, level: ReasoningLevel = "medium", tools: tuple[ToolSpec, ...] = ()
+) -> list[object]:
+    request = replace(REQUEST, model="gemini-3-test", reasoning=level, tools=tools)
+    return await collect(provider(handler), request)
+
+
+def answering(*refusals: str) -> tuple[list[object], Handler]:
+    """A server that refuses the first ``len(refusals)`` requests; the levels it saw."""
+    seen: list[object] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        config = body_of(request)["generationConfig"].get("thinkingConfig")
+        seen.append(
+            None if config is None else config.get("thinkingLevel", config.get("thinking_level"))
+        )
+        if len(seen) <= len(refusals):
+            return json_response(refused(refusals[len(seen) - 1]), 400)
+        return gemini_stream(gemini_chunk("Hi", finish="STOP"))
+
+    return seen, handle
+
+
+@pytest.mark.parametrize(
+    ("level", "refusals", "asked"),
+    [
+        ("medium", 1, ["MEDIUM", "HIGH"]),
+        ("medium", 2, ["MEDIUM", "HIGH", None]),
+        ("high", 1, ["HIGH", None]),
+    ],
+)
+async def test_a_refused_thinking_level_does_not_fail_the_answer(
+    level: ReasoningLevel, refusals: int, asked: list[str | None]
+) -> None:
+    seen, handle = answering(*["no such level"] * refusals)
+    events = await thinking_asked(handle, level=level)
+    assert TextDelta("Hi") in events
+    assert seen == asked
+
+
+async def test_a_request_refused_every_way_fails() -> None:
+    seen, handle = answering("no", "no", "no")
+    with pytest.raises(ProviderError) as caught:
+        await thinking_asked(handle)
+    assert caught.value.kind == "bad_request" and len(seen) == 3
+
+
+async def test_nothing_is_asked_again_once_a_chunk_arrived() -> None:
+    calls: list[httpx2.Request] = []
+
+    def handle(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        return gemini_stream(gemini_chunk("Hi"), refused())
+
+    with pytest.raises(ProviderError):
+        await thinking_asked(handle)
+    assert len(calls) == 1
+
+
+async def test_a_refusal_of_tools_is_not_taken_for_one_of_the_level() -> None:
+    seen, handle = answering("This model does not support function calling tools")
+    seen_tool = ToolSpec("lookup", "Look up", {"type": "object"})
+    with pytest.raises(ProviderError) as caught:
+        await thinking_asked(handle, tools=(seen_tool,))
+    assert caught.value.code == TOOLS_UNSUPPORTED and len(seen) == 1

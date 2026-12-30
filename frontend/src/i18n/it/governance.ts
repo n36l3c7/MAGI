@@ -167,6 +167,15 @@ export const governanceStrings: Translation<typeof en> = {
     reset: 'Ripristina',
     overridden: 'modificato',
     unsaved: 'non salvato',
+    restoreRule: {
+      title: 'Conferma che sei tu',
+      offBody:
+        'Senza approvazione una persona da sola può ripristinare un utente eliminato e accedere al suo posto. Chi gestisce i membri verrà avvisato.',
+      onBody:
+        'Decide se per ripristinare un utente eliminato servono due persone. Chi gestisce i membri verrà avvisato di un cambiamento.',
+      confirm: 'Conferma',
+      privilege: 'Per cambiare questa impostazione servono tutti i permessi.',
+    },
     resetFor: 'Ripristina il predefinito di {name}',
     resetDone: 'Impostazione ripristinata.',
     save: 'Salva le modifiche',
@@ -263,6 +272,7 @@ export const governanceStrings: Translation<typeof en> = {
       api_key_max_days: 'Durata massima delle chiavi API (giorni)',
       deleted_user_days: 'Conservazione del materiale degli utenti eliminati (giorni)',
       public_url: 'Indirizzo pubblico di MAGI',
+      user_restore_second_approver: 'Seconda persona per ripristinare un utente eliminato',
       sharing_review_required: 'Revisione prima di condividere',
       tool_steps_manual: 'Passi per domanda senza autonomia',
       tool_steps_default: 'Passi per domanda con autonomia',
@@ -339,6 +349,8 @@ export const governanceStrings: Translation<typeof en> = {
         'L’indirizzo con cui gli altri sistemi raggiungono MAGI, per i collegamenti che dà.',
       deleted_user_days:
         'Per quanti giorni il materiale personale di un utente eliminato resta ripristinabile; 0 non conserva nulla.',
+      user_restore_second_approver:
+        'Una persona chiede e un’altra approva; solo chi approva vede la password temporanea. Se disattivata, basta una persona. Per cambiarla servono tutti i permessi.',
       sharing_review_required:
         'Un documento personale diventa condiviso solo dopo l’approvazione di un’altra persona.',
       tool_steps_manual: 'Quanti passi fa al massimo una risposta in una sessione senza autonomia.',

@@ -12,7 +12,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from typing import Any
 
 import google.auth as google_auth
@@ -25,6 +25,7 @@ from google.genai import types
 from google.oauth2 import service_account
 
 from magi.balthasar import model_ids, provider_settings
+from magi.balthasar.adapters._effort import thinking_budget
 from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reason, provider_error
 from magi.balthasar.adapters._tools import (
     SYNTHETIC_ID,
@@ -43,6 +44,7 @@ from magi.balthasar.types import (
     ProviderError,
     ProviderHealth,
     ProviderPayload,
+    ReasoningLevel,
     StreamEvent,
     TextDelta,
     ToolCall,
@@ -173,11 +175,27 @@ def map_error(exc: BaseException) -> ProviderError:
     return provider_error("unknown")
 
 
-def thinking_config(model: str) -> types.ThinkingConfig:
-    """Gemini 2.x takes a budget (-1: the model decides), later models a level."""
+def thinking_config(
+    model: str, level: ReasoningLevel, max_tokens: int
+) -> types.ThinkingConfig | None:
+    """Gemini 2.x takes a budget, later models a level. None: nothing is asked, because
+    ``max_tokens`` cannot hold a budget and an answer."""
     if model.startswith("gemini-2"):
-        return types.ThinkingConfig(thinking_budget=-1)
-    return types.ThinkingConfig(thinking_level=types.ThinkingLevel.HIGH)
+        budget = thinking_budget(level, max_tokens)
+        return None if budget is None else types.ThinkingConfig(thinking_budget=budget)
+    return types.ThinkingConfig(thinking_level=types.ThinkingLevel(level.upper()))
+
+
+def thinking_ways(
+    asked: types.ThinkingConfig | None,
+) -> list[types.ThinkingConfig | None]:
+    """What to try, in order: as asked; for a level, then ``high`` and then nothing."""
+    if asked is None or asked.thinking_level is None:
+        return [asked]
+    ways: list[types.ThinkingConfig | None] = [asked]
+    if asked.thinking_level != types.ThinkingLevel.HIGH:
+        ways.append(types.ThinkingConfig(thinking_level=types.ThinkingLevel.HIGH))
+    return [*ways, None]
 
 
 def to_contents(messages: list[ChatMessage]) -> list[types.Content]:
@@ -398,9 +416,11 @@ class GeminiProvider:
             config_args["system_instruction"] = request.system
         if request.temperature is not None:
             config_args["temperature"] = request.temperature
-        if request.reasoning:
+        if request.reasoning != "off":
             # Thought parts are not asked for, and those that come anyway are dropped.
-            config_args["thinking_config"] = thinking_config(request.model)
+            thinking = thinking_config(request.model, request.reasoning, request.max_tokens)
+            if thinking is not None:
+                config_args["thinking_config"] = thinking
         if request.tools:
             config_args["tools"] = to_tools(request.tools)
             config_args["tool_config"] = types.ToolConfig(
@@ -408,7 +428,6 @@ class GeminiProvider:
                     mode=types.FunctionCallingConfigMode(request.tool_choice.upper())
                 )
             )
-        config = types.GenerateContentConfig(**config_args)
 
         input_tokens: int | None = None
         output_tokens: int | None = None
@@ -418,9 +437,7 @@ class GeminiProvider:
         replay: list[dict[str, Any]] = []
         try:
             client = await self._api()
-            chunks = await client.aio.models.generate_content_stream(
-                model=request.model, contents=to_contents(request.messages), config=config
-            )
+            chunks = self._chunks(client, request, config_args)
             try:
                 async for chunk in chunks:
                     meta = chunk.usage_metadata
@@ -456,9 +473,7 @@ class GeminiProvider:
                             if reason is not None:
                                 stop_reason = reason
             finally:
-                close = getattr(chunks, "aclose", None)
-                if close is not None:
-                    await close()
+                await chunks.aclose()
         except Exception as exc:
             log.info("Gemini stream failed: %s", type(exc).__name__)
             if request.tools and isinstance(exc, genai_errors.ClientError) and exc.code == 400:
@@ -473,6 +488,35 @@ class GeminiProvider:
             final_stop_reason(stop_reason, calls, bool(request.tools)),
             ProviderPayload(KIND, replay) if replay else None,
         )
+
+    async def _chunks(
+        self, client: genai.Client, request: ChatRequest, config_args: dict[str, Any]
+    ) -> AsyncGenerator[types.GenerateContentResponse]:
+        """The chunks of the answer. A model may refuse a thinking level: while nothing
+        has arrived, a 400 asks again at ``high``, then with no thinking configuration.
+        The SDK sends the request at the first iteration, not when it is awaited."""
+        ways = thinking_ways(config_args.get("thinking_config"))
+        for thinking in ways:
+            chunks = await client.aio.models.generate_content_stream(
+                model=request.model,
+                contents=to_contents(request.messages),
+                config=types.GenerateContentConfig(**{**config_args, "thinking_config": thinking}),
+            )
+            received = False
+            try:
+                async for chunk in chunks:
+                    received = True
+                    yield chunk
+                return
+            except genai_errors.ClientError as exc:
+                if received or thinking is ways[-1] or exc.code != 400:
+                    raise
+                if request.tools and refusal_of_tools(exc.message) is not None:
+                    raise
+            finally:
+                close = getattr(chunks, "aclose", None)
+                if close is not None:
+                    await close()
 
     async def health(self) -> ProviderHealth:
         try:

@@ -2,11 +2,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { usePermissions } from '../../api/auth';
 import { rolesApi } from '../../api/resources';
-import type { PermissionOut, Role } from '../../api/types';
+import { PERMISSIONS, type PermissionOut, type Role } from '../../api/types';
 import { Button, Dialog, FormError, Switch, TextArea, TextField, useToast } from '../../components';
 import { t } from '../../i18n';
 import { useSubmit } from '../auth/useSubmit';
 import { holdsAll } from './hooks';
+import { managesUsers, useProof } from './identity';
 import { teamErrorMessage } from './messages';
 import { PermissionMatrix } from './PermissionMatrix';
 import styles from './Team.module.css';
@@ -33,6 +34,9 @@ export function RoleDialog({ role, catalogue, onClose }: RoleDialogProps) {
   // The backend refuses to edit a role that carries permissions the editor does not hold.
   const readOnly = role !== null && !holdsAll(held, role.permissions);
 
+  const gains = selected.includes(PERMISSIONS.usersManage) && !managesUsers(role ?? undefined);
+  const proof = useProof(gains, String(gains));
+
   const save = useSubmit(async () => {
     const body = {
       name: name.trim(),
@@ -43,12 +47,10 @@ export function RoleDialog({ role, catalogue, onClose }: RoleDialogProps) {
     if (role) {
       // A system role keeps its name: leave it out of the request.
       const { description, mfa_required, permissions } = body;
-      await rolesApi.update(
-        role.id,
-        role.is_system ? { description, mfa_required, permissions } : body,
-      );
+      const changes = role.is_system ? { description, mfa_required, permissions } : body;
+      await proof.send((given) => rolesApi.update(role.id, { ...changes, ...given }));
     } else {
-      await rolesApi.create(body);
+      await proof.send((given) => rolesApi.create({ ...body, ...given }));
     }
     await client.invalidateQueries({ queryKey: ['roles'] });
     toast.show(t(role ? 'team.roles.dialog.saved' : 'team.roles.dialog.created'));
@@ -80,7 +82,13 @@ export function RoleDialog({ role, catalogue, onClose }: RoleDialogProps) {
         <>
           <Button onClick={onClose}>{t('common.close')}</Button>
           {readOnly ? null : (
-            <Button variant="primary" type="submit" form="role-form" loading={save.pending}>
+            <Button
+              variant="primary"
+              type="submit"
+              form="role-form"
+              loading={save.pending}
+              disabled={proof.missing}
+            >
               {t(role ? 'team.roles.dialog.saveSubmit' : 'team.roles.dialog.createSubmit')}
             </Button>
           )}
@@ -122,6 +130,7 @@ export function RoleDialog({ role, catalogue, onClose }: RoleDialogProps) {
             onChange={setSelected}
           />
         </div>
+        {proof.field}
         <FormError>{save.error ? teamErrorMessage(save.error) : null}</FormError>
       </form>
     </Dialog>

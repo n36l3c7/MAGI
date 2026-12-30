@@ -20,7 +20,12 @@ from magi.casper.deps import (
     require_any,
 )
 from magi.casper.models import Role, User
-from magi.casper.routes.common import Pagination, raise_service_error
+from magi.casper.routes.common import (
+    Pagination,
+    prove_over_manager,
+    raise_service_error,
+    refuse,
+)
 from magi.casper.schemas import Page, PermissionOut, RoleBriefOut, RoleCreate, RoleOut, RoleUpdate
 from magi.orchestrator import runs
 from magi.orchestrator.models import SessionToolApproval
@@ -42,8 +47,8 @@ def _in_use() -> Exception:
     return api_error(status.HTTP_409_CONFLICT, "role_in_use", "The role is assigned to users")
 
 
-def _name_taken() -> Exception:
-    return api_error(status.HTTP_409_CONFLICT, "role_name_taken", "Role name already exists")
+def _name_taken() -> AuthServiceError:
+    return AuthServiceError(status.HTTP_409_CONFLICT, "role_name_taken", "Role name already exists")
 
 
 async def _user_count(db: DbSession, role_id: uuid.UUID) -> int:
@@ -154,7 +159,8 @@ async def list_roles(
 async def create_role(body: RoleCreate, ctx: Manager, db: DbSession) -> RoleOut:
     _check_deleters(body.permissions)
     _within(ctx, body.permissions)
-    await hold_account(db, ctx)
+    await hold_account(db, ctx, alone=True)
+    await prove_over_manager(db, ctx, body, body.permissions)
     role = Role(
         name=body.name,
         description=body.description,
@@ -162,12 +168,11 @@ async def create_role(body: RoleCreate, ctx: Manager, db: DbSession) -> RoleOut:
         permissions=body.permissions,
         is_system=False,
     )
-    db.add(role)
     try:
-        await db.flush()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise _name_taken() from exc
+        async with db.begin_nested():
+            db.add(role)
+    except IntegrityError:
+        await refuse(db, ctx, _name_taken())
     audit.record(
         db, ctx.user, AuditAction.ROLE_CREATED, AuditTarget.ROLE, role.id,
         {"name": role.name, "permissions": role.permissions, "mfa_required": role.mfa_required},
@@ -192,22 +197,38 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
         _check_deleters(body.permissions)
     holders = await hold_managers(db, ctx)
     role = (
-        await db.execute(select(Role).where(Role.id == role_id).with_for_update())
+        await db.execute(
+            select(Role)
+            .where(Role.id == role_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)  # it may be the caller's own
+        )
     ).scalar_one_or_none()
     if role is None:
         raise _not_found()
     _within(ctx, role.permissions)
     fields = body.model_fields_set
+    renamed = "name" in fields and body.name != role.name  # role-name: rename, not authorization
+    if renamed and role.is_system:
+        raise api_error(
+            status.HTTP_409_CONFLICT, "system_role_protected", "System roles cannot be renamed"
+        )
+    if body.permissions is not None:
+        _within(ctx, body.permissions)
+        _check_admin_locked(role, body.permissions)
+        if permissions.USERS_MANAGE not in role.permissions:
+            # Before any change: a wrong proof of identity is committed.
+            await prove_over_manager(db, ctx, body, body.permissions)
     details: dict[str, object] = {"role": role.name}
     changed: list[str] = []
 
-    if "name" in fields and body.name != role.name:  # role-name: rename, not authorization
-        if role.is_system:
-            raise api_error(
-                status.HTTP_409_CONFLICT, "system_role_protected", "System roles cannot be renamed"
-            )
+    if renamed:
         details["old_name"], details["new_name"] = role.name, body.name
-        role.name = body.name  # type: ignore[assignment]
+        try:
+            async with db.begin_nested():
+                role.name = body.name  # type: ignore[assignment]
+        except IntegrityError:
+            await refuse(db, ctx, _name_taken())
         changed.append("name")
     if "description" in fields and body.description != role.description:
         role.description = body.description  # type: ignore[assignment]
@@ -216,9 +237,7 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
         details["mfa_required"] = body.mfa_required
         role.mfa_required = body.mfa_required  # type: ignore[assignment]
         changed.append("mfa_required")
-    if "permissions" in fields and body.permissions is not None:
-        _within(ctx, body.permissions)
-        _check_admin_locked(role, body.permissions)
+    if body.permissions is not None:
         old, new = set(role.permissions), set(body.permissions)
         if old != new:
             details["permissions_added"] = sorted(new - old)
@@ -231,11 +250,8 @@ async def update_role(role_id: uuid.UUID, body: RoleUpdate, ctx: Manager, db: Db
         try:
             await db.flush()
             await accounts.ensure_manager_remains(db, holders)
-        except IntegrityError as exc:
-            await db.rollback()
-            raise _name_taken() from exc
         except AuthServiceError as exc:
-            raise_service_error(exc)
+            await refuse(db, ctx, exc)
         audit.record(
             db, ctx.user, AuditAction.ROLE_UPDATED, AuditTarget.ROLE, role.id, details, at=ctx.now
         )

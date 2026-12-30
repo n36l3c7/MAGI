@@ -135,7 +135,7 @@ def _out(
         suggestions_enabled=chat.suggestions_enabled,
         instructions=chat.instructions,
         answer_language=chat.answer_language,  # type: ignore[arg-type]  # database checked
-        reasoning="on" if chat.reasoning else "off",
+        reasoning=chat.reasoning,  # type: ignore[arg-type]
         autonomy=chat.autonomy,
         step_limit=chat.step_limit,
         step_allowance=(
@@ -322,6 +322,19 @@ async def validate_selection(db: DbSession, provider_id: str, model: str) -> Non
         raise api_error(status.HTTP_422_UNPROCESSABLE_CONTENT, exc.code, exc.message) from None
 
 
+async def calls_tools(db: DbSession, provider_id: str, model: str) -> bool:
+    """False only for a model said, or seen, not to call tools. Ends the read transaction
+    before the provider is asked."""
+    try:
+        config = await registry.load(db, provider_id)
+    except ProviderUnavailable:
+        return True
+    finally:
+        await db.commit()
+    info = await catalog.describe(config, model, seconds=MODEL_CHECK_TIMEOUT_SECONDS)
+    return info is None or info.tools is not False
+
+
 async def _reasons(db: DbSession, provider_id: str, model: str) -> bool:
     """Whether the model can reason, as the provider or an admin says. Ends the read
     transaction before the provider is asked."""
@@ -436,8 +449,8 @@ async def create_session(
             "The template names no model: choose one",
         )
     await validate_selection(db, provider, model)
-    reasoning = body.reasoning == "on"
-    if reasoning and not await _reasons(db, provider, model):
+    reasoning = body.reasoning or "off"
+    if reasoning != "off" and not await _reasons(db, provider, model):
         raise _without_reasoning()
     await hold_account(db, ctx)
     if template is not None:
@@ -652,9 +665,10 @@ async def update_session(
         moved = (provider, model) != (current.provider, current.model)
         if fields & {"provider", "model"}:
             await validate_selection(db, provider, model)
-        if body.reasoning == "on" or (body.reasoning is None and moved and current.reasoning):
+        asked = body.reasoning not in (None, "off")
+        if asked or (body.reasoning is None and moved and current.reasoning != "off"):
             reasons = await _reasons(db, provider, model)
-        if body.reasoning == "on" and not reasons:
+        if asked and not reasons:
             raise _without_reasoning()
     found = await session_access.load(db, ctx, session_id, lock=True)
     chat = found.chat
@@ -740,10 +754,10 @@ async def update_session(
     if "answer_language" in fields and body.answer_language != chat.answer_language:
         chat.answer_language = body.answer_language
         updated.append("answer_language")
-    wanted = chat.reasoning if body.reasoning is None else body.reasoning == "on"
+    wanted = chat.reasoning if body.reasoning is None else body.reasoning
     # A change to a model that cannot reason switches it off.
-    if wanted and not reasons:
-        wanted = False
+    if not reasons:
+        wanted = "off"
     if wanted != chat.reasoning:
         chat.reasoning = wanted
         updated.append("reasoning")

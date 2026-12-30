@@ -247,7 +247,11 @@ export function Composer({
             error={knowledge.isError ? apiErrorText(knowledge.error) : null}
           />
           {[
-            session.reasoning === 'on' ? t('sessions.answerSettings.reasoningChip') : null,
+            session.reasoning && session.reasoning !== 'off'
+              ? t('sessions.answerSettings.reasoningChip', {
+                  level: t(`sessions.answerSettings.levels.${session.reasoning}`),
+                })
+              : null,
             session.answer_language
               ? t('sessions.answerSettings.languageChip', {
                   language: t(`sessions.answerSettings.languages.${session.answer_language}`),

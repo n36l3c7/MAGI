@@ -66,6 +66,11 @@ export function notificationText(item: NotificationItem): string {
       return t('notifications.sentences.providerDown', {
         name: p.provider_name || t('notifications.sentences.aProvider'),
       });
+    case 'provider.model_without_tools':
+      return t('notifications.sentences.providerModelWithoutTools', {
+        model: p.model ?? '',
+        name: p.provider_name || t('notifications.sentences.aProvider'),
+      });
     case 'budget.warning': {
       const name = p.provider_name || t('notifications.sentences.aProvider');
       return p.percent !== undefined && p.percent !== ''
@@ -129,6 +134,30 @@ export function notificationText(item: NotificationItem): string {
             : 'notifications.sentences.playbookDone',
         { session: inSession },
       );
+    case 'user_restore.requested':
+      return t('notifications.sentences.restoreRequested', { actor, name: p.user_name ?? '' });
+    case 'user_restore.decided': {
+      const account = p.user_name
+        ? t('notifications.sentences.accountOf', { name: p.user_name })
+        : t('notifications.sentences.anAccount');
+      switch (p.status) {
+        case 'approved':
+          return t('notifications.sentences.restoreApproved', { actor, account });
+        case 'rejected':
+          return t('notifications.sentences.restoreRejected', { actor, account });
+        case 'expired':
+          return t('notifications.sentences.restoreExpired', { account });
+        default:
+          return t('notifications.sentences.restoreVoid', { account });
+      }
+    }
+    case 'user_restore.rule_changed':
+      return t(
+        p.status === 'off'
+          ? 'notifications.sentences.restoreRuleOff'
+          : 'notifications.sentences.restoreRuleOn',
+        { actor },
+      );
     default:
       return t('notifications.generic');
   }
@@ -186,6 +215,8 @@ export function notificationPath(link: NotificationLink | null): string | null {
       return paths.models;
     case 'api_keys':
       return paths.profileKeys;
+    case 'user_deletion':
+      return `${paths.team}?tab=deleted`;
     default:
       return null;
   }

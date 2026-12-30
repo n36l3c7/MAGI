@@ -349,6 +349,13 @@ async def _count_question(db: AsyncSession, caller: Caller) -> None:
     await _limited(questions, db, caller.ctx.api_key.id, caller.ctx.now)
 
 
+async def _checked_tools(db: AsyncSession, provider: str, model: str) -> None:
+    """A playbook asks for work on the incident through tools: a model that does not call
+    them cannot do it. Ends the transaction."""
+    if not await chat_sessions.calls_tools(db, provider, model):
+        raise _unprocessable("model_without_tools", "This model does not call tools")
+
+
 async def _checked_provider(
     db: AsyncSession, caller: Caller, provider: str, tlp: str, incident_id: str
 ) -> None:
@@ -423,6 +430,7 @@ async def _create(
         )
     # Both end the transaction: other systems are asked with none open.
     await chat_sessions.validate_selection(db, provider, model)
+    await _checked_tools(db, provider, model)
     incident = await _incident(row, body.incident_id)
     # An incident that cannot be read counts as the strictest; what the playbook says only adds.
     tlp = results.strictest(
@@ -575,12 +583,15 @@ async def ask_question(
     autonomy = chat.autonomy
     link = await db.get(Link, session_id)
     assert link is not None  # noqa: S101 - joined just above
-    provider, incident_id = chat.provider, link.incident_id
+    provider, model, incident_id = chat.provider, chat.model, link.incident_id
     text = playbooks.question_text(link.incident_number, incident_id, "", body.question)
     await db.commit()
     tlp = await nik.tlp_of_session(session_id) or results.STRICTEST
     key = playbooks.request_key(body.playbook_run_id, body.playbook_step_id)
     request_hash = fingerprint(body.model_dump(mode="json"))
+    asked = await playbooks.find_question(db, session_id, key)
+    if asked is None or asked.message_id is None:
+        await _checked_tools(db, provider, model)
     await hold_account(db, ctx)
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"nik:{session_id}:{key}"))))
     run = await playbooks.find_question(db, session_id, key)

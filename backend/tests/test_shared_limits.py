@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi import db as database
 from magi.balthasar.registry import registry
 from magi.casper import api_keys, attachments, instance_settings, shared_limits
+from magi.casper import bus as bus_module
 from magi.casper.models import User
 from magi.casper.routes import nik as nik_routes
 from magi.casper.routes import providers as provider_routes
@@ -63,6 +64,70 @@ async def test_a_window_is_shared_survives_a_restart_and_expires(
     assert await shared_limits.purge_expired(start + 3 * MINUTE) >= 2
     async with database.get_sessionmaker()() as db:
         assert (await db.execute(text("SELECT count(*) FROM shared_windows"))).scalar_one() == 0
+
+
+async def test_a_flood_of_subjects_does_not_grow_the_table(
+    clean_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shared_limits, "SUBJECTS_PER_NAME", 3)
+    flooded = SlidingWindow("flood", 2, MINUTE)
+    other = SlidingWindow("other", 2, MINUTE)
+    now = datetime.now(UTC)
+    for _ in range(2):
+        assert await take(flooded, "full", now) is None
+    assert await take(other, "s", now) is None
+    for i in range(6):
+        assert await take(flooded, f"made-up-{i}", now + timedelta(seconds=1 + i)) is None
+    assert await shared_limits.purge_expired(now + timedelta(seconds=10)) == 4
+    async with database.get_sessionmaker()() as db:
+        rows = (await db.execute(text("SELECT name, subject FROM shared_windows"))).all()
+    assert {tuple(r) for r in rows} == {
+        ("flood", "full"),
+        ("flood", "made-up-4"),
+        ("flood", "made-up-5"),
+        ("other", "s"),
+    }
+    # The subject at its limit is still refused.
+    assert await take(flooded, "full", now + timedelta(seconds=10)) == 50
+
+
+async def test_the_caches_are_reloaded_after_a_reconnect_and_now_and_then(
+    clean_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bus_module, "BEAT_SECONDS", 0.05)
+    monkeypatch.setattr(bus_module, "REFRESH_SECONDS", 3600.0)
+    reloads = 0
+
+    async def broken() -> None:
+        raise OSError("unreachable")
+
+    async def reload() -> None:
+        nonlocal reloads
+        reloads += 1
+
+    one = bus_module.Bus()
+    one.resync_hooks += [broken, reload]
+    one.start()
+    try:
+        with anyio.fail_after(10):
+            await wait_until(lambda: reloads == 1)
+        # The connection drops: what was sent meanwhile is lost, so everything is read again.
+        async with database.get_sessionmaker()() as db:
+            await db.execute(
+                text(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                    "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                    "AND (query ILIKE 'LISTEN%' OR query = 'SELECT 1')"
+                )
+            )
+        with anyio.fail_after(15):
+            await wait_until(lambda: reloads == 2)
+        # The floor, with no message and no reconnect.
+        monkeypatch.setattr(bus_module, "REFRESH_SECONDS", 0.1)
+        with anyio.fail_after(10):
+            await wait_until(lambda: reloads >= 4)
+    finally:
+        await one.stop()
 
 
 async def test_racing_processes_never_pass_the_limit(clean_db: None) -> None:

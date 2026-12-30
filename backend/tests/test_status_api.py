@@ -142,7 +142,7 @@ async def test_detail_shape(boss: AsyncClient, db_session: AsyncSession) -> None
     body = await get(boss)
     casper = body["casper"]["details"]
     assert casper["migrations"]["up_to_date"] is True
-    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0034"
+    assert casper["migrations"]["current"] == casper["migrations"]["head"] == "0036"
     melchior = body["melchior"]["details"]
     assert melchior["embedding"]["state"] == "loaded"
     assert melchior["indexer"] == {"enabled": False, "alive": False}
@@ -408,6 +408,12 @@ async def test_the_answer_is_cached_for_a_few_seconds(
 ) -> None:
     monkeypatch.setenv("MAGI_STATUS_CACHE_SECONDS", "60")
     get_settings.cache_clear()
+
+    # The free space of the disk is measured for every request, and moves on a busy machine.
+    async def disk() -> dict[str, int]:
+        return {"total_bytes": 100, "free_bytes": 50}
+
+    monkeypatch.setattr(system_status, "data_disk", disk)
     try:
         await usable(db_session, status="ok")
         first = await get(boss)

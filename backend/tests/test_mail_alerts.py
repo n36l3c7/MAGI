@@ -78,6 +78,8 @@ async def test_off_unless_switched_on_and_only_the_listed_kinds(
         "share_request.created",
         "provider.down",
         "budget.warning",
+        "user_restore.requested",
+        "user_restore.rule_changed",
     }
     await invite(owner, user)
     assert await queued(db_session) == []

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.models import Role, User
 from magi.orchestrator.queries import personal_source_count
-from tests.conftest import ClientFor, MakeUser
+from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.helpers import audit_events
 from tests.test_orchestrator_api import (
@@ -412,7 +412,12 @@ async def test_admin_role_is_identified_by_its_flag(
     assert r.status_code == 422 and code(r) == "admin_permissions_locked"
     # A custom role holding the same permissions is not locked: the flag decides.
     custom = await boss.post(
-        f"{API}/roles", json={"name": "deputy", "permissions": ["users.manage", "roles.manage"]}
+        f"{API}/roles",
+        json={
+            "name": "deputy",
+            "permissions": ["users.manage", "roles.manage"],
+            "current_password": DEFAULT_PASSWORD,
+        },
     )
     r = await boss.patch(f"{API}/roles/{custom.json()['id']}", json={"permissions": []})
     assert r.status_code == 200

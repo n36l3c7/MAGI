@@ -6,6 +6,7 @@ import { usersApi } from '../../api/resources';
 import type { Role, RoleBrief, User } from '../../api/types';
 import {
   Button,
+  ConfirmDialog,
   Dialog,
   FormError,
   Select,
@@ -16,6 +17,7 @@ import {
 import { t } from '../../i18n';
 import { useSubmit } from '../auth/useSubmit';
 import { holdsAll, permissionsOf } from './hooks';
+import { managesUsers, useManagerProof } from './identity';
 import { teamErrorMessage } from './messages';
 import { generateTemporaryPassword } from './temporaryPassword';
 
@@ -66,15 +68,20 @@ export function CreateMemberDialog({ roles, onClose, onCreated }: CreateMemberDi
   const [roleId, setRoleId] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  const proof = useManagerProof(roles?.find((r) => r.id === roleId));
+
   const create = useSubmit(async () => {
     const password = generateTemporaryPassword();
-    const created = await usersApi.create({
-      username: username.trim(),
-      display_name: displayName.trim(),
-      role_id: roleId,
-      ...(email.trim() ? { email: email.trim() } : {}),
-      password,
-    });
+    const created = await proof.send((given) =>
+      usersApi.create({
+        username: username.trim(),
+        display_name: displayName.trim(),
+        role_id: roleId,
+        ...(email.trim() ? { email: email.trim() } : {}),
+        password,
+        ...given,
+      }),
+    );
     await client.invalidateQueries({ queryKey: ['users'] });
     if (roles) await client.invalidateQueries({ queryKey: ['roles'] });
     onCreated({ mode: 'created', displayName: created.display_name, password });
@@ -102,7 +109,13 @@ export function CreateMemberDialog({ roles, onClose, onCreated }: CreateMemberDi
       footer={
         <>
           <Button onClick={onClose}>{t('common.cancel')}</Button>
-          <Button variant="primary" type="submit" form="create-member" loading={create.pending}>
+          <Button
+            variant="primary"
+            type="submit"
+            form="create-member"
+            loading={create.pending}
+            disabled={proof.missing}
+          >
             {t('team.members.create.submit')}
           </Button>
         </>
@@ -143,6 +156,7 @@ export function CreateMemberDialog({ roles, onClose, onCreated }: CreateMemberDi
           error={errors['role']}
           onChange={(e) => setRoleId(e.target.value)}
         />
+        {proof.field}
         <FormError>{create.error ? teamErrorMessage(create.error) : null}</FormError>
       </form>
     </Dialog>
@@ -151,15 +165,27 @@ export function CreateMemberDialog({ roles, onClose, onCreated }: CreateMemberDi
 
 // --- change e-mail ----------------------------------------------------------------------
 
-export function ChangeEmailDialog({ user, onClose }: { user: User; onClose: () => void }) {
+interface ChangeEmailDialogProps {
+  user: User;
+  roles: readonly (Role | RoleBrief)[] | undefined;
+  onClose: () => void;
+}
+
+export function ChangeEmailDialog({ user, roles, onClose }: ChangeEmailDialogProps) {
   const client = useQueryClient();
   const toast = useToast();
   const [email, setEmail] = useState(user.email ?? '');
   const [invalid, setInvalid] = useState(false);
   const value = email.trim();
+  // Taking the address away asks for nothing.
+  const unchanged = value === (user.email ?? '');
+  const proof = useManagerProof(
+    roles?.find((r) => r.id === user.role_id),
+    value === '' || unchanged,
+  );
 
   const save = useSubmit(async () => {
-    await usersApi.update(user.id, { email: value || null });
+    await proof.send((given) => usersApi.update(user.id, { email: value || null, ...given }));
     await client.invalidateQueries({ queryKey: ['users'] });
     toast.show(t('team.members.email.toast'));
     onClose();
@@ -187,7 +213,7 @@ export function ChangeEmailDialog({ user, onClose }: { user: User; onClose: () =
             type="submit"
             form="member-email"
             loading={save.pending}
-            disabled={value === (user.email ?? '')}
+            disabled={unchanged || proof.missing}
           >
             {t('team.members.email.submit')}
           </Button>
@@ -204,6 +230,7 @@ export function ChangeEmailDialog({ user, onClose }: { user: User; onClose: () =
           autoComplete="off"
           onChange={(e) => setEmail(e.target.value)}
         />
+        {proof.field}
         <FormError>{save.error && !refused ? teamErrorMessage(save.error) : null}</FormError>
       </form>
     </Dialog>
@@ -224,8 +251,13 @@ export function ChangeRoleDialog({ user, roles, onClose }: ChangeRoleDialogProps
   const options = useRoleOptions(roles);
   const [roleId, setRoleId] = useState(user.role_id);
 
+  const proof = useManagerProof(
+    roles?.find((r) => r.id === roleId),
+    managesUsers(roles?.find((r) => r.id === user.role_id)),
+  );
+
   const save = useSubmit(async () => {
-    await usersApi.update(user.id, { role_id: roleId });
+    await proof.send((given) => usersApi.update(user.id, { role_id: roleId, ...given }));
     await client.invalidateQueries({ queryKey: ['users'] });
     await client.invalidateQueries({ queryKey: ['roles'] });
     toast.show(t('team.members.role.toast'));
@@ -243,7 +275,7 @@ export function ChangeRoleDialog({ user, roles, onClose }: ChangeRoleDialogProps
           <Button
             variant="primary"
             loading={save.pending}
-            disabled={roleId === user.role_id}
+            disabled={roleId === user.role_id || proof.missing}
             onClick={() => void save.run()}
           >
             {t('team.members.role.submit')}
@@ -258,8 +290,98 @@ export function ChangeRoleDialog({ user, roles, onClose }: ChangeRoleDialogProps
           value={roleId}
           onChange={(e) => setRoleId(e.target.value)}
         />
+        {proof.field}
         <FormError>{save.error ? teamErrorMessage(save.error) : null}</FormError>
       </div>
     </Dialog>
+  );
+}
+
+// --- resets -----------------------------------------------------------------------------
+
+interface ResetDialogProps {
+  what: 'password' | 'mfa';
+  user: User;
+  roles: readonly (Role | RoleBrief)[] | undefined;
+  onClose: () => void;
+  onReveal: (reveal: PasswordReveal) => void;
+}
+
+export function ResetDialog({ what, user, roles, onClose, onReveal }: ResetDialogProps) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const proof = useManagerProof(roles?.find((r) => r.id === user.role_id));
+  const password = what === 'password';
+  return (
+    <ConfirmDialog
+      title={t(password ? 'team.members.resetPasswordTitle' : 'team.members.resetMfaTitle', {
+        name: user.display_name,
+      })}
+      confirmLabel={t(password ? 'team.members.resetPassword' : 'team.members.resetMfa')}
+      danger={!password}
+      objectName={user.username}
+      confirmDisabled={proof.missing}
+      errorMessage={teamErrorMessage}
+      onClose={onClose}
+      onConfirm={async () => {
+        const temporary = generateTemporaryPassword();
+        await proof.send((given) =>
+          password
+            ? usersApi.resetPassword(user.id, temporary, given)
+            : usersApi.resetMfa(user.id, given),
+        );
+        await client.invalidateQueries({ queryKey: ['users'] });
+        await client.invalidateQueries({ queryKey: ['roles'] });
+        if (password) {
+          onReveal({ mode: 'reset', displayName: user.display_name, password: temporary });
+        } else {
+          toast.show(t('team.members.mfaReset'));
+        }
+      }}
+    >
+      <p>{t(password ? 'team.members.resetPasswordBody' : 'team.members.resetMfaBody')}</p>
+      {proof.field}
+    </ConfirmDialog>
+  );
+}
+
+// --- deactivate, reactivate -------------------------------------------------------------
+
+interface ActiveDialogProps {
+  /** What the account becomes. */
+  active: boolean;
+  user: User;
+  roles: readonly (Role | RoleBrief)[] | undefined;
+  onClose: () => void;
+}
+
+export function ActiveDialog({ active, user, roles, onClose }: ActiveDialogProps) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const proof = useManagerProof(
+    roles?.find((r) => r.id === user.role_id),
+    !active,
+  );
+  return (
+    <ConfirmDialog
+      title={t(active ? 'team.members.reactivateTitle' : 'team.members.deactivateTitle', {
+        name: user.display_name,
+      })}
+      confirmLabel={t(active ? 'team.members.reactivate' : 'team.members.deactivate')}
+      danger={!active}
+      objectName={user.username}
+      confirmDisabled={proof.missing}
+      errorMessage={teamErrorMessage}
+      onClose={onClose}
+      onConfirm={async () => {
+        await proof.send((given) => usersApi.update(user.id, { is_active: active, ...given }));
+        await client.invalidateQueries({ queryKey: ['users'] });
+        await client.invalidateQueries({ queryKey: ['roles'] });
+        toast.show(t(active ? 'team.members.reactivated' : 'team.members.deactivated'));
+      }}
+    >
+      <p>{t(active ? 'team.members.reactivateBody' : 'team.members.deactivateBody')}</p>
+      {proof.field}
+    </ConfirmDialog>
   );
 }

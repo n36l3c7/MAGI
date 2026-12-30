@@ -1091,7 +1091,7 @@ async def test_counts_shapes_and_role_rules(
     alone, both = ["users.delete"], ["users.delete", "users.manage"]
     r = await boss.post(f"{API}/roles", json={"name": "cleaner", "permissions": alone})
     assert (r.status_code, code(r)) == (422, "delete_requires_manage")
-    r = await boss.post(f"{API}/roles", json={"name": "cleaner", "permissions": both})
+    r = await boss.post(f"{API}/roles", json={"name": "cleaner", "permissions": both} | PASSWORD)
     assert r.status_code == 201, r.text
     r = await boss.patch(f"{API}/roles/{r.json()['id']}", json={"permissions": alone})
     assert (r.status_code, code(r)) == (422, "delete_requires_manage")

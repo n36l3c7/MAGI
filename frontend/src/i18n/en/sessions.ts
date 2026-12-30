@@ -365,9 +365,10 @@ export const sessionsStrings = {
     languages: { auto: 'Same as the question', it: 'Italiano', en: 'English' },
     reasoning: 'Extended reasoning',
     reasoningHint:
-      'More accurate and slower answers; reasoning tokens are billed and shown under the answer.',
+      'Higher levels think longer and cost more output tokens; reasoning tokens are shown under the answer.',
+    levels: { off: 'Off', low: 'Low', medium: 'Medium', high: 'High' },
     reasoningUnsupported: '{model} does not support extended reasoning.',
-    reasoningChip: 'Extended reasoning: yes',
+    reasoningChip: 'Extended reasoning: {level}',
     languageChip: 'Language: {language}',
   },
   usage: {

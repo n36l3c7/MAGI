@@ -214,7 +214,7 @@ async def _load(
                     chat.answer_language or asker.answer_language or settings.answer_language
                 ),
                 personal_instructions=asker.personal_instructions,
-                reasoning=chat.reasoning,
+                reasoning=chat.reasoning,  # type: ignore[arg-type]
                 asker_name=author.display_name,
                 api_key=key,
                 max_steps=saved["max_steps"],

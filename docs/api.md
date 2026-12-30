@@ -212,19 +212,75 @@ as it is and nobody is signed in: the user signs in next.
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
 | GET | `/api/v1/users` | users.manage | no | List users. |
-| POST | `/api/v1/users` | users.manage | no | Create a user with a temporary password. |
+| POST | `/api/v1/users` | users.manage | no | Create a user with a temporary password (body: password or MFA code too, for a role that manages users). |
 | GET | `/api/v1/users/{user_id}` | users.manage | no | One user. |
 | PATCH | `/api/v1/users/{user_id}` | users.manage | no | Change name, role, state. |
 | DELETE | `/api/v1/users/{user_id}` | users.delete | no | Delete an account (body: password or MFA code). |
 | GET | `/api/v1/users/{user_id}/deletion-preview` | users.delete | no | What a deletion keeps and ends. |
-| POST | `/api/v1/users/{user_id}/reset-password` | users.manage | no | Set a temporary password. |
-| POST | `/api/v1/users/{user_id}/reset-mfa` | users.manage | no | Remove the second factor. |
+| POST | `/api/v1/users/{user_id}/reset-password` | users.manage | no | Set a temporary password (body: password or MFA code too, over who manages users). |
+| POST | `/api/v1/users/{user_id}/reset-mfa` | users.manage | no | Remove the second factor (body: password or MFA code, over who manages users). |
 | GET | `/api/v1/users/{user_id}/api-keys` | users.manage | no | A user's keys. |
 | DELETE | `/api/v1/users/{user_id}/api-keys/{key_id}` | users.manage | no | Revoke a user's key. |
 | GET | `/api/v1/users/deletions` | users.manage | no | Deleted users whose material is still kept. |
 | GET | `/api/v1/users/deletions/{user_id}/items` | users.manage | no | Titles, sizes and dates of what is kept (within one's own permissions). |
-| POST | `/api/v1/users/deletions/{user_id}/restore` | users.manage | no | Give the account back (body: password or MFA code too). |
+| POST | `/api/v1/users/deletions/{user_id}/restore` | users.manage | no | Ask to give the account back (body: password or MFA code). |
+| DELETE | `/api/v1/users/deletions/{user_id}/restore-request` | users.manage | no | Withdraw one's own request. |
+| POST | `/api/v1/users/deletions/{user_id}/restore-request/approve` | users.manage | no | Restore it; another person than who asked (body: password or MFA code too). |
+| POST | `/api/v1/users/deletions/{user_id}/restore-request/reject` | users.manage | no | Refuse the request; another person than who asked (body: password or MFA code too). |
 | DELETE | `/api/v1/users/deletions/{user_id}` | users.manage | no | Purge now (body: password or MFA code). |
+
+**Proof of identity over who manages users.** These need the caller's `current_password`, or
+`mfa_code` when MFA applies to them, in the body beside the rest, when the role involved holds
+`users.manage`:
+
+- `POST /users` (the role given);
+- `PATCH /users/{id}`: a `role_id` that makes the user hold it, who did not; `is_active: true`
+  for a disabled user who holds it; a new `email` for one who does (`null` needs none);
+- `POST /users/{id}/reset-password` and `POST /users/{id}/reset-mfa` (the role of the user; the
+  body of `reset-mfa` is otherwise optional);
+- `POST /roles` with it, and `PATCH /roles/{id}` when the role gains it.
+
+`403` `invalid_password`
+(missing or wrong; a wrong one counts toward the lockout), `mfa_code_required`,
+`invalid_mfa_code`. Over anybody else nothing changes, and a proof sent is ignored. A code is
+used up also when the request then fails for another reason.
+
+#### Restoring a deleted user
+
+Every route here needs a login, `users.manage` and every permission of the deleted user's role
+and of the role asked for (`403 insufficient_privilege`); an API key gets `403
+not_allowed_with_api_key`. All but the withdrawal take `current_password`, or `mfa_code` when MFA
+applies to the caller (`403` `invalid_password`, `mfa_code_required`, `invalid_mfa_code`).
+
+1. `POST /users/deletions/{id}/restore` with optional `username` and `role_id`. It answers `202`
+   `{"request": {...}, "second_approver_available": true}`. False means that nobody else could
+   approve now. With `user_restore_second_approver` off it restores at once and answers `200`
+   `{"user": {...}, "temporary_password": "..."}`.
+2. A different person sends `request_id` (the request they were shown) to
+   `.../restore-request/approve`: `200` with `user` and `temporary_password`, this once and only
+   to them; or to `.../restore-request/reject`, with an optional `reason` (at most 500): `204`.
+   Who asked may instead `DELETE .../restore-request`: `204`.
+
+A request expires after 72 hours, or with the kept material if that comes first.
+
+| Status | Code | When |
+|---|---|---|
+| 403 | `second_person_needed` | Who asked tries to approve or reject. |
+| 403 | `not_your_request` | Somebody else, who could decide on it, tries to withdraw. |
+| 404 | `restore_request_not_found` | No request is waiting (decided, withdrawn, expired), or the caller may not know. |
+| 404 | `user_deletion_not_found` | Already restored or purged. |
+| 409 | `restore_request_pending` | There is one already. |
+| 409 | `restore_request_changed` | `request_id` is not the one waiting. |
+| 409 | `restore_request_expired` | Too late; it is closed now. |
+| 409 | `restore_request_void` | Who asked lost the right to, or the role was deleted; it is closed now. |
+| 409 | `username_taken` | Withdraw, and ask with another `username`. |
+
+`GET /users/deletions` adds to each entry `restore_needs_approval`, `second_approver_available`,
+`restore_request` (with `mine` and `may_decide`) and `restore_rejection` (the last one, with its
+reason). The last three are `null` for a user the caller could not restore.
+
+Before, `restore` took the new `password` and answered the user. A `password` is now refused with
+`422`.
 
 ### Roles
 
@@ -232,9 +288,9 @@ as it is and nobody is signed in: the user signs in next.
 |---|---|---|---|---|
 | GET | `/api/v1/permissions` | roles.manage | no | Every permission. |
 | GET | `/api/v1/roles` | roles.manage or users.manage | no | Roles (brief without roles.manage). |
-| POST | `/api/v1/roles` | roles.manage | no | Create a role. |
+| POST | `/api/v1/roles` | roles.manage | no | Create a role (body: password or MFA code too, if it holds `users.manage`). |
 | GET | `/api/v1/roles/{role_id}` | roles.manage | no | One role. |
-| PATCH | `/api/v1/roles/{role_id}` | roles.manage | no | Change a role. |
+| PATCH | `/api/v1/roles/{role_id}` | roles.manage | no | Change a role (body: password or MFA code too, if it gains `users.manage`). |
 | DELETE | `/api/v1/roles/{role_id}` | roles.manage | no | Delete a role. |
 
 ### Settings and policy
@@ -252,6 +308,13 @@ as it is and nobody is signed in: the user signs in next.
 | POST | `/api/v1/settings/mail/test` | settings.manage | no | Send a test message now. |
 | GET | `/api/v1/tlp-policy` | signed in | yes | Which providers read which TLP level. |
 | PUT | `/api/v1/tlp-policy` | collections.manage | no | Change the policy. |
+
+`user_restore_second_approver` (default `true`: restoring a deleted user takes two people) is
+guarded like the mail server below. A `PUT /api/v1/settings` that writes it, or
+`DELETE /api/v1/settings/user_restore_second_approver`, needs every permission there is (`403
+insufficient_privilege`) and the caller's `current_password` or `mfa_code` in the body, beside
+the settings. Sent unchanged when it is already stored, it needs only `settings.manage`. A
+change is notified to every other holder of `users.manage` (`user_restore.rule_changed`).
 
 #### E-mail settings
 
@@ -458,7 +521,8 @@ The service user (`service_user_id` in the `PATCH`) holds `integrations.nik.sess
 `sessions.use`, `api_keys.use` (to own the key) and, for the tools of Nik, `integrations.nik.use`;
 see "Nik integration" in the [README](../README.md). A start that names no `provider` and `model`
 uses `default_provider` and `default_model` of the integration, `422 model_required` when there
-are none; `409 provider_not_allowed` when the TLP of the incident does not admit the provider.
+are none; `409 provider_not_allowed` when the TLP of the incident does not admit the provider;
+`422 model_without_tools` when the model does not call tools.
 The tools of Nik are offered to the model only when the TLP of the integration admits its
 provider. `session_url` is null when `MAGI_PUBLIC_URL` is not set.
 
@@ -533,12 +597,17 @@ is set, that is when alert mails can go out.
 
 `email_available` is true for `run.confirmation_wanted`, `run.answer_wanted`,
 `session.invited`, `api_key.expiring`, `document.review_due`, `share_request.created`,
-`provider.down`, `budget.warning`. `email` is false until switched on.
+`provider.down`, `budget.warning`, `user_restore.requested`,
+`user_restore.rule_changed`. `email` is false until switched on.
 
 `PUT` takes a partial map of kind to boolean, for instance `{"session.invited": true}`; nothing
 changes on `422 unknown_kind` or `422 email_not_available` (`true` for a kind that is not
 mailed). The switches of `/notifications/preferences` are separate and unchanged: an e-mail
 goes out only for a notification that is also received in the application.
+
+`user_restore.rule_changed` is a security notice, always received in the application: its
+switch reads `true`, and `false` in `PUT /notifications/preferences` answers `422
+notification_always_on` and changes nothing.
 
 ### Collections and folders
 
@@ -642,6 +711,12 @@ accepted, the remaining ones are `refused` with that code (`permission_denied`,
 | POST | `/api/v1/providers/{provider_id}/models` | providers.manage | no | Add a model by hand. |
 | PATCH | `/api/v1/providers/{provider_id}/models/{model_id}` | providers.manage | no | Override name or capabilities. |
 | DELETE | `/api/v1/providers/{provider_id}/models/{model_id}` | providers.manage | no | Remove a model added by hand. |
+
+A model has `vision`, `reasoning` and `tools` (`null`: not declared), and `*_override` for each
+when an administrator set it. A session's `reasoning` is `off`, `low`, `medium` or `high`
+(`on` is accepted as `high`); above `off` it needs a model that reasons
+(`422 model_without_reasoning`). An answer whose model does not call tools has
+`tools: "unsupported"`.
 
 ### Feedback and evaluation
 

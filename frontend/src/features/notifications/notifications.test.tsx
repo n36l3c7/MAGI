@@ -389,12 +389,16 @@ describe('notifications page', () => {
     const { user } = render('/notifications');
     const group = await screen.findByRole('group', { name: 'Events' });
     const switches = within(group).getAllByRole('switch');
-    expect(switches).toHaveLength(20);
+    expect(switches).toHaveLength(24);
     // Sessions opened to the whole team are opt-out, like every kind.
     switches.slice(0, 19).forEach((s) => expect(s).toBeChecked());
     expect(switches[18]).toBeChecked();
     const save = screen.getByRole('button', { name: 'Save preferences' });
     expect(save).toBeDisabled();
+    // A security notice stays on.
+    expect(
+      within(group).getByRole('switch', { name: /^Changes to the approval of restores/ }),
+    ).toBeDisabled();
     await user.click(within(group).getByRole('switch', { name: 'Unreachable providers' }));
     expect(save).toBeEnabled();
     await user.click(save);
@@ -402,7 +406,7 @@ describe('notifications page', () => {
     const put = state.calls.find((c) => c.method === 'PUT')!;
     expect(put.path).toBe('/notifications/preferences');
     expect(put.body).toMatchObject({ 'provider.down': false, 'document.changed': true });
-    expect(Object.keys(put.body as object)).toHaveLength(20);
+    expect(Object.keys(put.body as object)).toHaveLength(24);
     expect(await screen.findByText('Preferences saved.')).toBeInTheDocument();
     expect(save).toBeDisabled();
   });

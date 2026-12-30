@@ -4,6 +4,7 @@ The official OpenAI adapter reuses this class with a fixed base URL.
 """
 
 import base64
+import dataclasses
 import json
 import logging
 import uuid
@@ -11,6 +12,7 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any, Final
 from urllib.parse import urlsplit, urlunsplit
 
+import anyio
 import httpx2
 import openai
 from openai import AsyncOpenAI
@@ -33,6 +35,7 @@ from magi.balthasar.types import (
     Provider,
     ProviderError,
     ProviderHealth,
+    ReasoningLevel,
     StreamEvent,
     TextDelta,
     TextReset,
@@ -52,8 +55,10 @@ MAX_RETRIES = 1
 # models answer with an unopened reasoning block. Servers that reject it get the request
 # again without it.
 NO_REASONING = {"reasoning_effort": "none"}
-# A value every reasoning model of the hosted API accepts.
-REASONING: Final = {"reasoning_effort": "high"}
+# Asking a local server what each of its models can do (Ollama): all of it together, and
+# how many at a time.
+SHOW_SECONDS: Final = 3.0
+SHOW_AT_ONCE: Final = 4
 
 
 def normalize_base_url(url: str) -> str:
@@ -188,6 +193,13 @@ class OpenAICompatibleProvider:
         # Only for local servers: the hosted OpenAI API does not offer the setting.
         self._strip_reasoning = config.strip_reasoning and config.kind == KIND
         base_url = config.base_url.get_secret_value() if config.base_url else self.default_base_url
+        root = normalize_base_url(base_url).rstrip("/") if base_url else ""
+        # Ollama's own API sits beside the compatible one.
+        self._show_url = (
+            f"{root.removesuffix('/v1')}/api/show"
+            if self.kind == KIND and root.endswith("/v1")
+            else None
+        )
         self._client = AsyncOpenAI(
             api_key=config.api_key.get_secret_value() if config.api_key else PLACEHOLDER_KEY,
             base_url=normalize_base_url(base_url) if base_url else None,
@@ -199,7 +211,7 @@ class OpenAICompatibleProvider:
 
     async def list_models(self) -> list[ModelInfo]:
         try:
-            return [
+            models = [
                 ModelInfo(id=m.id, display_name=m.id, tools=self.tool_support(m.id))
                 async for m in self._client.models.list()
                 if self.accepts_model(m.id)
@@ -207,6 +219,39 @@ class OpenAICompatibleProvider:
         except Exception as exc:
             log.info("Model listing failed: %s", type(exc).__name__)
             raise map_error(exc) from None
+        return await self._declared_tools(models)
+
+    async def _declared_tools(self, models: list[ModelInfo]) -> list[ModelInfo]:
+        """The models with what the server declares about tools (Ollama ``/api/show``).
+        A server without that endpoint, or too slow, leaves them undeclared."""
+        url = self._show_url
+        if url is None or not models:
+            return models
+        declared: dict[str, bool] = {}
+        limit = anyio.Semaphore(SHOW_AT_ONCE)
+
+        async def show(model_id: str) -> bool:
+            """Whether the server has the endpoint."""
+            async with limit:
+                try:
+                    answer: Any = await self._client.post(
+                        url, cast_to=object, body={"model": model_id}, options={"max_retries": 0}
+                    )
+                except Exception as exc:
+                    log.debug("Model capabilities unavailable: %s", type(exc).__name__)
+                    return False
+            capabilities = answer.get("capabilities") if isinstance(answer, dict) else None
+            if isinstance(capabilities, list):
+                declared[model_id] = "tools" in capabilities
+            return True
+
+        with anyio.move_on_after(SHOW_SECONDS):
+            # One first: a server that does not know the endpoint is asked once.
+            if await show(models[0].id):
+                async with anyio.create_task_group() as tg:
+                    for model in models[1:]:
+                        tg.start_soon(show, model.id)
+        return [dataclasses.replace(m, tools=declared.get(m.id, m.tools)) for m in models]
 
     async def stream(self, request: ChatRequest) -> AsyncIterator[StreamEvent]:
         messages: list[dict[str, object]] = []
@@ -242,7 +287,7 @@ class OpenAICompatibleProvider:
         usage: Usage | None = None
         finish_reason: str | None = None
         # Reasoning text is never passed on: a server asked to reason is always filtered.
-        local_reasoning = request.reasoning and self.kind == KIND
+        local_reasoning = request.reasoning != "off" and self.kind == KIND
         stripper = ReasoningStripper() if self._strip_reasoning or local_reasoning else None
         try:
             raw = await self._open(params, request.reasoning)
@@ -288,7 +333,7 @@ class OpenAICompatibleProvider:
             final_stop_reason(normalize_stop_reason(finish_reason), len(made), bool(request.tools))
         )
 
-    async def _open(self, params: dict[str, object], reasoning: bool = False) -> Any:
+    async def _open(self, params: dict[str, object], reasoning: ReasoningLevel = "off") -> Any:
         """Open the stream. Newer hosted reasoning models refuse tools on this API unless
         reasoning is switched off: they are then asked again that way."""
         try:
@@ -302,11 +347,12 @@ class OpenAICompatibleProvider:
                 raise
         return await self._client.chat.completions.create(**params, **NO_REASONING)  # type: ignore[call-overload]
 
-    async def _open_as_asked(self, params: dict[str, object], reasoning: bool) -> Any:
-        """Open the stream. With ``reasoning`` ask for it; else with ``strip_reasoning``
+    async def _open_as_asked(self, params: dict[str, object], reasoning: ReasoningLevel) -> Any:
+        """Open the stream. With ``reasoning`` ask for that effort; else with ``strip_reasoning``
         ask for none. On a rejection (400 or 422) ask again without the option."""
-        if reasoning:
-            option = REASONING
+        option: dict[str, str]
+        if reasoning != "off":
+            option = {"reasoning_effort": reasoning}
         elif self._strip_reasoning:
             option = NO_REASONING
         else:

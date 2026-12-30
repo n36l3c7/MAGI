@@ -108,11 +108,17 @@ _GROUPS: dict[str, str] = {
     "currency": "governance",
     "api_key_max_days": "governance",
     "sharing_review_required": "governance",
+    "user_restore_second_approver": "governance",
 }
 
 # Tighter lower bounds for a value set in the web app than for the environment: the
 # environment may switch the draft rate limit off (tests do), the web app may not.
 EDITABLE_MIN: dict[str, int] = {"draft_min_interval_ms": 50}
+
+# Whoever switches these off can do alone what takes two people. Any change needs every
+# permission and a fresh proof of identity (``magi.casper.routes.settings``).
+RESTORE_APPROVAL = "user_restore_second_approver"
+GUARDED: frozenset[str] = frozenset({RESTORE_APPROVAL})
 
 # Keys whose own validator allows "off", or else at least a minimum: (off, minimum), as
 # the metadata states them.

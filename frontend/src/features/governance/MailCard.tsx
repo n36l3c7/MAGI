@@ -269,38 +269,40 @@ function MailForm({
 
   return (
     <>
-      <form className={styles.stack} onSubmit={submit} noValidate>
+      <form className={styles.formColumn} onSubmit={submit} noValidate>
         <Switch
           label={t('governance.mail.enabled')}
           checked={value.enabled}
           onChange={(e) => edit({ enabled: e.target.checked })}
         />
-        <TextField
-          label={t('governance.mail.host')}
-          mono
-          autoComplete="off"
-          value={value.host}
-          onChange={(e) => edit({ host: e.target.value })}
-        />
-        <TextField
-          label={t('governance.mail.port')}
-          type="number"
-          mono
-          min={1}
-          max={65535}
-          value={value.port}
-          error={problems.port}
-          onChange={(e) => edit({ port: e.target.value })}
-        />
-        <Select
-          label={t('governance.mail.security')}
-          value={value.security}
-          options={SECURITIES.map((s) => ({
-            value: s,
-            label: t(`governance.mail.securities.${s}`),
-          }))}
-          onValueChange={(next) => edit({ security: next as MailSecurity })}
-        />
+        <div className={styles.serverRow}>
+          <TextField
+            label={t('governance.mail.host')}
+            mono
+            autoComplete="off"
+            value={value.host}
+            onChange={(e) => edit({ host: e.target.value })}
+          />
+          <TextField
+            label={t('governance.mail.port')}
+            type="number"
+            mono
+            min={1}
+            max={65535}
+            value={value.port}
+            error={problems.port}
+            onChange={(e) => edit({ port: e.target.value })}
+          />
+          <Select
+            label={t('governance.mail.security')}
+            value={value.security}
+            options={SECURITIES.map((s) => ({
+              value: s,
+              label: t(`governance.mail.securities.${s}`),
+            }))}
+            onValueChange={(next) => edit({ security: next as MailSecurity })}
+          />
+        </div>
         {value.security === 'none' ? (
           <>
             <p role="status" className={styles.notice}>
@@ -425,7 +427,7 @@ function TestForm({ unsaved }: { unsaved: boolean }) {
     setConfirming(true);
   };
   return (
-    <form className={styles.stack} onSubmit={submit} noValidate>
+    <form className={styles.formColumn} onSubmit={submit} noValidate>
       <TextField
         label={t('governance.mail.testTo')}
         hint={unsaved ? t('governance.mail.testUnsaved') : undefined}

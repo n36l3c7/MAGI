@@ -10,6 +10,7 @@ export const NOTIFICATION_KINDS = [
   'document.index_failed',
   'feedback.received',
   'provider.down',
+  'provider.model_without_tools',
   'evaluation.run_finished',
   'budget.warning',
   'api_key.expiring',
@@ -22,9 +23,15 @@ export const NOTIFICATION_KINDS = [
   'run.confirmation_wanted',
   'run.answer_wanted',
   'run.finished',
+  'user_restore.requested',
+  'user_restore.decided',
+  'user_restore.rule_changed',
 ] as const;
 
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
+
+/** Security notices: the server refuses to switch them off. */
+export const ALWAYS_ON_KINDS: readonly NotificationKind[] = ['user_restore.rule_changed'];
 
 export interface NotificationParams {
   session_title?: string;
@@ -34,6 +41,8 @@ export interface NotificationParams {
   /** `team`: the session was opened to the whole team. */
   scope?: string;
   provider_name?: string;
+  /** The model id that refused tools. */
+  model?: string;
   run_label?: string;
   /** Outcome of an evaluation run (strings; a metric nothing measured is left out). */
   status?: string;
@@ -47,13 +56,16 @@ export interface NotificationParams {
   off_topic_rejection?: string;
   percent?: number | string;
   key_name?: string;
+  /** The deleted user somebody asked to restore. */
+  user_name?: string;
   /** Of a review: `soon` or `due`, and the date. */
   stage?: string;
   review_by?: string;
 }
 
 export interface NotificationLink {
-  type: 'session' | 'document' | 'run' | 'provider' | 'api_keys' | 'share_request';
+  type:
+    'session' | 'document' | 'run' | 'provider' | 'api_keys' | 'share_request' | 'user_deletion';
   id: string;
   message_id?: string;
   comment_id?: string;

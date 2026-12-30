@@ -43,6 +43,7 @@ export const notificationsStrings: Translation<typeof en> = {
     unknownKind: 'Questo tipo di notifica non è riconosciuto.',
   },
   preferences: {
+    alwaysOn: 'Avviso di sicurezza: non si può disattivare.',
     title: 'Preferenze',
     description: 'Scegli di quali eventi vuoi essere avvisato. Valgono solo per te.',
     save: 'Salva le preferenze',
@@ -70,6 +71,7 @@ export const notificationsStrings: Translation<typeof en> = {
     document_index_failed: 'Indicizzazione non riuscita dei tuoi documenti',
     feedback_received: 'Riscontri sulle risposte delle tue sessioni',
     provider_down: 'Provider non raggiungibili',
+    provider_model_without_tools: 'Modelli che non usano strumenti',
     evaluation_run_finished: 'Esecuzioni di valutazione terminate',
     budget_warning: 'Budget dei provider vicino al limite',
     api_key_expiring: 'Chiavi API in scadenza',
@@ -82,6 +84,9 @@ export const notificationsStrings: Translation<typeof en> = {
     run_confirmation_wanted: 'Conferme richieste dalle sessioni dei playbook',
     run_answer_wanted: 'Domande dalle sessioni dei playbook',
     run_finished: 'Risposte dei playbook terminate',
+    user_restore_requested: 'Richieste di ripristino di un utente eliminato',
+    user_restore_decided: 'Esito delle tue richieste di ripristino',
+    user_restore_rule_changed: 'Modifiche all’approvazione dei ripristini',
   },
   sentences: {
     someone: 'Qualcuno',
@@ -104,6 +109,7 @@ export const notificationsStrings: Translation<typeof en> = {
     indexFailed: 'L’indicizzazione {document} non è riuscita.',
     feedbackReceived: '{actor} ha dato un riscontro a una risposta {session}.',
     providerDown: '{name} non è raggiungibile.',
+    providerModelWithoutTools: '{model} di {name} non usa strumenti: viene usato senza.',
     runFinished: 'L’esecuzione «{label}» è terminata.',
     budgetWarning: 'Il budget mensile di {name} ha superato la soglia di avviso.',
     budgetWarningPercent: 'Il budget mensile di {name} ha raggiunto il {percent}%.',
@@ -135,6 +141,18 @@ export const notificationsStrings: Translation<typeof en> = {
     playbookDone: 'La risposta chiesta dal playbook {session} è pronta.',
     playbookFailed: 'La risposta chiesta dal playbook {session} non è riuscita.',
     playbookStopped: 'La risposta chiesta dal playbook {session} è stata fermata.',
+    restoreRequested:
+      '{actor} chiede di ripristinare l’account di {name}: deve decidere un’altra persona.',
+    accountOf: 'l’account di {name}',
+    anAccount: 'un account eliminato',
+    restoreApproved: '{actor} ha approvato la tua richiesta: {account} è stato ripristinato.',
+    restoreRejected: '{actor} ha respinto la tua richiesta di ripristinare {account}.',
+    restoreExpired: 'La tua richiesta di ripristinare {account} è scaduta.',
+    restoreVoid: 'La tua richiesta di ripristinare {account} non è più valida.',
+    restoreRuleOff:
+      '{actor} ha disattivato l’approvazione dei ripristini: ora basta una persona per ripristinare un utente eliminato.',
+    restoreRuleOn:
+      '{actor} ha attivato l’approvazione dei ripristini: per ripristinare un utente eliminato servono due persone.',
     teamShared: '{actor} ha condiviso la sessione {session} con tutto il team.',
     teamSharedNoActor: 'La sessione {session} è stata condivisa con tutto il team.',
   },

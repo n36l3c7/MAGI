@@ -72,7 +72,10 @@ async def _preferences(db: DbSession, user_id: uuid.UUID) -> dict[str, bool]:
             )
         ).all()
     )
-    return {k: bool(stored.get(k, True)) for k in (*notify.KINDS, *EXTRA_PREFERENCES)}
+    return {
+        k: k in notify.ALWAYS_ON or bool(stored.get(k, True))
+        for k in (*notify.KINDS, *EXTRA_PREFERENCES)
+    }
 
 
 @router.get("/preferences")
@@ -83,13 +86,20 @@ async def get_preferences(ctx: Member, db: DbSession) -> dict[str, bool]:
 @router.put("/preferences")
 async def put_preferences(body: dict[str, bool], ctx: Member, db: DbSession) -> dict[str, bool]:
     """A partial or full map of kinds (and ``session.team_shared``) to switches. An
-    unknown one changes nothing."""
+    unknown one, or one that cannot be switched off, changes nothing."""
     unknown = sorted(set(body) - set(notify.KINDS) - set(EXTRA_PREFERENCES))
     if unknown:
         raise api_error(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             CODE_UNKNOWN_KIND,
             f"Unknown notification kind: {unknown[0][:64]}",
+        )
+    refused = sorted(kind for kind, on in body.items() if not on and kind in notify.ALWAYS_ON)
+    if refused:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "notification_always_on",
+            f"This kind cannot be switched off: {refused[0]}",
         )
     await hold_account(db, ctx)
     for kind, enabled in body.items():

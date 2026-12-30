@@ -35,6 +35,7 @@ ALL_KINDS = {
     "document.index_failed",
     "feedback.received",
     "provider.down",
+    "provider.model_without_tools",
     "evaluation.run_finished",
     "budget.warning",
     "api_key.expiring",
@@ -48,6 +49,9 @@ ALL_KINDS = {
     "run.confirmation_wanted",
     "run.answer_wanted",
     "run.finished",
+    "user_restore.requested",
+    "user_restore.decided",
+    "user_restore.rule_changed",
 }
 # Everything is on.
 DEFAULTS = {**dict.fromkeys(ALL_KINDS, True), "session.team_shared": True}

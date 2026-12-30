@@ -13,6 +13,8 @@ Role = Literal["user", "assistant"]
 HealthStatus = Literal["ok", "degraded", "down"]
 ProviderErrorKind = Literal["auth", "rate_limit", "unavailable", "bad_request", "unknown"]
 ToolChoice = Literal["auto", "none"]
+# How much a model is asked to reason before it answers.
+ReasoningLevel = Literal["off", "low", "medium", "high"]
 
 # What every provider accepts as the name of a tool.
 TOOL_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
@@ -93,10 +95,10 @@ class ChatRequest:
     messages: list[ChatMessage]
     max_tokens: int
     temperature: float | None = None
-    # Ask the model to reason before it answers. Only for models said to be able to.
+    # How much to reason before the answer. Above "off" only for models said to be able to.
     # Reasoning text is never passed on or returned, and is stored only inside
     # ``ProviderPayload``, while the answer runs.
-    reasoning: bool = False
+    reasoning: ReasoningLevel = "off"
     tools: Sequence[ToolSpec] = ()
     # "none": the tools stay declared but the model is not to call them.
     tool_choice: ToolChoice = "auto"
