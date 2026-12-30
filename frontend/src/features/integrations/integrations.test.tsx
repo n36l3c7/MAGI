@@ -134,6 +134,7 @@ function open({ integration = nik(), permissions = ADMIN }: Options = {}) {
           { name: 'health' as const, ok: true, error: null },
           { name: 'account' as const, ok: false, error: 'http_401' },
           { name: 'openapi' as const, ok: true, error: null },
+          { name: 'public_url' as const, ok: true, error: 'public_url_not_set' },
         ],
         account: { username: 'magi', display_name: 'MAGI bot', roles: ['analyst'] },
         api_version: '1.4.0',

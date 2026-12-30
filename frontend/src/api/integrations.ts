@@ -3,10 +3,11 @@ import { api } from './client';
 import type { Page, Tlp, Uuid } from './types';
 
 export type TlsTrust = 'system' | 'pinned';
-export type CheckName = 'tls' | 'health' | 'account' | 'openapi';
+export type CheckName = 'tls' | 'health' | 'account' | 'openapi' | 'public_url';
 
 export interface ConnectionTest {
   ok: boolean;
+  /** `error` with `ok`: a warning about something to set. */
   checks: { name: CheckName; ok: boolean; error: string | null }[];
   /** The Nik account behind the key. */
   account: { username: string; display_name: string; roles: string[] } | null;
