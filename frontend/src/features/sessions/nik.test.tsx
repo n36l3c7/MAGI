@@ -103,6 +103,20 @@ describe('the Nik tab', () => {
     expect(screen.queryByRole('tab', { name: 'Nik' })).not.toBeInTheDocument();
   });
 
+  it('shows what is said beside an answer as plain text', async () => {
+    const meta = [
+      { name: 'status', value: 'done' },
+      { name: 'error', value: '<a href="https://evil.test">**x**</a>' },
+    ];
+    const view = { ...TABLE, meta };
+    const { user } = await openPanel(() => [makeNikCall({ result_view: view })]);
+    await openTab(user);
+
+    const pair = await screen.findByText('status: done');
+    expect(screen.getByText(`error: ${meta[1]!.value}`)).toBeInTheDocument();
+    expect(pair.parentElement!.querySelector('a, strong')).toBeNull();
+  });
+
   it('is there for a reader of the session of another', async () => {
     await openPanel(() => [makeNikCall()], {
       ...saved,

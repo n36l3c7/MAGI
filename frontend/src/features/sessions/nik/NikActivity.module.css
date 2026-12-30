@@ -69,6 +69,21 @@
   font-size: var(--text-sm);
 }
 
+.pairs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  overflow-wrap: anywhere;
+}
+
+.pairs span {
+  min-width: 0;
+}
+
 .pre {
   max-height: 12rem;
   margin: 0;
