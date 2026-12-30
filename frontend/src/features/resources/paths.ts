@@ -1,15 +1,15 @@
 /** Routes of the Resources section. */
 export const resourcePaths = {
-  root: '/risorse',
-  trash: '/risorse/cestino',
-  tlp: '/risorse/politica-tlp',
-  newDocument: '/risorse/nuovo',
-  import: '/risorse/importa',
-  reviews: '/risorse/revisioni',
-  review: (id: string) => `/risorse/revisioni/${id}`,
-  document: (id: string, tab?: string) => `/risorse/documenti/${id}${tab ? `?tab=${tab}` : ''}`,
-  collection: (id: string) => `/risorse?c=${encodeURIComponent(id)}`,
+  root: '/resources',
+  trash: '/resources/trash',
+  tlp: '/resources/tlp-policy',
+  newDocument: '/resources/new',
+  import: '/resources/import',
+  reviews: '/resources/reviews',
+  review: (id: string) => `/resources/reviews/${id}`,
+  document: (id: string, tab?: string) => `/resources/documents/${id}${tab ? `?tab=${tab}` : ''}`,
+  collection: (id: string) => `/resources?c=${encodeURIComponent(id)}`,
   folder: (collectionId: string, folderId: string | null) =>
-    `/risorse?c=${encodeURIComponent(collectionId)}` +
+    `/resources?c=${encodeURIComponent(collectionId)}` +
     (folderId ? `&f=${encodeURIComponent(folderId)}` : ''),
 } as const;

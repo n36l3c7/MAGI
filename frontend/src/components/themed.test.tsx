@@ -18,8 +18,8 @@ describe('AtFieldEmblem', () => {
   });
 
   it('is an image with a name, or decorative beside a caption', () => {
-    const named = render(<AtFieldEmblem title="Due collezioni escluse" />);
-    expect(screen.getByRole('img', { name: 'Due collezioni escluse' })).toBeInTheDocument();
+    const named = render(<AtFieldEmblem title="Due collections excluded" />);
+    expect(screen.getByRole('img', { name: 'Due collections excluded' })).toBeInTheDocument();
     named.unmount();
     const { container } = render(<AtFieldEmblem state="blocked" />);
     expect(screen.queryByRole('img')).toBeNull();
@@ -32,14 +32,14 @@ describe('PhaseIndicator figures', () => {
     render(
       <PhaseIndicator
         states={phaseStates('at_field')}
-        figures={{ at_field: '1 esclusa' }}
+        figures={{ at_field: '1 excluded' }}
         excluded={1}
         outcome="error"
         elapsed="4 s"
       />,
     );
     const [, atField] = screen.getAllByRole('listitem');
-    expect(atField).toHaveTextContent('AT Fielderrore1 esclusa');
+    expect(atField).toHaveTextContent('AT Fielderror1 excluded');
     expect(atField).toHaveAttribute('data-state', 'error');
     expect(atField?.querySelectorAll('[data-ring]')).toHaveLength(1);
     expect(screen.getByText('4 s')).toBeInTheDocument();
@@ -53,7 +53,7 @@ describe('SegmentedProgress', () => {
         label="Importazione"
         steps={[
           { id: 'a', label: 'Caricamento', state: 'done' },
-          { id: 'b', label: 'Indicizzazione', state: 'active' },
+          { id: 'b', label: 'Indexing', state: 'active' },
         ]}
       />,
     );
@@ -61,8 +61,8 @@ describe('SegmentedProgress', () => {
       'listitem',
     );
     expect(items.map((li) => li.textContent)).toEqual([
-      'Caricamentocompletata',
-      'Indicizzazionein corso',
+      'Caricamentocompleted',
+      'Indexingin progress',
     ]);
     expect(items[1]).toHaveAttribute('aria-current', 'step');
   });
@@ -89,7 +89,7 @@ describe('boot sequence', () => {
     expect(within(boot).getByText('Melchior')).toBeInTheDocument();
     expect(within(boot).getByText('Balthasar')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('boot')).toBeNull(), { timeout: 3000 });
-    await router.navigate('/sessioni');
+    await router.navigate('/sessions');
     expect(screen.queryByTestId('boot')).toBeNull();
   });
 });

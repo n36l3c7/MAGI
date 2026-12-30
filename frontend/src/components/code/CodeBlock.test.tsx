@@ -20,7 +20,7 @@ afterEach(() => {
 describe('code block', () => {
   it('shows the language, highlights, and keeps the text of the document unchanged', () => {
     const { container } = render(<Markdown>{fence('yaml', 'title: a # b')}</Markdown>);
-    expect(screen.getByRole('figure', { name: 'Blocco di codice: yaml' })).toBeInTheDocument();
+    expect(screen.getByRole('figure', { name: 'Code block: yaml' })).toBeInTheDocument();
     expect(container.querySelector('[data-token="keyword"]')).toHaveTextContent('title');
     // Comment anchors are offsets into textContent: the header adds nothing to it.
     expect(screen.getByRole('figure').textContent).toBe('title: a # b\n');
@@ -28,7 +28,7 @@ describe('code block', () => {
 
   it('says "testo" without a language, also for indented blocks; inline code is untouched', () => {
     const { container } = render(<Markdown>{'    a\n\nvedi `b`'}</Markdown>);
-    expect(screen.getByRole('figure', { name: 'Blocco di codice: testo' })).toBeInTheDocument();
+    expect(screen.getByRole('figure', { name: 'Code block: text' })).toBeInTheDocument();
     expect(container.querySelector('p code')).toHaveTextContent('b');
     expect(screen.getAllByRole('figure')).toHaveLength(1);
   });
@@ -45,14 +45,14 @@ describe('code block', () => {
     const user = userEvent.setup();
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     render(<Markdown>{fence('sql', 'select 1;\nselect 2;')}</Markdown>);
-    await user.click(screen.getByRole('button', { name: 'Numeri di riga' }));
+    await user.click(screen.getByRole('button', { name: 'Line numbers' }));
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    await user.click(screen.getByRole('button', { name: 'Copia' }));
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
     expect(write).toHaveBeenCalledWith('select 1;\nselect 2;');
-    expect(await screen.findByRole('button', { name: 'Copiato' })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('Copiato');
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Copied');
     act(() => void vi.advanceTimersByTime(2100));
-    expect(screen.getByRole('button', { name: 'Copia' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy' })).toBeInTheDocument();
     vi.useRealTimers();
   });
 
@@ -65,17 +65,17 @@ describe('code block', () => {
       return true;
     });
     render(<Markdown>{fence('', 'abc')}</Markdown>);
-    await user.click(screen.getByRole('button', { name: 'Copia' }));
-    expect(await screen.findByRole('button', { name: 'Copiato' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Copy' }));
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
     expect(copied).toBe('abc');
     expect(document.querySelector('textarea')).toBeNull();
   });
 
   it.each([
-    ['sigma', 'codice.yml'],
-    ['yara', 'codice.yar'],
-    ['powershell', 'codice.ps1'],
-    ['../../x.exe', 'codice.txt'],
+    ['sigma', 'code.yml'],
+    ['yara', 'code.yar'],
+    ['powershell', 'code.ps1'],
+    ['../../x.exe', 'code.txt'],
   ])('downloads a %s block as %s', async (info, name) => {
     const user = userEvent.setup();
     URL.createObjectURL = vi.fn(() => 'blob:x');
@@ -87,7 +87,7 @@ describe('code block', () => {
       saved = this.download;
     });
     render(<Markdown>{fence(info, 'x')}</Markdown>);
-    await user.click(screen.getByRole('button', { name: 'Scarica' }));
+    await user.click(screen.getByRole('button', { name: 'Download' }));
     expect(saved).toBe(name);
   });
 
@@ -95,8 +95,8 @@ describe('code block', () => {
     const user = userEvent.setup();
     const source = `${fence('py', 'a')}\n\n${fence('sh', 'b')}`;
     const first = render(<Markdown>{source}</Markdown>);
-    await user.click(screen.getAllByRole('button', { name: 'A capo' })[0]!);
-    await user.click(screen.getAllByRole('button', { name: 'Numeri di riga' })[0]!);
+    await user.click(screen.getAllByRole('button', { name: 'Wrap lines' })[0]!);
+    await user.click(screen.getAllByRole('button', { name: 'Line numbers' })[0]!);
     for (const block of first.container.querySelectorAll('pre')) {
       expect(block).toHaveAttribute('data-wrap');
       expect(block).toHaveAttribute('data-numbers');
@@ -106,14 +106,14 @@ describe('code block', () => {
 
     const again = render(<Markdown>{source}</Markdown>);
     expect(pre(again.container)).toHaveAttribute('data-numbers');
-    for (const button of screen.getAllByRole('button', { name: 'A capo' })) {
+    for (const button of screen.getAllByRole('button', { name: 'Wrap lines' })) {
       expect(button).toHaveAttribute('aria-pressed', 'true');
     }
   });
 
   it('keeps 30 lines open', () => {
     render(<Markdown>{fence('', lines(30))}</Markdown>);
-    expect(screen.queryByRole('button', { name: /Mostra tutto/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Show all/ })).toBeNull();
   });
 
   it('closes a longer block to 16 lines, then opens and closes it', async () => {
@@ -121,9 +121,9 @@ describe('code block', () => {
     const { container } = render(<Markdown>{fence('', lines(31))}</Markdown>);
     expect(pre(container)).toHaveAttribute('data-collapsed');
     expect(container.querySelectorAll('[data-extra]')).toHaveLength(15);
-    await user.click(screen.getByRole('button', { name: 'Mostra tutto (31 righe)' }));
+    await user.click(screen.getByRole('button', { name: 'Show all (31 lines)' }));
     expect(pre(container)).not.toHaveAttribute('data-collapsed');
-    await user.click(screen.getByRole('button', { name: 'Riduci' }));
+    await user.click(screen.getByRole('button', { name: 'Collapse' }));
     expect(pre(container)).toHaveAttribute('data-collapsed');
   });
 
@@ -137,19 +137,19 @@ describe('code block', () => {
       </div>,
     );
     fireEvent.contextMenu(pre(container));
-    const menu = screen.getByRole('menu', { name: 'Azioni sul blocco di codice' });
+    const menu = screen.getByRole('menu', { name: 'Code block actions' });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
-    ).toEqual(['Copia', 'A capo', 'Numeri di riga', 'Scarica']);
+    ).toEqual(['Copy', 'Wrap lines', 'Line numbers', 'Download']);
     expect(outer).not.toHaveBeenCalled();
-    await user.click(within(menu).getByRole('menuitem', { name: 'Copia' }));
+    await user.click(within(menu).getByRole('menuitem', { name: 'Copy' }));
     expect(write).toHaveBeenCalledWith('x = 1');
 
     pre(container).focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    await user.click(screen.getByRole('menuitem', { name: 'A capo' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Wrap lines' }));
     expect(pre(container)).toHaveAttribute('data-wrap');
     expect(pre(container)).toHaveFocus();
   });
@@ -164,10 +164,10 @@ describe('code block', () => {
   it('renders an unclosed fence while streaming, keeping the header state', async () => {
     const user = userEvent.setup();
     const view = render(<AnswerMarkdown>{'Ecco:\n\n```kql\nSecurityEvent'}</AnswerMarkdown>);
-    await user.click(screen.getByRole('button', { name: 'A capo' }));
-    const button = screen.getByRole('button', { name: 'A capo' });
+    await user.click(screen.getByRole('button', { name: 'Wrap lines' }));
+    const button = screen.getByRole('button', { name: 'Wrap lines' });
     view.rerender(<AnswerMarkdown>{'Ecco:\n\n```kql\nSecurityEvent\n| take 1'}</AnswerMarkdown>);
-    expect(screen.getByRole('button', { name: 'A capo' })).toBe(button);
+    expect(screen.getByRole('button', { name: 'Wrap lines' })).toBe(button);
     expect(button).toHaveAttribute('aria-pressed', 'true');
     expect(pre(view.container)).toHaveTextContent('| take 1');
   });
@@ -191,7 +191,7 @@ describe('code block', () => {
     expect(pre(container)).toHaveAttribute('data-static');
     expect(container.querySelector('[data-extra]')).toBeNull();
     expect(screen.queryByRole('figure')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Copia|Mostra tutto/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Copy|Show all/ })).toBeNull();
     expect(pre(container)).toHaveTextContent('riga 40');
   });
 });
@@ -203,7 +203,7 @@ describe('a long block of an answer', () => {
       <Markdown>{source}</Markdown>
     </CodeScopeContext.Provider>
   );
-  const toggle = () => screen.getByRole('button', { name: /Riduci|Mostra tutto/ });
+  const toggle = () => screen.getByRole('button', { name: /Collapse|Show all/ });
 
   it('is not closed while streaming, and stays open once saved', () => {
     const expanded = new Map<string, boolean>();

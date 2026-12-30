@@ -1,5 +1,8 @@
+import type { statusStrings as en } from '../en/status';
+import type { Translation } from '../types';
+
 /** Italian strings of the Stato page. */
-export const statusStrings = {
+export const statusStrings: Translation<typeof en> = {
   frameDescription: 'Salute dei moduli e gestione dell’istanza',
   title: 'Stato',
   checkDescription: 'controllo {time} · ogni 30 s',
@@ -296,4 +299,4 @@ export const statusStrings = {
     degraded: 'Il modulo funziona solo in parte.',
     down: 'Il modulo è fermo.',
   },
-} as const;
+};

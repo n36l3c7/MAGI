@@ -5,7 +5,7 @@ import { t } from '../../i18n';
 import { entityTypeSingular } from './labels';
 import { entityPaths } from './paths';
 
-/** Palette group "Entità": an async search over the entities the user can reach. */
+/** Palette group "Entities": an async search over the entities the user can reach. */
 export function EntitiesCommands() {
   const navigate = useNavigate();
   useCommandItems({

@@ -55,7 +55,7 @@ from magi.orchestrator.tools import fingerprint
 router = APIRouter(prefix="/integrations/nik", tags=["nik"])
 
 # Of the web application (``frontend/src/app/paths.ts``).
-SESSION_PATH = "/sessioni/"
+SESSION_PATH = "/sessions/"
 
 
 # --- who may call ----------------------------------------------------------------------

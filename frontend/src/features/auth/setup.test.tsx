@@ -19,21 +19,21 @@ function firstRun(): Auth {
 const posted = (auth: Auth) => auth.calls.filter((c) => c.path === '/auth/bootstrap');
 
 async function fill(user: User, password = PASSWORD, confirm = password) {
-  await user.type(await screen.findByLabelText('Nome utente'), ' root ');
-  await user.type(screen.getByLabelText('Nome visualizzato'), 'Ada Root');
+  await user.type(await screen.findByLabelText('Username'), ' root ');
+  await user.type(screen.getByLabelText('Display name'), 'Ada Root');
   await user.type(screen.getByLabelText('Password'), password);
-  await user.type(screen.getByLabelText('Ripeti la password'), confirm);
-  await user.click(screen.getByRole('button', { name: 'Crea l’amministratore' }));
+  await user.type(screen.getByLabelText('Repeat password'), confirm);
+  await user.click(screen.getByRole('button', { name: 'Create administrator' }));
 }
 
 describe('first run', () => {
-  it.each(['/', '/login', '/risorse'])(
+  it.each(['/', '/login', '/resources'])(
     'sends an anonymous visitor from %s to the setup page',
     async (from) => {
       const auth = firstRun();
       const { router } = renderApp(from);
       expect(
-        await screen.findByRole('heading', { name: 'Primo avvio', level: 1 }),
+        await screen.findByRole('heading', { name: 'First start', level: 1 }),
       ).toBeInTheDocument();
       expect(router.state.location.pathname).toBe('/setup');
       expect(auth.bootstrapChecks).toBe(1);
@@ -43,7 +43,7 @@ describe('first run', () => {
   it('shows the login and closes /setup once an account exists', async () => {
     mockAuthServer();
     const { router } = renderApp('/setup');
-    expect(await screen.findByRole('heading', { name: 'Accedi' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/login');
   });
 
@@ -51,21 +51,21 @@ describe('first run', () => {
     mockAuthServer();
     server.use(http.get('/api/v1/auth/bootstrap', () => HttpResponse.error()));
     const { router } = renderApp('/login');
-    expect(await screen.findByRole('heading', { name: 'Accedi' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/login');
   });
 
   it('checks the fields before calling the server and focuses the first invalid one', async () => {
     const auth = firstRun();
     const { user } = renderApp('/setup');
-    await user.click(await screen.findByRole('button', { name: 'Crea l’amministratore' }));
-    expect(screen.getByText('Inserisci il nome utente.')).toBeInTheDocument();
-    expect(screen.getByText('Inserisci il nome visualizzato.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Nome utente')).toHaveFocus();
+    await user.click(await screen.findByRole('button', { name: 'Create administrator' }));
+    expect(screen.getByText('Enter the username.')).toBeInTheDocument();
+    expect(screen.getByText('Enter the display name.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Username')).toHaveFocus();
 
     await fill(user, 'short', 'other');
-    expect(screen.getByText('La password deve avere almeno 12 caratteri.')).toBeInTheDocument();
-    expect(screen.getByText('Le due password non coincidono.')).toBeInTheDocument();
+    expect(screen.getByText('The password must be at least 12 characters.')).toBeInTheDocument();
+    expect(screen.getByText('The two passwords do not match.')).toBeInTheDocument();
     expect(screen.getByLabelText('Password')).toHaveFocus();
     expect(posted(auth)).toHaveLength(0);
   });
@@ -74,13 +74,13 @@ describe('first run', () => {
     const auth = firstRun();
     const { user, router, client } = renderApp('/setup');
     await fill(user);
-    expect(await screen.findByText('Account creato. Ora puoi accedere.')).toHaveAttribute(
+    expect(await screen.findByText('Account created. You can now sign in.')).toHaveAttribute(
       'role',
       'status',
     );
     expect(router.state.location.pathname).toBe('/login');
     expect(router.state.location.search).toBe('');
-    expect(screen.getByLabelText('Nome utente')).toHaveValue('root');
+    expect(screen.getByLabelText('Username')).toHaveValue('root');
     expect(posted(auth)).toHaveLength(1);
     expect(posted(auth)[0]!.csrf).toBe('1');
     expect(posted(auth)[0]!.body).toEqual({
@@ -101,14 +101,14 @@ describe('first run', () => {
   it('goes to the login and warns when somebody else was first', async () => {
     const auth = firstRun();
     const { user, router } = renderApp('/setup');
-    await screen.findByLabelText('Nome utente');
+    await screen.findByLabelText('Username');
     auth.bootstrapNeeded = false;
     await fill(user);
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
-    expect(await screen.findByRole('heading', { name: 'Accedi' })).toBeInTheDocument();
-    expect(screen.queryByText(/Account creato/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+    expect(screen.queryByText(/Account created/)).not.toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'MAGI ha già un amministratore. Se non l’hai creato tu, non usare questa istanza',
+      'MAGI already has an administrator. If you did not create it, do not use this instance',
     );
   });
 
@@ -129,7 +129,7 @@ describe('first run', () => {
   it('does not warn on an ordinary visit to the login', async () => {
     mockAuthServer();
     renderApp('/login');
-    expect(await screen.findByRole('heading', { name: 'Accedi' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -142,7 +142,9 @@ describe('first run', () => {
     );
     const { user, router } = renderApp('/setup');
     await fill(user);
-    expect(await screen.findByText('La password non rispetta i requisiti.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('The password does not meet the requirements.'),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText('Password')).toHaveFocus();
     expect(router.state.location.pathname).toBe('/setup');
   });
@@ -152,15 +154,15 @@ describe('first run', () => {
     server.use(http.post('/api/v1/auth/bootstrap', () => HttpResponse.error()));
     const { user } = renderApp('/setup');
     await fill(user);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Il server non risponde.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server is not answering.');
   });
 
-  it.each(['/login', '/setup', '/sessioni'])('never asks a signed-in user at %s', async (from) => {
+  it.each(['/login', '/setup', '/sessions'])('never asks a signed-in user at %s', async (from) => {
     const auth = mockAuthServer(makeMe());
     auth.bootstrapNeeded = true;
     const { router } = renderApp(from);
-    await screen.findByRole('navigation', { name: 'Navigazione principale' });
-    expect(router.state.location.pathname).toBe('/sessioni');
+    await screen.findByRole('navigation', { name: 'Main navigation' });
+    expect(router.state.location.pathname).toBe('/sessions');
     expect(auth.bootstrapChecks).toBe(0);
   });
 });

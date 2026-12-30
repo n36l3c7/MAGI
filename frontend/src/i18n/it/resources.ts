@@ -1,5 +1,8 @@
+import type { resourcesStrings as en } from '../en/resources';
+import type { Translation } from '../types';
+
 /** Italian strings of the Resources section. Owned by the Resources feature. */
-export const resourcesStrings = {
+export const resourcesStrings: Translation<typeof en> = {
   title: 'Risorse',
   description: '{count} documenti che puoi leggere',
   palette: { collections: 'Collezioni', documents: 'Documenti' },
@@ -600,4 +603,4 @@ export const resourcesStrings = {
     searchUnavailable:
       'La ricerca non è disponibile: il modello di embedding configurato non corrisponde a quello dell’indice.',
   },
-} as const;
+};

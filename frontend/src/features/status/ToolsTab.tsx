@@ -20,7 +20,7 @@ import {
   type Column,
   type MenuItem,
 } from '../../components';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 import { copyText, governanceErrorText } from '../governance/errors';
 import { toolLabel } from '../sessions/tools/labels';
 import { DestructiveMark, SafeMark, useToolMarks } from './toolMarks';
@@ -29,7 +29,7 @@ import styles from './StatusPage.module.css';
 const BUILTIN = 'builtin';
 /** Its operations are chosen in Integrazioni. */
 const NIK = 'nik';
-const DESCRIPTIONS: Readonly<Record<string, string>> = it.tools.descriptions;
+const DESCRIPTIONS: Readonly<Record<string, string>> = dictionary.tools.descriptions;
 
 /** What models may call: switched on or off, and which write tools run without asking. */
 export function ToolsTab() {

@@ -252,22 +252,22 @@ async function openMenu(user: User_, name: string, item: string) {
 
 describe('Team: tabs by permission', () => {
   it.each([
-    [['users.manage'], ['Membri', 'Utenti eliminati']],
-    [['roles.manage'], ['Ruoli']],
-    [['settings.manage'], ['Sicurezza']],
-    [['audit.read'], ['Registro attività']],
+    [['users.manage'], ['Members', 'Deleted users']],
+    [['roles.manage'], ['Roles']],
+    [['settings.manage'], ['Security']],
+    [['audit.read'], ['Audit log']],
     [
       ['users.manage', 'roles.manage', 'settings.manage', 'audit.read'],
-      ['Membri', 'Utenti eliminati', 'Ruoli', 'Sicurezza', 'Registro attività'],
+      ['Members', 'Deleted users', 'Roles', 'Security', 'Audit log'],
     ],
     [
       ['users.manage', 'audit.read'],
-      ['Membri', 'Utenti eliminati', 'Registro attività'],
+      ['Members', 'Deleted users', 'Audit log'],
     ],
   ])('with %j shows the tabs %j', async (permissions, tabs) => {
     install(permissions);
     renderApp('/team');
-    const list = await screen.findByRole('tablist', { name: 'Sezioni del team' });
+    const list = await screen.findByRole('tablist', { name: 'Team sections' });
     expect(
       within(list)
         .getAllByRole('tab')
@@ -279,7 +279,7 @@ describe('Team: tabs by permission', () => {
     install(['sessions.use']);
     renderApp('/team');
     expect(
-      await screen.findByRole('heading', { name: 'Accesso non consentito', level: 1 }),
+      await screen.findByRole('heading', { name: 'Access not allowed', level: 1 }),
     ).toBeInTheDocument();
   });
 });
@@ -289,31 +289,31 @@ describe('Team: Membri', () => {
 
   it('lists members with role, state, MFA and last login', async () => {
     renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Elenco dei membri' });
+    const table = await screen.findByRole('table', { name: 'Member list' });
     await waitFor(() => expect(within(table).getAllByRole('row')[2]).toHaveTextContent('editor'));
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(4);
-    expect(rows[1]).toHaveTextContent('Alice Rossi (tu)');
-    expect(rows[1]).toHaveTextContent('Attiva');
+    expect(rows[1]).toHaveTextContent('Alice Rossi (you)');
+    expect(rows[1]).toHaveTextContent('Active');
     expect(rows[2]).toHaveTextContent('Bruno Verdi');
-    expect(rows[2]).toHaveTextContent('Deve cambiare la password');
-    expect(rows[2]).toHaveTextContent('Non attiva');
-    expect(rows[2]).toHaveTextContent('Mai');
-    expect(rows[3]).toHaveTextContent('Disattivato');
+    expect(rows[2]).toHaveTextContent('Must change password');
+    expect(rows[2]).toHaveTextContent('Off');
+    expect(rows[2]).toHaveTextContent('Never');
+    expect(rows[3]).toHaveTextContent('Deactivated');
     expect(rows[3]).toHaveTextContent('admin');
   });
 
   it('creates a member and shows the temporary password once, until it is handed over', async () => {
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Nuovo membro' }));
+    await user.click(await screen.findByRole('button', { name: 'New member' }));
     const form = within(screen.getByRole('dialog'));
-    await user.type(form.getByLabelText('Nome utente'), 'dario');
-    await user.type(form.getByLabelText('Nome visualizzato'), 'Dario Gialli');
-    await chooseOption(user, form.getByLabelText('Ruolo'), 'editor');
-    await user.click(form.getByRole('button', { name: 'Crea il membro' }));
+    await user.type(form.getByLabelText('Username'), 'dario');
+    await user.type(form.getByLabelText('Display name'), 'Dario Gialli');
+    await chooseOption(user, form.getByLabelText('Role'), 'editor');
+    await user.click(form.getByRole('button', { name: 'Create member' }));
 
     const dialog = within(
-      await screen.findByRole('dialog', { name: /Password temporanea di Dario Gialli/ }),
+      await screen.findByRole('dialog', { name: /Temporary password of Dario Gialli/ }),
     );
     const sent = callsTo('POST', '/users')[0]!.body as Record<string, string>;
     expect(sent['password']).toHaveLength(22);
@@ -322,13 +322,13 @@ describe('Team: Membri', () => {
     expect(dialog.getByText(sent['password']!)).toBeInTheDocument();
 
     // It cannot be dismissed without confirming the handover.
-    const done = dialog.getByRole('button', { name: 'Ho finito' });
+    const done = dialog.getByRole('button', { name: 'Done' });
     expect(done).toBeDisabled();
-    await user.click(dialog.getByRole('button', { name: 'Chiudi' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent(/Conferma di averla consegnata/);
-    expect(screen.getByRole('dialog', { name: /Password temporanea/ })).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Close' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(/Confirm you have given it/);
+    expect(screen.getByRole('dialog', { name: /Temporary password/ })).toBeInTheDocument();
 
-    await user.click(dialog.getByRole('checkbox', { name: 'L’ho consegnata al membro' }));
+    await user.click(dialog.getByRole('checkbox', { name: 'I have given it to the member' }));
     expect(done).toBeEnabled();
     await user.click(done);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -339,51 +339,51 @@ describe('Team: Membri', () => {
 
   it('checks the create form before sending anything', async () => {
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Nuovo membro' }));
+    await user.click(await screen.findByRole('button', { name: 'New member' }));
     const form = within(screen.getByRole('dialog'));
-    await user.type(form.getByLabelText('Nome utente'), '-bad name');
-    await user.click(form.getByRole('button', { name: 'Crea il membro' }));
-    expect(await form.findByText(/Il nome utente ammette/)).toBeInTheDocument();
-    expect(form.getByText('Inserisci il nome visualizzato.')).toBeInTheDocument();
-    expect(form.getByText('Scegli un ruolo.')).toBeInTheDocument();
+    await user.type(form.getByLabelText('Username'), '-bad name');
+    await user.click(form.getByRole('button', { name: 'Create member' }));
+    expect(await form.findByText(/The username allows/)).toBeInTheDocument();
+    expect(form.getByText('Enter the display name.')).toBeInTheDocument();
+    expect(form.getByText('Choose a role.')).toBeInTheDocument();
     expect(callsTo('POST', '/users')).toHaveLength(0);
   });
 
   it('disables roles whose permissions the actor does not hold, with the reason', async () => {
     install(['users.manage', 'roles.manage', 'sessions.use', 'documents.read_shared']);
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Nuovo membro' }));
-    const select = within(screen.getByRole('dialog')).getByLabelText('Ruolo');
+    await user.click(await screen.findByRole('button', { name: 'New member' }));
+    const select = within(screen.getByRole('dialog')).getByLabelText('Role');
     const options = await openSelect(user, select);
     const admin = options.find((o) =>
-      /admin \(permessi che non possiedi\)/.test(o.textContent ?? ''),
+      /admin \(permissions you do not have\)/.test(o.textContent ?? ''),
     );
     expect(admin).toHaveAttribute('aria-disabled', 'true');
     expect(options.find((o) => o.textContent === 'editor')).not.toHaveAttribute('aria-disabled');
   });
 
   it.each([
-    ['username_taken', 409, /nome utente è già in uso/],
-    ['insufficient_privilege', 403, /permessi che non possiedi/],
+    ['username_taken', 409, /username is already in use/],
+    ['insufficient_privilege', 403, /permissions you do not have/],
   ])('explains the create refusal %s', async (code, status, text) => {
     world.fail['POST /users'] = { status, code };
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Nuovo membro' }));
+    await user.click(await screen.findByRole('button', { name: 'New member' }));
     const form = within(screen.getByRole('dialog'));
-    await user.type(form.getByLabelText('Nome utente'), 'dario');
-    await user.type(form.getByLabelText('Nome visualizzato'), 'Dario');
-    await chooseOption(user, form.getByLabelText('Ruolo'), 'editor');
-    await user.click(form.getByRole('button', { name: 'Crea il membro' }));
+    await user.type(form.getByLabelText('Username'), 'dario');
+    await user.type(form.getByLabelText('Display name'), 'Dario');
+    await chooseOption(user, form.getByLabelText('Role'), 'editor');
+    await user.click(form.getByRole('button', { name: 'Create member' }));
     expect(await form.findByRole('alert')).toHaveTextContent(text);
-    expect(screen.queryByRole('dialog', { name: /Password temporanea/ })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: /Temporary password/ })).toBeNull();
   });
 
   it('changes a role', async () => {
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per Bruno Verdi', 'Cambia ruolo');
+    await openMenu(user, 'Actions for Bruno Verdi', 'Change role');
     const dialog = within(screen.getByRole('dialog'));
-    await chooseOption(user, dialog.getByLabelText('Ruolo'), 'admin');
-    await user.click(dialog.getByRole('button', { name: 'Assegna il ruolo' }));
+    await chooseOption(user, dialog.getByLabelText('Role'), 'admin');
+    await user.click(dialog.getByRole('button', { name: 'Assign role' }));
     await waitFor(() =>
       expect(callsTo('PATCH', `/users/${BRUNO_ID}`)[0]?.body).toEqual({ role_id: ADMIN_ID }),
     );
@@ -392,31 +392,31 @@ describe('Team: Membri', () => {
   it('explains an escalation refusal when changing a role', async () => {
     world.fail['PATCH /users'] = { status: 403, code: 'insufficient_privilege' };
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per Bruno Verdi', 'Cambia ruolo');
+    await openMenu(user, 'Actions for Bruno Verdi', 'Change role');
     const dialog = within(screen.getByRole('dialog'));
-    await chooseOption(user, dialog.getByLabelText('Ruolo'), 'admin');
-    await user.click(dialog.getByRole('button', { name: 'Assegna il ruolo' }));
+    await chooseOption(user, dialog.getByLabelText('Role'), 'admin');
+    await user.click(dialog.getByRole('button', { name: 'Assign role' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
-      'Non puoi concedere o modificare permessi che non possiedi',
+      'You cannot grant or change permissions you do not have',
     );
   });
 
   it('cannot change or deactivate yourself from the menu', async () => {
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Azioni per Alice Rossi' }));
-    expect(screen.getByRole('menuitem', { name: 'Cambia ruolo' })).toBeDisabled();
-    expect(screen.getByRole('menuitem', { name: 'Disattiva' })).toBeDisabled();
-    expect(screen.getByRole('menuitem', { name: 'Reimposta la MFA' })).toBeEnabled();
+    await user.click(await screen.findByRole('button', { name: 'Actions for Alice Rossi' }));
+    expect(screen.getByRole('menuitem', { name: 'Change role' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Deactivate' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Reset MFA' })).toBeEnabled();
   });
 
   it('deactivates after a confirmation and explains the last-manager refusal', async () => {
     world.fail['PATCH /users'] = { status: 409, code: 'last_user_manager' };
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per Bruno Verdi', 'Disattiva');
-    const dialog = within(screen.getByRole('dialog', { name: 'Disattivare Bruno Verdi?' }));
-    await user.click(dialog.getByRole('button', { name: 'Disattiva' }));
+    await openMenu(user, 'Actions for Bruno Verdi', 'Deactivate');
+    const dialog = within(screen.getByRole('dialog', { name: 'Deactivate Bruno Verdi?' }));
+    await user.click(dialog.getByRole('button', { name: 'Deactivate' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
-      'Deve restare almeno un utente attivo che possa gestire i membri.',
+      'At least one active user who can manage members must remain.',
     );
     expect(callsTo('PATCH', `/users/${BRUNO_ID}`)[0]?.body).toEqual({ is_active: false });
   });
@@ -424,16 +424,18 @@ describe('Team: Membri', () => {
   it('explains the last role manager refusal too', async () => {
     world.fail['PATCH /users'] = { status: 409, code: 'last_role_manager' };
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per Bruno Verdi', 'Disattiva');
+    await openMenu(user, 'Actions for Bruno Verdi', 'Deactivate');
     const dialog = within(screen.getByRole('dialog'));
-    await user.click(dialog.getByRole('button', { name: 'Disattiva' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent(/gestire i ruoli/);
+    await user.click(dialog.getByRole('button', { name: 'Deactivate' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(/manage roles/);
   });
 
   it('reactivates a member', async () => {
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per Carla Neri', 'Riattiva');
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Riattiva' }));
+    await openMenu(user, 'Actions for Carla Neri', 'Reactivate');
+    await user.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Reactivate' }),
+    );
     await waitFor(() =>
       expect(callsTo('PATCH', `/users/${CARLA_ID}`)[0]?.body).toEqual({ is_active: true }),
     );
@@ -441,30 +443,28 @@ describe('Team: Membri', () => {
 
   it('resets a password and shows the new one once', async () => {
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per Bruno Verdi', 'Reimposta la password');
+    await openMenu(user, 'Actions for Bruno Verdi', 'Reset password');
     await user.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Reimposta la password' }),
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset password' }),
     );
     const reveal = within(
-      await screen.findByRole('dialog', { name: /Nuova password temporanea di Bruno Verdi/ }),
+      await screen.findByRole('dialog', { name: /New temporary password of Bruno Verdi/ }),
     );
     const sent = callsTo('POST', `/users/${BRUNO_ID}/reset-password`)[0]!.body as {
       password: string;
     };
     expect(reveal.getByText(sent.password)).toBeInTheDocument();
-    expect(reveal.getByRole('button', { name: 'Ho finito' })).toBeDisabled();
+    expect(reveal.getByRole('button', { name: 'Done' })).toBeDisabled();
     await user.click(reveal.getByRole('checkbox'));
-    await user.click(reveal.getByRole('button', { name: 'Ho finito' }));
+    await user.click(reveal.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.body.textContent).not.toContain(sent.password);
   });
 
   it('resets the MFA after a confirmation', async () => {
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per Alice Rossi', 'Reimposta la MFA');
-    await user.click(
-      within(screen.getByRole('dialog')).getByRole('button', { name: 'Reimposta la MFA' }),
-    );
+    await openMenu(user, 'Actions for Alice Rossi', 'Reset MFA');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reset MFA' }));
     await waitFor(() => expect(callsTo('POST', `/users/${ME_ID}/reset-mfa`)).toHaveLength(1));
   });
 });
@@ -473,20 +473,20 @@ describe('Team: Membri without roles.manage', () => {
   it('uses the brief role list: every role is named and offered', async () => {
     install(['users.manage']);
     const { user } = renderApp('/team');
-    await screen.findByRole('table', { name: 'Elenco dei membri' });
+    await screen.findByRole('table', { name: 'Member list' });
     await waitFor(() =>
       expect(within(screen.getByRole('table')).getAllByRole('row')[3]).toHaveTextContent('admin'),
     );
-    expect(screen.queryByText(/Senza il permesso di gestione dei ruoli/)).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Nuovo membro' }));
-    const select = within(screen.getByRole('dialog')).getByLabelText('Ruolo');
+    expect(screen.queryByText(/Without the permission to manage roles/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'New member' }));
+    const select = within(screen.getByRole('dialog')).getByLabelText('Role');
     await openSelect(user, select);
     await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
     const options = screen.getAllByRole('option');
     expect(options.find((o) => o.textContent === 'admin')).not.toHaveAttribute('aria-disabled');
     expect(options.find((o) => o.textContent === 'custom')).not.toHaveAttribute('aria-disabled');
     // The backend refuses an escalation; the Ruoli tab is not offered.
-    expect(screen.queryByRole('tab', { name: 'Ruoli' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Roles' })).toBeNull();
   });
 });
 
@@ -497,46 +497,46 @@ describe('Team: Ruoli', () => {
 
   it('lists roles with members, MFA and permission counts', async () => {
     renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Elenco dei ruoli' });
+    const table = await screen.findByRole('table', { name: 'Role list' });
     const rows = within(table).getAllByRole('row');
     expect(rows[1]).toHaveTextContent('editor');
-    expect(rows[1]).toHaveTextContent('Di sistema');
+    expect(rows[1]).toHaveTextContent('System');
     expect(rows[3]).toHaveTextContent('custom');
     expect(rows[3]).toHaveTextContent('Ruolo di prova');
-    expect(rows[3]).toHaveTextContent('1 permessi');
+    expect(rows[3]).toHaveTextContent('1 permissions');
   });
 
   it('shows the matrix by area; permissions the editor lacks are disabled with the reason', async () => {
     const { user } = renderApp('/team');
-    await screen.findByRole('table', { name: 'Elenco dei ruoli' });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Nuovo ruolo' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Nuovo ruolo' }));
+    await screen.findByRole('table', { name: 'Role list' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New role' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'New role' }));
     const dialog = within(screen.getByRole('dialog'));
-    const matrix = dialog.getByRole('group', { name: 'Matrice dei permessi' });
-    expect(within(matrix).getByRole('group', { name: 'Documenti' })).toBeInTheDocument();
-    expect(within(matrix).getByRole('group', { name: 'Provider' })).toBeInTheDocument();
+    const matrix = dialog.getByRole('group', { name: 'Permission matrix' });
+    expect(within(matrix).getByRole('group', { name: 'Documents' })).toBeInTheDocument();
+    expect(within(matrix).getByRole('group', { name: 'Providers' })).toBeInTheDocument();
     const sessions = within(matrix).getByRole('checkbox', {
-      name: /Creare e usare sessioni di chat/,
+      name: /Create and use chat sessions/,
     });
     expect(sessions).toBeEnabled();
     const providers = within(matrix).getByRole('checkbox', {
-      name: /Gestire i provider di modelli/,
+      name: /Manage model providers/,
     });
     expect(providers).toBeDisabled();
-    expect(providers).toHaveAccessibleDescription(/Non possiedi questo permesso/);
+    expect(providers).toHaveAccessibleDescription(/You do not have this permission/);
     expect(sessions).toHaveAccessibleDescription('sessions.use');
   });
 
   it('creates a custom role', async () => {
     const { user } = renderApp('/team');
-    await screen.findByRole('table', { name: 'Elenco dei ruoli' });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Nuovo ruolo' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Nuovo ruolo' }));
+    await screen.findByRole('table', { name: 'Role list' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New role' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'New role' }));
     const dialog = within(screen.getByRole('dialog'));
-    await user.type(dialog.getByLabelText('Nome'), 'analista');
-    await user.click(dialog.getByRole('checkbox', { name: /Creare e usare sessioni di chat/ }));
-    await user.click(dialog.getByRole('switch', { name: /MFA obbligatoria/ }));
-    await user.click(dialog.getByRole('button', { name: 'Crea il ruolo' }));
+    await user.type(dialog.getByLabelText('Name'), 'analista');
+    await user.click(dialog.getByRole('checkbox', { name: /Create and use chat sessions/ }));
+    await user.click(dialog.getByRole('switch', { name: /MFA required/ }));
+    await user.click(dialog.getByRole('button', { name: 'Create role' }));
     await waitFor(() =>
       expect(callsTo('POST', '/roles')[0]?.body).toEqual({
         name: 'analista',
@@ -550,11 +550,11 @@ describe('Team: Ruoli', () => {
 
   it('keeps a system role’s name fixed but lets the rest be edited', async () => {
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per il ruolo «editor»', 'Modifica');
+    await openMenu(user, 'Actions for role “editor”', 'Edit');
     const dialog = within(screen.getByRole('dialog'));
-    expect(dialog.getByLabelText('Nome')).toBeDisabled();
-    await user.click(dialog.getByRole('switch', { name: /MFA obbligatoria/ }));
-    await user.click(dialog.getByRole('button', { name: 'Salva il ruolo' }));
+    expect(dialog.getByLabelText('Name')).toBeDisabled();
+    await user.click(dialog.getByRole('switch', { name: /MFA required/ }));
+    await user.click(dialog.getByRole('button', { name: 'Save role' }));
     await waitFor(() => {
       const body = callsTo('PATCH', `/roles/${EDITOR_ID}`)[0]?.body as Record<string, unknown>;
       expect(body['mfa_required']).toBe(true);
@@ -564,25 +564,25 @@ describe('Team: Ruoli', () => {
 
   it('shows a role with permissions the editor does not hold read only', async () => {
     const { user } = renderApp('/team');
-    await openMenu(user, 'Azioni per il ruolo «admin»', 'Modifica');
+    await openMenu(user, 'Actions for role “admin”', 'Edit');
     const dialog = within(screen.getByRole('dialog'));
-    expect(dialog.getByText(/contiene permessi che non possiedi/i)).toBeInTheDocument();
-    expect(dialog.queryByRole('button', { name: 'Salva il ruolo' })).toBeNull();
-    expect(dialog.getByLabelText('Nome')).toBeDisabled();
+    expect(dialog.getByText(/contains permissions you do not have/i)).toBeInTheDocument();
+    expect(dialog.queryByRole('button', { name: 'Save role' })).toBeNull();
+    expect(dialog.getByLabelText('Name')).toBeDisabled();
     dialog.getAllByRole('checkbox').forEach((box) => expect(box).toBeDisabled());
   });
 
   it('explains a name clash', async () => {
     world.fail['POST /roles'] = { status: 409, code: 'role_name_taken' };
     const { user } = renderApp('/team');
-    await screen.findByRole('table', { name: 'Elenco dei ruoli' });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Nuovo ruolo' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Nuovo ruolo' }));
+    await screen.findByRole('table', { name: 'Role list' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New role' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'New role' }));
     const dialog = within(screen.getByRole('dialog'));
-    await user.type(dialog.getByLabelText('Nome'), 'custom');
-    await user.click(dialog.getByRole('button', { name: 'Crea il ruolo' }));
+    await user.type(dialog.getByLabelText('Name'), 'custom');
+    await user.click(dialog.getByRole('button', { name: 'Create role' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
-      'Esiste già un ruolo con questo nome.',
+      'A role with this name already exists.',
     );
   });
 
@@ -590,22 +590,22 @@ describe('Team: Ruoli', () => {
     install(ALL_PERMISSIONS);
     world.fail['PATCH /roles'] = { status: 422, code: 'admin_permissions_locked' };
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('tab', { name: 'Ruoli' }));
-    await openMenu(user, 'Azioni per il ruolo «admin»', 'Modifica');
+    await user.click(await screen.findByRole('tab', { name: 'Roles' }));
+    await openMenu(user, 'Actions for role “admin”', 'Edit');
     const dialog = within(screen.getByRole('dialog'));
-    await user.click(dialog.getByRole('button', { name: 'Salva il ruolo' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent(/deve mantenere i permessi/);
+    await user.click(dialog.getByRole('button', { name: 'Save role' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent(/must keep the permissions/);
   });
 
   it('deletes only an unused custom role, after a confirmation', async () => {
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Azioni per il ruolo «editor»' }));
-    expect(screen.getByRole('menuitem', { name: 'Elimina' })).toBeDisabled();
+    await user.click(await screen.findByRole('button', { name: 'Actions for role “editor”' }));
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeDisabled();
     await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: 'Azioni per il ruolo «custom»' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
-    const confirm = within(screen.getByRole('dialog', { name: 'Eliminare il ruolo «custom»?' }));
-    await user.click(confirm.getByRole('button', { name: 'Elimina' }));
+    await user.click(screen.getByRole('button', { name: 'Actions for role “custom”' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const confirm = within(screen.getByRole('dialog', { name: 'Delete the role “custom”?' }));
+    await user.click(confirm.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(callsTo('DELETE', `/roles/${CUSTOM_ID}`)).toHaveLength(1));
     await waitFor(() => expect(screen.queryByText('Ruolo di prova')).toBeNull());
   });
@@ -613,11 +613,11 @@ describe('Team: Ruoli', () => {
   it('explains a refused deletion', async () => {
     world.fail['DELETE /roles'] = { status: 409, code: 'role_in_use' };
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Azioni per il ruolo «custom»' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
+    await user.click(await screen.findByRole('button', { name: 'Actions for role “custom”' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
     const confirm = within(screen.getByRole('dialog'));
-    await user.click(confirm.getByRole('button', { name: 'Elimina' }));
-    expect(await confirm.findByRole('alert')).toHaveTextContent(/assegnato a dei membri/);
+    await user.click(confirm.getByRole('button', { name: 'Delete' }));
+    expect(await confirm.findByRole('alert')).toHaveTextContent(/assigned to members/i);
   });
 });
 
@@ -625,30 +625,30 @@ describe('Team: Sicurezza', () => {
   it('reads the policy, saves it and shows the saved value', async () => {
     install(['settings.manage']);
     const { user } = renderApp('/team');
-    const toggle = await screen.findByRole('switch', { name: /Richiedi la MFA a tutti/ });
+    const toggle = await screen.findByRole('switch', { name: /Require MFA for all/ });
     expect(toggle).not.toBeChecked();
     await user.click(toggle);
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
-    await screen.findByText('Impostazioni salvate.');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Settings saved.');
     expect(callsTo('PUT', '/settings/security')[0]?.body).toEqual({ mfa_required_for_all: true });
     expect(world.mfaAll).toBe(true);
-    expect(screen.getByRole('switch', { name: /Richiedi la MFA a tutti/ })).toBeChecked();
+    expect(screen.getByRole('switch', { name: /Require MFA for all/ })).toBeChecked();
   });
 
   it('shows the stored value when it is already on', async () => {
     install(['settings.manage'], { mfaAll: true });
     renderApp('/team');
-    expect(await screen.findByRole('switch', { name: /Richiedi la MFA a tutti/ })).toBeChecked();
+    expect(await screen.findByRole('switch', { name: /Require MFA for all/ })).toBeChecked();
   });
 
   it('explains a refusal', async () => {
     install(['settings.manage']);
     world.fail['PUT security'] = { status: 403, code: 'permission_denied' };
     const { user } = renderApp('/team');
-    await screen.findByRole('switch', { name: /Richiedi la MFA a tutti/ });
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
+    await screen.findByRole('switch', { name: /Require MFA for all/ });
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Non hai i permessi per questa azione.',
+      'You do not have permission for this action.',
     );
   });
 });
@@ -671,7 +671,7 @@ describe('Team: Registro attività', () => {
       event(2, { actor_id: null, actor_username: null, details: {} }),
     ];
     renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Eventi del registro attività' });
+    const table = await screen.findByRole('table', { name: 'Audit log events' });
     const rows = within(table).getAllByRole('row');
     expect(rows[1]).toHaveTextContent('alice');
     expect(rows[1]).toHaveTextContent('provider.updated');
@@ -683,34 +683,31 @@ describe('Team: Registro attività', () => {
     expect(table.querySelector('script')).toBeNull();
     expect(table.querySelector('img')).toBeNull();
     expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
-    expect(rows[2]).toHaveTextContent('sistema');
+    expect(rows[2]).toHaveTextContent('system');
     expect(rows[2]).toHaveTextContent('—');
   });
 
   it('tags the rows done through an API key, in the row and in its details', async () => {
     world.audit = [event(1, { api_key_public_id: 'ab12cd34', details: {} }), event(2)];
     renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Eventi del registro attività' });
+    const table = await screen.findByRole('table', { name: 'Audit log events' });
     const rows = within(table).getAllByRole('row');
-    expect(within(rows[1]!).getByText('chiave ab12cd34')).toBeInTheDocument();
-    expect(within(rows[1]!).getByText('Fatto con la chiave API ab12cd34')).toBeInTheDocument();
-    expect(rows[2]).not.toHaveTextContent(/chiave/i);
+    expect(within(rows[1]!).getByText('key ab12cd34')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('Done with API key ab12cd34')).toBeInTheDocument();
+    expect(rows[2]).not.toHaveTextContent(/key/i);
   });
 
   it('filters by actor, action, target type and date range through the filter bar, then resets', async () => {
     const { user } = renderApp('/team');
-    await screen.findByRole('table', { name: 'Eventi del registro attività' });
-    await user.type(
-      screen.getByRole('searchbox', { name: 'Autore (nome utente)' }),
-      'alice{Enter}',
-    );
-    await user.click(screen.getByRole('button', { name: 'Filtri · 1' }));
-    const filters = within(await screen.findByRole('dialog', { name: 'Filtri di ricerca' }));
-    await waitFor(() => expect(filters.getByLabelText('Azione')).toBeEnabled());
-    await chooseOption(user, filters.getByLabelText('Azione'), 'user.created');
-    await chooseOption(user, filters.getByLabelText('Tipo di destinazione'), 'user');
-    await user.type(filters.getByLabelText('Dal'), '2026-12-01');
-    await user.type(filters.getByLabelText('Al'), '2026-12-20');
+    await screen.findByRole('table', { name: 'Audit log events' });
+    await user.type(screen.getByRole('searchbox', { name: 'Author (username)' }), 'alice{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Filters · 1' }));
+    const filters = within(await screen.findByRole('dialog', { name: 'Search filters' }));
+    await waitFor(() => expect(filters.getByLabelText('Action')).toBeEnabled());
+    await chooseOption(user, filters.getByLabelText('Action'), 'user.created');
+    await chooseOption(user, filters.getByLabelText('Target type'), 'user');
+    await user.type(filters.getByLabelText('From'), '2026-12-01');
+    await user.type(filters.getByLabelText('To'), '2026-12-20');
 
     await waitFor(() => {
       const last = callsTo('GET', '/audit').pop()!;
@@ -727,38 +724,36 @@ describe('Team: Registro attività', () => {
     });
 
     // A chip removes one filter.
-    await user.click(
-      screen.getByRole('button', { name: 'Rimuovi il filtro Azione: user.created' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Remove filter Action: user.created' }));
     await waitFor(() => expect(callsTo('GET', '/audit').pop()!.query['action']).toBeUndefined());
 
-    await user.click(screen.getByRole('button', { name: 'Azzera i filtri' }));
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
     await waitFor(() => {
       const last = callsTo('GET', '/audit').pop()!;
       expect(last.query['actor']).toBeUndefined();
       expect(last.query['target_type']).toBeUndefined();
     });
-    expect(screen.getByRole('searchbox', { name: 'Autore (nome utente)' })).toHaveValue('');
+    expect(screen.getByRole('searchbox', { name: 'Author (username)' })).toHaveValue('');
   });
 
   it('refuses an inverted date range without asking the server', async () => {
     const { user } = renderApp('/team');
-    await screen.findByRole('table', { name: 'Eventi del registro attività' });
-    await user.click(screen.getByRole('button', { name: 'Filtri' }));
-    const filters = within(await screen.findByRole('dialog', { name: 'Filtri di ricerca' }));
-    await user.type(filters.getByLabelText('Dal'), '2026-12-20');
+    await screen.findByRole('table', { name: 'Audit log events' });
+    await user.click(screen.getByRole('button', { name: 'Filters' }));
+    const filters = within(await screen.findByRole('dialog', { name: 'Search filters' }));
+    await user.type(filters.getByLabelText('From'), '2026-12-20');
     const before = callsTo('GET', '/audit').length;
-    await user.type(filters.getByLabelText('Al'), '2026-12-01');
-    expect(await screen.findByText('La data iniziale è dopo quella finale.')).toBeInTheDocument();
+    await user.type(filters.getByLabelText('To'), '2026-12-01');
+    expect(await screen.findByText('The start date is after the end date.')).toBeInTheDocument();
     expect(callsTo('GET', '/audit').length).toBe(before);
   });
 
   it('pages through the events', async () => {
     world.audit = Array.from({ length: 30 }, (_, i) => event(i + 1, { target_id: `t-${i + 1}` }));
     const { user } = renderApp('/team');
-    await screen.findByText('1–25 di 30');
-    await user.click(screen.getByRole('button', { name: 'Pagina successiva' }));
-    await screen.findByText('26–30 di 30');
+    await screen.findByText('1–25 of 30');
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    await screen.findByText('26–30 of 30');
     expect(callsTo('GET', '/audit').pop()?.query['offset']).toBe('25');
     expect(screen.getAllByRole('row')).toHaveLength(6);
   });
@@ -770,16 +765,16 @@ describe('Team: Registro attività', () => {
       ),
     );
     const { user } = renderApp('/team');
-    expect(await screen.findByText(/L’elenco delle azioni non è disponibile/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Filtri' }));
-    expect(await screen.findByLabelText('Azione')).toBeDisabled();
-    expect(screen.getByRole('table', { name: 'Eventi del registro attività' })).toBeInTheDocument();
+    expect(await screen.findByText(/The list of actions is not available/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Filters' }));
+    expect(await screen.findByLabelText('Action')).toBeDisabled();
+    expect(screen.getByRole('table', { name: 'Audit log events' })).toBeInTheDocument();
   });
 
   it('shows an empty result in words', async () => {
     world.audit = [];
     renderApp('/team');
-    expect(await screen.findByText('Nessun evento corrisponde ai filtri.')).toBeInTheDocument();
+    expect(await screen.findByText('No event matches the filters.')).toBeInTheDocument();
   });
 });
 
@@ -787,63 +782,63 @@ describe('Team: context menus and detail', () => {
   it('opens the member menu with right click and Shift+F10, and runs an action', async () => {
     install(ALL_PERMISSIONS);
     const { user } = renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Elenco dei membri' });
+    const table = await screen.findByRole('table', { name: 'Member list' });
     const row = (await within(table).findByText('Bruno Verdi')).closest('tr')!;
 
     await user.pointer({ keys: '[MouseRight]', target: row });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul membro' });
+    const menu = await screen.findByRole('menu', { name: 'Member actions' });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['Cambia ruolo', 'Disattiva', 'Reimposta la password', 'Reimposta la MFA']);
+    ).toEqual(['Change role', 'Deactivate', 'Reset password', 'Reset MFA']);
     await user.keyboard('{Escape}');
 
     row.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    await user.click(await screen.findByRole('menuitem', { name: 'Cambia ruolo' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Change role' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('does not offer the member menu to a role without users.manage', async () => {
     install(['roles.manage']);
     renderApp('/team');
-    await screen.findByRole('tab', { name: 'Ruoli' });
-    expect(screen.queryByRole('table', { name: 'Elenco dei membri' })).not.toBeInTheDocument();
+    await screen.findByRole('tab', { name: 'Roles' });
+    expect(screen.queryByRole('table', { name: 'Member list' })).not.toBeInTheDocument();
   });
 
   it('shows the detail card and the permissions of the role of the selected member', async () => {
     install(ALL_PERMISSIONS);
     const { user } = renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Elenco dei membri' });
+    const table = await screen.findByRole('table', { name: 'Member list' });
     await user.click((await within(table).findByText('Bruno Verdi')).closest('tr')!);
-    const card = await screen.findByRole('region', { name: 'Dettaglio del membro' });
+    const card = await screen.findByRole('region', { name: 'Member detail' });
     expect(within(card).getByRole('heading', { name: 'Bruno Verdi' })).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Cambia ruolo' })).toBeEnabled();
-    expect(screen.getByRole('heading', { name: /^Permessi di «/ })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Change role' })).toBeEnabled();
+    expect(screen.getByRole('heading', { name: /^Permissions of “/ })).toBeInTheDocument();
   });
 
   it('opens the role menu with right click and keeps delete disabled for a role in use', async () => {
     install(ALL_PERMISSIONS);
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('tab', { name: 'Ruoli' }));
-    const table = await screen.findByRole('table', { name: 'Elenco dei ruoli' });
+    await user.click(await screen.findByRole('tab', { name: 'Roles' }));
+    const table = await screen.findByRole('table', { name: 'Role list' });
     const row = (await within(table).findByText('editor')).closest('tr')!;
     await user.pointer({ keys: '[MouseRight]', target: row });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul ruolo' });
-    expect(within(menu).getByRole('menuitem', { name: 'Elimina' })).toBeDisabled();
-    expect(within(menu).getByRole('menuitem', { name: 'Modifica' })).toBeEnabled();
+    const menu = await screen.findByRole('menu', { name: 'Role actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Delete' })).toBeDisabled();
+    expect(within(menu).getByRole('menuitem', { name: 'Edit' })).toBeEnabled();
   });
 
   it('filters the audit log by the actor of a row from its context menu', async () => {
     install(['audit.read']);
     world.audit = [event(1, {})];
     const { user } = renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Eventi del registro attività' });
+    const table = await screen.findByRole('table', { name: 'Audit log events' });
     await user.pointer({ keys: '[MouseRight]', target: within(table).getAllByRole('row')[1]! });
-    await user.click(await screen.findByRole('menuitem', { name: 'Filtra per questo autore' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Filter by this author' }));
     await waitFor(() => expect(callsTo('GET', '/audit').pop()!.query['actor']).toBe('alice'));
-    expect(screen.getByRole('button', { name: /Rimuovi il filtro Autore/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Remove filter Author/ })).toBeInTheDocument();
   });
 });
 
@@ -859,8 +854,8 @@ describe('Team: team work permissions', () => {
         onChange={() => {}}
       />,
     );
-    expect(screen.getByRole('group', { name: 'Commenti' })).toBeInTheDocument();
-    expect(screen.getByRole('group', { name: 'Modelli di sessione' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Comments' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Session templates' })).toBeInTheDocument();
     expect(screen.getAllByRole('checkbox')).toHaveLength(4);
     expect(screen.queryByText('english')).not.toBeInTheDocument();
   });
@@ -904,32 +899,32 @@ describe('Team: deleting a user', () => {
   }
 
   const openDialog = async (user: User_) => {
-    await openMenu(user, 'Azioni per Bruno Verdi', 'Elimina utente');
-    return within(await screen.findByRole('dialog', { name: 'Eliminare Bruno Verdi?' }));
+    await openMenu(user, 'Actions for Bruno Verdi', 'Delete user');
+    return within(await screen.findByRole('dialog', { name: 'Delete Bruno Verdi?' }));
   };
 
   it('is not offered without users.delete', async () => {
     install(ALL_PERMISSIONS);
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('button', { name: 'Azioni per Bruno Verdi' }));
-    expect(screen.queryByRole('menuitem', { name: 'Elimina utente' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'Actions for Bruno Verdi' }));
+    expect(screen.queryByRole('menuitem', { name: 'Delete user' })).toBeNull();
   });
 
   it('is on the right-click menu and in the detail, never for oneself', async () => {
     install(WITH_DELETE);
     serveDeletion();
     const { user } = renderApp('/team');
-    const table = await screen.findByRole('table', { name: 'Elenco dei membri' });
+    const table = await screen.findByRole('table', { name: 'Member list' });
     fireEvent.contextMenu(within(table).getByText('Bruno Verdi'));
-    expect(screen.getByRole('menuitem', { name: 'Elimina utente' })).toBeEnabled();
+    expect(screen.getByRole('menuitem', { name: 'Delete user' })).toBeEnabled();
     await user.keyboard('{Escape}');
 
     await user.click(within(table).getByText('Bruno Verdi'));
-    const detail = screen.getByRole('region', { name: 'Dettaglio del membro' });
-    expect(within(detail).getByRole('button', { name: 'Elimina utente' })).toBeEnabled();
+    const detail = screen.getByRole('region', { name: 'Member detail' });
+    expect(within(detail).getByRole('button', { name: 'Delete user' })).toBeEnabled();
 
     await user.click(within(table).getByText('alice'));
-    expect(screen.getByRole('button', { name: 'Elimina utente' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete user' })).toBeDisabled();
   });
 
   it('shows what stays with counts, states what is destroyed without any, and deletes', async () => {
@@ -937,20 +932,20 @@ describe('Team: deleting a user', () => {
     serveDeletion();
     const { user } = renderApp('/team');
     const dialog = await openDialog(user);
-    await dialog.findByText('Documenti condivisi');
+    await dialog.findByText('Shared documents');
     const node = screen.getByRole('dialog');
-    expect(node).toHaveTextContent('con il nome «Utente eliminato»');
-    expect(node).toHaveTextContent(/Documenti condivisi\s*4/);
-    expect(node).toHaveTextContent(/Sessioni condivise\s*2/);
-    expect(node).toHaveTextContent(/Modelli di sessione condivisi\s*1/);
-    expect(node).toHaveTextContent(/Commenti\s*7/);
-    const destroyed = dialog.getByText(/I documenti personali, le sessioni private/);
-    expect(destroyed).toHaveTextContent('per sempre e non si possono recuperare');
+    expect(node).toHaveTextContent('under the name “Deleted user”');
+    expect(node).toHaveTextContent(/Shared documents\s*4/);
+    expect(node).toHaveTextContent(/Shared sessions\s*2/);
+    expect(node).toHaveTextContent(/Shared session templates\s*1/);
+    expect(node).toHaveTextContent(/Comments\s*7/);
+    const destroyed = dialog.getByText(/Personal documents, private sessions/);
+    expect(destroyed).toHaveTextContent('for good and cannot be recovered');
     expect(destroyed.textContent).not.toMatch(/\d/);
 
-    const confirm = dialog.getByRole('button', { name: 'Elimina per sempre' });
+    const confirm = dialog.getByRole('button', { name: 'Delete for good' });
     expect(confirm).toBeDisabled();
-    await user.type(dialog.getByLabelText('La tua password attuale'), 'pw-di-prova');
+    await user.type(dialog.getByLabelText('Your current password'), 'pw-di-prova');
     await user.click(confirm);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(deletions).toEqual([{ current_password: 'pw-di-prova' }]);
@@ -965,18 +960,18 @@ describe('Team: deleting a user', () => {
     );
     const { user } = renderApp('/team');
     const dialog = await openDialog(user);
-    const code = await dialog.findByLabelText('Il tuo codice di verifica');
-    expect(dialog.queryByLabelText('La tua password attuale')).toBeNull();
+    const code = await dialog.findByLabelText('Your verification code');
+    expect(dialog.queryByLabelText('Your current password')).toBeNull();
     await user.type(code, '123 456');
-    await user.click(dialog.getByRole('button', { name: 'Elimina per sempre' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete for good' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
-      'L’account è già stato chiuso, ma una sua risposta è ancora in corso: ripeti l’eliminazione tra qualche istante.',
+      'The account is already closed, but one of its answers is still in progress: repeat the deletion in a few moments.',
     );
     expect(deletions).toEqual([{ mfa_code: '123456' }]);
     // A used code is not sent again: a new one is typed before repeating.
     expect(code).toHaveValue('');
     await user.type(code, '654321');
-    expect(dialog.getByRole('button', { name: 'Elimina per sempre' })).toBeEnabled();
+    expect(dialog.getByRole('button', { name: 'Delete for good' })).toBeEnabled();
   });
 
   it('names the permission in the role matrix', () => {
@@ -990,8 +985,8 @@ describe('Team: deleting a user', () => {
       />,
     );
     expect(
-      screen.getByRole('checkbox', { name: /Eliminare definitivamente gli utenti/ }),
-    ).toHaveAccessibleDescription(/richiede anche users\.manage/);
+      screen.getByRole('checkbox', { name: /Permanently delete users/ }),
+    ).toHaveAccessibleDescription(/also requires users\.manage/);
   });
 });
 
@@ -1012,15 +1007,15 @@ describe('Team: users.delete needs users.manage', () => {
       ),
     );
     const { user } = renderApp('/team');
-    await user.click(await screen.findByRole('tab', { name: 'Ruoli' }));
-    await screen.findByRole('table', { name: 'Elenco dei ruoli' });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Nuovo ruolo' })).toBeEnabled());
-    await user.click(screen.getByRole('button', { name: 'Nuovo ruolo' }));
+    await user.click(await screen.findByRole('tab', { name: 'Roles' }));
+    await screen.findByRole('table', { name: 'Role list' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New role' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'New role' }));
     const dialog = within(screen.getByRole('dialog'));
-    await user.type(dialog.getByLabelText('Nome'), 'pulizia');
-    await user.click(dialog.getByRole('button', { name: 'Crea il ruolo' }));
+    await user.type(dialog.getByLabelText('Name'), 'pulizia');
+    await user.click(dialog.getByRole('button', { name: 'Create role' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
-      'Per eliminare gli utenti il ruolo deve anche poterli gestire',
+      'To delete users the role must also be able to manage them',
     );
   });
 });

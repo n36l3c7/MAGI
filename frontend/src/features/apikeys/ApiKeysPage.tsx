@@ -21,7 +21,7 @@ import { allowedScopes, keysErrorText, keyStatus } from './keyModel';
 import { KeysTable } from './KeysTable';
 import { RevokeKeyDialog } from './RevokeKeyDialog';
 
-/** `/profilo/chiavi`: the signed-in user's own API keys. */
+/** `/profile/keys`: the signed-in user's own API keys. */
 export function ApiKeysPage() {
   const me = useMe();
   const client = useQueryClient();

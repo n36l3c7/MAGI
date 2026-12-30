@@ -47,7 +47,7 @@ export function makeMessage(overrides: Partial<Message> = {}): Message {
     seq: 1,
     role: 'user',
     author_deleted: false,
-    content: 'Domanda',
+    content: 'Question',
     status: 'complete',
     provider: null,
     model: null,
@@ -440,7 +440,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       const name =
         existing?.display_name ??
         backend.candidates.find((c) => c.id === params['user'])?.display_name ??
-        'Sconosciuto';
+        'Unknown';
       const member: SessionMember = {
         user_id: String(params['user']),
         display_name: name,

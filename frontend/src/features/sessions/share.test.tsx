@@ -14,8 +14,8 @@ import { chooseOption } from '../../test/select';
 
 const freshMessages = () => ({
   s1: [
-    makeMessage({ id: 'u1', seq: 1, content: 'Domanda' }),
-    makeMessage({ id: 'a1', seq: 2, role: 'assistant', content: 'Risposta' }),
+    makeMessage({ id: 'u1', seq: 1, content: 'Question' }),
+    makeMessage({ id: 'a1', seq: 2, role: 'assistant', content: 'Answer' }),
   ],
 });
 
@@ -33,31 +33,31 @@ describe('read-only mode', () => {
   });
 
   it('shows who shared it and offers no composer, rename, share or model change', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: shared() });
-    expect(await screen.findByText('Condivisa da Bruno Verdi')).toBeInTheDocument();
-    expect(screen.getByText('Sola lettura')).toBeInTheDocument();
-    expect(screen.queryByLabelText('La tua domanda')).not.toBeInTheDocument();
+    const { user } = renderSessions('/sessions/s1', { backend: shared() });
+    expect(await screen.findByText('Shared by Bruno Verdi')).toBeInTheDocument();
+    expect(screen.getByText('Read only')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Your question')).not.toBeInTheDocument();
     // Rename, change model, save, archive and delete live in the overflow menu: not offered.
     // Export and print are everyone's.
-    await user.click(screen.getByRole('button', { name: 'Altre azioni' }));
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Fissa',
-      'Etichette…',
-      'Esporta…',
-      'Stampa / PDF',
+      'Pin',
+      'Labels…',
+      'Export…',
+      'Print / PDF',
     ]);
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('button', { name: 'Condividi' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cambia modello' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Share' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Change model' })).not.toBeInTheDocument();
     // Reading goes on: the answer and its context are available.
-    expect(await screen.findByText('Risposta')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Contesto' })).toBeInTheDocument();
+    expect(await screen.findByText('Answer')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Context' })).toBeInTheDocument();
   });
 });
 
 /** Opens the overflow menu of the top bar and picks a row. */
 async function pickFromMenu(user: ReturnType<typeof renderSessions>['user'], item: string) {
-  await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
+  await user.click(await screen.findByRole('button', { name: 'More actions' }));
   await user.click(await screen.findByRole('menuitem', { name: item }));
 }
 
@@ -68,41 +68,41 @@ describe('save as research', () => {
   ];
 
   async function openDialog(user: ReturnType<typeof renderSessions>['user']) {
-    await pickFromMenu(user, 'Salva come ricerca');
-    const dialog = await screen.findByRole('dialog', { name: 'Salva come ricerca' });
-    await chooseOption(user, await within(dialog).findByLabelText('Collezione'), 'c1');
+    await pickFromMenu(user, 'Save as research');
+    const dialog = await screen.findByRole('dialog', { name: 'Save as research' });
+    await chooseOption(user, await within(dialog).findByLabelText('Collection'), 'c1');
     return dialog;
   }
 
   it('is explicit: nothing is saved until the user confirms, then offers a link to Resources', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
+    const { user, backend } = renderSessions('/sessions/s1', {
       backend: { messages: freshMessages(), collections },
     });
     const dialog = await openDialog(user);
     expect(backend.calls.some((c) => c.path.endsWith('save-as-document'))).toBe(false);
-    await user.click(within(dialog).getByRole('button', { name: 'Salva il documento' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save document' }));
     expect(
-      await within(dialog).findByText('Documento «Analisi del phishing» creato.'),
+      await within(dialog).findByText('Document “Analisi del phishing” created.'),
     ).toBeInTheDocument();
     expect(backend.calls.find((c) => c.path.endsWith('save-as-document'))?.body).toEqual({
       title: 'Analisi del phishing',
       collection_id: 'c1',
     });
-    expect(within(dialog).getByRole('link', { name: 'Apri in Risorse' })).toHaveAttribute(
+    expect(within(dialog).getByRole('link', { name: 'Open in Resources' })).toHaveAttribute(
       'href',
-      '/risorse/documenti/new-doc',
+      '/resources/documents/new-doc',
     );
   });
 
   it.each([
-    [409, 'session_empty', /non ha ancora risposte complete/],
-    [409, 'sources_no_longer_available', /non sono più disponibili/],
-    [409, 'collection_too_open', /Nessun provider ammesso dalle fonti/],
-    [422, 'transcript_too_large', /troppo lunga per essere salvata/],
-    [409, 'collection_archived', /collezione è archiviata/],
-    [403, 'permission_denied', /Non hai i permessi/],
+    [409, 'session_empty', /no complete answers to save yet/],
+    [409, 'sources_no_longer_available', /no longer available/],
+    [409, 'collection_too_open', /No provider allowed by the session sources/],
+    [422, 'transcript_too_large', /too long to be saved/],
+    [409, 'collection_archived', /collection is archived/],
+    [403, 'permission_denied', /You do not have permission/],
   ])('explains the refusal %i %s', async (status, code, pattern) => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: { messages: freshMessages(), collections },
     });
     server.use(
@@ -111,26 +111,26 @@ describe('save as research', () => {
       ),
     );
     const dialog = await openDialog(user);
-    await user.click(within(dialog).getByRole('button', { name: 'Salva il documento' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save document' }));
     expect(await within(dialog).findByText(pattern)).toBeInTheDocument();
     // The dialog stays open so the user can pick another collection.
-    expect(within(dialog).getByLabelText('Collezione')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Collection')).toBeInTheDocument();
   });
 
   it('is hidden without the permission to create documents', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: { messages: freshMessages() },
       permissions: ['sessions.use'],
     });
-    await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-    expect(await screen.findByRole('menuitem', { name: 'Rinomina' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Salva come ricerca' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'More actions' }));
+    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Save as research' })).not.toBeInTheDocument();
   });
 });
 
 describe('model change', () => {
   it('validates the new model on the server and shows the refusal in the dialog', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
+    const { user, backend } = renderSessions('/sessions/s1', {
       backend: {
         messages: freshMessages(),
         providers: [{ ...ALL_PROVIDER('claude', 'Claude') }],
@@ -142,9 +142,9 @@ describe('model change', () => {
         },
       },
     });
-    await pickFromMenu(user, 'Cambia modello');
-    const dialog = await screen.findByRole('dialog', { name: 'Cambia il modello della sessione' });
-    const model = await within(dialog).findByLabelText('Modello');
+    await pickFromMenu(user, 'Change model');
+    const dialog = await screen.findByRole('dialog', { name: 'Change the session model' });
+    const model = await within(dialog).findByLabelText('Model');
     await chooseOption(user, model, 'claude-other');
 
     server.use(
@@ -152,24 +152,24 @@ describe('model change', () => {
         HttpResponse.json(errorBody('unknown_model'), { status: 422 }),
       ),
     );
-    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
-    expect(await within(dialog).findByText(/non è offerto dal provider/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText(/is not offered by the provider/)).toBeInTheDocument();
 
     server.use(
       http.patch('/api/v1/sessions/s1', () =>
         HttpResponse.json(errorBody('invalid_model'), { status: 422 }),
       ),
     );
-    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
-    expect(await within(dialog).findByText(/non è accettabile/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText(/is not accepted/)).toBeInTheDocument();
 
     server.use(
       http.patch('/api/v1/sessions/s1', () =>
         HttpResponse.json(errorBody('provider_unavailable'), { status: 502 }),
       ),
     );
-    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
-    expect(await within(dialog).findByText(/Il provider non è disponibile/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByText(/The provider is not available/)).toBeInTheDocument();
 
     server.use(
       http.patch('/api/v1/sessions/s1', async ({ request }) => {
@@ -178,23 +178,23 @@ describe('model change', () => {
         return HttpResponse.json(backend.sessions[0]);
       }),
     );
-    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(
-        screen.queryByRole('dialog', { name: 'Cambia il modello della sessione' }),
+        screen.queryByRole('dialog', { name: 'Change the session model' }),
       ).not.toBeInTheDocument(),
     );
     expect((await screen.findAllByText('claude · claude-other')).length).toBeGreaterThan(0);
   });
 
   it('renames inline from the header', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: { messages: freshMessages() } });
-    await pickFromMenu(user, 'Rinomina');
-    const dialog = await screen.findByRole('dialog', { name: 'Rinomina la sessione' });
-    const field = within(dialog).getByLabelText('Titolo');
+    const { user } = renderSessions('/sessions/s1', { backend: { messages: freshMessages() } });
+    await pickFromMenu(user, 'Rename');
+    const dialog = await screen.findByRole('dialog', { name: 'Rename session' });
+    const field = within(dialog).getByLabelText('Title');
     await user.clear(field);
     await user.type(field, 'Nuovo titolo');
-    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(
       await screen.findByRole('heading', { name: 'Nuovo titolo', level: 1 }),
     ).toBeInTheDocument();

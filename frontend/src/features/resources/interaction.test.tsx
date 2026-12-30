@@ -19,54 +19,54 @@ describe('document row menu', () => {
     const row = await rowOf('Runbook ransomware');
 
     await user.pointer({ keys: '[MouseRight]', target: row });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul documento' });
+    const menu = await screen.findByRole('menu', { name: 'Document actions' });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
     ).toEqual([
-      'ApriInvio',
-      'Versioni',
-      'Esporta in Markdown',
-      'Stampa / PDF',
-      'Modifica il testoE',
-      'Modifica metadati',
-      'Sposta in collezione…',
-      'Sposta in…',
-      'Segna come rivisto',
-      'Sposta nel cestinoCanc',
+      'OpenEnter',
+      'Versions',
+      'Export to Markdown',
+      'Print / PDF',
+      'Edit textE',
+      'Edit metadata',
+      'Move to collection…',
+      'Move to…',
+      'Mark as reviewed',
+      'Move to trashDel',
     ]);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
 
     row.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    await user.click(await screen.findByRole('menuitem', { name: 'Versioni' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Versions' }));
     await waitFor(() =>
       expect(router.state.location.pathname + router.state.location.search).toBe(
-        `/risorse/documenti/${D_RUNBOOK}?tab=versions`,
+        `/resources/documents/${D_RUNBOOK}?tab=versions`,
       ),
     );
   });
 
   it('hides edit and trash actions from a reader', async () => {
-    const { user } = renderResources('/risorse', READER_ONLY);
+    const { user } = renderResources('/resources', READER_ONLY);
     await user.pointer({ keys: '[MouseRight]', target: await rowOf('Guida EDR') });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul documento' });
+    const menu = await screen.findByRole('menu', { name: 'Document actions' });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['ApriInvio', 'Versioni', 'Esporta in Markdown', 'Stampa / PDF']);
+    ).toEqual(['OpenEnter', 'Versions', 'Export to Markdown', 'Print / PDF']);
   });
 
   it('asks for confirmation before moving to the trash from the menu', async () => {
     const { user, state } = renderResources();
     await user.pointer({ keys: '[MouseRight]', target: await rowOf('Runbook ransomware') });
-    await user.click(await screen.findByRole('menuitem', { name: /^Sposta nel cestino/ }));
-    const dialog = await screen.findByRole('dialog', { name: 'Eliminare il documento?' });
+    await user.click(await screen.findByRole('menuitem', { name: /^Move to trash/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete the document?' });
     expect(state.documents.find((d) => d.id === D_RUNBOOK)!.deleted_at).toBeNull();
-    await user.click(within(dialog).getByRole('button', { name: 'Elimina' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() =>
       expect(state.documents.find((d) => d.id === D_RUNBOOK)!.deleted_at).not.toBeNull(),
     );
@@ -79,7 +79,7 @@ describe('document row menu', () => {
     await user.keyboard('e');
     await waitFor(() =>
       expect(router.state.location.pathname + router.state.location.search).toBe(
-        `/risorse/documenti/${D_EDR}?tab=edit`,
+        `/resources/documents/${D_EDR}?tab=edit`,
       ),
     );
   });
@@ -89,9 +89,9 @@ describe('document row menu', () => {
     const row = await rowOf('Guida EDR');
     row.focus();
     await user.keyboard('{Delete}');
-    const dialog = await screen.findByRole('dialog', { name: 'Eliminare il documento?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Delete the document?' });
     expect(state.documents.find((d) => d.id === D_EDR)!.deleted_at).toBeNull();
-    await user.click(within(dialog).getByRole('button', { name: 'Annulla' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(state.documents.find((d) => d.id === D_EDR)!.deleted_at).toBeNull();
   });
 });
@@ -100,17 +100,17 @@ describe('filters', () => {
   it('shows active filters as chips and removes one from its chip', async () => {
     const { user, router } = renderResources();
     await screen.findByText('Runbook ransomware');
-    await user.click(screen.getByRole('button', { name: 'Filtri' }));
-    const filters = within(await screen.findByRole('dialog', { name: 'Filtri di ricerca' }));
+    await user.click(screen.getByRole('button', { name: 'Filters' }));
+    const filters = within(await screen.findByRole('dialog', { name: 'Search filters' }));
     await chooseOption(user, filters.getByLabelText('TLP'), 'green');
-    await chooseOption(user, filters.getByLabelText('Visibilità'), 'shared');
+    await chooseOption(user, filters.getByLabelText('Visibility'), 'shared');
     await waitFor(() => expect(router.state.location.search).toContain('tlp=green'));
 
-    const chips = screen.getByRole('list', { name: 'Filtri attivi' });
+    const chips = screen.getByRole('list', { name: 'Active filters' });
     expect(within(chips).getByText('TLP: TLP:GREEN')).toBeInTheDocument();
-    expect(within(chips).getByText('Visibilità: Condiviso')).toBeInTheDocument();
+    expect(within(chips).getByText('Visibility: Shared')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Rimuovi il filtro TLP: TLP:GREEN' }));
+    await user.click(screen.getByRole('button', { name: 'Remove filter TLP: TLP:GREEN' }));
     await waitFor(() => expect(router.state.location.search).not.toContain('tlp='));
     expect(router.state.location.search).toContain('vis=shared');
   });
@@ -118,37 +118,35 @@ describe('filters', () => {
 
 describe('collections in the sidebar', () => {
   it('lists them with the current one highlighted, the trash and the counts', async () => {
-    renderResources(`/risorse?c=${C1}`);
-    const nav = await screen.findByRole('navigation', { name: 'Collezioni' });
+    renderResources(`/resources?c=${C1}`);
+    const nav = await screen.findByRole('navigation', { name: 'Collections' });
     const current = await within(nav).findByRole('link', { name: /Incident response/ });
     expect(current).toHaveAttribute('aria-current', 'page');
-    expect(within(nav).getByRole('link', { name: /Tutti i documenti/ })).not.toHaveAttribute(
+    expect(within(nav).getByRole('link', { name: /All documents/ })).not.toHaveAttribute(
       'aria-current',
     );
-    expect(within(nav).getByRole('link', { name: 'Cestino' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: 'Trash' })).toBeInTheDocument();
   });
 
   it('opens the collection menu for a manager and hides it from others', async () => {
-    const { user, unmount } = renderResources('/risorse', MANAGER_PERMISSIONS);
-    const nav = await screen.findByRole('navigation', { name: 'Collezioni' });
+    const { user, unmount } = renderResources('/resources', MANAGER_PERMISSIONS);
+    const nav = await screen.findByRole('navigation', { name: 'Collections' });
     await user.pointer({
       keys: '[MouseRight]',
       target: await within(nav).findByRole('link', { name: /Incident response/ }),
     });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla collezione' });
+    const menu = await screen.findByRole('menu', { name: 'Collection actions' });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['Modifica', 'Archivia', 'Elimina']);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Modifica' }));
-    expect(
-      await screen.findByRole('dialog', { name: 'Modifica la collezione' }),
-    ).toBeInTheDocument();
+    ).toEqual(['Edit', 'Archive', 'Delete']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Edit' }));
+    expect(await screen.findByRole('dialog', { name: 'Edit collection' })).toBeInTheDocument();
     unmount();
 
-    const other = renderResources('/risorse');
-    const nav2 = await screen.findByRole('navigation', { name: 'Collezioni' });
+    const other = renderResources('/resources');
+    const nav2 = await screen.findByRole('navigation', { name: 'Collections' });
     await other.user.pointer({
       keys: '[MouseRight]',
       target: await within(nav2).findByRole('link', { name: /Incident response/ }),
@@ -162,10 +160,12 @@ describe('palette', () => {
     const { user, router } = renderResources();
     await screen.findByText('Runbook ransomware');
     await user.keyboard('{Control>}k{/Control}');
-    await user.type(await screen.findByRole('combobox', { name: /Cerca un comando/ }), 'edr');
+    await user.type(await screen.findByRole('combobox', { name: /Search for a command/ }), 'edr');
     const option = await screen.findByRole('option', { name: /Guida EDR/ });
     await user.click(option);
-    await waitFor(() => expect(router.state.location.pathname).toBe(`/risorse/documenti/${D_EDR}`));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe(`/resources/documents/${D_EDR}`),
+    );
   });
 
   it('finds collections', async () => {
@@ -173,7 +173,7 @@ describe('palette', () => {
     await screen.findByText('Runbook ransomware');
     await user.keyboard('{Control>}k{/Control}');
     await user.type(
-      await screen.findByRole('combobox', { name: /Cerca un comando/ }),
+      await screen.findByRole('combobox', { name: /Search for a command/ }),
       'Tecnologie',
     );
     await user.click(await screen.findByRole('option', { name: /Tecnologie/ }));
@@ -183,11 +183,11 @@ describe('palette', () => {
 
 describe('version row menu', () => {
   it('views a version from the context menu', async () => {
-    const { user } = renderResources(`/risorse/documenti/${D_RUNBOOK}?tab=versions`);
-    const table = await screen.findByRole('table', { name: /Versioni/ });
+    const { user } = renderResources(`/resources/documents/${D_RUNBOOK}?tab=versions`);
+    const table = await screen.findByRole('table', { name: /versions/i });
     const row = within(table).getAllByRole('row')[1]!;
     await user.pointer({ keys: '[MouseRight]', target: row });
-    await user.click(await screen.findByRole('menuitem', { name: /^Visualizza/ }));
-    expect(await screen.findByRole('region', { name: /Versione/ })).toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: /^View/ }));
+    expect(await screen.findByRole('region', { name: /Version/ })).toBeInTheDocument();
   });
 });

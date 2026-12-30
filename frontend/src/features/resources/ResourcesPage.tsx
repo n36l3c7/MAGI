@@ -20,14 +20,14 @@ export function ResourcesPage() {
       <Routes>
         <Route element={<ExplorerLayout />}>
           <Route index element={<ExplorerPage />} />
-          <Route path="cestino" element={<TrashPage />} />
+          <Route path="trash" element={<TrashPage />} />
         </Route>
-        <Route path="politica-tlp" element={<TlpPolicyPage />} />
-        <Route path="revisioni" element={<ReviewsPage />} />
-        <Route path="revisioni/:id" element={<ReviewRequestPage />} />
-        <Route path="documenti/:id" element={<DocumentPage />} />
+        <Route path="tlp-policy" element={<TlpPolicyPage />} />
+        <Route path="reviews" element={<ReviewsPage />} />
+        <Route path="reviews/:id" element={<ReviewRequestPage />} />
+        <Route path="documents/:id" element={<DocumentPage />} />
         <Route
-          path="nuovo"
+          path="new"
           element={
             <PageLayout width="default">
               <NewDocumentPage />
@@ -35,7 +35,7 @@ export function ResourcesPage() {
           }
         />
         <Route
-          path="importa"
+          path="import"
           element={
             <PageLayout width="default">
               <ImportPage />

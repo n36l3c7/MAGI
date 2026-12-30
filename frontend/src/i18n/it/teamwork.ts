@@ -1,5 +1,8 @@
+import type { teamworkStrings as en } from '../en/teamwork';
+import type { Translation } from '../types';
+
 /** Strings of comments, sharing reviews, session templates and review dates. */
-export const teamworkStrings = {
+export const teamworkStrings: Translation<typeof en> = {
   comments: {
     tab: 'Commenti',
     openCount: '{count} discussioni aperte',
@@ -204,4 +207,4 @@ export const teamworkStrings = {
     intervalHint: 'Vuoto: nessuna scadenza automatica.',
     intervalInvalid: 'Scrivi un numero intero di giorni.',
   },
-} as const;
+};

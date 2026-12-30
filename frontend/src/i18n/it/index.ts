@@ -1,3 +1,4 @@
+import type { Strings } from '../en';
 import { apiKeysStrings } from './apikeys';
 import { exportStrings } from './exports';
 import { governanceStrings } from './governance';
@@ -16,7 +17,7 @@ import { teamworkStrings } from './teamwork';
 import { toolsStrings } from './tools';
 
 /** All user-visible strings, Italian. Technical names (MAGI, Casper, ...) stay as they are. */
-export const it = {
+export const it: Strings = {
   app: {
     name: 'MAGI',
     loading: 'Caricamento…',
@@ -271,6 +272,9 @@ export const it = {
         'Vengono mandate al modello con ogni tua domanda. Chi legge una sessione condivisa vede che c’erano, non il testo.',
       instructionsCount: '{count} / {max}',
       answersSaved: 'Preferenze salvate.',
+      interfaceLanguage: 'Lingua dell’interfaccia',
+      interfaceLanguageHint: 'Vale in questo browser. La pagina si ricarica.',
+      interfaceLanguages: { en: 'English', it: 'Italiano' },
       passwordSection: 'Password',
       mfaSection: 'Verifica in due passaggi',
       mfaEnabled: 'Attiva',
@@ -309,6 +313,4 @@ export const it = {
     },
   },
   fields: { invalid: 'Valore non valido.' },
-} as const;
-
-export type Strings = typeof it;
+};

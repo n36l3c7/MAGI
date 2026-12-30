@@ -12,7 +12,7 @@ interface Props {
 }
 
 /**
- * "Conoscenza del modello: sì/no": whether the model may answer from its own knowledge when
+ * "Model knowledge: yes/no": whether the model may answer from its own knowledge when
  * sources are missing (it always says so). A chip with a short explanation; the owner flips it.
  */
 export function KnowledgeChip({ value, onChange, pending, error }: Props) {

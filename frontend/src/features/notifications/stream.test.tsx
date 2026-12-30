@@ -156,7 +156,7 @@ describe('one stream per browser', () => {
 });
 
 const renderList = () =>
-  renderSessions('/sessioni', { backend: { sessions: [makeSession({ id: 's1' })] } });
+  renderSessions('/sessions', { backend: { sessions: [makeSession({ id: 's1' })] } });
 
 describe('bell with a live stream', () => {
   it('takes the count from the stream', async () => {
@@ -179,7 +179,7 @@ describe('bell with a live stream', () => {
     );
     renderList();
     expect(
-      await screen.findByRole('button', { name: '5 notifiche non lette' }),
+      await screen.findByRole('button', { name: '5 unread notifications' }),
     ).toBeInTheDocument();
   });
 
@@ -190,11 +190,11 @@ describe('bell with a live stream', () => {
       http.get('/api/v1/notifications/stream', () => new HttpResponse(null, { status: 500 })),
     );
     renderList();
-    await screen.findByRole('button', { name: '1 notifica non letta' });
+    await screen.findByRole('button', { name: '1 unread notification' });
     state.items.push(makeNotification({ id: 'n2' }));
     await vi.advanceTimersByTimeAsync(61_000);
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: '2 notifiche non lette' })).toBeInTheDocument(),
+      expect(screen.getByRole('button', { name: '2 unread notifications' })).toBeInTheDocument(),
     );
   });
 });
@@ -212,16 +212,16 @@ describe('wave 15 sentences', () => {
       recall_at_5: '0.8',
       mrr: '0.55',
     });
-    expect(done).toContain('L’esecuzione «X» è terminata.');
-    expect(done).toMatch(/casi 10 · non superati 2 · recall@5 80\s?% · MRR 0,55\./);
+    expect(done).toContain('The run “X” has finished.');
+    expect(done).toMatch(/cases 10 · failed 2 · recall@5 80% · MRR 0\.55\./);
     expect(text('evaluation.run_finished', { status: 'failed', run_label: 'X' })).toBe(
-      'L’esecuzione «X» non è riuscita.',
+      'The run “X” failed.',
     );
   });
 
   it('says when a session was opened to the whole team', () => {
     expect(text('session.invited', { scope: 'team', session_title: 'S', actor_name: 'B' })).toBe(
-      'B ha condiviso la sessione «S» con tutto il team.',
+      'B shared the session «S» with the whole team.',
     );
   });
 });

@@ -1,5 +1,8 @@
+import type { apiKeysStrings as en } from '../en/apikeys';
+import type { Translation } from '../types';
+
 /** Italian strings of wave 14: personal API keys. */
-export const apiKeysStrings = {
+export const apiKeysStrings: Translation<typeof en> = {
   title: 'Chiavi API',
   palette: 'Chiavi API',
   description: 'Chiavi personali per usare le API di MAGI da script e strumenti.',
@@ -127,4 +130,4 @@ export const apiKeysStrings = {
     insufficient_privilege:
       'Non puoi revocare la chiave di un utente che ha permessi che tu non hai.',
   },
-} as const;
+};

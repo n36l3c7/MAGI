@@ -1,5 +1,8 @@
+import type { shellStrings as en } from '../en/shell';
+import type { Translation } from '../types';
+
 /** Strings of the shared primitives and of the application shell. */
-export const shellStrings = {
+export const shellStrings: Translation<typeof en> = {
   sidebar: {
     newSession: 'Nuova sessione',
     openMenu: 'Apri il menu',
@@ -22,6 +25,7 @@ export const shellStrings = {
     searchHint: 'Premi / per cercare',
   },
   contextMenu: { label: 'Azioni' },
+  keys: { delete: 'Canc', enter: 'Invio', space: 'Spazio' },
   shortcuts: {
     title: 'Scorciatoie da tastiera',
     intro: 'Funzionano quando non stai scrivendo in un campo.',
@@ -56,4 +60,4 @@ export const shellStrings = {
   },
   avatar: { of: '{name}' },
   layout: { topBar: 'Barra della pagina' },
-} as const;
+};

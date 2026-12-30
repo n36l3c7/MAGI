@@ -7,7 +7,7 @@ export const COMMON_ERROR_CODES: Record<string, StringKey> = {
 };
 
 interface ErrorTextRules {
-  /** Backend error code to the Italian message that explains it. */
+  /** Backend error code to the interface message that explains it. */
   codes: Record<string, StringKey>;
   /** Messages for a 404 and a 403 that carry no known code. */
   notFound: StringKey;
@@ -17,7 +17,7 @@ interface ErrorTextRules {
 }
 
 /**
- * A message in Italian for any failure of a request: the code table first, then the
+ * A localised message for any failure of a request: the code table first, then the
  * status fallbacks. The backend's English text is never shown.
  */
 export function apiErrorMessage(error: unknown, rules: ErrorTextRules): string {

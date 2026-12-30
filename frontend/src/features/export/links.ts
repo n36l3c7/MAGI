@@ -6,14 +6,14 @@ export function sessionPrintPath(
   { answerId, sources = true }: { answerId?: string; sources?: boolean } = {},
 ): string {
   const query = new URLSearchParams();
-  if (answerId) query.set('risposta', answerId);
-  if (!sources) query.set('fonti', '0');
+  if (answerId) query.set('answer', answerId);
+  if (!sources) query.set('sources', '0');
   const text = query.toString();
-  return `${paths.sessions}/${encodeURIComponent(id)}/stampa${text ? `?${text}` : ''}`;
+  return `${paths.sessions}/${encodeURIComponent(id)}/print${text ? `?${text}` : ''}`;
 }
 
 export const documentPrintPath = (id: string, version?: number) =>
-  `${paths.resources}/documenti/${encodeURIComponent(id)}/stampa${
+  `${paths.resources}/documents/${encodeURIComponent(id)}/print${
     version !== undefined ? `?version=${version}` : ''
   }`;
 

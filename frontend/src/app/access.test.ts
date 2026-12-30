@@ -23,8 +23,8 @@ const at = (pathname: string, search = '') => ({ pathname, search });
 
 describe('safeNext', () => {
   it.each([
-    ['/sessioni', '/sessioni'],
-    ['/risorse?scope=mine', '/risorse?scope=mine'],
+    ['/sessions', '/sessions'],
+    ['/resources?scope=mine', '/resources?scope=mine'],
     [null, null],
     ['', null],
     ['https://evil.test', null],
@@ -39,15 +39,15 @@ describe('safeNext', () => {
   });
 
   it('reads the next parameter of a query string', () => {
-    expect(nextFromSearch('?next=%2Frisorse%3Fq%3Da')).toBe('/risorse?q=a');
+    expect(nextFromSearch('?next=%2Fresources%3Fq%3Da')).toBe('/resources?q=a');
     expect(nextFromSearch('?next=https%3A%2F%2Fevil.test')).toBeNull();
   });
 });
 
 describe('resolveRedirect', () => {
   it('sends an anonymous visitor to the login keeping the intended location', () => {
-    expect(resolveRedirect(anonymous, 'app', at('/risorse', '?scope=mine'))).toBe(
-      '/login?next=%2Frisorse%3Fscope%3Dmine',
+    expect(resolveRedirect(anonymous, 'app', at('/resources', '?scope=mine'))).toBe(
+      '/login?next=%2Fresources%3Fscope%3Dmine',
     );
   });
 
@@ -68,10 +68,10 @@ describe('resolveRedirect', () => {
 
   it('keeps a pending second factor on the MFA step', () => {
     expect(resolveRedirect(mfaPending, 'mfa', at('/login/mfa'))).toBeNull();
-    expect(resolveRedirect(mfaPending, 'login', at('/login', '?next=%2Fstato'))).toBe(
-      '/login/mfa?next=%2Fstato',
+    expect(resolveRedirect(mfaPending, 'login', at('/login', '?next=%2Fstatus'))).toBe(
+      '/login/mfa?next=%2Fstatus',
     );
-    expect(resolveRedirect(mfaPending, 'app', at('/stato'))).toBe('/login/mfa?next=%2Fstato');
+    expect(resolveRedirect(mfaPending, 'app', at('/status'))).toBe('/login/mfa?next=%2Fstatus');
     expect(resolveRedirect(mfaPending, 'forced-password', at('/forced/password'))).toBe(
       '/login/mfa',
     );
@@ -79,8 +79,8 @@ describe('resolveRedirect', () => {
 
   it('confines a password-change session to the forced password page', () => {
     expect(resolveRedirect(needsPassword, 'forced-password', at('/forced/password'))).toBeNull();
-    expect(resolveRedirect(needsPassword, 'app', at('/risorse'))).toBe(
-      '/forced/password?next=%2Frisorse',
+    expect(resolveRedirect(needsPassword, 'app', at('/resources'))).toBe(
+      '/forced/password?next=%2Fresources',
     );
     expect(resolveRedirect(needsPassword, 'forced-mfa', at('/forced/mfa'))).toBe(
       '/forced/password',
@@ -90,16 +90,16 @@ describe('resolveRedirect', () => {
 
   it('confines an MFA-enrolment session to the forced enrolment page', () => {
     expect(resolveRedirect(needsMfa, 'forced-mfa', at('/forced/mfa'))).toBeNull();
-    expect(resolveRedirect(needsMfa, 'app', at('/sessioni'))).toBe('/forced/mfa?next=%2Fsessioni');
+    expect(resolveRedirect(needsMfa, 'app', at('/sessions'))).toBe('/forced/mfa?next=%2Fsessions');
     expect(resolveRedirect(needsMfa, 'forced-password', at('/forced/password'))).toBe(
       '/forced/mfa',
     );
   });
 
   it('lets a full session use the app and bounces it off the public and forced pages', () => {
-    expect(resolveRedirect(full(), 'app', at('/risorse'))).toBeNull();
+    expect(resolveRedirect(full(), 'app', at('/resources'))).toBeNull();
     expect(resolveRedirect(full(), 'login', at('/login'))).toBe('/');
-    expect(resolveRedirect(full(), 'login', at('/login', '?next=%2Frisorse'))).toBe('/risorse');
+    expect(resolveRedirect(full(), 'login', at('/login', '?next=%2Fresources'))).toBe('/resources');
     expect(resolveRedirect(full(), 'login', at('/login', '?next=https%3A%2F%2Fevil.test'))).toBe(
       '/',
     );
@@ -117,21 +117,21 @@ describe('navigation by permission', () => {
   const labels = (permissions: string[]) => visibleNavItems(access(permissions)).map((i) => i.path);
 
   it('shows only Stato to someone with no permission', () => {
-    expect(labels([])).toEqual(['/stato']);
+    expect(labels([])).toEqual(['/status']);
   });
 
   it('shows Sessioni, Risorse and Modelli to a reader', () => {
     expect(labels(['sessions.use', 'documents.read_shared', 'documents.write_own'])).toEqual([
-      '/sessioni',
-      '/risorse',
-      '/entita',
-      '/modelli',
-      '/stato',
+      '/sessions',
+      '/resources',
+      '/entities',
+      '/models',
+      '/status',
     ]);
   });
 
   it('hides Sessioni and Modelli without sessions.use', () => {
-    expect(labels(['documents.read_shared'])).toEqual(['/risorse', '/entita', '/stato']);
+    expect(labels(['documents.read_shared'])).toEqual(['/resources', '/entities', '/status']);
   });
 
   it.each(['users.manage', 'roles.manage', 'audit.read', 'settings.manage'])(
@@ -142,8 +142,8 @@ describe('navigation by permission', () => {
   );
 
   it('providers.manage alone does not open Modelli: the provider list needs sessions.use', () => {
-    expect(labels(['providers.manage'])).toEqual(['/stato']);
-    expect(labels(['sessions.use'])).toContain('/modelli');
+    expect(labels(['providers.manage'])).toEqual(['/status']);
+    expect(labels(['sessions.use'])).toContain('/models');
   });
 
   it('knows nothing about unlisted routes', () => {
@@ -156,7 +156,7 @@ describe('navigation by permission', () => {
       ...granted,
       capabilities: capabilitiesOf([]),
     };
-    for (const path of ['/risorse', '/entita', '/team', '/stato/valutazione']) {
+    for (const path of ['/resources', '/entities', '/team', '/status/evaluation']) {
       expect(canAccessRoute(path, granted)).toBe(true);
       expect(canAccessRoute(path, denied)).toBe(false);
     }
@@ -164,12 +164,12 @@ describe('navigation by permission', () => {
       permissions: [],
       capabilities: { ...capabilitiesOf([]), reviews: true, session_templates: true },
     };
-    expect(canAccessRoute('/risorse/revisioni', allowed)).toBe(true);
-    expect(canAccessRoute('/sessioni/modelli', allowed)).toBe(true);
+    expect(canAccessRoute('/resources/reviews', allowed)).toBe(true);
+    expect(canAccessRoute('/sessions/templates', allowed)).toBe(true);
   });
 
   it('picks the first reachable section as home', () => {
-    expect(homePath(access(['documents.write_own']))).toBe('/risorse');
-    expect(homePath(access([]))).toBe('/stato');
+    expect(homePath(access(['documents.write_own']))).toBe('/resources');
+    expect(homePath(access([]))).toBe('/status');
   });
 });

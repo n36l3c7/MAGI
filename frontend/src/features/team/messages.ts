@@ -28,7 +28,7 @@ export const TEAM_ERROR_CODES: Record<string, StringKey> = {
   account_reactivated: 'team.errors.accountReactivated',
 };
 
-/** A message in Italian for any failure of this page; the backend's English is never shown. */
+/** A localised message for any failure of this page; the backend's English is never shown. */
 export function teamErrorMessage(error: unknown): string {
   return apiErrorMessage(error, {
     codes: TEAM_ERROR_CODES,

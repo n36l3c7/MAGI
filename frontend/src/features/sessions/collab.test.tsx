@@ -65,19 +65,19 @@ const calls = (backend: Backend, method: string, suffix: string) =>
 
 describe('read level', () => {
   it('has no input area, says so, and shows the live draft of whoever writes', async () => {
-    const { backend } = renderSessions('/sessioni/s1', {
+    const { backend } = renderSessions('/sessions/s1', {
       backend: theirs('read', [floorOf('bruno'), draftOf('Sto controllando il log')]),
     });
-    expect(await screen.findByText('Sola lettura')).toBeInTheDocument();
+    expect(await screen.findByText('Read only')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Invia' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
 
-    const draft = await screen.findByRole('group', { name: 'Bruno Verdi sta scrivendo' });
+    const draft = await screen.findByRole('group', { name: 'Bruno Verdi is writing' });
     expect(draft).toHaveTextContent('Sto controllando il log');
     // The polite region names the writer; the draft text itself is outside any live region.
     const status = screen
       .getAllByRole('status')
-      .find((n) => n.textContent === 'Bruno Verdi sta scrivendo');
+      .find((n) => n.textContent === 'Bruno Verdi is writing');
     expect(status).toHaveAttribute('aria-live', 'polite');
     expect(draft.closest('[aria-live]')).toBeNull();
 
@@ -87,43 +87,43 @@ describe('read level', () => {
     backend.emit('s1', 'floor', { holder_id: null, holder_display_name: null, expires_at: null });
     await waitFor(() =>
       expect(
-        screen.queryByRole('group', { name: 'Bruno Verdi sta scrivendo' }),
+        screen.queryByRole('group', { name: 'Bruno Verdi is writing' }),
       ).not.toBeInTheDocument(),
     );
     expect(calls(backend, 'PUT', '/draft')).toHaveLength(0);
   });
 
   it('shows my level and who is connected, as text', async () => {
-    renderSessions('/sessioni/s1', { backend: theirs('read') });
-    expect(await screen.findByText('Il tuo livello: lettura')).toBeInTheDocument();
-    const people = await screen.findByRole('list', { name: 'Partecipanti connessi' });
-    expect(within(people).getByText('Bruno Verdi, autore')).toBeInTheDocument();
-    expect(within(people).getByText('Alice Rossi, lettura')).toBeInTheDocument();
-    expect(screen.getByText('2 connessi')).toBeInTheDocument();
+    renderSessions('/sessions/s1', { backend: theirs('read') });
+    expect(await screen.findByText('Your level: read')).toBeInTheDocument();
+    const people = await screen.findByRole('list', { name: 'Connected participants' });
+    expect(within(people).getByText('Bruno Verdi, author')).toBeInTheDocument();
+    expect(within(people).getByText('Alice Rossi, read')).toBeInTheDocument();
+    expect(screen.getByText('2 connected')).toBeInTheDocument();
   });
 });
 
 describe('write level and the floor', () => {
   it('is blocked while someone else holds the floor, shows their draft, and unblocks on the floor event', async () => {
-    const { backend } = renderSessions('/sessioni/s1', {
+    const { backend } = renderSessions('/sessions/s1', {
       backend: theirs('write', [floorOf('bruno'), draftOf('Dammi un secondo')]),
     });
-    const box = await screen.findByLabelText('La tua domanda');
+    const box = await screen.findByLabelText('Your question');
     await waitFor(() => expect(box).toBeDisabled());
-    expect(await screen.findByText('Bruno Verdi ha la parola')).toBeInTheDocument();
-    expect(
-      await screen.findByRole('group', { name: 'Bruno Verdi sta scrivendo' }),
-    ).toHaveTextContent('Dammi un secondo');
+    expect(await screen.findByText('Bruno Verdi has the floor')).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Bruno Verdi is writing' })).toHaveTextContent(
+      'Dammi un secondo',
+    );
     // Only the owner can take the floor.
-    expect(screen.queryByRole('button', { name: 'Prendi la parola' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Take the floor' })).not.toBeInTheDocument();
 
     backend.emit('s1', 'floor', { holder_id: null, holder_display_name: null, expires_at: null });
     await waitFor(() => expect(box).toBeEnabled());
-    expect(screen.queryByText('Bruno Verdi ha la parola')).not.toBeInTheDocument();
+    expect(screen.queryByText('Bruno Verdi has the floor')).not.toBeInTheDocument();
   });
 
   it('keeps the typed text when a send is refused with 409 floor_taken, and shows who has the floor', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: { ...theirs('write'), stream: null },
     });
     server.use(
@@ -141,17 +141,17 @@ describe('write level and the floor', () => {
         ),
       ),
     );
-    const box = await screen.findByLabelText('La tua domanda');
+    const box = await screen.findByLabelText('Your question');
     await user.type(box, 'La mia domanda');
     await user.keyboard('{Enter}');
-    expect(await screen.findByText('Bruno Verdi ha la parola')).toBeInTheDocument();
-    expect(screen.getByText(/Qualcun altro ha la parola/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText('La tua domanda')).toBeDisabled());
-    expect(screen.getByLabelText('La tua domanda')).toHaveValue('La mia domanda');
+    expect(await screen.findByText('Bruno Verdi has the floor')).toBeInTheDocument();
+    expect(screen.getByText(/Someone else has the floor/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Your question')).toBeDisabled());
+    expect(screen.getByLabelText('Your question')).toHaveValue('La mia domanda');
   });
 
   it('keeps the typed text when the draft is refused with 409 floor_taken', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: theirs('write') });
+    const { user } = renderSessions('/sessions/s1', { backend: theirs('write') });
     server.use(
       http.put('/api/v1/sessions/s1/draft', () =>
         HttpResponse.json(
@@ -167,22 +167,22 @@ describe('write level and the floor', () => {
         ),
       ),
     );
-    await user.type(await screen.findByLabelText('La tua domanda'), 'Testo mio');
-    expect(await screen.findByText('Bruno Verdi ha la parola')).toBeInTheDocument();
-    expect(screen.getByLabelText('La tua domanda')).toHaveValue('Testo mio');
-    expect(screen.getByLabelText('La tua domanda')).toBeDisabled();
+    await user.type(await screen.findByLabelText('Your question'), 'Testo mio');
+    expect(await screen.findByText('Bruno Verdi has the floor')).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toHaveValue('Testo mio');
+    expect(screen.getByLabelText('Your question')).toBeDisabled();
   });
 
   it('lets the owner take the floor back', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
+    const { user, backend } = renderSessions('/sessions/s1', {
       backend: {
         sessions: [makeSession({ team_access: 'write', visibility: 'shared' })],
         eventsInitial: { s1: [presence('owner'), floorOf('bruno'), draftOf('Sto scrivendo')] },
       },
     });
-    const box = await screen.findByLabelText('La tua domanda');
+    const box = await screen.findByLabelText('Your question');
     await waitFor(() => expect(box).toBeDisabled());
-    await user.click(await screen.findByRole('button', { name: 'Prendi la parola' }));
+    await user.click(await screen.findByRole('button', { name: 'Take the floor' }));
     await waitFor(() => expect(calls(backend, 'POST', '/floor/take')).toHaveLength(1));
     backend.emit('s1', 'floor', {
       holder_id: ME.id,
@@ -190,13 +190,13 @@ describe('write level and the floor', () => {
       expires_at: '2026-12-21T10:00:30Z',
     });
     await waitFor(() => expect(box).toBeEnabled());
-    expect(screen.queryByRole('button', { name: 'Prendi la parola' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Take the floor' })).not.toBeInTheDocument();
   });
 
   it('shares the draft after a pause (one PUT for a burst of typing) and clears it with DELETE', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', { backend: theirs('write') });
-    const box = await screen.findByLabelText('La tua domanda');
-    expect(screen.getByText(/Gli altri partecipanti vedono ciò che scrivi/)).toBeInTheDocument();
+    const { user, backend } = renderSessions('/sessions/s1', { backend: theirs('write') });
+    const box = await screen.findByLabelText('Your question');
+    expect(screen.getByText(/Other participants see what you type/)).toBeInTheDocument();
     await user.type(box, 'ciao a tutti');
     expect(calls(backend, 'PUT', '/draft')).toHaveLength(0);
     await waitFor(() => expect(calls(backend, 'PUT', '/draft')).toHaveLength(1));
@@ -208,8 +208,8 @@ describe('write level and the floor', () => {
   });
 
   it('does not share a draft longer than the draft cap, and never truncates it', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', { backend: theirs('write') });
-    const box = await screen.findByLabelText('La tua domanda');
+    const { user, backend } = renderSessions('/sessions/s1', { backend: theirs('write') });
+    const box = await screen.findByLabelText('Your question');
     await user.click(box);
     await user.paste('x'.repeat(DRAFT_MAX_LENGTH));
     await waitFor(() => expect(calls(backend, 'PUT', '/draft')).toHaveLength(1));
@@ -228,13 +228,13 @@ describe('write level and the floor', () => {
   });
 
   it('does not clear the draft on send: the answer releases the floor', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
+    const { user, backend } = renderSessions('/sessions/s1', {
       backend: {
         ...theirs('write'),
         stream: { frames: [frame('phase', { phase: 'balthasar' })], hang: true },
       },
     });
-    await user.type(await screen.findByLabelText('La tua domanda'), 'Domanda');
+    await user.type(await screen.findByLabelText('Your question'), 'Question');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(calls(backend, 'POST', '/messages')).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 450));
@@ -243,15 +243,17 @@ describe('write level and the floor', () => {
   });
 
   it('a read-only refusal on send is explained', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: theirs('write') });
+    const { user } = renderSessions('/sessions/s1', { backend: theirs('write') });
     server.use(
       http.post('/api/v1/sessions/s1/messages', () =>
         HttpResponse.json(errorBody('session_read_only'), { status: 403 }),
       ),
     );
-    await user.type(await screen.findByLabelText('La tua domanda'), 'Domanda');
+    await user.type(await screen.findByLabelText('Your question'), 'Question');
     await user.keyboard('{Enter}');
-    expect(await screen.findByText(/sola lettura: non puoi fare domande/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/read-only access: you cannot ask questions/),
+    ).toBeInTheDocument();
   });
 });
 
@@ -259,10 +261,10 @@ describe('the live answer for everybody', () => {
   const started = frame('answer.started', { message_id: 'a9', asker_id: OTHER_USER });
 
   it('shows the answer of someone else’s question from /events, with phases and chips on the saved copy', async () => {
-    const { backend } = renderSessions('/sessioni/s1', {
+    const { backend } = renderSessions('/sessions/s1', {
       backend: theirs('write', [floorOf('bruno')]),
     });
-    await screen.findByLabelText('La tua domanda');
+    await screen.findByLabelText('Your question');
     backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: OTHER_USER });
     backend.emit('s1', 'answer.phase', { message_id: 'a9', phase: 'melchior', warnings: [] });
     backend.emit('s1', 'answer.phase', { message_id: 'a9', phase: 'balthasar' });
@@ -271,15 +273,15 @@ describe('the live answer for everybody', () => {
 
     const live = await screen.findByTestId('live-answer');
     await waitFor(() => expect(live).toHaveTextContent('Isola l’host come nel runbook [S1].'));
-    const phases = screen.getByRole('list', { name: 'Fasi della risposta' });
+    const phases = screen.getByRole('list', { name: 'Answer phases' });
     expect(
       within(phases)
         .getAllByRole('listitem')
         .map((li) => li.getAttribute('data-state')),
     ).toEqual(['done', 'done', 'active']);
     // The field is closed for everyone while it arrives, and there is no Stop for a bystander.
-    expect(screen.getByLabelText('La tua domanda')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Interrompi' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
 
     // The saved copy replaces the live one, with its chips.
     backend.messages['s1'] = [
@@ -297,17 +299,17 @@ describe('the live answer for everybody', () => {
     backend.emit('s1', 'answer.done', { message_id: 'a9', status: 'complete' });
     // The floor is released when the answer ends.
     backend.emit('s1', 'floor', { holder_id: null, holder_display_name: null, expires_at: null });
-    expect(await screen.findByRole('button', { name: 'Fonte S1: Runbook' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText('La tua domanda')).toBeEnabled());
+    expect(await screen.findByRole('button', { name: 'Source S1: Runbook' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Your question')).toBeEnabled());
   });
 
   it('withholds an answer built from sources I cannot read: placeholder, never any text', async () => {
-    const { backend } = renderSessions('/sessioni/s1', { backend: theirs('write') });
-    await screen.findByLabelText('La tua domanda');
+    const { backend } = renderSessions('/sessions/s1', { backend: theirs('write') });
+    await screen.findByLabelText('Your question');
     backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: OTHER_USER });
     backend.emit('s1', 'answer.withheld', { message_id: 'a9' });
     expect(
-      await screen.findByText('Risposta non visibile: usa fonti a cui non hai accesso.'),
+      await screen.findByText('Answer not visible: it uses sources you do not have access to.'),
     ).toBeInTheDocument();
     // Whatever follows is not shown.
     backend.emit('s1', 'answer.delta', { message_id: 'a9', text: 'SEGRETO' });
@@ -317,7 +319,7 @@ describe('the live answer for everybody', () => {
   });
 
   it('a redacted saved answer shows the same placeholder', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         ...theirs('read'),
         messages: {
@@ -329,12 +331,12 @@ describe('the live answer for everybody', () => {
       },
     });
     expect(
-      await screen.findByText('Risposta non visibile: usa fonti a cui non hai accesso.'),
+      await screen.findByText('Answer not visible: it uses sources you do not have access to.'),
     ).toBeInTheDocument();
   });
 
   it('joins an answer in progress with a snapshot and goes on from there', async () => {
-    const { backend } = renderSessions('/sessioni/s1', {
+    const { backend } = renderSessions('/sessions/s1', {
       backend: theirs('read', [
         started,
         frame('answer.snapshot', {
@@ -349,7 +351,7 @@ describe('the live answer for everybody', () => {
     await waitFor(() => expect(live).toHaveTextContent('Prima parte,'));
     backend.emit('s1', 'answer.delta', { message_id: 'a9', text: 'seconda parte.' });
     await waitFor(() => expect(live).toHaveTextContent('Prima parte, seconda parte.'));
-    const phases = screen.getByRole('list', { name: 'Fasi della risposta' });
+    const phases = screen.getByRole('list', { name: 'Answer phases' });
     expect(
       within(phases)
         .getAllByRole('listitem')
@@ -358,7 +360,7 @@ describe('the live answer for everybody', () => {
   });
 
   it('shows who asked each question of a shared session, my own as "Tu"', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         ...theirs('write'),
         messages: {
@@ -381,13 +383,13 @@ describe('the live answer for everybody', () => {
         },
       },
     });
-    const thread = await screen.findByRole('region', { name: 'Conversazione' });
+    const thread = await screen.findByRole('region', { name: 'Conversation' });
     expect(within(thread).getByRole('heading', { name: 'Bruno Verdi' })).toBeInTheDocument();
-    expect(within(thread).getByRole('heading', { name: 'Tu' })).toBeInTheDocument();
+    expect(within(thread).getByRole('heading', { name: 'You' })).toBeInTheDocument();
   });
 
   it('keeps plain "Tu" when I am alone in my own session', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         sessions: [makeSession()],
         messages: {
@@ -402,28 +404,28 @@ describe('the live answer for everybody', () => {
         },
       },
     });
-    const thread = await screen.findByRole('region', { name: 'Conversazione' });
-    expect(await within(thread).findByRole('heading', { name: 'Tu' })).toBeInTheDocument();
+    const thread = await screen.findByRole('region', { name: 'Conversation' });
+    expect(await within(thread).findByRole('heading', { name: 'You' })).toBeInTheDocument();
   });
 });
 
 describe('stopping an answer', () => {
   it('lets the owner stop an answer someone else asked, through the stop endpoint', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
+    const { user, backend } = renderSessions('/sessions/s1', {
       backend: {
         sessions: [makeSession({ team_access: 'write', visibility: 'shared' })],
         eventsInitial: { s1: [presence('owner'), floorOf(null)] },
       },
     });
-    await screen.findByLabelText('La tua domanda');
+    await screen.findByLabelText('Your question');
     backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: OTHER_USER });
     backend.emit('s1', 'answer.delta', { message_id: 'a9', text: 'Sto rispondendo' });
-    await user.click(await screen.findByRole('button', { name: 'Interrompi' }));
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(calls(backend, 'POST', '/messages/a9/stop')).toHaveLength(1));
   });
 
   it('the asker stops her own answer through the endpoint and keeps the partial text', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
+    const { user, backend } = renderSessions('/sessions/s1', {
       backend: {
         ...theirs('write'),
         stream: {
@@ -433,22 +435,22 @@ describe('stopping an answer', () => {
         },
       },
     });
-    await user.type(await screen.findByLabelText('La tua domanda'), 'Domanda');
+    await user.type(await screen.findByLabelText('Your question'), 'Question');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.getByTestId('live-answer')).toHaveTextContent('Parziale'));
-    await user.click(screen.getByRole('button', { name: 'Interrompi' }));
+    await user.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(calls(backend, 'POST', '/stop')).toHaveLength(1));
-    expect(await screen.findByText('Risposta interrotta')).toBeInTheDocument();
+    expect(await screen.findByText('Answer stopped')).toBeInTheDocument();
   });
 
   it('does not stop the answer when leaving the page', async () => {
-    const { user, backend, unmount } = renderSessions('/sessioni/s1', {
+    const { user, backend, unmount } = renderSessions('/sessions/s1', {
       backend: {
         ...theirs('write'),
         stream: { frames: [frame('phase', { phase: 'balthasar' })], hang: true },
       },
     });
-    await user.type(await screen.findByLabelText('La tua domanda'), 'Domanda');
+    await user.type(await screen.findByLabelText('Your question'), 'Question');
     await user.keyboard('{Enter}');
     await waitFor(() => expect(calls(backend, 'POST', '/messages')).toHaveLength(1));
     unmount();
@@ -459,27 +461,27 @@ describe('stopping an answer', () => {
 
 describe('losing access', () => {
   it('leaves the chat with a clear message on the revoked event', async () => {
-    const { backend } = renderSessions('/sessioni/s1', { backend: theirs('read') });
-    await screen.findByText('Sola lettura');
+    const { backend } = renderSessions('/sessions/s1', { backend: theirs('read') });
+    await screen.findByText('Read only');
     backend.emit('s1', 'revoked', {});
     expect(
       await screen.findByRole('heading', {
-        name: 'Il tuo accesso a questa sessione è stato revocato',
+        name: 'Your access to this session has been revoked',
         level: 2,
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Non hai più accesso a questa sessione/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Torna alle sessioni' })).toBeInTheDocument();
-    expect(screen.queryByText('Sola lettura')).not.toBeInTheDocument();
+    expect(screen.getByText(/You no longer have access to this session/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to sessions' })).toBeInTheDocument();
+    expect(screen.queryByText('Read only')).not.toBeInTheDocument();
   });
 
   it('does the same when the channel itself is refused', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: { ...theirs('read'), eventsDenied: { s1: 403 } },
     });
     expect(
       await screen.findByRole('heading', {
-        name: 'Il tuo accesso a questa sessione è stato revocato',
+        name: 'Your access to this session has been revoked',
         level: 2,
       }),
     ).toBeInTheDocument();
@@ -488,45 +490,43 @@ describe('losing access', () => {
 
 describe('a question refused for lost access', () => {
   it('shows the revoked screen with a way back', async () => {
-    const { backend } = renderSessions('/sessioni/s1', { backend: theirs('write') });
-    await screen.findByLabelText('La tua domanda');
+    const { backend } = renderSessions('/sessions/s1', { backend: theirs('write') });
+    await screen.findByLabelText('Your question');
     const asker = makeMe().user.id;
     backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: asker });
     backend.emit('s1', 'answer.error', { message_id: 'a9', code: 'access_revoked' });
     expect(
       await screen.findByRole('heading', {
-        name: 'Il tuo accesso a questa sessione è stato revocato',
+        name: 'Your access to this session has been revoked',
         level: 2,
       }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Torna alle sessioni' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Back to sessions' })).toBeInTheDocument();
   });
 
   it('writes a search warning in Italian, not as the server sends it', async () => {
-    const { backend } = renderSessions('/sessioni/s1', { backend: theirs('read') });
-    await screen.findByText('Sola lettura');
+    const { backend } = renderSessions('/sessions/s1', { backend: theirs('read') });
+    await screen.findByText('Read only');
     backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: OTHER_USER });
     backend.emit('s1', 'answer.phase', {
       message_id: 'a9',
       phase: 'melchior',
       warnings: [{ code: 'semantic_unavailable', message: 'Search by meaning is unavailable' }],
     });
-    expect(
-      await screen.findByText(/La ricerca per significato non è disponibile/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Semantic search is not available/)).toBeInTheDocument();
     expect(screen.queryByText(/Search by meaning/)).not.toBeInTheDocument();
   });
 });
 
 describe('typing is not announced', () => {
   it('does not put the draft text into a live region', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: theirs('write', [floorOf('bruno'), draftOf('testo che cambia')]),
     });
-    const draft = await screen.findByRole('group', { name: 'Bruno Verdi sta scrivendo' });
+    const draft = await screen.findByRole('group', { name: 'Bruno Verdi is writing' });
     expect(draft.closest('[aria-live]')).toBeNull();
     expect(draft.querySelector('[aria-live]')).toBeNull();
-    fireEvent.focus(screen.getByLabelText('La tua domanda'));
+    fireEvent.focus(screen.getByLabelText('Your question'));
   });
 });
 
@@ -547,12 +547,12 @@ describe('joining while an answer is being written', () => {
       asked_by: { id: OTHER_USER, display_name: name, deleted: false },
     });
   const states = () =>
-    within(screen.getByRole('list', { name: 'Fasi della risposta' }))
+    within(screen.getByRole('list', { name: 'Answer phases' }))
       .getAllByRole('listitem')
       .map((li) => li.getAttribute('data-state'));
 
   it('shows every phase so far, the exclusion, the text and who asked', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         ...theirs('read', [
           frame('answer.snapshot', {
@@ -570,17 +570,17 @@ describe('joining while an answer is being written', () => {
     });
     const live = await screen.findByTestId('live-answer');
     await waitFor(() => expect(live).toHaveTextContent('Testo scritto finora'));
-    const thread = screen.getByRole('region', { name: 'Conversazione' });
+    const thread = screen.getByRole('region', { name: 'Conversation' });
     expect(within(thread).getByRole('heading', { name: 'Bruno Verdi' })).toBeInTheDocument();
     expect(states()).toEqual(['done', 'done', 'active']);
-    expect(within(thread).getByText('2 passaggi')).toBeInTheDocument();
-    expect(within(thread).getByText('1 esclusa')).toBeInTheDocument();
+    expect(within(thread).getByText('2 passages')).toBeInTheDocument();
+    expect(within(thread).getByText('1 excluded')).toBeInTheDocument();
     expect(within(thread).getByText(/Incidenti/)).toBeInTheDocument();
     expect(within(thread).getByText('Ricerca solo testuale')).toBeInTheDocument();
   });
 
   it('shows a withheld answer with its phases, and no text or count', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         ...theirs('read', [
           frame('answer.withheld', {
@@ -594,16 +594,16 @@ describe('joining while an answer is being written', () => {
         messages: { s1: [question('Bruno Verdi')] },
       },
     });
-    const thread = await screen.findByRole('region', { name: 'Conversazione' });
+    const thread = await screen.findByRole('region', { name: 'Conversation' });
     await waitFor(() => expect(states()).toEqual(['done', 'done', 'active']));
-    expect(within(thread).getByText('1 esclusa')).toBeInTheDocument();
+    expect(within(thread).getByText('1 excluded')).toBeInTheDocument();
     expect(within(thread).getByText(/Incidenti/)).toBeInTheDocument();
-    expect(within(thread).queryByText(/passagg/)).toBeNull();
+    expect(within(thread).queryByText(/passage/)).toBeNull();
     expect(screen.getByTestId('live-answer')).toBeEmptyDOMElement();
   });
 
   it('writes a deleted account as "Utente eliminato"', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         ...theirs('read'),
         messages: {
@@ -617,9 +617,9 @@ describe('joining while an answer is being written', () => {
         },
       },
     });
-    const thread = await screen.findByRole('region', { name: 'Conversazione' });
+    const thread = await screen.findByRole('region', { name: 'Conversation' });
     expect(
-      await within(thread).findByRole('heading', { name: 'Utente eliminato' }),
+      await within(thread).findByRole('heading', { name: 'Deleted user' }),
     ).toBeInTheDocument();
   });
 });

@@ -24,7 +24,7 @@ const mixed = () => [
   }),
 ];
 
-const render = (route = '/sessioni') =>
+const render = (route = '/sessions') =>
   renderSessions(route, { backend: { sessions: [makeSession({ id: 's1' })] } });
 
 describe('notification texts', () => {
@@ -33,41 +33,39 @@ describe('notification texts', () => {
     const text = (kind: string, params: object) =>
       notificationText({ ...base, kind, params, link: null });
     expect(text('session.invited', { session_title: 'S', actor_name: 'Bruno' })).toBe(
-      'Bruno ti ha aggiunto alla sessione «S».',
+      'Bruno added you to the session “S”.',
     );
     expect(text('session.level_changed', { session_title: 'S', level: 'write' })).toContain(
-      'nella sessione «S» è ora: scrittura',
+      'in the session “S” is now: write',
     );
     expect(text('document.changed', { document_title: 'D' })).toBe(
-      'Il documento «D» ha una nuova versione.',
+      'The document “D” has a new version.',
     );
-    expect(text('document.index_failed', { document_title: 'D' })).toContain('non è riuscita');
+    expect(text('document.index_failed', { document_title: 'D' })).toContain('failed');
     expect(text('feedback.received', { actor_name: 'Bruno', session_title: 'S' })).toContain(
-      'Bruno ha dato un riscontro',
+      'Bruno left feedback',
     );
-    expect(text('provider.down', { provider_name: 'Claude' })).toBe('Claude non è raggiungibile.');
-    expect(text('evaluation.run_finished', { run_label: 'X' })).toBe(
-      'L’esecuzione «X» è terminata.',
-    );
-    expect(text('document.changed', {})).toBe('Questo elemento non è più disponibile');
-    expect(text('qualcosa.di.nuovo', { actor_name: 'Bruno' })).toBe('Nuova notifica');
+    expect(text('provider.down', { provider_name: 'Claude' })).toBe('Claude is not reachable.');
+    expect(text('evaluation.run_finished', { run_label: 'X' })).toBe('The run “X” has finished.');
+    expect(text('document.changed', {})).toBe('This item is no longer available');
+    expect(text('qualcosa.di.nuovo', { actor_name: 'Bruno' })).toBe('New notification');
   });
 
   it('maps a link to a route, and nothing to nothing', () => {
     expect(notificationPath({ type: 'session', id: 's1', message_id: 'm2' })).toBe(
-      '/sessioni/s1#message-m2',
+      '/sessions/s1#message-m2',
     );
-    expect(notificationPath({ type: 'document', id: 'd1' })).toBe('/risorse/documenti/d1');
-    expect(notificationPath({ type: 'run', id: 'r1' })).toBe('/stato/valutazione/esecuzioni/r1');
-    expect(notificationPath({ type: 'provider', id: 'claude' })).toBe('/modelli');
+    expect(notificationPath({ type: 'document', id: 'd1' })).toBe('/resources/documents/d1');
+    expect(notificationPath({ type: 'run', id: 'r1' })).toBe('/status/evaluation/runs/r1');
+    expect(notificationPath({ type: 'provider', id: 'claude' })).toBe('/models');
     expect(notificationPath(null)).toBeNull();
   });
 
   it('writes the time relative to now, and the date when it is old', () => {
     const now = Date.parse('2026-12-21T12:00:00Z');
-    expect(relativeTime('2026-12-21T11:55:00Z', now)).toBe('5 minuti fa');
-    expect(relativeTime('2026-12-21T09:00:00Z', now)).toBe('3 ore fa');
-    expect(relativeTime('2026-12-20T12:00:00Z', now)).toBe('ieri');
+    expect(relativeTime('2026-12-21T11:55:00Z', now)).toBe('5 minutes ago');
+    expect(relativeTime('2026-12-21T09:00:00Z', now)).toBe('3 hours ago');
+    expect(relativeTime('2026-12-20T12:00:00Z', now)).toBe('yesterday');
     expect(relativeTime('2026-11-01T12:00:00Z', now)).toMatch(/2026/);
   });
 });
@@ -76,28 +74,28 @@ describe('bell', () => {
   it('shows the unread count in a badge and in its name', async () => {
     mockNotifications(mixed());
     render();
-    const bell = await screen.findByRole('button', { name: '3 notifiche non lette' });
+    const bell = await screen.findByRole('button', { name: '3 unread notifications' });
     expect(within(bell).getByText('3')).toBeInTheDocument();
   });
 
   it('has no badge and a plain name when everything is read', async () => {
     mockNotifications([makeNotification({ read_at: '2026-12-20T12:00:00Z' })]);
     render();
-    const bell = await screen.findByRole('button', { name: 'Notifiche' });
+    const bell = await screen.findByRole('button', { name: 'Notifications' });
     expect(within(bell).queryByText('0')).toBeNull();
   });
 
   it('asks only for the count (unread, limit 1) and again when the window gets the focus', async () => {
     const state = mockNotifications(mixed());
     render();
-    await screen.findByRole('button', { name: '3 notifiche non lette' });
+    await screen.findByRole('button', { name: '3 unread notifications' });
     expect(state.calls[0]!.query).toEqual({ unread: 'true', limit: '1' });
     state.items.push(makeNotification({ id: 'n9' }));
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
     expect(
-      await screen.findByRole('button', { name: '4 notifiche non lette' }),
+      await screen.findByRole('button', { name: '4 unread notifications' }),
     ).toBeInTheDocument();
   });
 
@@ -106,13 +104,13 @@ describe('bell', () => {
     try {
       const state = mockNotifications(mixed());
       render();
-      await screen.findByRole('button', { name: '3 notifiche non lette' });
+      await screen.findByRole('button', { name: '3 unread notifications' });
       state.items.push(makeNotification({ id: 'n9' }));
       await act(async () => {
         await vi.advanceTimersByTimeAsync(61_000);
       });
       expect(
-        await screen.findByRole('button', { name: '4 notifiche non lette' }),
+        await screen.findByRole('button', { name: '4 unread notifications' }),
       ).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
@@ -122,28 +120,28 @@ describe('bell', () => {
   it('opens a panel with the latest notifications, a sentence each, unread marked in writing', async () => {
     mockNotifications(mixed());
     const { user } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    const panel = await screen.findByRole('dialog', { name: 'Latest notifications' });
     expect(
       await within(panel).findByText(
-        'Bruno Verdi ti ha aggiunto alla sessione «Analisi del phishing».',
+        'Bruno Verdi added you to the session “Analisi del phishing”.',
       ),
     ).toBeInTheDocument();
     expect(
-      within(panel).getByText('Il documento «Runbook ransomware» ha una nuova versione.'),
+      within(panel).getByText('The document “Runbook ransomware” has a new version.'),
     ).toBeInTheDocument();
     // The neutral line, without a link.
-    expect(within(panel).getByText('Questo elemento non è più disponibile')).toBeInTheDocument();
+    expect(within(panel).getByText('This item is no longer available')).toBeInTheDocument();
     // Three unread items say so in text; the read one does not.
-    expect(within(panel).getAllByText('non letta')).toHaveLength(3);
-    expect(within(panel).getAllByText('5 minuti fa').length).toBeGreaterThan(0);
+    expect(within(panel).getAllByText('unread')).toHaveLength(3);
+    expect(within(panel).getAllByText('5 minutes ago').length).toBeGreaterThan(0);
   });
 
   it('asks for the latest 20 when the panel opens', async () => {
     const state = mockNotifications(mixed());
     const { user } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    await screen.findByRole('dialog', { name: 'Ultime notifiche' });
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    await screen.findByRole('dialog', { name: 'Latest notifications' });
     await waitFor(() =>
       expect(state.calls.some((c) => c.query['limit'] === '20' && !c.query['unread'])).toBe(true),
     );
@@ -152,12 +150,12 @@ describe('bell', () => {
   it('marks an item read and goes to its link when it is clicked', async () => {
     const state = mockNotifications(mixed());
     const { user, router } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    const panel = await screen.findByRole('dialog', { name: 'Latest notifications' });
     await user.click(
-      await within(panel).findByRole('button', { name: /ti ha aggiunto alla sessione/ }),
+      await within(panel).findByRole('button', { name: /added you to the session/ }),
     );
-    await waitFor(() => expect(router.state.location.pathname).toBe('/sessioni/s1'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sessions/s1'));
     expect(router.state.location.hash).toBe('#message-m2');
     await waitFor(() =>
       expect(
@@ -165,55 +163,55 @@ describe('bell', () => {
       ).toBe(true),
     );
     expect(
-      await screen.findByRole('button', { name: '2 notifiche non lette' }),
+      await screen.findByRole('button', { name: '2 unread notifications' }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('dialog', { name: 'Ultime notifiche' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Latest notifications' })).toBeNull();
   });
 
   it('reads a notification without a link in place, without leaving the page', async () => {
     const state = mockNotifications(mixed());
     const { user, router } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    const panel = await screen.findByRole('dialog', { name: 'Latest notifications' });
     await user.click(
-      await within(panel).findByRole('button', { name: /Questo elemento non è più disponibile/ }),
+      await within(panel).findByRole('button', { name: /This item is no longer available/ }),
     );
     await waitFor(() =>
       expect(state.calls.some((c) => c.path === '/notifications/n3/read')).toBe(true),
     );
-    expect(router.state.location.pathname).toBe('/sessioni');
+    expect(router.state.location.pathname).toBe('/sessions');
   });
 
   it('marks everything read', async () => {
     const state = mockNotifications(mixed());
     const { user } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
-    await user.click(await within(panel).findByRole('button', { name: 'Segna tutte come lette' }));
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    const panel = await screen.findByRole('dialog', { name: 'Latest notifications' });
+    await user.click(await within(panel).findByRole('button', { name: 'Mark all as read' }));
     await waitFor(() =>
       expect(state.calls.some((c) => c.path === '/notifications/read-all')).toBe(true),
     );
-    expect(await screen.findByRole('button', { name: 'Notifiche' })).toBeInTheDocument();
-    await waitFor(() => expect(within(panel).queryAllByText('non letta')).toHaveLength(0));
+    expect(await screen.findByRole('button', { name: 'Notifications' })).toBeInTheDocument();
+    await waitFor(() => expect(within(panel).queryAllByText('unread')).toHaveLength(0));
   });
 
   it('closes with Escape and gives the focus back to the bell', async () => {
     mockNotifications(mixed());
     const { user } = render();
-    const bell = await screen.findByRole('button', { name: '3 notifiche non lette' });
+    const bell = await screen.findByRole('button', { name: '3 unread notifications' });
     await user.click(bell);
-    await screen.findByRole('dialog', { name: 'Ultime notifiche' });
+    await screen.findByRole('dialog', { name: 'Latest notifications' });
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: 'Ultime notifiche' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Latest notifications' })).toBeNull();
     expect(bell).toHaveFocus();
   });
 
   it('keeps Tab inside the panel', async () => {
     mockNotifications(mixed());
     const { user } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
-    await within(panel).findByText('Questo elemento non è più disponibile');
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    const panel = await screen.findByRole('dialog', { name: 'Latest notifications' });
+    await within(panel).findByText('This item is no longer available');
     for (let i = 0; i < 12; i += 1) {
       await user.tab();
       expect(panel.contains(document.activeElement)).toBe(true);
@@ -227,23 +225,23 @@ describe('bell', () => {
   it('closes on a click outside', async () => {
     mockNotifications(mixed());
     const { user } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    await screen.findByRole('dialog', { name: 'Ultime notifiche' });
-    await user.click(await screen.findByRole('heading', { name: 'Sessioni', level: 1 }));
-    expect(screen.queryByRole('dialog', { name: 'Ultime notifiche' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    await screen.findByRole('dialog', { name: 'Latest notifications' });
+    await user.click(await screen.findByRole('heading', { name: 'Sessions', level: 1 }));
+    expect(screen.queryByRole('dialog', { name: 'Latest notifications' })).toBeNull();
   });
 
   it('has a context menu with the same actions as the panel buttons', async () => {
     const state = mockNotifications(mixed());
     const { user } = render();
-    const bell = await screen.findByRole('button', { name: '3 notifiche non lette' });
+    const bell = await screen.findByRole('button', { name: '3 unread notifications' });
     await user.pointer({ keys: '[MouseRight]', target: bell });
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Notifiche',
-      'Segna tutte come lette',
-      'Tutte le notifiche',
+      'Notifications',
+      'Mark all as read',
+      'All notifications',
     ]);
-    await user.click(screen.getByRole('menuitem', { name: 'Segna tutte come lette' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Mark all as read' }));
     await waitFor(() =>
       expect(state.calls.some((c) => c.path === '/notifications/read-all')).toBe(true),
     );
@@ -252,18 +250,18 @@ describe('bell', () => {
   it('opens the page from the panel', async () => {
     mockNotifications(mixed());
     const { user, router } = render();
-    await user.click(await screen.findByRole('button', { name: '3 notifiche non lette' }));
-    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
-    await user.click(await within(panel).findByRole('button', { name: 'Tutte le notifiche' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/notifiche'));
+    await user.click(await screen.findByRole('button', { name: '3 unread notifications' }));
+    const panel = await screen.findByRole('dialog', { name: 'Latest notifications' });
+    await user.click(await within(panel).findByRole('button', { name: 'All notifications' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/notifications'));
   });
 
   it('is also there with the sidebar collapsed', async () => {
     mockNotifications(mixed());
     const { user } = render();
-    await user.click(await screen.findByRole('button', { name: 'Comprimi la barra laterale' }));
+    await user.click(await screen.findByRole('button', { name: 'Collapse sidebar' }));
     expect(
-      await screen.findByRole('button', { name: '3 notifiche non lette' }),
+      await screen.findByRole('button', { name: '3 unread notifications' }),
     ).toBeInTheDocument();
   });
 });
@@ -272,38 +270,38 @@ describe('shortcut and palette', () => {
   it('"g n" opens the page', async () => {
     mockNotifications(mixed());
     const { user, router } = render();
-    await screen.findByRole('button', { name: '3 notifiche non lette' });
+    await screen.findByRole('button', { name: '3 unread notifications' });
     await user.keyboard('gn');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/notifiche'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/notifications'));
   });
 
   it('has a "Notifiche" item in the palette', async () => {
     mockNotifications(mixed());
     const { user, router } = render();
-    await screen.findByRole('button', { name: '3 notifiche non lette' });
+    await screen.findByRole('button', { name: '3 unread notifications' });
     await user.keyboard('{Control>}k{/Control}');
-    const palette = await screen.findByRole('dialog', { name: 'Comandi' });
-    await user.click(await within(palette).findByRole('option', { name: /^Notifiche/ }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/notifiche'));
+    const palette = await screen.findByRole('dialog', { name: 'Commands' });
+    await user.click(await within(palette).findByRole('option', { name: /^Notifications/ }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/notifications'));
   });
 });
 
 describe('notifications page', () => {
   it('lists every notification, newest first as served, with the sentence and the time', async () => {
     mockNotifications(mixed());
-    render('/notifiche');
-    const list = await screen.findByRole('list', { name: 'Elenco delle notifiche' });
+    render('/notifications');
+    const list = await screen.findByRole('list', { name: 'Notification list' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(4);
-    expect(within(list).getByText('L’esecuzione «Giro di prova» è terminata.')).toBeInTheDocument();
+    expect(within(list).getByText('The run “Giro di prova” has finished.')).toBeInTheDocument();
   });
 
   it('asks only for unread ones when the filter says so, and starts again from the first page', async () => {
     const state = mockNotifications(mixed());
-    const { user } = render('/notifiche');
-    await screen.findByRole('list', { name: 'Elenco delle notifiche' });
-    await user.click(screen.getByRole('button', { name: /^Filtri/ }));
-    const popover = await screen.findByRole('dialog', { name: 'Filtri di ricerca' });
-    await chooseOption(user, within(popover).getByRole('combobox', { name: 'Mostra' }), 'unread');
+    const { user } = render('/notifications');
+    await screen.findByRole('list', { name: 'Notification list' });
+    await user.click(screen.getByRole('button', { name: /^Filters/ }));
+    const popover = await screen.findByRole('dialog', { name: 'Search filters' });
+    await chooseOption(user, within(popover).getByRole('combobox', { name: 'Show' }), 'unread');
     await waitFor(() =>
       expect(
         state.calls.some(
@@ -312,9 +310,9 @@ describe('notifications page', () => {
         ),
       ).toBe(true),
     );
-    const list = await screen.findByRole('list', { name: 'Elenco delle notifiche' });
+    const list = await screen.findByRole('list', { name: 'Notification list' });
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(3));
-    expect(screen.getByText('Solo non lette')).toBeInTheDocument();
+    expect(screen.getByText('Unread only')).toBeInTheDocument();
   });
 
   it('pages through 20 at a time', async () => {
@@ -322,28 +320,28 @@ describe('notifications page', () => {
       makeNotification({ id: `p${i}`, params: { document_title: `Doc ${i}` } }),
     );
     const state = mockNotifications(many);
-    const { user } = render('/notifiche');
-    await screen.findByRole('list', { name: 'Elenco delle notifiche' });
-    await user.click(screen.getByRole('button', { name: 'Pagina successiva' }));
+    const { user } = render('/notifications');
+    await screen.findByRole('list', { name: 'Notification list' });
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(state.calls.some((c) => c.query['offset'] === '20')).toBe(true));
-    const list = screen.getByRole('list', { name: 'Elenco delle notifiche' });
+    const list = screen.getByRole('list', { name: 'Notification list' });
     await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(5));
   });
 
   it('has a context menu per item: Apri, Segna come letta, Elimina', async () => {
     const state = mockNotifications(mixed());
-    const { user, router } = render('/notifiche');
-    const list = await screen.findByRole('list', { name: 'Elenco delle notifiche' });
+    const { user, router } = render('/notifications');
+    const list = await screen.findByRole('list', { name: 'Notification list' });
     const row = within(list)
-      .getByText('Il documento «Runbook ransomware» ha una nuova versione.')
+      .getByText('The document “Runbook ransomware” has a new version.')
       .closest('li')!;
     await user.pointer({ keys: '[MouseRight]', target: row });
     expect(screen.getAllByRole('menuitem').map((i) => i.firstElementChild?.textContent)).toEqual([
-      'Apri',
-      'Segna come letta',
-      'Elimina',
+      'Open',
+      'Mark as read',
+      'Delete',
     ]);
-    await user.click(screen.getByRole('menuitem', { name: 'Segna come letta' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Mark as read' }));
     await waitFor(() =>
       expect(state.calls.some((c) => c.path === '/notifications/n2/read')).toBe(true),
     );
@@ -351,8 +349,8 @@ describe('notifications page', () => {
     // Read now: the row no longer offers it.
     expect(
       (await screen.findAllByRole('menuitem')).map((i) => i.firstElementChild?.textContent),
-    ).toEqual(['Apri', 'Elimina']);
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
+    ).toEqual(['Open', 'Delete']);
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
     await waitFor(() =>
       expect(state.calls.some((c) => c.method === 'DELETE' && c.path === '/notifications/n2')).toBe(
         true,
@@ -360,46 +358,44 @@ describe('notifications page', () => {
     );
     await waitFor(() =>
       expect(
-        within(list).queryByText('Il documento «Runbook ransomware» ha una nuova versione.'),
+        within(list).queryByText('The document “Runbook ransomware” has a new version.'),
       ).toBeNull(),
     );
-    expect(router.state.location.pathname).toBe('/notifiche');
+    expect(router.state.location.pathname).toBe('/notifications');
   });
 
   it('offers no "Apri" on an item that has no link', async () => {
     mockNotifications(mixed());
-    const { user } = render('/notifiche');
-    const list = await screen.findByRole('list', { name: 'Elenco delle notifiche' });
-    const row = within(list).getByText('Questo elemento non è più disponibile').closest('li')!;
+    const { user } = render('/notifications');
+    const list = await screen.findByRole('list', { name: 'Notification list' });
+    const row = within(list).getByText('This item is no longer available').closest('li')!;
     await user.pointer({ keys: '[MouseRight]', target: row });
     expect(screen.getAllByRole('menuitem').map((i) => i.firstElementChild?.textContent)).toEqual([
-      'Segna come letta',
-      'Elimina',
+      'Mark as read',
+      'Delete',
     ]);
   });
 
   it("opens an item's link with a click", async () => {
     mockNotifications(mixed());
-    const { user, router } = render('/notifiche');
-    const list = await screen.findByRole('list', { name: 'Elenco delle notifiche' });
+    const { user, router } = render('/notifications');
+    const list = await screen.findByRole('list', { name: 'Notification list' });
     await user.click(within(list).getByRole('button', { name: /Giro di prova/ }));
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/stato/valutazione/esecuzioni/r1'),
-    );
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/evaluation/runs/r1'));
   });
 
   it('shows one real switch per kind, all on by default, and saves the whole map with PUT', async () => {
     const state = mockNotifications(mixed());
-    const { user } = render('/notifiche');
-    const group = await screen.findByRole('group', { name: 'Eventi' });
+    const { user } = render('/notifications');
+    const group = await screen.findByRole('group', { name: 'Events' });
     const switches = within(group).getAllByRole('switch');
     expect(switches).toHaveLength(20);
     // Sessions opened to the whole team are opt-out, like every kind.
     switches.slice(0, 19).forEach((s) => expect(s).toBeChecked());
     expect(switches[18]).toBeChecked();
-    const save = screen.getByRole('button', { name: 'Salva le preferenze' });
+    const save = screen.getByRole('button', { name: 'Save preferences' });
     expect(save).toBeDisabled();
-    await user.click(within(group).getByRole('switch', { name: 'Provider non raggiungibili' }));
+    await user.click(within(group).getByRole('switch', { name: 'Unreachable providers' }));
     expect(save).toBeEnabled();
     await user.click(save);
     await waitFor(() => expect(state.calls.some((c) => c.method === 'PUT')).toBe(true));
@@ -407,28 +403,28 @@ describe('notifications page', () => {
     expect(put.path).toBe('/notifications/preferences');
     expect(put.body).toMatchObject({ 'provider.down': false, 'document.changed': true });
     expect(Object.keys(put.body as object)).toHaveLength(20);
-    expect(await screen.findByText('Preferenze salvate.')).toBeInTheDocument();
+    expect(await screen.findByText('Preferences saved.')).toBeInTheDocument();
     expect(save).toBeDisabled();
   });
 
   it('shows the saved preferences', async () => {
     mockNotifications(mixed()).preferences = { 'provider.down': false };
-    render('/notifiche');
-    const group = await screen.findByRole('group', { name: 'Eventi' });
+    render('/notifications');
+    const group = await screen.findByRole('group', { name: 'Events' });
     await waitFor(() =>
       expect(
-        within(group).getByRole('switch', { name: 'Provider non raggiungibili' }),
+        within(group).getByRole('switch', { name: 'Unreachable providers' }),
       ).not.toBeChecked(),
     );
-    expect(within(group).getByRole('switch', { name: 'Inviti alle sessioni' })).toBeChecked();
+    expect(within(group).getByRole('switch', { name: 'Session invitations' })).toBeChecked();
   });
 
   it('searches the sentences of the page', async () => {
     mockNotifications(mixed());
-    const { user } = render('/notifiche');
-    await screen.findByRole('list', { name: 'Elenco delle notifiche' });
-    await user.type(screen.getByRole('searchbox', { name: /Cerca nelle notifiche/ }), 'giro');
-    const list = screen.getByRole('list', { name: 'Elenco delle notifiche' });
+    const { user } = render('/notifications');
+    await screen.findByRole('list', { name: 'Notification list' });
+    await user.type(screen.getByRole('searchbox', { name: /Search the notifications/ }), 'giro');
+    const list = screen.getByRole('list', { name: 'Notification list' });
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
   });
 });
@@ -441,18 +437,18 @@ describe('session.owner_changed', () => {
       link: { type: 'session', id: 's1' },
     });
   const SENTENCE =
-    'Ora sei il proprietario della sessione «Indagine»: l’account di chi la possedeva è stato eliminato.';
+    'You are now the owner of the session «Indagine»: the account of its owner was deleted.';
 
   it('has its sentence and leads to the session', () => {
     expect(notificationText(item())).toBe(SENTENCE);
-    expect(notificationPath(item().link)).toBe('/sessioni/s1');
+    expect(notificationPath(item().link)).toBe('/sessions/s1');
   });
 
   it('is listed in the panel with the same context menu as the other kinds', async () => {
     mockNotifications([item()]);
     const { user } = render();
-    await user.click(await screen.findByRole('button', { name: '1 notifica non letta' }));
-    const panel = await screen.findByRole('dialog', { name: 'Ultime notifiche' });
+    await user.click(await screen.findByRole('button', { name: '1 unread notification' }));
+    const panel = await screen.findByRole('dialog', { name: 'Latest notifications' });
     fireEvent.contextMenu(await within(panel).findByText(SENTENCE));
     expect(screen.getByRole('menu')).toBeInTheDocument();
     expect(screen.getAllByRole('menuitem').length).toBeGreaterThan(0);

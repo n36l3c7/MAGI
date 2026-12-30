@@ -78,36 +78,36 @@ function serveRequests() {
 describe('sharing review', () => {
   it('lists the queue without titles and reads a request only when asked', async () => {
     const seen = serveRequests();
-    const { user } = renderResources('/risorse/revisioni', REVIEWER);
+    const { user } = renderResources('/resources/reviews', REVIEWER);
     expect(await screen.findByText('Serve al team')).toBeInTheDocument();
     expect(screen.queryByText('Titolo riservato')).not.toBeInTheDocument();
-    const row = screen.getByRole('heading', { name: 'Richiesta di Bruno' });
+    const row = screen.getByRole('heading', { name: 'Request by Bruno' });
     await user.hover(row);
     await user.pointer({ keys: '[MouseRight]', target: row });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla richiesta' });
+    const menu = await screen.findByRole('menu', { name: 'Request actions' });
     expect(seen.detail).toBe(0);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Apri la richiesta' }));
+    await user.click(within(menu).getByRole('menuitem', { name: 'Open request' }));
     expect(await screen.findByText('Testo inviato in revisione')).toBeInTheDocument();
     expect(seen.detail).toBe(1);
   });
 
   it('asks for a reason before rejecting and warns before approving', async () => {
     const seen = serveRequests();
-    const { user } = renderResources('/risorse/revisioni/r1', REVIEWER);
-    await user.click(await screen.findByRole('button', { name: 'Approva e condividi' }));
+    const { user } = renderResources('/resources/reviews/r1', REVIEWER);
+    await user.click(await screen.findByRole('button', { name: 'Approve and share' }));
     let dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText(/versioni precedenti/)).toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Annulla' }));
+    expect(dialog.getByText(/earlier versions/i)).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
 
-    await user.click(screen.getByRole('button', { name: 'Respingi' }));
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
     dialog = within(await screen.findByRole('dialog'));
-    await user.click(dialog.getByRole('button', { name: 'Respingi' }));
-    expect(await dialog.findByText('Scrivi il motivo del rifiuto.')).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Reject' }));
+    expect(await dialog.findByText('Enter the reason for rejecting.')).toBeInTheDocument();
     expect(seen.rejected).toEqual([]);
-    await user.type(dialog.getByRole('textbox', { name: 'Motivo' }), 'Manca il TLP');
-    await user.click(dialog.getByRole('button', { name: 'Respingi' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Reason' }), 'Manca il TLP');
+    await user.click(dialog.getByRole('button', { name: 'Reject' }));
     await waitFor(() => expect(seen.rejected).toEqual([{ note: 'Manca il TLP' }]));
-    expect(await screen.findByText('Respinta')).toBeInTheDocument();
+    expect(await screen.findByText('Rejected')).toBeInTheDocument();
     // The outcome is shown without reading the request again.
     expect(seen.detail).toBe(1);
   });
@@ -115,7 +115,7 @@ describe('sharing review', () => {
   it('turns a refused direct share into a request', async () => {
     const posted: unknown[] = [];
     const { user } = renderResources(
-      `/risorse/documenti/${D_PERSONAL}?tab=meta`,
+      `/resources/documents/${D_PERSONAL}?tab=meta`,
       EDITOR_PERMISSIONS,
     );
     server.use(
@@ -127,25 +127,25 @@ describe('sharing review', () => {
         return HttpResponse.json(request({ own: true }), { status: 201 });
       }),
     );
-    await user.click(await screen.findByRole('button', { name: 'Condividi con il team' }));
+    await user.click(await screen.findByRole('button', { name: 'Share with the team' }));
     const dialog = within(await screen.findByRole('dialog'));
-    await user.click(dialog.getByRole('button', { name: 'Condividi' }));
-    expect(await dialog.findByText(/serve una revisione/)).toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Annulla' }));
-    await user.click(screen.getByRole('button', { name: 'Chiedi la revisione per condividere' }));
+    await user.click(dialog.getByRole('button', { name: 'Share' }));
+    expect(await dialog.findByText(/needs a review/)).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByRole('button', { name: 'Ask for a review to share' }));
     const ask = within(await screen.findByRole('dialog'));
-    expect(ask.getByText(/testo e i metadati di questa versione/)).toBeInTheDocument();
-    await user.click(ask.getByRole('button', { name: 'Invia la richiesta' }));
+    expect(ask.getByText(/text and metadata of this version/)).toBeInTheDocument();
+    await user.click(ask.getByRole('button', { name: 'Send request' }));
     await waitFor(() => expect(posted).toEqual([{ note: '' }]));
   });
 
   it('shows the pending state to the author without reading the request', async () => {
     const seen = serveRequests();
-    renderResources(`/risorse/documenti/${D_PERSONAL}`, EDITOR_PERMISSIONS, (backend) => {
+    renderResources(`/resources/documents/${D_PERSONAL}`, EDITOR_PERMISSIONS, (backend) => {
       backend.state.documents.find((d) => d.id === D_PERSONAL)!.pending_share_request_id = 'r1';
     });
-    expect(await screen.findByRole('button', { name: 'Ritira la richiesta' })).toBeInTheDocument();
-    expect(screen.getByText('In attesa di revisione')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Withdraw request' })).toBeInTheDocument();
+    expect(screen.getByText('Waiting for review')).toBeInTheDocument();
     expect(seen.detail).toBe(0);
   });
 });
@@ -158,30 +158,28 @@ describe('sharing review, what approving opens', () => {
 
   it('lists what becomes readable', async () => {
     serveDetail({});
-    renderResources('/risorse/revisioni/r1', REVIEWER);
-    const panel = await screen.findByRole('region', { name: 'Cosa diventa leggibile approvando' });
-    expect(within(panel).getByText('Questa versione (versione 1)')).toBeInTheDocument();
-    expect(within(panel).getByText('Versioni precedenti: 2')).toBeInTheDocument();
-    expect(
-      within(panel).getByText(/file originale: il testo è stato modificato/),
-    ).toBeInTheDocument();
-    expect(within(panel).getByText('Commenti: 3')).toBeInTheDocument();
-    expect(within(panel).getByText('Le note private restano private.')).toBeInTheDocument();
+    renderResources('/resources/reviews/r1', REVIEWER);
+    const panel = await screen.findByRole('region', { name: 'What becomes readable on approval' });
+    expect(within(panel).getByText('This version (version 1)')).toBeInTheDocument();
+    expect(within(panel).getByText('Earlier versions: 2')).toBeInTheDocument();
+    expect(within(panel).getByText(/original file: the text has been changed/)).toBeInTheDocument();
+    expect(within(panel).getByText('Comments: 3')).toBeInTheDocument();
+    expect(within(panel).getByText('Private notes stay private.')).toBeInTheDocument();
   });
 
   it.each([
-    ['metadata_changed', /dati del documento sono cambiati/],
-    ['version_changed', /documento è cambiato dopo/],
+    ['metadata_changed', /document details changed/],
+    ['version_changed', /document changed after/],
   ] as const)('blocks approval on %s', async (flag, message) => {
     serveDetail({ [flag]: true });
-    renderResources('/risorse/revisioni/r1', REVIEWER);
+    renderResources('/resources/reviews/r1', REVIEWER);
     expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Approva e condividi' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Approve and share' })).toBeDisabled();
   });
 
   it.each([
-    ['requester_cannot_share', /non può più condividere/],
-    ['metadata_changed', /dati del documento sono cambiati/],
+    ['requester_cannot_share', /can no longer share/],
+    ['metadata_changed', /document details changed/],
   ])('explains a refused approval: %s', async (code, message) => {
     serveDetail({});
     server.use(
@@ -189,10 +187,10 @@ describe('sharing review, what approving opens', () => {
         HttpResponse.json(errorBody(code), { status: 409 }),
       ),
     );
-    const { user } = renderResources('/risorse/revisioni/r1', REVIEWER);
-    await user.click(await screen.findByRole('button', { name: 'Approva e condividi' }));
+    const { user } = renderResources('/resources/reviews/r1', REVIEWER);
+    await user.click(await screen.findByRole('button', { name: 'Approve and share' }));
     const dialog = within(await screen.findByRole('dialog'));
-    await user.click(dialog.getByRole('button', { name: 'Approva e condividi' }));
+    await user.click(dialog.getByRole('button', { name: 'Approve and share' }));
     expect(await dialog.findByText(message)).toBeInTheDocument();
   });
 
@@ -222,21 +220,21 @@ describe('sharing review, what approving opens', () => {
       }),
     );
     const { user } = renderResources(
-      `/risorse/documenti/${D_PERSONAL}`,
+      `/resources/documents/${D_PERSONAL}`,
       EDITOR_PERMISSIONS,
       (backend) => {
         backend.state.documents.find((d) => d.id === D_PERSONAL)!.pending_share_request_id = 'r1';
       },
     );
-    expect(await screen.findByText('Richiesta superata')).toBeInTheDocument();
-    const notice = screen.getByText(/dati del documento sono cambiati/);
+    expect(await screen.findByText('Outdated request')).toBeInTheDocument();
+    const notice = screen.getByText(/document details changed/);
     await user.pointer({ keys: '[MouseRight]', target: notice });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla richiesta' });
-    await user.click(within(menu).getByRole('menuitem', { name: 'Ritira e richiedi di nuovo' }));
+    const menu = await screen.findByRole('menu', { name: 'Request actions' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Withdraw and ask again' }));
     const dialog = within(await screen.findByRole('dialog'));
-    const confirm = dialog.getByRole('button', { name: 'Ritira e richiedi di nuovo' });
+    const confirm = dialog.getByRole('button', { name: 'Withdraw and ask again' });
     await user.click(confirm);
-    expect(await dialog.findByText(/già una richiesta/)).toBeInTheDocument();
+    expect(await dialog.findByText(/already a pending request/)).toBeInTheDocument();
     await user.click(confirm);
     const body = 'create {"note":"Serve al team"}';
     await waitFor(() => expect(calls).toEqual(['withdraw', body, body]));
@@ -244,7 +242,7 @@ describe('sharing review, what approving opens', () => {
 
   it('offers the request flow up front when the instance asks for a review', async () => {
     const me = makeMe({ permissions: EDITOR_PERMISSIONS });
-    renderResources(`/risorse/documenti/${D_PERSONAL}?tab=meta`, EDITOR_PERMISSIONS, () => {
+    renderResources(`/resources/documents/${D_PERSONAL}?tab=meta`, EDITOR_PERMISSIONS, () => {
       server.use(
         http.get('/api/v1/auth/me', () =>
           HttpResponse.json({ ...me, sharing_review_required: true }),
@@ -252,9 +250,9 @@ describe('sharing review, what approving opens', () => {
       );
     });
     expect(
-      await screen.findByRole('button', { name: 'Chiedi la revisione per condividere' }),
+      await screen.findByRole('button', { name: 'Ask for a review to share' }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Condividi con il team' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Share with the team' })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -262,61 +260,69 @@ describe('sharing review, what approving opens', () => {
     [REVIEWER, false],
   ])('blocks creating a shared document only for who needs a review', async (granted, blocked) => {
     const me = makeMe({ permissions: granted });
-    const { user } = renderResources('/risorse/nuovo', granted, () => {
+    const { user } = renderResources('/resources/new', granted, () => {
       server.use(
         http.get('/api/v1/auth/me', () =>
           HttpResponse.json({ ...me, sharing_review_required: true }),
         ),
       );
     });
-    const select = await screen.findByRole('combobox', { name: 'Visibilità' });
+    const select = await screen.findByRole('combobox', { name: 'Visibility' });
     await waitFor(() =>
       expect(select).toHaveAccessibleDescription(
-        blocked ? /serve una revisione/ : /Condiviso: tutto il team/,
+        blocked ? /needs a review/ : /Shared: the whole team/,
       ),
     );
     const options = await openSelect(user, select);
-    const shared = options.find((o) => o.textContent === 'Condiviso')!;
+    const shared = options.find((o) => o.textContent === 'Shared')!;
     if (blocked) expect(shared).toHaveAttribute('aria-disabled', 'true');
     else expect(shared).not.toHaveAttribute('aria-disabled');
   });
 
   it('searches the review owner by name', async () => {
     const queries: (string | null)[] = [];
-    const { user } = renderResources(`/risorse/documenti/${D_RUNBOOK}`, EDITOR_PERMISSIONS, () => {
-      server.use(
-        http.get('/api/v1/documents/:id/mentionable', ({ request: req }) => {
-          const q = new URL(req.url).searchParams.get('q');
-          queries.push(q);
-          return HttpResponse.json({
-            items: q === 'zoe' ? [{ user_id: 'u-zoe', display_name: 'Zoe' }] : [],
-          });
-        }),
-      );
-    });
-    const card = await screen.findByRole('region', { name: 'Revisione' });
-    await user.click(within(card).getByRole('button', { name: 'Modifica data e responsabile' }));
+    const { user } = renderResources(
+      `/resources/documents/${D_RUNBOOK}`,
+      EDITOR_PERMISSIONS,
+      () => {
+        server.use(
+          http.get('/api/v1/documents/:id/mentionable', ({ request: req }) => {
+            const q = new URL(req.url).searchParams.get('q');
+            queries.push(q);
+            return HttpResponse.json({
+              items: q === 'zoe' ? [{ user_id: 'u-zoe', display_name: 'Zoe' }] : [],
+            });
+          }),
+        );
+      },
+    );
+    const card = await screen.findByRole('region', { name: 'Review' });
+    await user.click(within(card).getByRole('button', { name: 'Edit date and owner' }));
     const dialog = within(await screen.findByRole('dialog'));
-    await user.type(dialog.getByRole('textbox', { name: 'Cerca il responsabile per nome' }), 'zoe');
+    await user.type(dialog.getByRole('textbox', { name: 'Search for the owner by name' }), 'zoe');
     await waitFor(() => expect(queries).toContain('zoe'));
-    await chooseOption(user, dialog.getByRole('combobox', { name: 'Responsabile' }), 'Zoe');
-    await user.clear(dialog.getByRole('textbox', { name: 'Cerca il responsabile per nome' }));
-    expect(dialog.getByRole('combobox', { name: 'Responsabile' })).toHaveValue('u-zoe');
+    await chooseOption(user, dialog.getByRole('combobox', { name: 'Owner' }), 'Zoe');
+    await user.clear(dialog.getByRole('textbox', { name: 'Search for the owner by name' }));
+    expect(dialog.getByRole('combobox', { name: 'Owner' })).toHaveValue('u-zoe');
   });
 });
 
 describe('review dates', () => {
   it('tags overdue documents in the table and filters them from the sidebar', async () => {
-    const { user, router, callsTo } = renderResources('/risorse', EDITOR_PERMISSIONS, (backend) => {
-      backend.state.reviewCounts = { due: 0, overdue: 1, none: 3 };
-      const doc = backend.state.documents.find((d) => d.id === D_RUNBOOK)!;
-      doc.review_overdue = true;
-      doc.last_reviewed_at = '2026-01-15T10:00:00Z';
-    });
-    expect(await screen.findByText(/Non rivisto dal 15 gen 2026/)).toBeInTheDocument();
-    const row = await screen.findByRole('link', { name: /Da rivedere\s*1/ });
+    const { user, router, callsTo } = renderResources(
+      '/resources',
+      EDITOR_PERMISSIONS,
+      (backend) => {
+        backend.state.reviewCounts = { due: 0, overdue: 1, none: 3 };
+        const doc = backend.state.documents.find((d) => d.id === D_RUNBOOK)!;
+        doc.review_overdue = true;
+        doc.last_reviewed_at = '2026-01-15T10:00:00Z';
+      },
+    );
+    expect(await screen.findByText(/Not reviewed since 15 Jan 2026/)).toBeInTheDocument();
+    const row = await screen.findByRole('link', { name: /Due for review\s*1/ });
     await user.pointer({ keys: '[MouseRight]', target: row });
-    expect(await screen.findByRole('menuitem', { name: /^Apri/ })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: /^Open/ })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await user.click(row);
     expect(router.state.location.search).toContain('review=overdue');
@@ -336,13 +342,13 @@ describe('review dates', () => {
         return HttpResponse.json({ id: D_RUNBOOK });
       }),
     );
-    const { user } = renderResources(`/risorse/documenti/${D_RUNBOOK}`, EDITOR_PERMISSIONS);
-    const card = await screen.findByRole('region', { name: 'Revisione' });
-    await user.click(within(card).getByRole('button', { name: 'Segna come rivisto' }));
+    const { user } = renderResources(`/resources/documents/${D_RUNBOOK}`, EDITOR_PERMISSIONS);
+    const card = await screen.findByRole('region', { name: 'Review' });
+    await user.click(within(card).getByRole('button', { name: 'Mark as reviewed' }));
     await waitFor(() => expect(marked).toBe(1));
     await user.pointer({ keys: '[MouseRight]', target: card });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla revisione' });
-    await user.click(within(menu).getByRole('menuitem', { name: 'Segna come rivisto' }));
+    const menu = await screen.findByRole('menu', { name: 'Review actions' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Mark as reviewed' }));
     await waitFor(() => expect(marked).toBe(2));
   });
 });
@@ -352,9 +358,9 @@ describe('team work notifications', () => {
 
   it('links a comment to its thread and a request to its page', () => {
     expect(notificationPath({ type: 'document', id: 'd1', comment_id: 'k1' })).toBe(
-      '/risorse/documenti/d1?tab=comments&comment=k1',
+      '/resources/documents/d1?tab=comments&comment=k1',
     );
-    expect(notificationPath({ type: 'share_request', id: 'r1' })).toBe('/risorse/revisioni/r1');
+    expect(notificationPath({ type: 'share_request', id: 'r1' })).toBe('/resources/reviews/r1');
     expect(
       notificationText({
         ...item,
@@ -362,9 +368,9 @@ describe('team work notifications', () => {
         params: { actor_name: 'Bruno' },
         link: null,
       }),
-    ).toBe('Bruno chiede di condividere un documento.');
+    ).toBe('Bruno asks to share a document.');
     expect(notificationText({ ...item, kind: 'comment.mention', params: {}, link: null })).toBe(
-      'Questo elemento non è più disponibile',
+      'This item is no longer available',
     );
   });
 });

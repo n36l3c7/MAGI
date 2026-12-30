@@ -103,10 +103,10 @@ function modLabel(): string {
 }
 
 const KEY_LABELS: Record<string, string> = {
-  delete: 'Canc',
+  delete: t('shell.keys.delete'),
   escape: 'Esc',
-  enter: 'Invio',
-  ' ': 'Spazio',
+  enter: t('shell.keys.enter'),
+  ' ': t('shell.keys.space'),
   arrowup: '↑',
   arrowdown: '↓',
   arrowleft: '←',
@@ -287,7 +287,7 @@ function ShortcutsHelp({
  * Registers a shortcut while the calling component is mounted. Without a provider (a unit
  * test, a screen outside the shell) it does nothing.
  *
- *   useShortcut('g s', () => navigate('/sessioni'), { description: 'Vai a Sessioni', scope: 'Navigazione' });
+ *   useShortcut('g s', () => navigate('/sessions'), { description: 'Vai a Sessioni', scope: 'Navigazione' });
  *   useShortcut('mod+k', openPalette);
  */
 export function useShortcut(

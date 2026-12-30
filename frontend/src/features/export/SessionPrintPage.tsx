@@ -59,17 +59,17 @@ function MessageBlock({ message, sources }: { message: Message; sources: boolean
 }
 
 /**
- * `/sessioni/:id/stampa`: the session as the reader sees it, from the data the chat page loads.
+ * `/sessions/:id/print`: the session as the reader sees it, from the data the chat page loads.
  * The TLP banner comes from `GET /sessions/{id}/export/meta`, the same value as the export.
  */
 export function SessionPrintPage() {
   const { id = '' } = useParams();
   const session = useChatSession(id);
   const messages = useMessages(id);
-  // `?risposta=` prints one answer with its question; `?fonti=0` leaves the sources out.
+  // `?answer=` prints one answer with its question; `?sources=0` leaves the sources out.
   const [query] = useSearchParams();
-  const answerId = query.get('risposta');
-  const withSources = query.get('fonti') !== '0';
+  const answerId = query.get('answer');
+  const withSources = query.get('sources') !== '0';
 
   // The banner is the export's own: same value as the Markdown file, from the server.
   const meta = useQuery({

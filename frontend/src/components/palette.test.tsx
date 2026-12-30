@@ -56,14 +56,14 @@ describe('CommandPalette', () => {
     const user = userEvent.setup();
     render(<Host items={base()} />);
     await user.keyboard('{Control>}k{/Control}');
-    const dialog = screen.getByRole('dialog', { name: 'Comandi' });
-    expect(within(dialog).getByRole('combobox', { name: /Cerca un comando/ })).toHaveFocus();
+    const dialog = screen.getByRole('dialog', { name: 'Commands' });
+    expect(within(dialog).getByRole('combobox', { name: /Search for a command/ })).toHaveFocus();
     expect(within(dialog).getByRole('group', { name: 'Pagine' })).toBeInTheDocument();
     expect(within(dialog).getAllByRole('option')).toHaveLength(2);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Comandi' }));
-    expect(screen.getByRole('dialog', { name: 'Comandi' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Commands' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.getByRole('button', { name: 'Comandi' })).toHaveFocus();
   });
@@ -92,7 +92,7 @@ describe('CommandPalette', () => {
     render(<Host items={base(onSelect)} />);
     await user.keyboard('{Control>}k{/Control}');
     await user.keyboard('zzz');
-    expect(screen.getByRole('status')).toHaveTextContent('Nessun risultato.');
+    expect(screen.getByRole('status')).toHaveTextContent('No results.');
     await user.clear(screen.getByRole('combobox'));
     await user.click(screen.getByRole('option', { name: /Vai a Sessioni/ }));
     expect(onSelect).toHaveBeenCalledTimes(1);
@@ -110,7 +110,7 @@ describe('CommandPalette', () => {
     render(<Host search={search} />);
     await user.keyboard('{Control>}k{/Control}');
     await user.keyboard('ransom');
-    expect(await screen.findByText('Ricerca in corso…')).toBeInTheDocument();
+    expect(await screen.findByText('Searching…')).toBeInTheDocument();
     await waitFor(() => expect(search).toHaveBeenCalledTimes(1));
     expect(search).toHaveBeenCalledWith('ransom', expect.any(AbortSignal));
     await act(async () => {
@@ -128,7 +128,7 @@ describe('layout and display primitives', () => {
         <p>Contenuto</p>
       </PageLayout>,
     );
-    expect(screen.getByRole('toolbar', { name: 'Barra della pagina' })).toHaveTextContent('Barra');
+    expect(screen.getByRole('toolbar', { name: 'Page bar' })).toHaveTextContent('Barra');
     expect(screen.getByText('Contenuto').parentElement?.className).toMatch(/narrow/);
   });
 
@@ -185,14 +185,14 @@ describe('layout and display primitives', () => {
   it('ModulePlate is a link with the module name and a written state', () => {
     render(
       <MemoryRouter>
-        <ModulePlate label="Melchior" status="degraded" to="/stato" moduleId="melchior" />
-        <ModulePlate label="Casper" status="down" to="/stato" compact />
+        <ModulePlate label="Melchior" status="degraded" to="/status" moduleId="melchior" />
+        <ModulePlate label="Casper" status="down" to="/status" compact />
       </MemoryRouter>,
     );
-    const plate = screen.getByRole('link', { name: 'Melchior Degradato' });
-    expect(plate).toHaveAttribute('href', '/stato');
+    const plate = screen.getByRole('link', { name: 'Melchior Degraded' });
+    expect(plate).toHaveAttribute('href', '/status');
     expect(plate).toHaveAttribute('data-module', 'melchior');
     // Compact: the words are still there for assistive technology.
-    expect(screen.getByRole('link', { name: 'Casper Fermo' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Casper Down' })).toBeInTheDocument();
   });
 });

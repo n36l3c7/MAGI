@@ -6,6 +6,7 @@ import styles from './AccountPage.module.css';
 import { MfaManagement } from './MfaManagement';
 import { PasswordChangeForm } from './PasswordChangeForm';
 import { AnswerPreferences } from './AnswerPreferences';
+import { InterfaceLanguage } from './InterfaceLanguage';
 import { useSubmit } from './useSubmit';
 
 export function AccountPage() {
@@ -38,6 +39,7 @@ export function AccountPage() {
       <div className={styles.grid}>
         <Card index={1} headingLevel={2} title={t('auth.account.profile')}>
           <KeyValue items={facts} plain />
+          <InterfaceLanguage />
           <p>{t('auth.account.sessionExpires', { date: formatDateTime(me.session.expires_at) })}</p>
         </Card>
 

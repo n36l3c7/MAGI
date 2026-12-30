@@ -53,13 +53,13 @@ function serve() {
 describe('uptime and history', () => {
   it('writes the three periods, never an unknown one as up', async () => {
     serve();
-    renderApp('/stato');
-    const uptime = await screen.findByRole('group', { name: 'Disponibilità' });
-    expect(uptime).toHaveTextContent('24 ore99,9%');
-    expect(uptime).toHaveTextContent('7 giorninon noto');
-    expect(uptime).toHaveTextContent('100% (non noto per 2 h)');
-    expect(screen.getByText('Risposte in corso')).toBeInTheDocument();
-    expect(screen.getByText(/12.* liberi su 100/)).toBeInTheDocument();
+    renderApp('/status');
+    const uptime = await screen.findByRole('group', { name: 'Availability' });
+    expect(uptime).toHaveTextContent('24 hours99.9%');
+    expect(uptime).toHaveTextContent('7 daysunknown');
+    expect(uptime).toHaveTextContent('100% (unknown for 2 h)');
+    expect(screen.getByText('Answers in progress')).toBeInTheDocument();
+    expect(screen.getByText(/12.* free of 100/)).toBeInTheDocument();
   });
 
   it('leads with "non noto" when most of a period was not observed', async () => {
@@ -77,26 +77,26 @@ describe('uptime and history', () => {
       http.get('/api/v1/status', () => HttpResponse.json(body)),
       http.get('/api/v1/status/history', () => HttpResponse.json({ total: 0, items: [] })),
     );
-    renderApp('/stato');
-    const uptime = await screen.findByRole('group', { name: 'Disponibilità' });
-    expect(uptime).toHaveTextContent('24 orenon noto (100% sul tempo noto, non noto per 22 h)');
-    expect(screen.getByText('Riordino dei risultati (rerank)')).toBeInTheDocument();
+    renderApp('/status');
+    const uptime = await screen.findByRole('group', { name: 'Availability' });
+    expect(uptime).toHaveTextContent('24 hoursunknown (100% of known time, unknown for 22 h)');
+    expect(screen.getByText('Result reranking (rerank)')).toBeInTheDocument();
     expect(screen.getByText('reranker-x')).toBeInTheDocument();
     // The boards (console included) take their line from the same rule.
-    expect(buildModules(body)[0]!.uptime).toBe('24h non noto (100% sul noto)');
+    expect(buildModules(body)[0]!.uptime).toBe('24h unknown (100% of known)');
   });
 
   it('lists the changes of state and filters by module from the context menu', async () => {
     const modules = serve();
-    const { user } = renderApp('/stato');
-    const list = await screen.findByRole('list', { name: 'Cambi di stato, dal più recente' });
+    const { user } = renderApp('/status');
+    const list = await screen.findByRole('list', { name: 'Status changes, newest first' });
     const row = within(list).getByRole('listitem');
     expect(row).toHaveTextContent('Provider Locale');
-    expect(row).toHaveTextContent('Operativo');
-    expect(row).toHaveTextContent('Fermo');
-    expect(screen.getByText('1 di 7 cambi di stato')).toBeInTheDocument();
+    expect(row).toHaveTextContent('Operational');
+    expect(row).toHaveTextContent('Down');
+    expect(screen.getByText('1 of 7 status changes')).toBeInTheDocument();
     fireEvent.contextMenu(row);
-    await user.click(screen.getByRole('menuitem', { name: 'Mostra solo Balthasar' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Show only Balthasar' }));
     await waitFor(() => expect(modules).toContain('balthasar'));
   });
 });
@@ -105,21 +105,21 @@ describe('console read-outs on one line', () => {
   const blocks: ReadBlock[] = [
     {
       id: 'tlp',
-      title: 'Politica TLP',
+      title: 'TLP policy',
       rows: [
         {
           id: 'a',
           label: 'TLP:AMBER+STRICT',
-          value: 'locali e fidati',
-          short: { label: 'AMBER+S', value: 'loc+fid' },
+          value: 'local and trusted',
+          short: { label: 'AMBER+S', value: 'loc+tru' },
         },
       ],
     },
     {
       id: 'instance',
-      title: 'Istanza',
+      title: 'Instance',
       rows: [
-        { id: 'b', label: 'Errori', value: '0' },
+        { id: 'b', label: 'Errors', value: '0' },
         { id: 'c', label: 'Risposte in corso con etichetta lunga', value: '1', optional: true },
       ],
     },
@@ -135,7 +135,7 @@ describe('console read-outs on one line', () => {
     expect(placed.map((b) => b.id)).toEqual(['tlp', 'instance']);
     expect(placed[0]!.rows[0]).toMatchObject({
       label: 'AMBER+S',
-      value: 'loc+fid',
+      value: 'loc+tru',
       stacked: false,
     });
     expect(placed[1]!.rows.map((r) => r.id)).toEqual(['b']);

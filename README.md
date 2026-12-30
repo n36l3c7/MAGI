@@ -291,7 +291,7 @@ container, so the browser talks to one origin only.
   those documents. A document page lists the documents related to it by shared
   indicators, rarest first. Only documents you can read are counted.
 - **Stato**: the three modules around one verdict, with the details below. "Vista
-  console" (`/stato/console`) is the same data on a full screen, meant for a display
+  console" (`/status/console`) is the same data on a full screen, meant for a display
   that stays on; `Esc` goes back. Both redraw every 30 seconds.
 
 Every object that can be acted on (a session, a message, a source, a document, a

@@ -1,6 +1,8 @@
-/** Compact Italian stamps for the mono header strips. */
-const time = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
-const day = new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-digit' });
+import { locale } from '../../i18n';
+
+/** Compact localised stamps for the mono header strips. */
+const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' });
+const day = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' });
 
 /** `14:05` today, `03/12 14:05` before; empty when the date is unusable. */
 export function formatStamp(iso: string | null | undefined, now: Date = new Date()): string {

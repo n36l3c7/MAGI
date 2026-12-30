@@ -1,5 +1,8 @@
+import type { notificationsStrings as en } from '../en/notifications';
+import type { Translation } from '../types';
+
 /** Strings of the notification bell, its panel and the Notifiche page. */
-export const notificationsStrings = {
+export const notificationsStrings: Translation<typeof en> = {
   title: 'Notifiche',
   bell: 'Notifiche',
   bellUnread: '{count} notifiche non lette',
@@ -134,4 +137,4 @@ export const notificationsStrings = {
     hint: 'Attivo in partenza: spegnilo per non riceverli. Se disattivi «Inviti alle sessioni» non ricevi nemmeno questi.',
   },
   goShortcut: 'Vai alle notifiche',
-} as const;
+};

@@ -57,7 +57,7 @@ function mockFeedback(store: Record<string, Message[]>, options: { fail?: boolea
 
 describe('knowledge chip', () => {
   it('starts from "sì" on a new session and sends the choice only when changed', async () => {
-    const { user, backend } = renderSessions('/sessioni/nuova', {
+    const { user, backend } = renderSessions('/sessions/new', {
       backend: {
         providers: [
           { id: 'claude', display_name: 'Claude', kind: 'claude', enabled: true, configured: true },
@@ -68,17 +68,17 @@ describe('knowledge chip', () => {
         sessions: [],
       },
     });
-    const chip = await screen.findByRole('button', { name: 'Conoscenza del modello: sì' });
+    const chip = await screen.findByRole('button', { name: 'Model knowledge: yes' });
     await user.click(chip);
-    const popover = within(await screen.findByRole('dialog', { name: 'Conoscenza del modello' }));
-    expect(popover.getByText(/risponde solo dai documenti/)).toBeInTheDocument();
+    const popover = within(await screen.findByRole('dialog', { name: 'Model knowledge' }));
+    expect(popover.getByText(/answers only from the documents/)).toBeInTheDocument();
     await user.click(popover.getByRole('switch'));
-    expect(screen.getByRole('button', { name: 'Conoscenza del modello: no' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Model knowledge: no' })).toBeInTheDocument();
 
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /^Modello: Claude/ })).toBeVisible(),
+      expect(screen.getByRole('button', { name: /^Model: Claude/ })).toBeVisible(),
     );
-    await user.type(screen.getByRole('textbox', { name: 'La tua domanda' }), 'Ciao{Enter}');
+    await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Ciao{Enter}');
     await waitFor(() => expect(backend.calls.some((c) => c.method === 'POST')).toBe(true));
     const post = backend.calls.find((c) => c.method === 'POST' && c.path === '/sessions');
     expect(post?.body).toMatchObject({ model_knowledge: false });
@@ -87,14 +87,12 @@ describe('knowledge chip', () => {
   it('starts from the instance default of the account', async () => {
     mockAuthServer(makeMe({ permissions: READER_PERMISSIONS, modelKnowledgeDefault: false }));
     mockSessionsBackend({ sessions: [] });
-    renderApp('/sessioni/nuova');
-    expect(
-      await screen.findByRole('button', { name: 'Conoscenza del modello: no' }),
-    ).toBeInTheDocument();
+    renderApp('/sessions/new');
+    expect(await screen.findByRole('button', { name: 'Model knowledge: no' })).toBeInTheDocument();
   });
 
   it('shows the setting as plain text next to "Sola lettura" for a read-level viewer', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: withMessages(
         [answer()],
         makeSession({
@@ -107,16 +105,16 @@ describe('knowledge chip', () => {
         }),
       ),
     });
-    expect(await screen.findAllByText('Sola lettura')).not.toHaveLength(0);
-    expect(screen.getByText('Conoscenza del modello: no')).toBeInTheDocument();
+    expect(await screen.findAllByText('Read only')).not.toHaveLength(0);
+    expect(screen.getByText('Model knowledge: no')).toBeInTheDocument();
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
   it('shows the session value in the chat and the owner changes it with a PATCH', async () => {
-    const { user, backend } = renderSessions('/sessioni/s1', {
+    const { user, backend } = renderSessions('/sessions/s1', {
       backend: withMessages([answer()], makeSession({ model_knowledge: false })),
     });
-    const chip = await screen.findByRole('button', { name: 'Conoscenza del modello: no' });
+    const chip = await screen.findByRole('button', { name: 'Model knowledge: no' });
     await user.click(chip);
     await user.click(within(await screen.findByRole('dialog')).getByRole('switch'));
     await waitFor(() =>
@@ -124,13 +122,11 @@ describe('knowledge chip', () => {
         model_knowledge: true,
       }),
     );
-    expect(
-      await screen.findByRole('button', { name: 'Conoscenza del modello: sì' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Model knowledge: yes' })).toBeInTheDocument();
   });
 
   it('is read-only for someone who is not the owner', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: withMessages(
         [answer()],
         makeSession({
@@ -143,45 +139,43 @@ describe('knowledge chip', () => {
         }),
       ),
     });
-    await user.click(await screen.findByRole('button', { name: 'Conoscenza del modello: sì' }));
+    await user.click(await screen.findByRole('button', { name: 'Model knowledge: yes' }));
     const popover = within(await screen.findByRole('dialog'));
     expect(popover.queryByRole('switch')).toBeNull();
-    expect(popover.getByText(/Solo chi ha creato la sessione/)).toBeInTheDocument();
+    expect(popover.getByText(/Only whoever created the session/)).toBeInTheDocument();
   });
 
   it('treats a session without the field as "sì"', async () => {
-    renderSessions('/sessioni/s1', { backend: withMessages([answer()]) });
-    expect(
-      await screen.findByRole('button', { name: 'Conoscenza del modello: sì' }),
-    ).toBeInTheDocument();
+    renderSessions('/sessions/s1', { backend: withMessages([answer()]) });
+    expect(await screen.findByRole('button', { name: 'Model knowledge: yes' })).toBeInTheDocument();
   });
 });
 
 describe('grounding label', () => {
   it.each([
-    ['none', true, 'SENZA FONTI · CONOSCENZA DEL MODELLO'],
-    ['none', false, 'SENZA FONTI'],
-    ['partial', true, 'FONTI PARZIALI'],
+    ['none', true, 'NO SOURCES · MODEL KNOWLEDGE'],
+    ['none', false, 'NO SOURCES'],
+    ['partial', true, 'PARTLY SOURCED'],
   ] as const)('grounding %s with model knowledge %s reads "%s"', async (grounding, mk, text) => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: withMessages([answer({ grounding, model_knowledge: mk })]),
     });
-    const article = await screen.findByRole('article', { name: 'Risposta' });
+    const article = await screen.findByRole('article', { name: 'Answer' });
     const tag = within(article).getByText(text, { exact: true });
     expect(tag).toBeInTheDocument();
     expect(tag).toHaveAttribute('title');
   });
 
   it('shows nothing for sourced, null and missing grounding', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: withMessages([
         answer({ id: 'a1', grounding: 'sourced' }),
         answer({ id: 'a2', seq: 3, grounding: null }),
         answer({ id: 'a3', seq: 4 }),
       ]),
     });
-    await screen.findAllByRole('article', { name: 'Risposta' });
-    expect(screen.queryByText(/SENZA FONTI|FONTI PARZIALI/)).toBeNull();
+    await screen.findAllByRole('article', { name: 'Answer' });
+    expect(screen.queryByText(/NO SOURCES|PARTLY SOURCED/)).toBeNull();
   });
 
   it('keeps the grounding that answer.done carries in the live answer', () => {
@@ -203,8 +197,8 @@ describe('answer feedback', () => {
   it('thumbs up sends PUT and is pressed; pressing again removes it', async () => {
     const data = withMessages([answer()]);
     const calls = mockFeedback(data.messages);
-    const { user } = renderSessions('/sessioni/s1', { backend: data });
-    const up = await screen.findByRole('button', { name: 'Risposta utile' });
+    const { user } = renderSessions('/sessions/s1', { backend: data });
+    const up = await screen.findByRole('button', { name: 'Helpful answer' });
     expect(up).toHaveAttribute('aria-pressed', 'false');
     await user.click(up);
     await waitFor(() => expect(up).toHaveAttribute('aria-pressed', 'true'));
@@ -217,34 +211,34 @@ describe('answer feedback', () => {
   it('thumbs down opens reasons and a note, saves them, and Rimuovi deletes', async () => {
     const data = withMessages([answer()]);
     const calls = mockFeedback(data.messages);
-    const { user } = renderSessions('/sessioni/s1', { backend: data });
-    await user.click(await screen.findByRole('button', { name: 'Risposta non utile' }));
-    const panel = within(await screen.findByRole('dialog', { name: /Perché la risposta/ }));
+    const { user } = renderSessions('/sessions/s1', { backend: data });
+    await user.click(await screen.findByRole('button', { name: 'Unhelpful answer' }));
+    const panel = within(await screen.findByRole('dialog', { name: /Why is the answer/ }));
     expect(panel.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
-      'Fonte sbagliata',
-      'Fonte mancante',
-      'Inventato',
-      'Incompleto',
-      'Altro',
+      'Wrong source',
+      'Missing source',
+      'Made up',
+      'Incomplete',
+      'Other',
     ]);
-    expect(panel.queryByRole('button', { name: 'Rimuovi' })).toBeNull();
-    await user.click(panel.getByRole('checkbox', { name: 'Inventato' }));
-    await user.click(panel.getByRole('checkbox', { name: 'Fonte mancante' }));
-    await user.type(panel.getByRole('textbox', { name: /Nota/ }), 'Manca il passo 3');
-    await user.click(panel.getByRole('button', { name: 'Salva' }));
+    expect(panel.queryByRole('button', { name: 'Remove' })).toBeNull();
+    await user.click(panel.getByRole('checkbox', { name: 'Made up' }));
+    await user.click(panel.getByRole('checkbox', { name: 'Missing source' }));
+    await user.type(panel.getByRole('textbox', { name: /Note/ }), 'Manca il passo 3');
+    await user.click(panel.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0]?.body).toEqual({
       rating: 'down',
       reasons: ['invented', 'missing_source'],
       note: 'Manca il passo 3',
     });
-    const down = screen.getByRole('button', { name: 'Risposta non utile' });
+    const down = screen.getByRole('button', { name: 'Unhelpful answer' });
     await waitFor(() => expect(down).toHaveAttribute('aria-pressed', 'true'));
 
     await user.click(down);
-    const again = within(await screen.findByRole('dialog', { name: /Perché la risposta/ }));
-    expect(again.getByRole('checkbox', { name: 'Inventato' })).toBeChecked();
-    await user.click(again.getByRole('button', { name: 'Rimuovi' }));
+    const again = within(await screen.findByRole('dialog', { name: /Why is the answer/ }));
+    expect(again.getByRole('checkbox', { name: 'Made up' })).toBeChecked();
+    await user.click(again.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(calls.at(-1)?.method).toBe('DELETE'));
     await waitFor(() => expect(down).toHaveAttribute('aria-pressed', 'false'));
   });
@@ -252,15 +246,15 @@ describe('answer feedback', () => {
   it('goes back to the previous state when the server refuses', async () => {
     const data = withMessages([answer()]);
     mockFeedback(data.messages, { fail: true });
-    const { user } = renderSessions('/sessioni/s1', { backend: data });
-    const up = await screen.findByRole('button', { name: 'Risposta utile' });
+    const { user } = renderSessions('/sessions/s1', { backend: data });
+    const up = await screen.findByRole('button', { name: 'Helpful answer' });
     await user.click(up);
-    expect(await screen.findByText(/Non sono riuscito a salvare il riscontro/)).toBeInTheDocument();
+    expect(await screen.findByText(/Could not save the feedback/)).toBeInTheDocument();
     await waitFor(() => expect(up).toHaveAttribute('aria-pressed', 'false'));
   });
 
   it("shows the counts when the server sends them and the caller's own choice", async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: withMessages([
         answer({
           feedback_summary: { up: 3, down: 1 },
@@ -268,51 +262,51 @@ describe('answer feedback', () => {
         }),
       ]),
     });
-    expect(await screen.findByText('3 utili · 1 non utili')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Risposta utile' })).toHaveAttribute(
+    expect(await screen.findByText('3 helpful · 1 not helpful')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Helpful answer' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
   });
 
   it('is not offered on withheld, unfinished or question messages', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: withMessages([
         answer({ id: 'a1', redacted: true, content: '' }),
         answer({ id: 'a2', seq: 3, status: 'error', content: 'x' }),
       ]),
     });
-    await screen.findAllByRole('article', { name: 'Risposta' });
-    expect(screen.queryByRole('button', { name: 'Risposta utile' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Risposta non utile' })).toBeNull();
+    await screen.findAllByRole('article', { name: 'Answer' });
+    expect(screen.queryByRole('button', { name: 'Helpful answer' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unhelpful answer' })).toBeNull();
   });
 
   it('offers the same actions in the message menu, by right click and Shift+F10', async () => {
     const data = withMessages([answer({ my_feedback: { rating: 'up', reasons: [], note: null } })]);
     const calls = mockFeedback(data.messages);
-    const { user } = renderSessions('/sessioni/s1', { backend: data });
-    const article = await screen.findByRole('article', { name: 'Risposta' });
+    const { user } = renderSessions('/sessions/s1', { backend: data });
+    const article = await screen.findByRole('article', { name: 'Answer' });
     await user.pointer({ keys: '[MouseRight]', target: article });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul messaggio' });
+    const menu = await screen.findByRole('menu', { name: 'Message actions' });
     const labels = within(menu)
       .getAllByRole('menuitem')
       .map((i) => i.firstElementChild?.textContent);
     expect(labels).toEqual([
-      'Copia il testo',
-      'Mostra il contesto',
-      'Esporta risposta…',
-      'Segna come utile',
-      'Segna come non utile…',
-      'Rimuovi il riscontro',
-      'Rigenera',
-      'Confronta con…',
+      'Copy text',
+      'Show context',
+      'Export answer…',
+      'Mark as helpful',
+      'Mark as not helpful…',
+      'Remove feedback',
+      'Regenerate',
+      'Compare with…',
     ]);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Rimuovi il riscontro' }));
+    await user.click(within(menu).getByRole('menuitem', { name: 'Remove feedback' }));
     await waitFor(() => expect(calls[0]?.method).toBe('DELETE'));
 
     article.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    await user.click(await screen.findByRole('menuitem', { name: 'Segna come non utile…' }));
-    expect(await screen.findByRole('dialog', { name: /Perché la risposta/ })).toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: 'Mark as not helpful…' }));
+    expect(await screen.findByRole('dialog', { name: /Why is the answer/ })).toBeInTheDocument();
   });
 });

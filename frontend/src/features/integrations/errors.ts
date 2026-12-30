@@ -1,10 +1,10 @@
 import { isApiError } from '../../api/errors';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
-const CODES: Readonly<Record<string, string>> = it.integrations.codes;
+const CODES: Readonly<Record<string, string>> = dictionary.integrations.codes;
 
-/** The Italian text of a code of the integration; null when there is none. */
+/** The interface text of a code of the integration; null when there is none. */
 export function nikCodeLabel(code: string): string | null {
   const http = /^http_(\d{3})$/.exec(code);
   if (http) return t('integrations.codes.http', { status: http[1]! });
