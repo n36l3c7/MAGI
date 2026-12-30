@@ -737,7 +737,7 @@ class LiveTurn:
                     data = {"step": step.model_dump(mode="json", exclude={"calls"})}
                 else:
                     call = next(c for c in step.calls if c.id == call_id)
-                    data = {"call": call.model_dump(mode="json", exclude={"result"})}
+                    data = {"call": call.model_dump(mode="json", exclude={"result", "result_view"})}
                 self._offer_run(sub, event, data, sub in direct)
             if shown is not None:
                 data = {"verdict": shown.model_dump(mode="json"), "current": current}
@@ -773,7 +773,8 @@ class LiveTurn:
         async with get_sessionmaker()() as db:
             steps = (await steps_out(db, [run], sub.viewer, results=False))[0]
         return [
-            s.model_dump(mode="json", exclude={"calls": {"__all__": {"result"}}}) for s in steps
+            s.model_dump(mode="json", exclude={"calls": {"__all__": {"result", "result_view"}}})
+            for s in steps
         ]
 
     def snapshot(

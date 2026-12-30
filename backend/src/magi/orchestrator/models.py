@@ -363,6 +363,9 @@ class ToolCallRecord(Base):
     summary: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     # Exactly what the model was given, fence and escapes included.
     result_text: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    # What people are shown of the result, structured (``integrations.views``). Never given to
+    # the model. Withheld and erased like ``result_text``.
+    result_view: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     error: Mapped[str | None] = mapped_column(String(32))
     # Restrictions of the result itself; those of the documents behind it are read from them.

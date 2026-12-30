@@ -34,7 +34,7 @@ from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.models import User
 from magi.casper.security import SecretDecryptionError
 from magi.db import get_sessionmaker
-from magi.integrations import client, openapi, results
+from magi.integrations import client, openapi, results, views
 from magi.integrations.client import Answer, BadArgument, ClientError, Connection
 from magi.integrations.models import NIK, Integration, IntegrationSession, IntegrationSnapshot
 from magi.integrations.openapi import Catalogue, Operation
@@ -652,6 +652,7 @@ async def _outcome(
     if answer.total:
         head.append(f"total: {answer.total}")
     summary = f"HTTP {answer.status}"
+    view = None
     if answer.is_file:
         size = "of unknown size" if answer.size is None else f"of {answer.size} bytes"
         body = (
@@ -665,13 +666,21 @@ async def _outcome(
         body = "Done. There is no content."
     elif known:
         body = results.render(value, room)
+        view = views.build(value, answer.total)
         if isinstance(value, list):
             summary += f", {len(value)} items"
     else:
         body = answer.text
+        view = views.text_view(answer.text)
         if answer.truncated:
             head.append("truncated: only the beginning of the answer was read")
-    return ToolOutput("; ".join(head) + "\n" + body, summary=summary, tlp=tlp, web_url=url)
+    return ToolOutput(
+        "; ".join(head) + "\n" + body,
+        summary=summary,
+        tlp=tlp,
+        web_url=url,
+        view=None if view is None else view.model_dump(),
+    )
 
 
 # --- people on both sides --------------------------------------------------------------

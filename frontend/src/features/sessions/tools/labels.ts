@@ -25,7 +25,9 @@ export const personLabel = (person: Person | null): string | null =>
       : (person.display_name ?? t('sessions.composer.someone'));
 
 /** "Approvato una volta · da Alice · 14:05"; null while nothing was decided. */
-export function decisionLine(call: ToolCall): string | null {
+export function decisionLine(
+  call: Pick<ToolCall, 'decision' | 'decided_by' | 'decided_at'>,
+): string | null {
   if (!call.decision) return null;
   const decision = t(`tools.decisions.${call.decision}`);
   const name = personLabel(call.decided_by);

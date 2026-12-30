@@ -271,6 +271,7 @@ whether a personal API key may call the route (its scopes still apply).
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
 | GET | `/api/v1/tool-calls/pending` | sessions.use | yes | Calls that wait for the caller: confirmations and questions. |
+| GET | `/api/v1/sessions/{session_id}/nik-activity` | sessions.use | yes | Every call to Nik of the session, oldest first (paginated). |
 | POST | `/api/v1/sessions/{session_id}/tool-calls/{call_id}/decision` | sessions.tools.approve | no | Allow a write call once or for the session, or refuse it. A destructive one only once (`422 destructive_tool`). |
 | POST | `/api/v1/sessions/{session_id}/tool-calls/{call_id}/answer` | sessions.use | yes | Reply to a question of the model. |
 | GET | `/api/v1/sessions/{session_id}/tool-approvals` | sessions.use | yes | Tools approved for the session. |
@@ -286,6 +287,26 @@ and may read every document behind it: `withheld` otherwise. A withheld call can
 (`403 tool_call_withheld`). Each document of a call comes with the `version` that was read (`id`
 and `number`), null when it is not known. `effect_unknown` is the status of a write that began and whose end
 is not known: it is never made again without a person.
+
+A call also says its `source` (`nik`, `builtin` or another source; null: there is no such tool)
+and, for Nik, its `operation` (`method`, `path`) and `result_view`: the result structured, for
+people only, never given to the model. `result_view` is null wherever `result` is, and is one of
+
+- `{"kind": "table", "columns": [str], "rows": [[str]], "total", "shown"}`: at most 30 columns,
+  200 rows and 500 characters in a cell; `total` counts the rows of the answer;
+- `{"kind": "record", "fields": [{"name", "value"}]}`: one object, flattened one level, at most
+  60 fields;
+- `{"kind": "text", "text"}`: at most 4000 characters.
+
+A view is at most 64 KiB. It is content of Nik: show it as text.
+
+`.../nik-activity` is for whoever may read the session (`404 session_not_found` otherwise) and
+lists the calls of the answers they may read. Each item has `call_id`, `message_id`, `step`,
+`ordinal`, `time`, `tool`, `title`, `category` (`query`, `incident`, `search`, `action`: any
+write, `other`), `status`, `withheld`, `arguments`, `summary`, `decision`, `decision_note`,
+`decided_by`, `decided_at`, `error`, `at_field_blocked`, `tlp`, `web_url`, `operation`,
+`truncated` and `result_view`. A withheld item has no arguments, summary, address or result.
+The `tool_result` events tell when to read it again.
 
 ### Nik integration
 
@@ -394,6 +415,7 @@ saved from the session and the `tlp` of a run have the one the incident has at t
 | GET | `/api/v1/documents` | read | yes | List documents. |
 | POST | `/api/v1/documents` | documents.write_own | yes | Create a Markdown document. |
 | POST | `/api/v1/documents/import` | documents.write_own | yes | Import a file (multipart). |
+| POST | `/api/v1/documents/bulk` | edit | yes | One action on up to 200 documents. |
 | GET | `/api/v1/documents/review-counts` | read | yes | How many are due for review. |
 | GET | `/api/v1/documents/{doc_id}` | read | yes | One document with its text. |
 | PATCH | `/api/v1/documents/{doc_id}` | edit | yes | Change metadata. |
@@ -407,6 +429,22 @@ saved from the session and the `tlp` of a run have the one the incident has at t
 | GET | `/api/v1/documents/{doc_id}/versions/{number}` | read | yes | One version. |
 | POST | `/api/v1/documents/{doc_id}/versions/{number}/restore` | edit | yes | Save an earlier version as new. |
 | GET | `/api/v1/documents/{doc_id}/related` | read | yes | Documents sharing entities. |
+
+`POST /documents/bulk` takes `{"ids": [...], "action": ...}` with 1 to 200 distinct ids.
+The actions and their fields: `move` (`collection_id`, `folder_id`, at least one; a null
+folder is the top of the collection), `tag` (`add`, `remove`, at least one not empty),
+`set_tlp` (`tlp`), `set_visibility` (`visibility`), `delete` and `restore` (none). Each
+document is handled as its own route would handle it, in its own transaction, so one that
+fails stays as it was and the others go on. A destination that does not exist is refused
+before anything changes (`422 collection_not_found`, `folder_not_found`). The answer is
+`{"results": [{"id", "status", "code", "message"}], "done", "failed"}` in the order of
+`ids`. `status` is `done`, `unchanged`, `refused` (a document the caller sees, with the code
+of the single route, or `update_failed`) or `not_found` (`document_not_found`: it does not
+exist, or the caller cannot see it); `code` and `message` are there for the last two. The
+audit events of one request share a `bulk_id` in their details. The
+caller's rights are checked again before each document: once the request would no longer be
+accepted, the remaining ones are `refused` with that code (`permission_denied`,
+`not_authenticated`).
 
 ### Comments and sharing
 

@@ -940,6 +940,7 @@ class ToolRunner:
                 result_tlp=tlp,
                 result_providers=None if providers is None else sorted(providers),
                 web_url=output.web_url,
+                result_view=None if output.view is None else dict(output.view),
             )
             versions = {p.passage.document_id: p.passage.version_id for p in output.passages}
             await runs.add_documents(
