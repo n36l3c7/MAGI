@@ -5,6 +5,7 @@ import { dropPrivateQueries, useBootstrapState, useMe, useSessionStatus } from '
 import { queryKeys } from '../api/keys';
 import { isApiError } from '../api/errors';
 import { Button, FullBleedPage, LoadingScreen } from '../components';
+import { usePageStart } from '../components/pageFocus';
 import { BootGate, resetBoot } from '../features/shell/BootGate';
 import { t } from '../i18n';
 import { resolveRedirect, type Area } from './access';
@@ -15,6 +16,7 @@ import { paths } from './paths';
 /** Layout route: renders its children only when the session fits `area`, else redirects. */
 export function AreaGuard({ area }: { area: Area }) {
   const location = useLocation();
+  usePageStart(location.key);
   const queryClient = useQueryClient();
   const { data, isPending, isError, error } = useSessionStatus();
   const anonymous = data?.kind === 'anonymous';
