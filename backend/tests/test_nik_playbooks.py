@@ -1082,3 +1082,72 @@ async def test_an_address_changed_while_a_session_starts_starts_none(
     assert (r.status_code, code(r)) == (409, "integration_disabled")
     left = await scene.db.execute(text("SELECT count(*) FROM integration_sessions"))
     assert left.scalar_one() == 0 and scene.fake.requests == []
+
+
+# --- arguments the connector of Nik leaves empty ---------------------------------------
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+async def test_an_empty_optional_field_is_one_left_out(scene: Scene, blank: str) -> None:
+    scene.fake.script = lambda _: "ok"
+    empty = dict.fromkeys(
+        (
+            *("incident_number", "title", "autonomy", "provider", "model", "collections"),
+            *("tlp", "assignee", "incident_url", "max_steps"),
+        ),
+        blank,
+    )
+    started = await scene.start(**empty)
+    assert started["autonomy"] is False
+    done = await scene.until(started["run_id"], "done")
+    # The TLP of the incident: a blank one is not a level nobody knows.
+    assert done["tlp"] == "amber"
+    url = f"{NIK}/sessions/{started['session_id']}/questions"
+    ask = {"question": "q", "playbook_run_id": "run-1", "playbook_step_id": "s2"}
+    await ok(await scene.key.post(url, json=ask | {"max_steps": blank}), 201)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"incident_number": -1},
+        {"autonomy": "perhaps"},
+        {"provider": "x" * 65},
+        {"model": "x" * 201},
+        {"collections": "all"},
+        {"tlp": "x" * 33},
+        {"assignee": "x" * 151},
+        {"incident_url": "x" * 2001},
+        {"max_steps": 0},
+        {"max_steps": "many"},
+        {"question": " "},
+    ],
+)
+async def test_a_value_that_is_not_empty_is_still_checked(
+    scene: Scene, wrong: dict[str, Any]
+) -> None:
+    r = await scene.key.post(f"{NIK}/sessions", json=scene.body(**wrong))
+    assert r.status_code == 422, r.text
+
+
+def test_the_reply_of_a_playbook_leaves_out_what_is_empty() -> None:
+    found = routes.AnswerBody.model_validate({"call_id": "", "option": " ", "text": "yes"})
+    assert (found.call_id, found.option, found.text) == (None, None, "yes")
+    found = routes.AnswerBody.model_validate({"option": 1, "text": ""})
+    assert (found.option, found.text) == (1, None)
+    for wrong in ({"call_id": "x", "option": 0}, {"option": "x"}, {"option": "", "text": " "}):
+        with pytest.raises(ValueError):
+            routes.AnswerBody.model_validate(wrong)
+
+
+@pytest.mark.parametrize("web_url", [None, "stated"])
+async def test_the_link_of_an_incident_is_by_its_id_unless_nik_states_one(
+    scene: Scene, web_url: str | None
+) -> None:
+    scene.fake.script = lambda _: "ok"
+    found = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+    stated = None if web_url is None else f"{URL}/somewhere/else"
+    scene.mock.incidents[found] = scene.mock.incidents["inc-1"] | {"id": found, "web_url": stated}
+    started = await scene.start(incident_id=found)
+    chat = await ok(await scene.service.get(f"{API}/sessions/{started['session_id']}"))
+    assert chat["integration"]["incident_url"] == (stated or f"{URL}/incident/{found}")

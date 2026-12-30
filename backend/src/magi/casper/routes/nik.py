@@ -18,7 +18,13 @@ from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    StringConstraints,
+)
 from sqlalchemy import func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -176,14 +182,14 @@ async def ping(caller: ServiceUser, db: DbSession) -> PingOut:
             )
         )
     ).scalar_one_or_none()
-    name = mapped or ctx.user.username
-    state: AccountState = "unknown"
+    person = nik.Person(mapped or ctx.user.username, mapped is not None)
+    match = nik.Match("unknown", person.name)
     try:
         to = nik.connection(row)
         found = await nik.catalogue_of(db, row.id)
         await db.commit()
-        states = await nik.account_states(to, None if found is None else found[1], [name])
-        state = states.get(name, "unknown")
+        states = await nik.account_states(to, None if found is None else found[1], [person])
+        match = states.get(person, match)
     except ClientError:
         pass
     return PingOut(
@@ -192,7 +198,7 @@ async def ping(caller: ServiceUser, db: DbSession) -> PingOut:
         user=PingUser(
             id=ctx.user.id, username=ctx.user.username, display_name=ctx.user.display_name
         ),
-        nik_account=PingAccount(username=name, state=state),
+        nik_account=PingAccount(username=match.username, state=match.state),
     )
 
 
@@ -212,6 +218,14 @@ Line = Annotated[str, StringConstraints(max_length=300), AfterValidator(no_nul)]
 Steps = Annotated[int, Field(ge=1, le=500)]
 
 
+def _absent(default: object = None) -> BeforeValidator:
+    """For an optional field: a text that is empty or only spaces, as the connector of Nik sends
+    for an argument left empty, is the same as not sending the field."""
+    return BeforeValidator(
+        lambda value: default if isinstance(value, str) and not value.strip() else value
+    )
+
+
 class _Request(StrictModel):
     question: QuestionText
     # The run and the step of the playbook: the same two are the same request. A step repeated in
@@ -219,7 +233,7 @@ class _Request(StrictModel):
     playbook_run_id: Ref
     playbook_step_id: Ref
     # Fewer steps than MAGI allows, never more.
-    max_steps: Steps | None = None
+    max_steps: Annotated[Steps | None, _absent()] = None
 
 
 class QuestionBody(_Request):
@@ -232,22 +246,22 @@ class StartBody(_Request):
         StringConstraints(strip_whitespace=True, min_length=1, max_length=100),
         AfterValidator(no_nul),
     ]
-    incident_number: Annotated[int, Field(ge=0)] | Annotated[str, Field(max_length=50)] | None = (
-        None
-    )
-    title: Line = ""
+    incident_number: Annotated[
+        Annotated[int, Field(ge=0)] | Annotated[str, Field(max_length=50)] | None, _absent()
+    ] = None
+    title: Annotated[Line, _absent("")] = ""
     # MAGI goes on by itself, if the integration allows it.
-    autonomy: bool = False
+    autonomy: Annotated[bool, _absent(False)] = False
     # None: those of the integration.
-    provider: Annotated[str, Field(max_length=64)] | None = None
-    model: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    provider: Annotated[Annotated[str, Field(max_length=64)] | None, _absent()] = None
+    model: Annotated[Annotated[str, Field(min_length=1, max_length=200)] | None, _absent()] = None
     # Ids or names. None or empty: all the service user may read.
-    collections: Annotated[list[Line], Field(max_length=50)] | None = None
+    collections: Annotated[Annotated[list[Line], Field(max_length=50)] | None, _absent()] = None
     # The TLP can only make it stricter than what MAGI reads from the incident. The other two are
     # used when it cannot read it.
-    tlp: Annotated[str, Field(max_length=32)] | None = None
-    assignee: Annotated[str, Field(max_length=150)] | None = None
-    incident_url: Annotated[str, Field(max_length=2000)] | None = None
+    tlp: Annotated[Annotated[str, Field(max_length=32)] | None, _absent()] = None
+    assignee: Annotated[Annotated[str, Field(max_length=150)] | None, _absent()] = None
+    incident_url: Annotated[Annotated[str, Field(max_length=2000)] | None, _absent()] = None
 
 
 class RunStartedOut(BaseModel):
@@ -438,7 +452,7 @@ async def _create(
     url = (
         (None if incident is None else incident.url)
         or results.own_url(row.base_url, body.incident_url)
-        or results.incident_url(row.base_url, number)
+        or results.incident_url(row.base_url, body.incident_id)
     )
     assignee = body.assignee if incident is None else incident.assignee
 
@@ -800,8 +814,10 @@ async def stop_run(run_id: uuid.UUID, caller: Playbook, request: Request, db: Db
 
 
 class AnswerBody(runs.ReplyBody):
+    option: Annotated[int | None, _absent()] = None
+    text: Annotated[runs.Note | None, _absent()] = None
     # None: the one question that waits.
-    call_id: uuid.UUID | None = None
+    call_id: Annotated[uuid.UUID | None, _absent()] = None
 
 
 @router.post("/runs/{run_id}/answer")

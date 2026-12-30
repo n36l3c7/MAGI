@@ -605,7 +605,7 @@ def _screen(origin: str, value: Any, *, incident: bool) -> str | None:
         return None
     if (url := results.own_url(origin, value.get("web_url"))) is not None:
         return url
-    return results.incident_url(origin, value.get("number")) if incident else None
+    return results.incident_url(origin, value.get("id")) if incident else None
 
 
 def _view(build: Callable[[], BaseModel | None]) -> dict[str, Any] | None:
@@ -735,17 +735,35 @@ def _is_disabled(value: Mapping[str, Any]) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class Person:
+    """A name to check in Nik. ``mapped``: an administrator set it as the username in Nik;
+    else it is the username in MAGI."""
+
+    name: str
+    mapped: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Match:
+    state: AccountState
+    # In Nik.
+    username: str
+
+
 _LOOKUPS_AT_ONCE = 5
 _USERS_PAGE = 200
 _MAX_USERS = 5000
 
 
 async def account_states(
-    to: Connection, found: Catalogue | None, names: Sequence[str]
-) -> dict[str, AccountState]:
-    """Whether each name is an account of Nik: by its lookup when it has one, else in the list of
-    users when the key may read it, else ``unknown``. Never raises."""
-    wanted = list(dict.fromkeys(n for n in names if n))
+    to: Connection, found: Catalogue | None, people: Sequence[Person]
+) -> dict[Person, Match]:
+    """Which account of Nik each person has: by its lookup when it has one, else in the list of
+    users when the key may read it, else ``unknown``. The lookup is asked for who is not mapped
+    by their username in MAGI first, as written on an account of Nik, and then, when no account
+    has it, by the username. Never raises."""
+    wanted = list(dict.fromkeys(p for p in people if p.name))
     if not wanted:
         return {}
     deadline = time.monotonic() + ADMIN_SECONDS
@@ -753,37 +771,49 @@ async def account_states(
         if found is not None and found.offers("GET", "/api/users/lookup"):
             limit = asyncio.Semaphore(_LOOKUPS_AT_ONCE)
 
-            async def one(name: str) -> tuple[str, AccountState]:
+            async def one(person: Person) -> tuple[Person, Match]:
                 async with limit:
-                    return name, await _looked_up(to, name, deadline)
+                    return person, await _match(to, person, deadline)
 
-            return dict(await asyncio.gather(*(one(n) for n in wanted)))
+            return dict(await asyncio.gather(*(one(p) for p in wanted)))
         listed = await _listed_users(to, deadline)
     except ClientError:
         listed = None
     if listed is None:
-        return dict.fromkeys(wanted, "unknown")
-    return {n: listed.get(n.lower(), "missing") for n in wanted}
+        return {p: Match("unknown", p.name) for p in wanted}
+    return {p: Match(listed.get(p.name.lower(), "missing"), p.name) for p in wanted}
 
 
-async def _looked_up(to: Connection, name: str, deadline: float) -> AccountState:
+async def _match(to: Connection, person: Person, deadline: float) -> Match:
+    if not person.mapped:
+        state, value = await _looked_up(to, "magi_username", person.name, deadline)
+        # Only "no account has it" leads on: after a failure the username could be another's.
+        if state != "missing":
+            return Match(state, _name_of(value.get("username")) or person.name)
+    state, _ = await _looked_up(to, "username", person.name, deadline)
+    return Match(state, person.name)
+
+
+async def _looked_up(
+    to: Connection, by: str, name: str, deadline: float
+) -> tuple[AccountState, Mapping[str, Any]]:
     left = deadline - time.monotonic()
     if left <= 0:
-        return "unknown"
+        return "unknown", {}
     try:
         answer = await client.request(
-            to, "GET", "/api/users/lookup", seconds=left, query=[("username", name)]
+            to, "GET", "/api/users/lookup", seconds=left, query=[(by, name)]
         )
     except ClientError:
-        return "unknown"
+        return "unknown", {}
     if answer.status == 404:
-        return "missing"
+        return "missing", {}
     _, value = results.parse(answer.text)
     if not answer.ok or not isinstance(value, dict) or not isinstance(value.get("exists"), bool):
-        return "unknown"
+        return "unknown", {}
     if not value["exists"]:
-        return "missing"
-    return "disabled" if _is_disabled(value) else "exists"
+        return "missing", {}
+    return ("disabled" if _is_disabled(value) else "exists"), value
 
 
 async def _listed_users(to: Connection, deadline: float) -> dict[str, AccountState] | None:

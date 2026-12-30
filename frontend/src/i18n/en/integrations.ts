@@ -114,6 +114,7 @@ export const integrationsStrings = {
     leftForReview:
       '{changed} operations changed; {review} stay off because they must be rechecked one by one.',
     loosened: 'Checked only by Nik: {what}',
+    permission: 'Nik permission: {what}',
     review: 'Review',
     allReview: 'All',
     onlyReview: 'To review only',

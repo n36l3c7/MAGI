@@ -353,6 +353,11 @@ function Groups({
               {t('integrations.catalogue.loosened', { what: o.loosened.join(', ') })}
             </p>
           ) : null}
+          {o.nik_permission.length > 0 ? (
+            <p className={styles.muted}>
+              {t('integrations.catalogue.permission', { what: o.nik_permission.join(', ') })}
+            </p>
+          ) : null}
           {o.available ? null : (
             <p>{t('integrations.catalogue.unavailable', { reason: o.unavailable_reason ?? '' })}</p>
           )}

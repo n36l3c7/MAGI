@@ -118,6 +118,8 @@ export interface Operation {
   needs_review: boolean;
   /** Arguments MAGI does not check, only Nik does. */
   loosened: string[];
+  /** What Nik says its key needs for it (one of these). */
+  nik_permission: string[];
 }
 
 export interface OperationList extends Page<Operation> {

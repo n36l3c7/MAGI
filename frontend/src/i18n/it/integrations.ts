@@ -118,6 +118,7 @@ export const integrationsStrings: Translation<typeof en> = {
     leftForReview:
       '{changed} operazioni cambiate; {review} restano spente perché da ricontrollare una per una.',
     loosened: 'Controllato solo da Nik: {what}',
+    permission: 'Permesso di Nik: {what}',
     review: 'Revisione',
     allReview: 'Tutte',
     onlyReview: 'Solo da rivedere',

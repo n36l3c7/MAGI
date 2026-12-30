@@ -60,6 +60,7 @@ const operation = (overrides: Partial<Operation> = {}): Operation => ({
   destructive: false,
   declared_destructive: false,
   loosened: [],
+  nik_permission: [],
   needs_review: false,
   pinned: true,
   available: true,
@@ -80,6 +81,7 @@ const operations = [
     kind: 'write',
     declared_kind: 'write',
     loosened: ['pattern'],
+    nik_permission: ['write'],
     needs_review: true,
   }),
   operation({
@@ -365,6 +367,7 @@ describe('Nik operations', () => {
     const group = await screen.findByRole('region', { name: 'incidents' });
     expect(group).toHaveTextContent('validated by Nik');
     expect(group).toHaveTextContent('Checked only by Nik: pattern');
+    expect(group).toHaveTextContent('Nik permission: write');
     expect(within(group).getByText('to review')).toBeInTheDocument();
     expect(screen.getByText(/1 to review/)).toBeInTheDocument();
     await user.click(screen.getByRole('combobox', { name: 'Review' }));

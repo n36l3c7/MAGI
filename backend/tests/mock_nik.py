@@ -298,6 +298,8 @@ class MockNik:
     notes: list[dict[str, Any]] = field(default_factory=list)
     users: dict[str, bool] = field(default_factory=lambda: {"magi": True, "nik.ann": True})
     may_list_users: bool = True
+    # The username in MAGI written on an account: that name to the username of the account.
+    magi_names: dict[str, str] = field(default_factory=dict)
     # (method, path) to an answer in the place of the usual one, or an exception to raise.
     answers: dict[tuple[str, str], Any] = field(default_factory=dict)
     requests: list[httpx2.Request] = field(default_factory=list)
@@ -348,10 +350,11 @@ class MockNik:
                 return _json({"detail": "Forbidden"}, 403)
             return _json([{"username": n, "disabled": not on} for n, on in self.users.items()])
         if path == "/api/users/lookup":
-            name = request.url.params["username"]
+            given = request.url.params.get("magi_username")
+            name = request.url.params["username"] if given is None else self.magi_names.get(given)
             if name not in self.users:
                 return _json({"exists": False})
-            return _json({"exists": True, "disabled": not self.users[name]})
+            return _json({"exists": True, "username": name, "disabled": not self.users[name]})
         if path == "/api/search":
             return _json({"items": [self.incidents["inc-1"]], "total": 1})
         if path == "/api/incidents" and request.method == "GET":
