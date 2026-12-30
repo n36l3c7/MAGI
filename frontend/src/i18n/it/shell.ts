@@ -24,6 +24,12 @@ export const shellStrings: Translation<typeof en> = {
     clear: 'Azzera i filtri',
     searchHint: 'Premi / per cercare',
   },
+  resize: {
+    drawer: 'Ridimensiona il pannello',
+    sidebar: 'Ridimensiona la barra laterale',
+    expand: 'Espandi il pannello',
+    restore: 'Ripristina la larghezza del pannello',
+  },
   contextMenu: { label: 'Azioni' },
   keys: { delete: 'Canc', enter: 'Invio', space: 'Spazio' },
   shortcuts: {

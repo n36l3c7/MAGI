@@ -19,7 +19,9 @@ import { apiErrorText } from '../errors';
 import { callErrorLabel, callStatusLabel, decisionLine, toolLabel } from '../tools/labels';
 import { useCopy } from '../useCopy';
 import { toCsv } from './csv';
+import { FullResult } from './FullResult';
 import styles from './NikActivity.module.css';
+import { CommandBox, Pairs, ResultTable, type Pair } from './ResultParts';
 
 const FILTERS = ['query', 'incident', 'search', 'action'] as const;
 type Filter = 'all' | (typeof FILTERS)[number];
@@ -99,8 +101,6 @@ function commandOf(args: Record<string, unknown>): string | null {
   return null;
 }
 
-type Pair = [name: string, value: string];
-
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -124,26 +124,12 @@ function flatOf(args: Record<string, unknown>): Pair[] | null {
   return entries.map(([key, value]) => [key, written(value)]);
 }
 
-function Pairs({ pairs, label }: { pairs: Pair[]; label?: string }) {
-  return (
-    <p className={styles.pairs} aria-label={label}>
-      {pairs.map(([key, value], index) => (
-        <span key={index}>
-          {key}: {value}
-        </span>
-      ))}
-    </p>
-  );
-}
-
 function Arguments({ args }: { args: Record<string, unknown> }) {
   const query = lineOf(args);
   if (query) {
     return (
       <>
-        <pre className={styles.pre} aria-label={t('tools.nik.command')}>
-          {query.line}
-        </pre>
+        <CommandBox text={query.line} />
         {query.others.length ? <Pairs pairs={query.others} /> : null}
       </>
     );
@@ -151,12 +137,10 @@ function Arguments({ args }: { args: Record<string, unknown> }) {
   const flat = flatOf(args);
   if (flat) return <Pairs pairs={flat} />;
   const command = commandOf(args);
+  if (command !== null) return <CommandBox text={command} />;
   return (
-    <pre
-      className={styles.pre}
-      aria-label={command !== null ? t('tools.nik.command') : t('tools.steps.arguments')}
-    >
-      {command ?? JSON.stringify(args)}
+    <pre className={styles.pre} aria-label={t('tools.steps.arguments')}>
+      {JSON.stringify(args)}
     </pre>
   );
 }
@@ -165,6 +149,7 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
   const copy = useCopy();
   const menu = useContextMenu<NikCall>();
   const ref = useRef<HTMLElement>(null);
+  const [full, setFull] = useState(false);
   const name = toolLabel(call.tool, call.title);
   const nikLink = useNikLink(call.withheld ? null : call.web_url);
   const view = call.withheld ? null : call.result_view;
@@ -185,7 +170,11 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
   }, [focused]);
 
   const copyCsv = view?.kind === 'table' ? () => copy(toCsv(view.columns, view.rows)) : undefined;
+  const table = view?.kind === 'table' ? view : null;
   const items = (): MenuItem[] => [
+    ...(table
+      ? [{ id: 'full', label: t('tools.nik.openFull'), onSelect: () => setFull(true) }]
+      : []),
     {
       id: 'arguments',
       label: t('tools.steps.copyArguments'),
@@ -243,7 +232,7 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
             </AtFieldMark>
           </p>
         ) : null}
-        {view ? <Result view={view} name={name} /> : null}
+        {view ? <Result view={view} name={name} onOpenFull={() => setFull(true)} /> : null}
         {!call.withheld && call.truncated ? (
           <p className={styles.muted}>{t('tools.steps.truncated')}</p>
         ) : null}
@@ -277,6 +266,20 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
         </div>
       </article>
       <ContextMenu menu={menu} label={t('tools.nik.menu')} items={items} />
+      {/* Outside the card, so that its keys and clicks stay its own. */}
+      {full && table ? (
+        <FullResult
+          name={name}
+          command={line ?? commandOf(call.arguments)}
+          about={[
+            formatDateTime(call.time),
+            t(`tools.nik.categories.${call.category}`),
+            callStatusLabel(call.status),
+          ]}
+          view={table}
+          onClose={() => setFull(false)}
+        />
+      ) : null}
     </li>
   );
 }
@@ -284,27 +287,34 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
 /** What Nik says beside an answer. Older results have none. */
 type Meta = { meta?: { name: string; value: string }[] };
 
-function Result({ view, name }: { view: ResultView & Meta; name: string }) {
+function Result({
+  view,
+  name,
+  onOpenFull,
+}: {
+  view: ResultView & Meta;
+  name: string;
+  onOpenFull: () => void;
+}) {
   return (
     <>
       {view.meta?.length ? (
         <Pairs pairs={view.meta.map((pair) => [pair.name, pair.value])} />
       ) : null}
-      <Answer view={view} name={name} />
+      <Answer view={view} name={name} onOpenFull={onOpenFull} />
     </>
   );
 }
 
-const TIME_COLUMN = /^time(stamp)?$|(_time|Time)$/;
-
-/** The UTC date and time of a cell of epoch milliseconds, else null. */
-function timeOf(column: string, cell: string): string | null {
-  // Thirteen digits before the point: from 10^12 up to 10^13.
-  if (!TIME_COLUMN.test(column) || !/^[1-9]\d{12}(\.\d+)?$/.test(cell)) return null;
-  return `${new Date(Math.floor(Number(cell))).toISOString().slice(0, 19).replace('T', ' ')}Z`;
-}
-
-function Answer({ view, name }: { view: ResultView; name: string }) {
+function Answer({
+  view,
+  name,
+  onOpenFull,
+}: {
+  view: ResultView;
+  name: string;
+  onOpenFull: () => void;
+}) {
   if (view.kind === 'text') {
     return (
       <pre className={styles.pre} aria-label={t('tools.steps.result')}>
@@ -324,39 +334,19 @@ function Answer({ view, name }: { view: ResultView; name: string }) {
       </dl>
     );
   }
-  const label = t('tools.nik.table', { name });
   return (
     <>
-      {/* Focusable, so that the keyboard can scroll it. */}
-      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-      <div className={styles.scroll} role="region" aria-label={label} tabIndex={0}>
-        <table className={styles.table}>
-          <caption className="sr-only">{label}</caption>
-          <thead>
-            <tr>
-              {view.columns.map((column, index) => (
-                <th key={index} scope="col">
-                  {column}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {view.rows.map((row, index) => (
-              <tr key={index}>
-                {row.map((cell, at) => {
-                  const time = timeOf(view.columns[at] ?? '', cell);
-                  return (
-                    <td key={at} title={time === null ? undefined : cell}>
-                      {time ?? cell}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className={styles.tableHead}>
+        <span className={styles.meta}>
+          {view.columns.length === 1
+            ? t('tools.nik.columnCountOne')
+            : t('tools.nik.columnCount', { count: view.columns.length })}
+        </span>
+        <Button size="sm" aria-label={t('tools.nik.openFullFor', { name })} onClick={onOpenFull}>
+          {t('tools.nik.openFull')}
+        </Button>
       </div>
+      <ResultTable label={t('tools.nik.table', { name })} columns={view.columns} rows={view.rows} />
       <p className={styles.muted}>
         {view.shown < view.total
           ? t('tools.nik.shown', { shown: view.shown, total: view.total })

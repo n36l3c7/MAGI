@@ -22,7 +22,7 @@ export {
   type ContextMenuController,
   type ContextMenuHandlers,
 } from './ContextMenu';
-export { Dialog, Drawer, type DialogProps } from './Dialog';
+export { Dialog, Drawer, type DialogProps, type DrawerSize } from './Dialog';
 export { EmptyState } from './EmptyState';
 export { FilterBar, type ActiveFilter } from './FilterBar';
 export { FullBleedPage } from './FullBleedPage';

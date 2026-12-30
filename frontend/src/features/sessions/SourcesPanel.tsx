@@ -63,7 +63,7 @@ export function SourcesPanel({
     </PanelBoundary>
   );
   return (
-    <Drawer open={open} onClose={onClose} title={t('sessions.sources.title')}>
+    <Drawer id="sources" open={open} onClose={onClose} title={t('sessions.sources.title')}>
       {reader ? (
         <PanelBoundary name={t('sessions.reader.label')}>
           <SourceReader
