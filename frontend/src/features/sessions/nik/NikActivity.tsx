@@ -210,7 +210,27 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
   );
 }
 
-function Result({ view, name }: { view: ResultView; name: string }) {
+/** What Nik says beside an answer. Older results have none. */
+type Meta = { meta?: { name: string; value: string }[] };
+
+function Result({ view, name }: { view: ResultView & Meta; name: string }) {
+  return (
+    <>
+      {view.meta?.length ? (
+        <p className={styles.pairs}>
+          {view.meta.map((pair, index) => (
+            <span key={index}>
+              {pair.name}: {pair.value}
+            </span>
+          ))}
+        </p>
+      ) : null}
+      <Answer view={view} name={name} />
+    </>
+  );
+}
+
+function Answer({ view, name }: { view: ResultView; name: string }) {
   if (view.kind === 'text') {
     return (
       <pre className={styles.pre} aria-label={t('tools.steps.result')}>
