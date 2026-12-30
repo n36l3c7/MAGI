@@ -2,7 +2,8 @@ import type { SessionStatus } from '../api/types';
 import { paths } from './paths';
 
 /** Which kind of screen is asking. */
-export type Area = 'app' | 'setup' | 'login' | 'mfa' | 'forced-password' | 'forced-mfa';
+export type Area =
+  'app' | 'setup' | 'login' | 'mfa' | 'forced-password' | 'forced-mfa' | 'recovery';
 
 interface LocationLike {
   pathname: string;
@@ -16,7 +17,7 @@ const NEXT_PARAM = 'next';
 export function safeNext(value: string | null | undefined): string | null {
   if (!value || !value.startsWith('/') || value.startsWith('//') || value.includes('\\'))
     return null;
-  if (/^\/(login|forced|setup)(\/|\?|#|$)/.test(value)) return null;
+  if (/^\/(login|forced|setup|recover|recover-request)(\/|\?|#|$)/.test(value)) return null;
   return value;
 }
 
@@ -40,6 +41,8 @@ function areaPath(area: Area): string {
       return paths.forcedPassword;
     case 'forced-mfa':
       return paths.forcedMfa;
+    case 'recovery':
+      return paths.recoverRequest;
     case 'app':
       return paths.home;
   }
@@ -48,7 +51,7 @@ function areaPath(area: Area): string {
 /**
  * Decides where a screen must send the user, or null to render it.
  *
- * - anonymous: only the login and first-run screens; the intended location rides along as `next`.
+ * - anonymous: only the login, first-run and password recovery screens; the intended location rides along as `next`.
  * - second factor pending: only the MFA step.
  * - restricted session: only the forced step that matches the restriction.
  * - full session: the app; the public and forced screens bounce to `next` or home.
@@ -62,7 +65,7 @@ export function resolveRedirect(
   const carried = nextFromSearch(location.search);
 
   if (session.kind === 'anonymous') {
-    if (area === 'login' || area === 'setup') return null;
+    if (area === 'login' || area === 'setup' || area === 'recovery') return null;
     return withNext(paths.login, area === 'app' ? here : null);
   }
 

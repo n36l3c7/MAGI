@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { paths } from '../../app/paths';
 import { useAuthActions } from '../../api/auth';
 import { api } from '../../api/client';
 import { queryKeys } from '../../api/keys';
@@ -8,6 +9,7 @@ import { Button, FormError, PasswordField, TextField } from '../../components';
 import { t } from '../../i18n';
 import { loginErrorMessage } from './messages';
 import { AuthLayout } from './AuthLayout';
+import styles from './Recovery.module.css';
 import { useSubmit } from './useSubmit';
 
 export function LoginPage() {
@@ -87,6 +89,9 @@ export function LoginPage() {
         <Button type="submit" variant="primary" block loading={pending}>
           {pending ? t('auth.login.submitting') : t('auth.login.submit')}
         </Button>
+        <Link className={styles.link} to={paths.recoverRequest}>
+          {t('auth.recovery.forgot')}
+        </Link>
       </form>
     </AuthLayout>
   );

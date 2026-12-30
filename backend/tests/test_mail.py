@@ -10,14 +10,15 @@ from typing import Any
 
 import pytest
 from httpx import AsyncClient
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import mail, mail_outbox
+from magi.casper import key_rotation, mail, mail_outbox, security
 from magi.casper.clock import FakeClock
 from magi.casper.mail_models import MailOutbox, MailSettings
 from magi.config import get_settings
-from tests.conftest import ClientFor, MakeUser
+from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.helpers import audit_events
 from tests.mail_helpers import (
     SENDER,
@@ -28,10 +29,12 @@ from tests.mail_helpers import (
     set_up_mail,
     smtp_server,
 )
+from tests.test_auth_mfa import code_for
 
 pytestmark = pytest.mark.integration
 
 URL = "/api/v1/settings/mail"
+CONFIRM = {"current_password": DEFAULT_PASSWORD}
 
 
 @pytest.fixture
@@ -54,11 +57,15 @@ def settings_body(port: int, **extra: Any) -> dict[str, Any]:
         "from_address": SENDER,
         "timeout_seconds": 5,
     }
-    return body | extra
+    return body | CONFIRM | extra
+
+
+async def forget_password(c: AsyncClient) -> Any:
+    return await c.request("DELETE", f"{URL}/password", json=CONFIRM)
 
 
 async def run_test(c: AsyncClient, to: str = "someone@example.org") -> Any:
-    r = await c.post(f"{URL}/test", json={"to": to})
+    r = await c.post(f"{URL}/test", json={"to": to} | CONFIRM)
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -106,10 +113,10 @@ async def test_the_password_is_stored_encrypted_and_never_shown(
     assert "password" in events[0].details["changed"]
 
     # Another server does not receive the stored password.
-    r = await admin.put(URL, json={"host": "other.example.org", "allow_insecure": True})
+    r = await admin.put(URL, json={"host": "other.example.org", "allow_insecure": True} | CONFIRM)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "password_required"
     assert (await admin.put(URL, json={"from_name": "Team"})).status_code == 200
-    assert (await admin.delete(f"{URL}/password")).status_code == 204
+    assert (await forget_password(admin)).status_code == 204
     assert (await admin.get(URL)).json()["has_password"] is False
 
 
@@ -118,12 +125,14 @@ async def test_security_none_needs_loopback_or_the_explicit_flag(admin: AsyncCli
     r = await admin.put(URL, json=body)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "insecure_not_allowed"
     assert (await admin.put(URL, json=body | {"allow_insecure": True})).status_code == 200
-    for security in ("starttls", "tls"):
-        r = await admin.put(URL, json={"security": security, "allow_insecure": False})
+    for mode in ("starttls", "tls"):
+        r = await admin.put(URL, json={"security": mode, "allow_insecure": False} | CONFIRM)
         assert r.status_code == 200, r.text
-    assert (await admin.put(URL, json={"security": "none"})).status_code == 422
-    assert (await admin.put(URL, json={"host": "localhost", "security": "none"})).status_code == 200
-    r = await admin.put(URL, json={"from_address": ""})
+    assert (await admin.put(URL, json={"security": "none"} | CONFIRM)).status_code == 422
+    assert (
+        await admin.put(URL, json={"host": "localhost", "security": "none"} | CONFIRM)
+    ).status_code == 200
+    r = await admin.put(URL, json={"from_address": ""} | CONFIRM)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "mail_incomplete"
 
 
@@ -141,7 +150,7 @@ async def test_security_none_needs_loopback_or_the_explicit_flag(admin: AsyncCli
 async def test_header_injection_is_refused_by_the_settings(
     admin: AsyncClient, body: dict[str, Any]
 ) -> None:
-    assert (await admin.put(URL, json=body)).status_code == 422
+    assert (await admin.put(URL, json=body | CONFIRM)).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -180,10 +189,10 @@ async def test_only_who_manages_the_settings(make_user: MakeUser, client_for: Cl
 
 
 async def test_the_test_message(admin: AsyncClient, inbox: Inbox, db_session: AsyncSession) -> None:
-    r = await admin.post(f"{URL}/test", json={"to": "a@example.org"})
+    r = await admin.post(f"{URL}/test", json={"to": "a@example.org"} | CONFIRM)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "mail_not_configured"
     await set_up_mail(db_session, inbox.port, username=SMTP_USER)
-    assert (await admin.put(URL, json={"password": SMTP_PASSWORD})).status_code == 200
+    assert (await admin.put(URL, json={"password": SMTP_PASSWORD} | CONFIRM)).status_code == 200
     result = await run_test(admin)
     assert result["ok"] is True and result["recovery_available"] is False  # no public URL
     assert outcome(result) == [("connect", True, None), ("auth", True, None), ("send", True, None)]
@@ -199,10 +208,10 @@ async def test_the_test_outcomes(
     admin: AsyncClient, inbox: Inbox, db_session: AsyncSession
 ) -> None:
     await set_up_mail(db_session, inbox.port, username=SMTP_USER)
-    await admin.put(URL, json={"password": "not the right one"})
+    await admin.put(URL, json={"password": "not the right one"} | CONFIRM)
     assert outcome(await run_test(admin))[-1] == ("auth", False, "auth_failed")
 
-    await admin.put(URL, json={"username": None})
+    await admin.put(URL, json={"username": None} | CONFIRM)
     inbox.rcpt_reply = "550 no such\x07 mailbox " + "x" * 500
     result = await run_test(admin)
     assert outcome(result)[-1] == ("send", False, "recipient_refused")
@@ -210,15 +219,15 @@ async def test_the_test_outcomes(
     assert reply.startswith("550 no such mailbox") and len(reply) <= mail.MAX_REPLY_CHARS
 
     inbox.rcpt_reply = None
-    await admin.put(URL, json={"security": "starttls", "password": "x"})
+    await admin.put(URL, json={"security": "starttls", "password": "x"} | CONFIRM)
     assert outcome(await run_test(admin))[-1] == ("tls", False, "starttls_unsupported")
 
-    await admin.put(URL, json={"port": 1, "security": "none", "password": "x"})
+    await admin.put(URL, json={"port": 1, "security": "none", "password": "x"} | CONFIRM)
     assert outcome(await run_test(admin))[-1] == ("connect", False, "connect_failed")
 
     # Five in ten minutes for one administrator.
     assert (await run_test(admin))["ok"] is False
-    r = await admin.post(f"{URL}/test", json={"to": "a@example.org"})
+    r = await admin.post(f"{URL}/test", json={"to": "a@example.org"} | CONFIRM)
     assert r.status_code == 429 and int(r.headers["Retry-After"]) > 0
 
 
@@ -314,13 +323,13 @@ async def test_an_interrupted_claim_is_not_sent_again(
     assert row.last_error == "interrupted" and row.failed_at is not None and inbox.mails == []
 
 
-async def test_the_hourly_cap_makes_rows_wait(
+async def test_the_hourly_cap_of_notices_makes_rows_wait(
     inbox: Inbox,
     db_session: AsyncSession,
     clock: FakeClock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(get_settings(), "mail_max_per_hour", 2)
+    monkeypatch.setattr(mail_outbox, "SECURITY_PER_HOUR", 2)
     await set_up_mail(db_session, inbox.port)
     for n in range(3):
         queue(db_session, clock, f"u{n}@example.org")
@@ -330,3 +339,121 @@ async def test_the_hourly_cap_makes_rows_wait(
     assert len(waiting) == 1 and waiting[0].attempts == 0 and waiting[0].claimed_at is None
     clock.advance(timedelta(hours=1, seconds=1))
     assert await mail_outbox.deliver(clock.now()) == 1
+
+
+# --- who may say where mail goes -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"host": "evil.example.org", "allow_insecure": True},
+        {"port": 2525},
+        {"security": "tls"},
+        {"username": "evil"},
+        {"password": "dummy"},
+        {"from_address": "evil@example.org"},
+        {"enabled": True},
+    ],
+)
+async def test_settings_manage_alone_cannot_redirect_mail(
+    make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession, change: dict[str, Any]
+) -> None:
+    await set_up_mail(db_session, 25, enabled=False)
+    c = await client_for(await make_user(permissions=["settings.manage"]))
+    for r in (
+        await c.put(URL, json=change | CONFIRM),
+        await c.post(f"{URL}/test", json={"to": "a@example.org"} | CONFIRM),
+        await forget_password(c),
+    ):
+        assert r.status_code == 403, r.text
+        assert r.json()["detail"]["code"] == "insufficient_privilege"
+    # What does not decide where mail goes stays theirs.
+    assert (await c.put(URL, json={"from_name": "Team", "port": 25})).status_code == 200
+    stored = (await db_session.execute(select(MailSettings))).scalar_one()
+    await db_session.refresh(stored)
+    assert (stored.host, stored.port, stored.enabled) == ("127.0.0.1", 25, False)
+
+
+async def test_an_admin_proves_who_they_are(
+    admin: AsyncClient, inbox: Inbox, db_session: AsyncSession
+) -> None:
+    await set_up_mail(db_session, inbox.port)
+    for extra in ({}, {"current_password": "wrong"}):
+        for r in (
+            await admin.put(URL, json={"host": "localhost"} | extra),
+            await admin.post(f"{URL}/test", json={"to": "a@example.org"} | extra),
+            await admin.request("DELETE", f"{URL}/password", json=extra),
+        ):
+            assert r.status_code == 403, r.text
+            assert r.json()["detail"]["code"] == "invalid_password"
+    assert inbox.mails == []
+    r = await admin.put(URL, json={"host": "localhost"} | CONFIRM)
+    assert r.status_code == 200, r.text
+    (event,) = await audit_events(db_session, "settings.mail_changed")
+    assert event.details == {
+        "changed": ["host"],
+        "host": "localhost",
+        "port": inbox.port,
+        "security": "none",
+        "from_address": SENDER,
+    }
+
+
+async def test_with_mfa_the_code_is_asked(
+    make_user: MakeUser, client_for: ClientFor, clock: FakeClock
+) -> None:
+    user = await make_user(role="admin", mfa=True)
+    c = await client_for(user)
+    body = {"host": "localhost"} | CONFIRM
+    r = await c.put(URL, json=body)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "mfa_code_required"
+    assert user.totp_secret_encrypted is not None
+    secret = security.decrypt_totp_secret(user.totp_secret_encrypted)
+    r = await c.put(URL, json=body | {"mfa_code": code_for(secret, clock)})
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("security_mode", ["none", "starttls"])
+async def test_what_is_not_smtp_says_nothing(
+    admin: AsyncClient, db_session: AsyncSession, security_mode: str
+) -> None:
+    async def banner(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"SSH-2.0-CANARY_SSL\r\n")
+        await writer.drain()
+        writer.close()
+
+    async def silent(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await asyncio.sleep(3)
+        writer.close()
+
+    answers = []
+    for handler in (banner, silent):
+        server = await asyncio.start_server(handler, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        row = await mail.load(db_session)
+        if row is None:
+            await set_up_mail(db_session, port, security=security_mode, timeout_seconds=1)
+        else:
+            row.port = port
+            await db_session.commit()
+        result = await run_test(admin)
+        assert "CANARY" not in json.dumps(result)
+        answers.append([(c["name"], c["error"], c["reply"]) for c in result["checks"]])
+        server.close()
+    assert answers == [[("connect", "connect_failed", None)]] * 2
+
+
+async def test_key_rotation_encrypts_the_password_again(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = get_settings().secret_key
+    await set_up_mail(db_session, 25, password_encrypted=mail.encrypt_password(SMTP_PASSWORD))
+    monkeypatch.setattr(get_settings(), "secret_key", SecretStr("n" * 40))
+    monkeypatch.setattr(get_settings(), "secret_key_previous", old)
+    assert (await key_rotation.rotate(db_session)).mail == 1
+    await db_session.commit()
+    monkeypatch.setattr(get_settings(), "secret_key_previous", None)
+    row = await mail.load(db_session)
+    assert row is not None and row.password_encrypted is not None
+    assert mail.decrypt_password(row.password_encrypted) == SMTP_PASSWORD

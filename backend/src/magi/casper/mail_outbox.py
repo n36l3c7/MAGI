@@ -40,6 +40,9 @@ STALE_CLAIM = timedelta(minutes=15)
 KEEP = timedelta(days=7)
 NOTICE_TTL = timedelta(hours=24)
 
+# Recovery mails and security notices have a room of their own: alerts cannot fill it.
+SECURITY_PER_HOUR = 30
+
 COALESCE_WINDOW = timedelta(minutes=10)
 DAILY_ALERTS = 20
 
@@ -199,7 +202,13 @@ async def _claim(db: AsyncSession, now: datetime) -> MailOutbox | None:
             MailOutbox.not_before <= now,
             MailOutbox.expires_at > now,
         )
-        .order_by(MailOutbox.not_before, MailOutbox.created_at, MailOutbox.id)
+        # Recovery mails and notices first.
+        .order_by(
+            MailOutbox.notification_id.is_not(None),
+            MailOutbox.not_before,
+            MailOutbox.created_at,
+            MailOutbox.id,
+        )
         .limit(1)
         .with_for_update(skip_locked=True)
         .scalar_subquery()
@@ -291,9 +300,11 @@ async def _handle(row: MailOutbox, config: mail.SmtpConfig, now: datetime) -> bo
         to, subject, body = alert
         if not row.admitted:
             await _finish(row.id, admitted=True)
-    cap = SlidingWindow(
-        "mail_all", instance_settings.effective().mail_max_per_hour, timedelta(hours=1)
-    )
+    if row.notification_id is None:
+        cap = SlidingWindow("mail_security", SECURITY_PER_HOUR, timedelta(hours=1))
+    else:
+        limit = instance_settings.effective().mail_max_per_hour
+        cap = SlidingWindow("mail_all", limit, timedelta(hours=1))
     async with get_sessionmaker()() as db:
         wait = await cap.take(db, "instance", now)
     if wait is not None:

@@ -76,6 +76,14 @@ def _within(ctx: AuthContext, required: list[str]) -> None:
         raise_service_error(exc)
 
 
+def _use_your_profile() -> Exception:
+    return api_error(
+        status.HTTP_403_FORBIDDEN,
+        "use_your_profile",
+        "Change your own password or e-mail address from your profile",
+    )
+
+
 async def _kept_role(db: DbSession, ctx: AuthContext, kept: UserDeletion) -> Role | None:
     """The role a deleted user had, if it still exists: the actor must hold every permission
     of it, as over a user who is there. When it is gone nobody knows what it held: the actor
@@ -342,6 +350,8 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
         user.display_name = body.display_name  # type: ignore[assignment]
         changed.append("display_name")
     if "email" in fields and body.email != user.email:
+        if is_self:  # one's own needs one's password
+            raise _use_your_profile()
         await recovery.email_changed(db, user, user.email, body.email, ctx.now)
         user.email = body.email
         changed.append("email")
@@ -372,6 +382,8 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
         await auth_service.revoke_user_keys(
             db, user.id, ctx.user, ctx.now, reason="account_deactivated"
         )
+        # Dead for good: reactivating the account does not bring them back.
+        await auth_service.invalidate_recovery(db, user.id, ctx.now)
 
     if changed:
         audit.record(
@@ -405,6 +417,8 @@ async def reset_password(
 ) -> UserOut:
     await hold_accounts(db, ctx, user_id)
     user, _role = await _load_target(db, ctx, user_id)
+    if user.id == ctx.user.id:  # one's own needs the current password
+        raise _use_your_profile()
     try:
         await auth_service.set_password(user, body.password, must_change=True)
     except AuthServiceError as exc:

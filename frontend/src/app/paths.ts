@@ -4,6 +4,8 @@ export const paths = {
   setup: '/setup',
   login: '/login',
   loginMfa: '/login/mfa',
+  recoverRequest: '/recover-request',
+  recover: '/recover',
   forcedPassword: '/forced/password',
   forcedMfa: '/forced/mfa',
   sessions: '/sessions',

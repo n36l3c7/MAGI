@@ -3,7 +3,7 @@ import { useAuthActions } from '../../api/auth';
 import { ErrorCode, isApiError } from '../../api/errors';
 import { Button, FormError, PasswordField } from '../../components';
 import { t } from '../../i18n';
-import { genericErrorMessage } from './messages';
+import { genericErrorMessage, rateLimitMessage } from './messages';
 import { useSubmit } from './useSubmit';
 
 export const MIN_PASSWORD_LENGTH = 12;
@@ -11,9 +11,11 @@ export const MIN_PASSWORD_LENGTH = 12;
 interface PasswordChangeFormProps {
   /** Called after the password changed (the fields are already cleared). */
   onChanged?: () => void;
+  /** Recovery link: there is no current password, and this sets the new one. */
+  reset?: (newPassword: string) => Promise<void>;
 }
 
-export function PasswordChangeForm({ onChanged }: PasswordChangeFormProps) {
+export function PasswordChangeForm({ onChanged, reset }: PasswordChangeFormProps) {
   const actions = useAuthActions();
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -24,7 +26,8 @@ export function PasswordChangeForm({ onChanged }: PasswordChangeFormProps) {
 
   const { run, pending, error } = useSubmit(async () => {
     try {
-      await actions.changePassword(current, next);
+      if (reset) await reset(next);
+      else await actions.changePassword(current, next);
     } catch (caught) {
       setCurrent('');
       throw caught;
@@ -38,9 +41,9 @@ export function PasswordChangeForm({ onChanged }: PasswordChangeFormProps) {
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
     const found: typeof problems = {};
-    if (!current) found.current = t('auth.login.passwordRequired');
+    if (!reset && !current) found.current = t('auth.login.passwordRequired');
     if (next.length < MIN_PASSWORD_LENGTH) found.next = t('auth.password.tooShort');
-    else if (next === current) found.next = t('auth.password.sameAsCurrent');
+    else if (!reset && next === current) found.next = t('auth.password.sameAsCurrent');
     if (confirm !== next) found.confirm = t('auth.password.mismatch');
     setProblems(found);
     if (Object.keys(found).length === 0) void run();
@@ -55,22 +58,29 @@ export function PasswordChangeForm({ onChanged }: PasswordChangeFormProps) {
     } else if (isApiError(error) && error.code === ErrorCode.passwordPolicy) {
       nextError = t('auth.password.policy');
     } else {
-      formError = genericErrorMessage(error);
+      formError =
+        isApiError(error) && error.status === 429
+          ? rateLimitMessage(error)
+          : genericErrorMessage(error);
     }
   }
 
   return (
     <form onSubmit={onSubmit} noValidate className="stack">
       <FormError>{formError}</FormError>
-      <p>{t('auth.password.keysRevoked')}</p>
-      <PasswordField
-        label={t('auth.password.current')}
-        name="current_password"
-        autoComplete="current-password"
-        value={current}
-        error={currentError}
-        onChange={(e) => setCurrent(e.target.value)}
-      />
+      {reset ? null : (
+        <>
+          <p>{t('auth.password.keysRevoked')}</p>
+          <PasswordField
+            label={t('auth.password.current')}
+            name="current_password"
+            autoComplete="current-password"
+            value={current}
+            error={currentError}
+            onChange={(e) => setCurrent(e.target.value)}
+          />
+        </>
+      )}
       <PasswordField
         label={t('auth.password.new')}
         name="new_password"

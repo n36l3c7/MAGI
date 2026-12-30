@@ -15,7 +15,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from magi.casper import notification_stream, notify, permissions
+from magi.casper import mail, notification_stream, notify, permissions
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_account, require_any
 from magi.casper.notification_models import (
     EXTRA_PREFERENCES,
@@ -128,17 +128,24 @@ async def _email_switches(db: DbSession, user_id: uuid.UUID) -> dict[str, EmailS
     }
 
 
+async def _email_answer(db: DbSession, user_id: uuid.UUID) -> dict[str, EmailSwitch | bool]:
+    # Alerts go out only with mail on and a public URL for their links.
+    enabled = mail.recovery_available(await mail.load(db))
+    return {**await _email_switches(db, user_id), "mail_enabled": enabled}
+
+
 @router.get("/preferences/email")
-async def get_email_preferences(ctx: Member, db: DbSession) -> dict[str, EmailSwitch]:
-    """The e-mail switch of each kind, off unless switched on. An e-mail goes out only for
-    a notification that is also received in the app."""
-    return await _email_switches(db, ctx.user.id)
+async def get_email_preferences(ctx: Member, db: DbSession) -> dict[str, EmailSwitch | bool]:
+    """The e-mail switch of each kind, off unless switched on, and ``mail_enabled``: whether
+    this instance can send alerts at all. An e-mail goes out only for a notification that is
+    also received in the app."""
+    return await _email_answer(db, ctx.user.id)
 
 
 @router.put("/preferences/email")
 async def put_email_preferences(
     body: dict[str, bool], ctx: Member, db: DbSession
-) -> dict[str, EmailSwitch]:
+) -> dict[str, EmailSwitch | bool]:
     """A partial or full map of kinds to e-mail switches. An unknown kind, or one that
     cannot be mailed, changes nothing."""
     unknown = sorted(set(body) - set(notify.KINDS))
@@ -166,7 +173,7 @@ async def put_email_preferences(
             )
         )
     await db.commit()
-    return await _email_switches(db, ctx.user.id)
+    return await _email_answer(db, ctx.user.id)
 
 
 @router.get(

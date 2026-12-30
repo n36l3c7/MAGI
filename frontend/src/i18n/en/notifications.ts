@@ -47,6 +47,18 @@ export const notificationsStrings = {
     loadFailed: 'Could not load the preferences.',
     group: 'Events',
   },
+  email: {
+    content: 'An e-mail contains only the kind of event, the time and a link, never the content.',
+    inApp: 'In the app',
+    column: 'E-mail',
+    for: 'E-mail: {kind}',
+    notMailed: 'Not sent by e-mail: {kind}',
+    noAddress: 'E-mail alerts need an address on your account.',
+    setAddress: 'Set your address',
+    mailOff: 'E-mail alerts are not available on this instance.',
+    needsInApp: 'Turn on the in-app notification first.',
+    loadFailed: 'Could not load the e-mail preferences.',
+  },
   kinds: {
     session_invited: 'Session invitations',
     session_level_changed: 'Changes to your level in a session',

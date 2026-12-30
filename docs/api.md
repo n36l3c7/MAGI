@@ -87,7 +87,7 @@ question answers `200` with a stream.
 | Limit | Answer |
 |---|---|
 | 5 wrong passwords or codes lock the account for 15 minutes | the usual refusal of a login |
-| Password recovery: 5 requests per 15 minutes and address; 3 per hour and username | `429 too_many_requests`, `Retry-After` for the address; the usual `202`, and nothing sent, for the username |
+| Password recovery: 5 requests per 15 minutes and address; per username 3 per hour from one address and 10 per day from anywhere; 10 recovery mails per day and account. An IPv6 address counts as its /64 | `429 too_many_requests`, `Retry-After` for the address; the usual `202`, and nothing sent, for the others |
 | `recovery/check` and `recovery/complete`: 20 per 15 minutes and address, each counting both | `429 too_many_requests`, `Retry-After` |
 | Test e-mail: 5 per 10 minutes and administrator | `429 too_many_requests`, `Retry-After` |
 | 20 failed API key authentications per minute and address | `429 too_many_requests`, `Retry-After` |
@@ -172,20 +172,26 @@ whether a personal API key may call the route (its scopes still apply).
 
 `PATCH /api/v1/auth/me` with `{"email": "a@example.org" | null, "current_password": "..."}`,
 both required (`null` removes the address). It answers the user as in `GET /auth/me`
-(`user`). `400 invalid_password` (counts toward the lockout), `422` for a bad address. When
+(`user`). `400 invalid_password` (counts toward the lockout), `401 not_authenticated` if the login was ended meanwhile, `422` for a bad address. When
 the address changes, the old and the new one are sent a notice and pending recovery links stop
 working; the same happens when an administrator changes it.
+
+An administrator does not change their own address or reset their own password through
+`/users`: `PATCH /api/v1/users/{own id}` with another `email`, and
+`POST /api/v1/users/{own id}/reset-password`, answer `403 use_your_profile` (use
+`PATCH /auth/me` and `POST /auth/password`).
 
 `POST /api/v1/auth/recovery` with `{"username": "..."}` (1 to 320 characters) always answers
 `202 {"accepted": true}`, whether or not the account exists, is active, has an address, or
 mail is set up. `429 too_many_requests` only for the client address.
 
 The link in the mail is `<MAGI_PUBLIC_URL>/recover#token=<token>`: the web application reads
-the token from the fragment and sends it in a body. It works once, for 30 minutes; a later
-request replaces it.
+the token from the fragment and sends it in a body. It works once, for 30 minutes. A later
+request does not end it; using any link of the account ends all of them, as do a change of
+password or address, a password reset, deactivation, deletion and restore.
 
 `POST /api/v1/auth/recovery/check` with `{"token": "..."}` answers `200 {"valid": true}`, or
-`400 recovery_invalid` (one code for unknown, used, replaced, expired, and an account that is
+`400 recovery_invalid` (one code for unknown, used, ended, expired, and an account that is
 disabled).
 
 `POST /api/v1/auth/recovery/complete` with `{"token": "...", "new_password": "..."}` answers
@@ -260,6 +266,19 @@ as it is and nobody is signed in: the user signs in next.
 `recovery_available` is true when mail is enabled with a host and a sender and
 `MAGI_PUBLIC_URL` is set.
 
+Whoever decides where mail goes can read a recovery link. So a `PUT` that changes `enabled`,
+`host`, `port`, `security`, `allow_insecure`, `username`, `from_address` or sends `password`,
+`DELETE /password` and `POST /test` need both:
+
+- every permission there is, as to reset anybody's password: else `403 insufficient_privilege`;
+- a fresh proof of identity, in the body: `mfa_code` (the caller's TOTP code) when MFA applies
+  to them, `current_password` (the caller's own) otherwise, as for deleting a user. `403`
+  `invalid_password` (missing or wrong; counts toward the lockout), `mfa_code_required`,
+  `invalid_mfa_code`. A TOTP code is accepted once: ask for a new one for each request.
+
+`DELETE /password` therefore takes a JSON body, `{"current_password"}` or `{"mfa_code"}`.
+`from_name`, `timeout_seconds`, or guarded fields sent unchanged need only `settings.manage`.
+
 `PUT` takes any of `enabled`, `host` (at most 253), `port` (1 to 65535), `security`
 (`starttls`, `tls`, `none`), `allow_insecure`, `username` (`null` or `""` removes it),
 `password` (write-only, 1 to 1024), `from_address` (plain ASCII address), `from_name` (at most
@@ -274,7 +293,8 @@ as it is and nobody is signed in: the user signs in next.
 - `null_not_allowed`: `null` for anything but `username`;
 - a schema error (list form) for a bad value.
 
-`POST /api/v1/settings/mail/test` with `{"to": "a@example.org"}` sends a fixed message with the
+`POST /api/v1/settings/mail/test` with `{"to": "a@example.org", "current_password": "..."}`
+(or `mfa_code`) sends a fixed message with the
 stored settings, enabled or not, and answers `200`:
 
 ```json
@@ -287,7 +307,9 @@ stored settings, enabled or not, and answers `200`:
 `none`, `auth` not without a username), the failed one last. `error`: `connect_failed`,
 `timeout`, `tls_certificate`, `tls_failed`, `starttls_unsupported`, `auth_failed`,
 `auth_unsupported`, `sender_refused`, `recipient_refused`, `message_refused`, `send_failed`.
-`reply` is the server's text, cut at 200 characters: untrusted, show it as text. Errors:
+`connect_failed` covers refused, silent and not an SMTP server alike; `timeout` is only for a
+later stage. `reply` is the text of a valid SMTP reply (else `null`), cut at 200 characters:
+untrusted, show it as text. Errors:
 `409 mail_not_configured` (no host or sender), `409 password_unreadable` (the secret key
 changed: enter it again), `422 invalid_address`, `429 too_many_requests`.
 
@@ -498,12 +520,16 @@ saved from the session and the `tlp` of a run have the one the incident has at t
 
 #### E-mail switches
 
-Both routes answer one entry for every notification kind:
+Both routes answer one entry for every notification kind, plus `mail_enabled`:
 
 ```json
 {"session.invited": {"email": false, "email_available": true},
- "comment.reply": {"email": false, "email_available": false}}
+ "comment.reply": {"email": false, "email_available": false},
+ "mail_enabled": true}
 ```
+
+`mail_enabled` is true when mail is enabled with a host and a sender and `MAGI_PUBLIC_URL`
+is set, that is when alert mails can go out.
 
 `email_available` is true for `run.confirmation_wanted`, `run.answer_wanted`,
 `session.invited`, `api_key.expiring`, `document.review_due`, `share_request.created`,

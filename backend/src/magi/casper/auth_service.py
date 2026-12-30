@@ -325,18 +325,27 @@ async def verify_current_password(
     code: str,
     message: str,
     status_code: int = 400,
+    login_session: LoginSession | None = None,
 ) -> None:
     """Verify ``password`` off the event loop, then lock the user row.
 
     On failure the attempt is recorded and an AuthServiceError with ``persist=True``
-    is raised.
+    is raised. A password changed while this one was checked refuses, uncounted. With
+    ``login_session``, 401 if it was revoked meanwhile.
     """
-    ok = await security.verify_password_async(user.password_hash, password)
+    checked = user.password_hash
+    ok = await security.verify_password_async(checked, password)
     await lock_user_row(db, user)
     _still_open(user)
+    if login_session is not None:
+        await db.refresh(login_session)
+        if not session_is_valid(login_session, now):
+            raise AuthServiceError(401, "not_authenticated", "Not authenticated")
     if not ok:
         await register_wrong_current_password(db, user, now)
         raise AuthServiceError(status_code, code, message, persist=True)
+    if user.password_hash != checked:
+        raise AuthServiceError(status_code, code, message)
 
 
 def is_locked(user: User, now: datetime) -> bool:
@@ -403,7 +412,8 @@ async def authenticate(
     # The expensive check runs without holding the row lock; the counter and lock
     # state are then read and updated under the lock, so concurrent attempts are
     # all counted.
-    password_ok = await security.verify_password_async(user.password_hash, password)
+    checked_hash = user.password_hash
+    password_ok = await security.verify_password_async(checked_hash, password)
     new_hash: str | None = None
     if (
         password_ok
@@ -426,6 +436,18 @@ async def authenticate(
         return None
     if not password_ok:
         _register_failure(db, user, now, "invalid_password", ip=ip)
+        return None
+    if user.password_hash != checked_hash:
+        # Reset or recovered while the old one was checked: it opens nothing.
+        audit.record(
+            db,
+            user,
+            AuditAction.LOGIN_FAILED,
+            AuditTarget.USER,
+            user.id,
+            {"reason": "changed_meanwhile", "ip": ip},
+            at=now,
+        )
         return None
     if not user.is_active:
         audit.record(
@@ -563,6 +585,9 @@ async def complete_mfa_login(
     if not user.is_active or is_locked(user, now):
         await revoke_session(db, pending, now)
         return None
+    await db.refresh(pending)
+    if not session_is_valid(pending, now):  # revoked while waiting for the row
+        return None
     method = await verify_second_factor(db, user, now, code=code, recovery_code=recovery_code)
     if method is None:
         _register_failure(db, user, now, "invalid_mfa_code", ip=ip)
@@ -607,6 +632,7 @@ async def change_own_password(
         now,
         code="invalid_password",
         message="Current password is not correct",
+        login_session=login_session,
     )
     await set_password(user, new_password, must_change=False)
     await invalidate_recovery(db, user.id, now)
@@ -634,7 +660,12 @@ class Enrollment:
 
 
 async def start_mfa_enrollment(
-    db: AsyncSession, user: User, password: str, now: datetime
+    db: AsyncSession,
+    user: User,
+    password: str,
+    now: datetime,
+    *,
+    login_session: LoginSession | None = None,
 ) -> Enrollment:
     """Create a pending TOTP secret; needs the current password.
 
@@ -643,7 +674,13 @@ async def start_mfa_enrollment(
     if user.mfa_enabled:
         raise AuthServiceError(409, "mfa_already_enabled", "MFA is already enabled")
     await verify_current_password(
-        db, user, password, now, code="invalid_password", message="Password is not correct"
+        db,
+        user,
+        password,
+        now,
+        code="invalid_password",
+        message="Password is not correct",
+        login_session=login_session,
     )
     if user.mfa_enabled:
         raise AuthServiceError(409, "mfa_already_enabled", "MFA is already enabled")
@@ -700,10 +737,17 @@ async def _check_password_and_factor(
     *,
     code: str | None,
     recovery_code: str | None,
+    login_session: LoginSession | None = None,
 ) -> None:
     """Wrong password counts toward the lockout; a wrong code alone does not."""
     await verify_current_password(
-        db, user, password, now, code="invalid_credentials", message=_BAD_PASSWORD_OR_CODE
+        db,
+        user,
+        password,
+        now,
+        code="invalid_credentials",
+        message=_BAD_PASSWORD_OR_CODE,
+        login_session=login_session,
     )
     if not user.mfa_enabled:
         raise AuthServiceError(409, "mfa_not_enabled", "MFA is not enabled")
@@ -721,6 +765,7 @@ async def disable_mfa(
     *,
     code: str | None,
     recovery_code: str | None,
+    login_session: LoginSession | None = None,
 ) -> None:
     """Self-service MFA disable: needs the password and a valid code; not under policy."""
     if not user.mfa_enabled:
@@ -728,7 +773,13 @@ async def disable_mfa(
     if await mfa_required_for(db, role):
         raise AuthServiceError(403, "mfa_required_by_policy", "MFA is required by policy")
     await _check_password_and_factor(
-        db, user, password, now, code=code, recovery_code=recovery_code
+        db,
+        user,
+        password,
+        now,
+        code=code,
+        recovery_code=recovery_code,
+        login_session=login_session,
     )
     _clear_mfa(user)
     await db.execute(delete(RecoveryCode).where(RecoveryCode.user_id == user.id))
@@ -736,12 +787,26 @@ async def disable_mfa(
 
 
 async def regenerate_recovery_codes(
-    db: AsyncSession, user: User, password: str, code: str, now: datetime
+    db: AsyncSession,
+    user: User,
+    password: str,
+    code: str,
+    now: datetime,
+    *,
+    login_session: LoginSession | None = None,
 ) -> list[str]:
     """Replace all recovery codes; needs the password and a current TOTP code."""
     if not user.mfa_enabled:
         raise AuthServiceError(409, "mfa_not_enabled", "MFA is not enabled")
-    await _check_password_and_factor(db, user, password, now, code=code, recovery_code=None)
+    await _check_password_and_factor(
+        db,
+        user,
+        password,
+        now,
+        code=code,
+        recovery_code=None,
+        login_session=login_session,
+    )
     codes = await _replace_recovery_codes(db, user)
     audit.record(
         db, user, AuditAction.MFA_RECOVERY_CODES_REGENERATED, AuditTarget.USER, user.id, at=now

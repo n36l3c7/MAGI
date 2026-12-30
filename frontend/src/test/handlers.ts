@@ -2,8 +2,27 @@ import { http, HttpResponse } from 'msw';
 import { errorBody, makeStatus } from './fixtures';
 
 /** Baseline: nobody is signed in and the API is ready. Tests add their own handlers. */
+export const mailSettings = {
+  enabled: false,
+  host: '',
+  port: 587,
+  security: 'starttls',
+  allow_insecure: false,
+  username: null,
+  has_password: false,
+  from_address: '',
+  from_name: 'MAGI',
+  timeout_seconds: 15,
+  public_url_set: true,
+  recovery_available: false,
+};
+
 export const handlers = [
   http.get('/health/ready', () => HttpResponse.json({ status: 'ready' })),
+  http.get('/api/v1/settings/mail', () => HttpResponse.json(mailSettings)),
+  http.get('/api/v1/notifications/preferences/email', () =>
+    HttpResponse.json({ mail_enabled: true }),
+  ),
   // Read by the sign-in page.
   http.get('/health', () => HttpResponse.json({ status: 'ok', version: '0.18.0' })),
   http.get('/api/v1/auth/me', () =>

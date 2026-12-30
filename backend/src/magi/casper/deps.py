@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import accounts, api_keys, auth_service, permissions, security
 from magi.casper.audit import API_KEY_INFO
-from magi.casper.client_address import request_address
+from magi.casper.client_address import limit_subject, request_address
 from magi.casper.clock import Clock, get_clock
 from magi.casper.models import ApiKey, LoginSession, LoginState, Role, User
 from magi.db import get_session
@@ -155,7 +155,7 @@ async def _key_context(
     address = request_address(request)
     caller = await api_keys.authenticate(db, token, now)
     if caller is None:
-        wait = await api_keys.failures.take(db, address or "", now)
+        wait = await api_keys.failures.take(db, limit_subject(address), now)
         if wait is not None:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,

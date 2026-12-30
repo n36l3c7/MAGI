@@ -24,7 +24,12 @@ import {
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { DeleteUserDialog } from './DeleteUserDialog';
-import { ChangeRoleDialog, CreateMemberDialog, type PasswordReveal } from './MemberDialogs';
+import {
+  ChangeEmailDialog,
+  ChangeRoleDialog,
+  CreateMemberDialog,
+  type PasswordReveal,
+} from './MemberDialogs';
 import { permissionsOf, useRoleList } from './hooks';
 import { UserKeysCard } from '../apikeys';
 import { teamErrorMessage } from './messages';
@@ -36,7 +41,8 @@ const PAGE_SIZE = 25;
 
 type Action =
   | {
-      kind: 'role' | 'deactivate' | 'reactivate' | 'resetPassword' | 'resetMfa' | 'delete';
+      kind:
+        'role' | 'email' | 'deactivate' | 'reactivate' | 'resetPassword' | 'resetMfa' | 'delete';
       user: User;
     }
   | { kind: 'create' };
@@ -79,6 +85,16 @@ export function MembersTab() {
         disabled: self,
         onSelect: () => setAction({ kind: 'role', user: u }),
       },
+      // One's own address and password are changed from the profile, with the password.
+      ...(self
+        ? []
+        : [
+            {
+              id: 'email',
+              label: t('team.members.email.action'),
+              onSelect: () => setAction({ kind: 'email' as const, user: u }),
+            },
+          ]),
       u.is_active
         ? {
             id: 'deactivate',
@@ -91,12 +107,16 @@ export function MembersTab() {
             label: t('team.members.reactivate'),
             onSelect: () => setAction({ kind: 'reactivate', user: u }),
           },
-      {
-        id: 'resetPassword',
-        label: t('team.members.resetPassword'),
-        separated: true,
-        onSelect: () => setAction({ kind: 'resetPassword', user: u }),
-      },
+      ...(self
+        ? []
+        : [
+            {
+              id: 'resetPassword',
+              label: t('team.members.resetPassword'),
+              separated: true,
+              onSelect: () => setAction({ kind: 'resetPassword' as const, user: u }),
+            },
+          ]),
       {
         id: 'resetMfa',
         label: t('team.members.resetMfa'),
@@ -321,6 +341,8 @@ export function MembersTab() {
           }}
         />
       ) : null}
+
+      {action?.kind === 'email' ? <ChangeEmailDialog user={action.user} onClose={close} /> : null}
 
       {action?.kind === 'role' ? (
         <ChangeRoleDialog user={action.user} roles={roleList.roles} onClose={close} />

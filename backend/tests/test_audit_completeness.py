@@ -167,28 +167,31 @@ async def _own_email(e: Env) -> httpx.Response:
 
 
 # A port nothing listens on: the test message fails at once, and is recorded.
+_PROOF = {"current_password": DEFAULT_PASSWORD}
 _MAIL = {"host": "127.0.0.1", "port": 1, "security": "none", "from_address": "magi@example.org"}
 
 
 async def _mail_settings(e: Env) -> httpx.Response:
-    return await e.c.put(f"{API}/settings/mail", json=_MAIL)
+    return await e.c.put(f"{API}/settings/mail", json=_MAIL | _PROOF)
 
 
 async def _mail_password(e: Env) -> httpx.Response:
-    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | {"password": "a passphrase"}))
-    return await e.c.delete(f"{API}/settings/mail/password")
+    body = _MAIL | _PROOF | {"password": "a passphrase"}
+    await e.ok(await e.c.put(f"{API}/settings/mail", json=body))
+    return await e.c.request("DELETE", f"{API}/settings/mail/password", json=_PROOF)
 
 
 async def _mail_test(e: Env) -> httpx.Response:
-    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL))
-    return await e.c.post(f"{API}/settings/mail/test", json={"to": "a@example.org"})
+    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | _PROOF))
+    body = {"to": "a@example.org"} | _PROOF
+    return await e.c.post(f"{API}/settings/mail/test", json=body)
 
 
 async def _recoverable(e: Env) -> None:
     e.admin.email = "boss@example.org"
     await e.db.merge(e.admin)
     await e.db.commit()
-    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | {"enabled": True}))
+    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | _PROOF | {"enabled": True}))
 
 
 async def _recovery_request(e: Env) -> httpx.Response:

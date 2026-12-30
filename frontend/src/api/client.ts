@@ -60,7 +60,14 @@ async function readJson(response: Response): Promise<unknown> {
 
 /** Turns a failed response into an ApiError and raises the session events it implies. */
 export async function failureFromResponse(response: Response, silent = false): Promise<ApiError> {
-  const error = errorFromBody(response.status, await readJson(response));
+  let error = errorFromBody(response.status, await readJson(response));
+  const retryAfter = Number(response.headers.get('Retry-After'));
+  if (response.status === 429 && retryAfter > 0) {
+    error = new ApiError(error.status, error.code, error.message, error.fields, {
+      ...error.details,
+      retry_after: retryAfter,
+    });
+  }
   if (!silent) notifyApiError(error);
   return error;
 }

@@ -91,6 +91,8 @@ export const queryKeys = {
   notificationLists: ['notifications', 'list'] as const,
   notificationList: (params: unknown) => ['notifications', 'list', params] as const,
   notificationPreferences: ['notifications', 'preferences'] as const,
+  notificationEmailPreferences: ['notifications', 'preferences', 'email'] as const,
+  mailSettings: ['settings', 'mail'] as const,
   usage: (params: unknown) => ['usage', 'all', params] as const,
   usageMe: (params: unknown) => ['usage', 'me', params] as const,
   sessionExportMeta: (id: Uuid) => ['sessions', 'detail', id, 'export-meta'] as const,

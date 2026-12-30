@@ -1,10 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type HTMLAttributes } from 'react';
+import { Link } from 'react-router-dom';
+import { usePermissions } from '../../api/auth';
+import { paths } from '../../app/paths';
 import {
   NOTIFICATION_KINDS,
   notificationsApi,
   TEAM_SHARED_PREFERENCE,
   type NotificationItem,
+  type NotificationKind,
   type NotificationPreferences,
 } from '../../api/notifications';
 import { queryKeys } from '../../api/keys';
@@ -24,6 +28,7 @@ import {
   Switch,
   useContextMenu,
   useToast,
+  VisuallyHidden,
 } from '../../components';
 import { cx } from '../../components/cx';
 import { t } from '../../i18n';
@@ -217,19 +222,59 @@ function Preferences() {
         current[key as keyof NotificationPreferences],
     );
 
+  const { me } = usePermissions();
+  const [emailDraft, setEmailDraft] = useState<Partial<Record<NotificationKind, boolean>>>({});
+  const email = useQuery({
+    queryKey: queryKeys.notificationEmailPreferences,
+    queryFn: ({ signal }) => notificationsApi.emailPreferences({ signal }),
+    retry: false,
+  });
+  const noAddress = !me?.user.email;
+  const mailOff = email.data?.mail_enabled === false;
+  const emailChanges = Object.fromEntries(
+    Object.entries(emailDraft).filter(
+      ([kind, on]) => email.data?.[kind as NotificationKind]?.email !== on,
+    ),
+  ) as Partial<Record<NotificationKind, boolean>>;
+  const emailDirty = Object.keys(emailChanges).length > 0;
+
   const save = useMutation({
-    mutationFn: (body: NotificationPreferences) => notificationsApi.savePreferences(body),
-    onSuccess: (_result, body) => {
-      queryClient.setQueryData(queryKeys.notificationPreferences, body);
-      setDraft(null);
-      toast.show(t('notifications.preferences.saved'));
+    mutationFn: async (body: NotificationPreferences) => {
+      // In-app first: an e-mail needs the in-app switch of its kind.
+      if (dirty) {
+        await notificationsApi.savePreferences(body);
+        queryClient.setQueryData(queryKeys.notificationPreferences, body);
+        setDraft(null);
+      }
+      if (emailDirty) {
+        const result = await notificationsApi.saveEmailPreferences(emailChanges);
+        queryClient.setQueryData(queryKeys.notificationEmailPreferences, result);
+        setEmailDraft({});
+      }
     },
+    onSuccess: () => toast.show(t('notifications.preferences.saved')),
     onError: (error) => toast.show(failure(error)),
   });
 
   return (
     <Card title={t('notifications.preferences.title')} headingLevel={2} className={styles.prefs}>
       <p className={styles.description}>{t('notifications.preferences.description')}</p>
+      <p className={styles.description}>{t('notifications.email.content')}</p>
+      {noAddress ? (
+        <p>
+          {t('notifications.email.noAddress')}{' '}
+          <Link className={styles.prefsLink} to={paths.account}>
+            {t('notifications.email.setAddress')}
+          </Link>
+        </p>
+      ) : null}
+      {mailOff ? <p>{t('notifications.email.mailOff')}</p> : null}
+      {email.isError ? (
+        <div role="alert">
+          <p>{t('notifications.email.loadFailed')}</p>
+          <Button onClick={() => void email.refetch()}>{t('common.retry')}</Button>
+        </div>
+      ) : null}
       {saved.isError ? (
         <div role="alert">
           <p>{t('notifications.preferences.loadFailed')}</p>
@@ -244,14 +289,45 @@ function Preferences() {
         >
           <fieldset className={styles.prefsGroup} disabled={saved.isPending}>
             <legend className={styles.prefsLegend}>{t('notifications.preferences.group')}</legend>
-            {NOTIFICATION_KINDS.map((kind) => (
-              <Switch
-                key={kind}
-                label={t(`notifications.kinds.${kind.replace('.', '_') as KindKey}`)}
-                checked={value[kind]}
-                onChange={(event) => setDraft({ ...value, [kind]: event.target.checked })}
-              />
-            ))}
+            <div className={styles.prefsHead} aria-hidden="true">
+              <span>{t('notifications.email.inApp')}</span>
+              <span>{t('notifications.email.column')}</span>
+            </div>
+            {NOTIFICATION_KINDS.map((kind) => {
+              const label = t(`notifications.kinds.${kind.replace('.', '_') as KindKey}`);
+              const entry = email.data?.[kind];
+              return (
+                <div key={kind} className={styles.prefsRow}>
+                  <Switch
+                    label={label}
+                    checked={value[kind]}
+                    onChange={(event) => setDraft({ ...value, [kind]: event.target.checked })}
+                  />
+                  {entry?.email_available ? (
+                    <Switch
+                      label={
+                        <VisuallyHidden>
+                          {t('notifications.email.for', { kind: label })}
+                        </VisuallyHidden>
+                      }
+                      hint={value[kind] ? undefined : t('notifications.email.needsInApp')}
+                      checked={emailDraft[kind] ?? entry.email}
+                      disabled={noAddress || mailOff || !value[kind]}
+                      onChange={(event) =>
+                        setEmailDraft({ ...emailDraft, [kind]: event.target.checked })
+                      }
+                    />
+                  ) : (
+                    <span className={styles.prefsNone}>
+                      <span aria-hidden="true">–</span>
+                      <VisuallyHidden>
+                        {t('notifications.email.notMailed', { kind: label })}
+                      </VisuallyHidden>
+                    </span>
+                  )}
+                </div>
+              );
+            })}
             <Switch
               label={t('notifications.teamShared.label')}
               hint={t('notifications.teamShared.hint')}
@@ -262,7 +338,12 @@ function Preferences() {
             />
           </fieldset>
           <div className={styles.prefsActions}>
-            <Button type="submit" variant="primary" disabled={!dirty} loading={save.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={!dirty && !emailDirty}
+              loading={save.isPending}
+            >
               {t('notifications.preferences.save')}
             </Button>
           </div>

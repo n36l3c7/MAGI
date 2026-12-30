@@ -150,6 +150,20 @@ export const authApi = {
     api.post<SessionStateResponse>('/auth/mfa/disable', { password, ...factor }),
   regenerateRecoveryCodes: (password: string, code: string) =>
     api.post<RecoveryCodesResponse>('/auth/mfa/recovery-codes', { password, code }),
+  /** The answer is the same whether or not the account exists. */
+  requestRecovery: (username: string) =>
+    api.post<unknown>('/auth/recovery', { username }, { silent: true }),
+  checkRecovery: (token: string) =>
+    api.post<unknown>('/auth/recovery/check', { token }, { silent: true }),
+  completeRecovery: (token: string, newPassword: string) =>
+    api.post<void>(
+      '/auth/recovery/complete',
+      { token, new_password: newPassword },
+      { silent: true },
+    ),
+  /** Null removes the address. */
+  setEmail: (email: string | null, currentPassword: string) =>
+    api.patch<unknown>('/auth/me', { email, current_password: currentPassword }),
   /** Null: follow the instance setting. */
   setPreferences: (answerLanguage: AnswerLanguage | null) =>
     api.put<void>('/auth/me/preferences', { answer_language: answerLanguage }),
@@ -191,6 +205,10 @@ export function useAuthActions() {
         const result = await authApi.changePassword(currentPassword, newPassword);
         await refresh();
         return result;
+      },
+      async changeEmail(email: string | null, currentPassword: string) {
+        await authApi.setEmail(email, currentPassword);
+        await refresh();
       },
       enrollMfa: authApi.enrollMfa,
       // No refresh here: the recovery codes are shown once, and a refreshed session could

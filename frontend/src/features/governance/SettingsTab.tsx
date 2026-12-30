@@ -28,6 +28,7 @@ import {
 import { t } from '../../i18n';
 import { UnsavedDialog, useUnsavedGuard } from '../resources/unsaved';
 import { copyText, governanceErrorText } from './errors';
+import { MailCard } from './MailCard';
 import styles from './Governance.module.css';
 import {
   boundsMessage,
@@ -271,7 +272,9 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
 
   const changedIn = (settings: readonly EditableSetting[]) =>
     settings.filter((s) => isChanged(s, drafts[s.key]));
-  const dirty = changedIn(data.editable).length > 0;
+  const [mailDirty, setMailDirty] = useState(false);
+  // One guard for the page: the router takes a single blocker.
+  const dirty = changedIn(data.editable).length > 0 || mailDirty;
   const blocker = useUnsavedGuard(dirty);
 
   const groups = [...new Set(data.editable.map((s) => s.group))];
@@ -421,8 +424,10 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
         );
       })}
 
+      <MailCard index={groups.length + 1} onDirtyChange={setMailDirty} />
+
       {data.readonly.length > 0 ? (
-        <ReadonlyList items={data.readonly} index={groups.length + 1} />
+        <ReadonlyList items={data.readonly} index={groups.length + 2} />
       ) : null}
 
       <ContextMenu
