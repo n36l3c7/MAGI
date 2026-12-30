@@ -199,8 +199,8 @@ describe('drawer under 900 px', () => {
     // In the drawer the labels are always visible: no collapse button, a close button instead.
     expect(screen.queryByRole('button', { name: 'Collapse sidebar' })).toBeNull();
     await user.keyboard('{Escape}');
-    expect(document.querySelector('aside')).toHaveAttribute('inert');
-    expect(open).toHaveFocus();
+    await waitFor(() => expect(document.querySelector('aside')).toHaveAttribute('inert'));
+    await waitFor(() => expect(open).toHaveFocus());
   });
 
   it('closes after choosing a section', async () => {
