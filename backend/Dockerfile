@@ -1,4 +1,4 @@
-FROM python:3.13-slim
+FROM docker.io/library/python:3.13-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /bin/
 

@@ -95,49 +95,16 @@ done
 export MAGI_HTTPS_PORT=$https_port MAGI_WEB_PORT=$http_port MAGI_WEB_BIND=$bind
 
 # --- .env -------------------------------------------------------------------
-random_hex() {
-    if command -v openssl >/dev/null 2>&1; then
-        openssl rand -hex "$1"
-    else
-        head -c "$1" /dev/urandom | od -An -v -tx1 | tr -d ' \n'
-    fi
-}
-
+# The file and its secrets come from init.sh, so there is one way to make them.
 new_env=0
-if [ -f .env ]; then
-    echo ".env already exists: kept as it is."
-    if grep -Eq '^(POSTGRES_PASSWORD=(CHANGE_ME)?|MAGI_SECRET_KEY=)[[:space:]]*$' .env; then
-        die "set POSTGRES_PASSWORD and MAGI_SECRET_KEY in .env first"
-    fi
-    if [ -n "$flags" ]; then
-        echo "Options given apply to this run only: to keep them set MAGI_TLS_HOST,"
-        echo "MAGI_HTTPS_PORT and MAGI_WEB_PORT in .env."
-    fi
-else
-    if "$cli" volume inspect magi_magi-db >/dev/null 2>&1; then
-        die "a MAGI database volume exists but .env does not. Restore the previous .env: new secrets cannot open the old data."
-    fi
-    db_password=$(random_hex 24)
-    secret_key=$(random_hex 48)
-    [ ${#db_password} -eq 48 ] && [ ${#secret_key} -eq 96 ] || die "could not generate random secrets"
-    (
-        umask 077
-        while IFS= read -r line || [ -n "$line" ]; do
-            line=${line%$'\r'}
-            case "$line" in
-                POSTGRES_PASSWORD=*) line="POSTGRES_PASSWORD=$db_password" ;;
-                DATABASE_URL=*) line=${line/CHANGE_ME/$db_password} ;;
-                MAGI_SECRET_KEY=) line="MAGI_SECRET_KEY=$secret_key" ;;
-            esac
-            printf '%s\n' "$line"
-        done <env.example >.env.tmp
-        printf '\n# Written by the install script.\nMAGI_TLS_HOST=%s\nMAGI_HTTPS_PORT=%s\nMAGI_WEB_PORT=%s\n' \
-            "$host" "$https_port" "$http_port" >>.env.tmp
-        mv .env.tmp .env
-    )
-    chmod 600 .env
-    new_env=1
-    echo ".env created with new random secrets. Keep a copy somewhere safe."
+[ -e .env ] || new_env=1
+bash ./init.sh --quiet
+if [ "$new_env" -eq 1 ]; then
+    printf '\n# Written by the install script.\nMAGI_TLS_HOST=%s\nMAGI_HTTPS_PORT=%s\nMAGI_WEB_PORT=%s\n' \
+        "$host" "$https_port" "$http_port" >>.env
+elif [ -n "$flags" ]; then
+    echo "Options given apply to this run only: to keep them set MAGI_TLS_HOST,"
+    echo "MAGI_HTTPS_PORT and MAGI_WEB_PORT in .env."
 fi
 
 if [ "$start" -eq 1 ]; then
@@ -194,6 +161,41 @@ if [ "$start" -eq 0 ]; then
 fi
 
 # --- start ------------------------------------------------------------------
+# The web application is started last: with no account, its first visitor becomes
+# administrator. The API comes first (with the database and the migrations), on loopback.
+MAGI_API_BIND=127.0.0.1 "${compose[@]}" up -d api
+
+# "needed" while there is no user, "done" afterwards.
+first_run() {
+    "${compose[@]}" exec -T api python -c "import json,urllib.request as u;print('needed' if json.load(u.urlopen('http://127.0.0.1:8000/api/v1/auth/bootstrap',timeout=5))['needed'] else 'done')" 2>/dev/null | tr -d '\r'
+}
+
+echo "Waiting for the API to answer..."
+state=""
+for _ in $(seq 1 100); do
+    state=$(first_run) || state=""
+    case "$state" in needed | done) break ;; esac
+    sleep 3
+done
+case "$state" in
+    needed | done) ;;
+    *) die "the API did not become healthy; see: ${compose[*]} logs" ;;
+esac
+
+if [ "$state" = needed ]; then
+    # Left running by an earlier run, it would already be open to anybody.
+    "${compose[@]}" stop web >/dev/null 2>&1 || true
+    if [ "$ask" -eq 1 ] && [ -t 0 ]; then
+        echo "MAGI has no administrator yet."
+        read -r -p "Create it now? [y/N] " answer || answer=""
+        if [[ $answer =~ ^[Yy] ]]; then
+            "${compose[@]}" exec api python -m magi.cli create-admin --username admin ||
+                die "the administrator was not created and the web application was not started: run the script again"
+            state='done'
+        fi
+    fi
+fi
+
 "${compose[@]}" up -d
 # Picks up a replaced certificate and the new address of a recreated API container.
 "${compose[@]}" restart web
@@ -217,14 +219,14 @@ MAGI is running at https://$url_host:$https_port
 
 The certificate is self-signed, so the browser warns about it. To use your own, replace
 deploy/certs/magi.crt (full chain) and deploy/certs/magi.key, then run this script again.
-
-Create the first administrator (once):
-  $admin
 DONE
 
-if [ "$ask" -eq 1 ] && [ "$new_env" -eq 1 ] && [ -t 0 ]; then
-    read -r -p "Create it now? [y/N] " answer || answer=""
-    if [[ $answer =~ ^[Yy] ]]; then
-        "${compose[@]}" exec api python -m magi.cli create-admin --username admin
-    fi
+if [ "$state" = needed ]; then
+    cat >&2 <<WARNING
+
+!!! WARNING: MAGI HAS NO ADMINISTRATOR !!!
+Whoever opens https://$url_host:$https_port first becomes the administrator.
+Create it now, from $PWD:
+  $admin
+WARNING
 fi

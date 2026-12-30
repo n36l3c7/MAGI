@@ -113,41 +113,16 @@ try {
     $env:MAGI_WEB_BIND = $bind
 
     # --- .env ----------------------------------------------------------------
-    function New-RandomHex([int]$Bytes) {
-        $buffer = New-Object byte[] $Bytes
-        $generator = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-        try { $generator.GetBytes($buffer) } finally { $generator.Dispose() }
-        return [BitConverter]::ToString($buffer).Replace('-', '').ToLowerInvariant()
+    # The file and its secrets come from init.ps1, so there is one way to make them.
+    $newEnv = -not (Test-Path '.env')
+    & (Join-Path $root 'init.ps1') --quiet
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+    if ($newEnv) {
+        [IO.File]::AppendAllText((Join-Path $root '.env'), "`n# Written by the install script.`nMAGI_TLS_HOST=$hostName`nMAGI_HTTPS_PORT=$httpsPort`nMAGI_WEB_PORT=$httpPort`n", $utf8)
     }
-
-    $newEnv = $false
-    if (Test-Path '.env') {
-        Write-Host '.env already exists: kept as it is.'
-        if (Select-String -Path '.env' -Pattern '^(POSTGRES_PASSWORD=(CHANGE_ME)?|MAGI_SECRET_KEY=)\s*$' -CaseSensitive -Quiet) {
-            Stop-Install 'set POSTGRES_PASSWORD and MAGI_SECRET_KEY in .env first'
-        }
-        if ($flags) {
-            Write-Host 'Options given apply to this run only: to keep them set MAGI_TLS_HOST,'
-            Write-Host 'MAGI_HTTPS_PORT and MAGI_WEB_PORT in .env.'
-        }
-    }
-    else {
-        if (Test-Native $cli @('volume', 'inspect', 'magi_magi-db')) {
-            Stop-Install 'a MAGI database volume exists but .env does not. Restore the previous .env: new secrets cannot open the old data.'
-        }
-        $dbPassword = New-RandomHex 24
-        $secretKey = New-RandomHex 48
-        $text = New-Object System.Text.StringBuilder
-        foreach ($line in [IO.File]::ReadAllLines((Join-Path $root 'env.example'))) {
-            if ($line.StartsWith('POSTGRES_PASSWORD=')) { $line = "POSTGRES_PASSWORD=$dbPassword" }
-            elseif ($line.StartsWith('DATABASE_URL=')) { $line = $line.Replace('CHANGE_ME', $dbPassword) }
-            elseif ($line -eq 'MAGI_SECRET_KEY=') { $line = "MAGI_SECRET_KEY=$secretKey" }
-            [void]$text.Append($line).Append("`n")
-        }
-        [void]$text.Append("`n# Written by the install script.`nMAGI_TLS_HOST=$hostName`nMAGI_HTTPS_PORT=$httpsPort`nMAGI_WEB_PORT=$httpPort`n")
-        [IO.File]::WriteAllText((Join-Path $root '.env'), $text.ToString(), $utf8)
-        $newEnv = $true
-        Write-Host '.env created with new random secrets. Keep a copy somewhere safe.'
+    elseif ($flags) {
+        Write-Host 'Options given apply to this run only: to keep them set MAGI_TLS_HOST,'
+        Write-Host 'MAGI_HTTPS_PORT and MAGI_WEB_PORT in .env.'
     }
 
     if ($start) {
@@ -204,6 +179,48 @@ try {
     }
 
     # --- start ---------------------------------------------------------------
+    # The web application is started last: with no account, its first visitor becomes
+    # administrator. The API comes first (with the database and the migrations), on loopback.
+    $apiBind = $env:MAGI_API_BIND
+    $env:MAGI_API_BIND = '127.0.0.1'
+    & $composeExe @composeArgs up -d api
+    $upFailed = $LASTEXITCODE -ne 0
+    $env:MAGI_API_BIND = $apiBind
+    if ($upFailed) { Stop-Install 'the API did not start' }
+
+    # 'needed' while there is no user, 'done' afterwards. No double quotes in the code:
+    # Windows PowerShell does not pass them on to programs.
+    $code = "import json,urllib.request as u;print('needed' if json.load(u.urlopen('http://127.0.0.1:8000/api/v1/auth/bootstrap',timeout=5))['needed'] else 'done')"
+    function Get-FirstRun {
+        $ErrorActionPreference = 'Continue'
+        $out = & $composeExe @composeArgs exec -T api python -c $code 2>$null
+        return ([string]($out | Select-Object -Last 1)).Trim()
+    }
+
+    Write-Host 'Waiting for the API to answer...'
+    $state = ''
+    for ($attempt = 0; $attempt -lt 100; $attempt++) {
+        $state = Get-FirstRun
+        if (@('needed', 'done') -contains $state) { break }
+        Start-Sleep -Seconds 3
+    }
+    if (@('needed', 'done') -notcontains $state) { Stop-Install "the API did not become healthy; see: $composeExe $($composeArgs -join ' ') logs" }
+
+    if ($state -eq 'needed') {
+        # Left running by an earlier run, it would already be open to anybody.
+        $null = Test-Native $composeExe ($composeArgs + @('stop', 'web'))
+        if ($ask -and -not [Console]::IsInputRedirected) {
+            Write-Host 'MAGI has no administrator yet.'
+            $answer = ''
+            try { $answer = Read-Host 'Create it now? [y/N]' } catch { $answer = '' }
+            if ($answer -match '^[Yy]') {
+                & $composeExe @composeArgs exec api python -m magi.cli create-admin --username admin
+                if ($LASTEXITCODE -ne 0) { Stop-Install 'the administrator was not created and the web application was not started: run the script again' }
+                $state = 'done'
+            }
+        }
+    }
+
     & $composeExe @composeArgs up -d
     if ($LASTEXITCODE -ne 0) { Stop-Install 'the stack did not start' }
     # Picks up a replaced certificate and the new address of a recreated API container.
@@ -226,17 +243,13 @@ try {
     Write-Host ''
     Write-Host 'The certificate is self-signed, so the browser warns about it. To use your own, replace'
     Write-Host 'deploy\certs\magi.crt (full chain) and deploy\certs\magi.key, then run this script again.'
-    Write-Host ''
-    Write-Host 'Create the first administrator (once):'
-    Write-Host "  $admin"
 
-    if ($ask -and $newEnv -and -not [Console]::IsInputRedirected) {
-        $answer = ''
-        try { $answer = Read-Host 'Create it now? [y/N]' } catch { $answer = '' }
-        if ($answer -match '^[Yy]') {
-            $ErrorActionPreference = 'Continue'
-            & $composeExe @composeArgs exec api python -m magi.cli create-admin --username admin
-        }
+    if ($state -eq 'needed') {
+        Write-Host ''
+        Write-Host '!!! WARNING: MAGI HAS NO ADMINISTRATOR !!!' -ForegroundColor Yellow
+        Write-Host "Whoever opens https://${urlHost}:$httpsPort first becomes the administrator." -ForegroundColor Yellow
+        Write-Host "Create it now, from ${root}:" -ForegroundColor Yellow
+        Write-Host "  $admin" -ForegroundColor Yellow
     }
 }
 finally {
