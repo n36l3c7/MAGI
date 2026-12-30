@@ -105,6 +105,70 @@ async def put_preferences(body: dict[str, bool], ctx: Member, db: DbSession) -> 
     return await _preferences(db, ctx.user.id)
 
 
+class EmailSwitch(BaseModel):
+    email: bool
+    # The kind can be sent by e-mail at all.
+    email_available: bool
+
+
+async def _email_switches(db: DbSession, user_id: uuid.UUID) -> dict[str, EmailSwitch]:
+    on = set(
+        (
+            await db.execute(
+                select(NotificationPreference.kind).where(
+                    NotificationPreference.user_id == user_id,
+                    NotificationPreference.email.is_(True),
+                )
+            )
+        ).scalars()
+    )
+    return {
+        kind: EmailSwitch(email=kind in on, email_available=kind in notify.MAILABLE)
+        for kind in notify.KINDS
+    }
+
+
+@router.get("/preferences/email")
+async def get_email_preferences(ctx: Member, db: DbSession) -> dict[str, EmailSwitch]:
+    """The e-mail switch of each kind, off unless switched on. An e-mail goes out only for
+    a notification that is also received in the app."""
+    return await _email_switches(db, ctx.user.id)
+
+
+@router.put("/preferences/email")
+async def put_email_preferences(
+    body: dict[str, bool], ctx: Member, db: DbSession
+) -> dict[str, EmailSwitch]:
+    """A partial or full map of kinds to e-mail switches. An unknown kind, or one that
+    cannot be mailed, changes nothing."""
+    unknown = sorted(set(body) - set(notify.KINDS))
+    if unknown:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            CODE_UNKNOWN_KIND,
+            f"Unknown notification kind: {unknown[0][:64]}",
+        )
+    refused = sorted(kind for kind, on in body.items() if on and kind not in notify.MAILABLE)
+    if refused:
+        raise api_error(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "email_not_available",
+            f"This kind is not sent by e-mail: {refused[0]}",
+        )
+    await hold_account(db, ctx)
+    for kind, on in body.items():
+        await db.execute(
+            pg_insert(NotificationPreference)
+            .values(user_id=ctx.user.id, kind=kind, enabled=True, email=on)
+            .on_conflict_do_update(
+                index_elements=[NotificationPreference.user_id, NotificationPreference.kind],
+                set_={"email": on},
+            )
+        )
+    await db.commit()
+    return await _email_switches(db, ctx.user.id)
+
+
 @router.get(
     "/stream",
     response_class=Response,

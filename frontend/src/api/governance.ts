@@ -16,6 +16,7 @@ export const USAGE_PURPOSES = [
   'suggestions',
   'eval_answer',
   'model_check',
+  'interrupted',
 ] as const;
 export type UsagePurpose = (typeof USAGE_PURPOSES)[number];
 

@@ -12,7 +12,15 @@ from magi.balthasar.adapters import register_all
 from magi.balthasar.health import HealthMonitor
 from magi.balthasar.registry import registry
 from magi.casper import attachments as attachment_files
-from magi.casper import instance_settings, live, user_deletion
+from magi.casper import (
+    instance_settings,
+    live,
+    mail_outbox,
+    recovery,
+    run_recovery,
+    shared_limits,
+    user_deletion,
+)
 from magi.casper.api_key_expiry import ExpirySweep
 from magi.casper.bus import bus
 from magi.casper.clock import SystemClock
@@ -31,7 +39,8 @@ log = logging.getLogger(__name__)
 
 
 async def close_stale_streams() -> int:
-    """Close answers left ``streaming`` by a crashed process."""
+    """Close answers left ``streaming`` by a process that is gone, but for those that are
+    resumed (``run_recovery``)."""
     now = SystemClock().now()
     cutoff = now - timedelta(seconds=get_settings().chat_stream_stale_seconds)
     async with get_sessionmaker()() as db:
@@ -85,10 +94,18 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     unsent.start()
     descriptions = ExpirySweep(nik.refresh_due)
     descriptions.start()
+    counters = ExpirySweep(shared_limits.purge_expired, shared_limits.PURGE_INTERVAL_SECONDS)
+    counters.start()
+    outbox = ExpirySweep(mail_outbox.deliver, mail_outbox.DELIVER_SECONDS)
+    outbox.start()
     live.reset()
     bus.start()
+    # Once this process is known to the others: it goes on with interrupted answers.
+    interrupted = ExpirySweep(run_recovery.sweep, run_recovery.SWEEP_SECONDS)
+    interrupted.start()
     yield
-    # Running answers are stopped (closed as cancelled) while the database is still up.
+    await interrupted.stop()
+    # Running answers are left to be resumed while the database is still up.
     await live.shutdown()
     await bus.stop()
     await evaluation.manager.shutdown()
@@ -98,6 +115,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await deletions.stop()
     await unsent.stop()
     await descriptions.stop()
+    await counters.stop()
+    await recovery.drain()
+    await outbox.stop()
     if worker is not None:
         await worker.stop()
     embedding.close_runner()

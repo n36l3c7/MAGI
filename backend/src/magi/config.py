@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     # Address people open MAGI at (https://magi.example.org), for the links given to other
     # systems. Empty: the address of the request that asks for the link.
     public_url: str = Field(default="", max_length=300, validation_alias="MAGI_PUBLIC_URL")
+    # Most e-mails the instance sends within an hour; the others wait.
+    mail_max_per_hour: int = Field(
+        default=200, ge=1, le=5000, validation_alias="MAGI_MAIL_MAX_PER_HOUR"
+    )
     # Background health checks of the enabled providers; 0 switches them off.
     # 0 pauses them; otherwise every 5 seconds at the most often, every hour at the least.
     provider_health_interval_seconds: Annotated[float, AfterValidator(_off_or_at_least_5)] = Field(
@@ -130,7 +134,7 @@ class Settings(BaseSettings):
     chat_history_token_budget: int = Field(
         default=8000, ge=1, le=200_000, validation_alias="MAGI_CHAT_HISTORY_TOKEN_BUDGET"
     )
-    # A `streaming` answer not touched for this long is considered crashed.
+    # A process not heard of for this long is gone, and so are the answers it was writing.
     chat_stream_stale_seconds: int = Field(
         default=120, ge=10, validation_alias="MAGI_CHAT_STREAM_STALE_SECONDS"
     )
@@ -202,6 +206,12 @@ class Settings(BaseSettings):
     verdict_confidence_floor: int = Field(
         default=70, ge=0, le=100, validation_alias="MAGI_VERDICT_CONFIDENCE_FLOOR"
     )
+    # Times an answer interrupted by a restart is resumed by itself. 0: only when asked to.
+    run_auto_resume_max: int = Field(
+        default=1, ge=0, le=5, validation_alias="MAGI_RUN_AUTO_RESUME_MAX"
+    )
+    # Days an interrupted answer can still be continued from its steps.
+    run_parked_days: int = Field(default=7, ge=1, le=90, validation_alias="MAGI_RUN_PARKED_DAYS")
     # Longest work of one answer, the time spent waiting for people left out.
     run_max_minutes: int = Field(default=60, ge=1, le=1440, validation_alias="MAGI_RUN_MAX_MINUTES")
     # Tokens the context of an answer may grow to with the results of its tools (never more

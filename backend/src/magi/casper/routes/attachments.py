@@ -37,7 +37,7 @@ from magi.casper.deps import (
     hold_account,
     require,
 )
-from magi.casper.models import Attachment, AttachmentKind, ChatSession
+from magi.casper.models import Attachment, AttachmentKind, ChatSession, Message
 from magi.casper.routes import documents
 from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.documents import DocTypeName, ImportOut, Title, TlpName, VisibilityName
@@ -47,7 +47,7 @@ from magi.melchior import storage
 from magi.melchior.extraction import FILE_EXTENSION_FOR_MIME, IMAGE_MIMES, MIME_PDF
 from magi.melchior.formats import base as base_formats
 from magi.melchior.models import Tlp
-from magi.orchestrator import store
+from magi.orchestrator import checkpoint, store
 
 router = APIRouter(prefix="/sessions", tags=["attachments"])
 
@@ -332,6 +332,8 @@ async def delete_attachment(
     )
     if sent:
         await attachments.remove_sent(db, attachment, clock.now())
+        # Interrupted answers cannot be resumed with what they were sent of it.
+        await checkpoint.forget(db, Message.session_id == chat.id)
     else:
         if attachment.stored_path is not None:
             await storage.ask_removal(db, [attachment.stored_path])

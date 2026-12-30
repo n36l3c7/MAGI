@@ -384,6 +384,8 @@ export const teamStrings: Translation<typeof en> = {
       'answer.compared': 'Risposte confrontate',
       'answer.activated': 'Variante di risposta attivata',
       'answer.continued': 'Risposta continuata dopo un limite',
+      'answer.interrupted': 'Risposta interrotta da un riavvio',
+      'answer.resumed': 'Risposta interrotta ripresa',
       'tool_call.approved': 'Azione di uno strumento approvata',
       'tool_call.denied': 'Azione di uno strumento negata',
       'tool_call.executed': 'Azione di uno strumento avviata',

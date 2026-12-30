@@ -40,6 +40,7 @@ from magi.casper.models import (
     MessageAttachment,
     User,
 )
+from magi.casper.shared_limits import GateFull, LeaseGate
 from magi.config import get_settings
 from magi.db import get_sessionmaker
 from magi.melchior import extraction, storage
@@ -81,11 +82,12 @@ class TooLarge(Exception):
 @dataclass(slots=True)
 class _Turnstile:
     limiter: anyio.CapacityLimiter
-    # Uploading or waiting.
+    # Uploading or waiting, in this process.
     inside: int = 0
 
 
 _turnstiles: dict[uuid.UUID, _Turnstile] = {}
+_uploads = LeaseGate("attachment_uploads")
 
 
 def _too_many_uploads() -> HTTPException:
@@ -98,27 +100,26 @@ def _too_many_uploads() -> HTTPException:
 
 @asynccontextmanager
 async def upload_slot(user_id: uuid.UUID) -> AsyncIterator[None]:
-    """One of the ``attachment_uploads_per_user`` uploads this process receives from a user
-    at a time. The others wait, nothing of their body being read; 429 when too many do, or
-    for too long. Hold no connection meanwhile."""
+    """One of the ``attachment_uploads_per_user`` uploads received from a user at a time, by
+    every process together. The others wait, nothing of their body being read; 429 when too
+    many do, for too long, or without the database. Hold no connection meanwhile."""
     size = get_settings().attachment_uploads_per_user
     gate = _turnstiles.get(user_id)
     if gate is None:
         gate = _turnstiles[user_id] = _Turnstile(anyio.CapacityLimiter(size))
-    if gate.inside >= size + _MAX_WAITING:
-        raise _too_many_uploads()
     gate.inside += 1
-    holder = object()
     try:
         try:
-            with anyio.fail_after(_MAX_WAIT_SECONDS):
-                await gate.limiter.acquire_on_behalf_of(holder)
-        except TimeoutError:
+            async with _uploads.place(
+                str(user_id),
+                size=size,
+                max_waiting=_MAX_WAITING,
+                max_wait_seconds=_MAX_WAIT_SECONDS,
+                turn=gate.limiter,
+            ):
+                yield
+        except GateFull:
             raise _too_many_uploads() from None
-        try:
-            yield
-        finally:
-            gate.limiter.release_on_behalf_of(holder)
     finally:
         gate.inside -= 1
         if gate.inside == 0:

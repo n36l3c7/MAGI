@@ -30,6 +30,7 @@ export const governanceStrings = {
       suggestions: 'Suggested questions',
       eval_answer: 'Evaluation answers',
       model_check: 'Model tests',
+      interrupted: 'Interrupted steps (estimate)',
     },
     calls: 'Calls',
     totals: 'Period totals',
@@ -182,6 +183,8 @@ export const governanceStrings = {
       verdict_confidence_floor: 'Minimum confidence of a serious verdict (%)',
       run_token_budget: 'Token budget of an answer with tools',
       run_max_wait_hours: 'Maximum wait for a person in an answer (hours)',
+      run_auto_resume_max: 'Automatic resumptions of an interrupted answer',
+      run_parked_days: 'Days an interrupted answer can be continued',
       tool_calls_per_step: 'Tool calls per step',
       tool_result_max_chars: 'Maximum length of a result (characters)',
       tool_timeout_seconds: 'Maximum time of a tool (seconds)',
@@ -256,6 +259,10 @@ export const governanceStrings = {
       run_token_budget: 'Tokens spent over all steps, past which the model must conclude.',
       run_max_wait_hours:
         'Total hours waiting for confirmations and replies, past which the model must conclude.',
+      run_auto_resume_max:
+        'How many times an answer interrupted by a restart resumes by itself. 0: only when asked to.',
+      run_parked_days:
+        'After this time its saved context is erased, and Continue asks the question again.',
       tool_calls_per_step: 'Extra calls are refused.',
       tool_result_max_chars: 'Longer results are truncated.',
       tool_timeout_seconds: 'After this time a tool is interrupted.',

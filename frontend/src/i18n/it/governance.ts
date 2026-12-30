@@ -33,6 +33,7 @@ export const governanceStrings: Translation<typeof en> = {
       suggestions: 'Domande suggerite',
       eval_answer: 'Risposte di valutazione',
       model_check: 'Prove dei modelli',
+      interrupted: 'Passi interrotti (stima)',
     },
     calls: 'Chiamate',
     totals: 'Totali del periodo',
@@ -186,6 +187,8 @@ export const governanceStrings: Translation<typeof en> = {
       verdict_confidence_floor: 'Confidenza minima di un verdetto grave (%)',
       run_token_budget: 'Budget di token di una risposta con strumenti',
       run_max_wait_hours: 'Attesa massima di una persona in una risposta (ore)',
+      run_auto_resume_max: 'Riprese automatiche di una risposta interrotta',
+      run_parked_days: 'Giorni in cui una risposta interrotta si può continuare',
       tool_calls_per_step: 'Chiamate di strumenti per passo',
       tool_result_max_chars: 'Lunghezza massima di un risultato (caratteri)',
       tool_timeout_seconds: 'Tempo massimo di uno strumento (secondi)',
@@ -263,6 +266,10 @@ export const governanceStrings: Translation<typeof en> = {
       run_token_budget: 'Token spesi in tutti i passi, oltre i quali il modello deve concludere.',
       run_max_wait_hours:
         'Ore totali di attesa di conferme e risposte, oltre le quali il modello deve concludere.',
+      run_auto_resume_max:
+        'Quante volte una risposta interrotta da un riavvio riprende da sola. 0: solo su richiesta.',
+      run_parked_days:
+        'Dopo questo tempo il contesto salvato viene cancellato e Continua ripete la domanda.',
       tool_calls_per_step: 'Le chiamate in più vengono rifiutate.',
       tool_result_max_chars: 'I risultati più lunghi vengono tagliati.',
       tool_timeout_seconds: 'Dopo questo tempo uno strumento viene interrotto.',

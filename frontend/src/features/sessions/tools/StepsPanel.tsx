@@ -138,7 +138,9 @@ export function StepsPanel({ sessionId, messageId, callCount, live }: Props) {
               <li key={step.step} className={styles.step}>
                 <p className={styles.stepHead}>
                   <span>{t('tools.steps.number', { number: step.step })}</span>
-                  <span>{t(`tools.stepStatuses.${step.status}`)}</span>
+                  <span>
+                    {t(`tools.stepStatuses.${step.interrupted ? 'interrupted' : step.status}`)}
+                  </span>
                   {step.closing ? <span>{t('tools.steps.closing')}</span> : null}
                 </p>
                 {step.text ? (

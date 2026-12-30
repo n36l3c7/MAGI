@@ -22,6 +22,14 @@ class AuditAction(enum.StrEnum):
     LOGIN_LOCKED = "login.locked"
     PASSWORD_CHANGED = "password.changed"  # noqa: S105
     PASSWORD_RESET = "password.reset"  # noqa: S105
+    # Recovery by e-mail: asked for and mailed; asked for and nothing mailed; used; a link
+    # that does not work.
+    RECOVERY_REQUESTED = "recovery.requested"
+    RECOVERY_NOT_SENT = "recovery.not_sent"
+    RECOVERY_COMPLETED = "recovery.completed"
+    RECOVERY_FAILED = "recovery.failed"
+    MAIL_SETTINGS_CHANGED = "settings.mail_changed"
+    MAIL_TEST_SENT = "settings.mail_tested"
     MFA_ENROLLED = "mfa.enrolled"
     MFA_DISABLED = "mfa.disabled"
     MFA_RESET = "mfa.reset"
@@ -74,6 +82,10 @@ class AuditAction(enum.StrEnum):
     ANSWER_ACTIVATED = "answer.activated"
     # A new allowance of steps after an answer that a limit ended.
     ANSWER_CONTINUED = "answer.continued"
+    # The process that wrote an answer stopped; the answer was resumed from its steps
+    # (``automatic``, or by the actor).
+    ANSWER_INTERRUPTED = "answer.interrupted"
+    ANSWER_RESUMED = "answer.resumed"
     # Tool calls that change something: the decision (``expired``: nobody took it), then
     # the call itself, as it starts and once its outcome is known.
     TOOL_CALL_APPROVED = "tool_call.approved"

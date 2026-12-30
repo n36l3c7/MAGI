@@ -604,6 +604,8 @@ class Message(Base):
         UUID(as_uuid=True),
         ForeignKey("messages.id", ondelete="SET NULL", name="fk_messages_continues_id"),
     )
+    # Answers: when it was last resumed after an interruption (a restart of the server).
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The variant the session goes on from: the only one that enters the history, the
     # summary, the searches, the counts and the export.
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")

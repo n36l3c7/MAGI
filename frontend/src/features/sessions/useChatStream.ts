@@ -11,7 +11,7 @@ export type TurnRequest =
   /** `attachmentIds` left out: the same files as before. */
   | { kind: 'edit'; questionId: Uuid; content: string; attachmentIds?: readonly Uuid[] }
   | { kind: 'compare'; answerId: Uuid; provider: string; model: string }
-  /** Goes on from an answer that a limit ended. */
+  /** Goes on from an answer that a limit ended, or a restart of the server interrupted. */
   | { kind: 'continue'; answerId: Uuid };
 
 export interface TurnHooks {

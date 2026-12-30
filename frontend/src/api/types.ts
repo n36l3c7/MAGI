@@ -1089,6 +1089,8 @@ export interface Message {
   tools?: ToolsSupport | null;
   /** The limit that ended the run: it can be continued. */
   limit_reached?: RunLimit | null;
+  /** Answers: when it last went on after a restart of the server interrupted it. */
+  resumed_at?: IsoDateTime | null;
   continues_id?: Uuid | null;
   step_count?: number;
   tool_call_count?: number;

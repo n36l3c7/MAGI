@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import and_, any_, case, exists, func, literal, not_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar import catalog, tlp_policy
@@ -204,6 +205,8 @@ class PreparedContext:
     input: TurnInput
     retrieval: Retrieval
     assembly: Assembly
+    # A resumed answer: every document recorded behind it before it was interrupted.
+    earlier: frozenset[uuid.UUID] = frozenset()
 
     @property
     def provenance(self) -> frozenset[uuid.UUID]:
@@ -211,7 +214,7 @@ class PreparedContext:
         items, and the provenance of each earlier answer actually sent, as it was or
         within the summary. Who may read the answer is decided on this, never on the items
         alone."""
-        ids = {item.passage.document_id for item in self.assembly.items}
+        ids = {item.passage.document_id for item in self.assembly.items} | self.earlier
         for message_id in self.assembly.past_answer_ids:
             ids |= self.retrieval.history_provenance.get(message_id, set())
         return frozenset(ids)
@@ -1176,14 +1179,18 @@ async def add_context(
     )
 
 
-def add_provenance(
+async def add_provenance(
     db: AsyncSession, message_id: uuid.UUID, document_ids: Iterable[uuid.UUID]
 ) -> None:
-    """Record the provenance closure of an answer (the caller's transaction)."""
-    db.add_all(
-        MessageProvenance(message_id=message_id, document_id=document_id)
-        for document_id in sorted(set(document_ids), key=str)
-    )
+    """Record the provenance closure of an answer (the caller's transaction), beside what is
+    recorded already."""
+    if ids := sorted(set(document_ids), key=str):
+        await db.execute(
+            # access: internal — records what an answer is made of; nothing is read
+            insert(MessageProvenance)
+            .values([{"message_id": message_id, "document_id": d} for d in ids])
+            .on_conflict_do_nothing()
+        )
 
 
 def citations(

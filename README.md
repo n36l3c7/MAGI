@@ -265,8 +265,8 @@ session. Asking questions and reading the live stream of a session are allowed.
 
 **Failed attempts.** After 20 failed attempts in a minute from one address, further
 failing key authentications from that address answer `429 too_many_requests` with
-`Retry-After`; requests with a valid key are not affected. The count is kept in memory,
-per API process. Behind a reverse proxy set the trusted proxies
+`Retry-After`; requests with a valid key are not affected. The count is kept in the
+database, for all API processes together. Behind a reverse proxy set the trusted proxies
 (see [Behind a reverse proxy](#behind-a-reverse-proxy); `MAGI_TRUSTED_PROXIES` for a proxy
 that reaches the API directly), otherwise all clients share the proxy's address and one
 limit.
@@ -871,8 +871,9 @@ searched and never enter the knowledge base, unless somebody saves one as a docu
   Images are saved too; their text is read by OCR.
 
 **Limits.** One user may keep `MAGI_MAX_UNSENT_ATTACHMENT_GB` (default 10, `0` for no limit) in
-files not sent yet (`413 attachment_quota_exceeded`). Each API process receives
-`MAGI_ATTACHMENT_UPLOADS_PER_USER` files of a user at a time (default 4): the others wait for
+files not sent yet (`413 attachment_quota_exceeded`). MAGI receives
+`MAGI_ATTACHMENT_UPLOADS_PER_USER` files of a user at a time (default 4), all API processes
+together: the others wait for
 their turn, up to five minutes (`429 too_many_uploads`). A file that takes more than
 `MAGI_ATTACHMENT_UPLOAD_TIMEOUT_SECONDS` (default 1800) to arrive is refused
 (`408 upload_timeout`). The text of attachments is read by
@@ -996,7 +997,8 @@ last step writes the answer. The built-in tools are:
   never fewer than the default), unless the session has its own limit. Anybody who may write in
   the session can correct the verdict: theirs stands against the answer being written.
 - **Waiting.** An answer that waits for a person still runs: it holds the session, counts among
-  the running answers of who asked, and can be stopped. A restart of the server closes it.
+  the running answers of who asked, and can be stopped. After a restart of the server it waits
+  again, until the same time ([Restarts and upgrades](#restarts-and-upgrades)).
 - **Models.** A model that cannot call tools answers without them, and the answer says so. Tools
   are left out also when declaring them would take over a quarter of the context.
 
@@ -1279,7 +1281,8 @@ The owner of a session shares it with the whole team and/or with named people, a
   documents a participant cannot read is withheld from that participant, including an
   answer that only builds on an earlier one made from such documents.
 - Answers run on the server and continue when the browser is closed. They stop only
-  with the stop button.
+  with the stop button; after a restart of the server they go on
+  ([Restarts and upgrades](#restarts-and-upgrades)).
 - The live view ends when the login session expires for inactivity; reload the page
   after signing in again.
 - The API can run as several processes on one database (`uvicorn --workers`, or several
@@ -1288,7 +1291,18 @@ The owner of a session shares it with the whole team and/or with named people, a
   reads the data again with the rights of whoever is listening. Each process keeps one
   more database connection open for this; a pooler in transaction mode in between does not
   work. The text of an answer run by another process arrives about once a second.
-  Limits on open live views, on the pace of drafts and on failed keys count per process.
+  A change to the instance settings or to a provider made through one process is told to
+  the others the same way; the TLP policy and whether a provider may be used are read from
+  the database each time.
+  Counted in the database, so for all processes together and across restarts: failed API
+  keys per address, the requests and questions of a Nik playbook key, the pause between two
+  tests of a provider and the files of a user received at a time. When the database cannot
+  be asked, each of them refuses (`429`). A process that dies gives back its places for
+  uploads within a minute. The daily reading of Nik's API description and the hourly notices
+  are done by one process.
+  Still counted by each process: the open live views of a user and the pace of drafts. They
+  only protect the memory and the load of the process that holds the streams, and give no
+  access to anything, so with N processes a user may hold up to N times as many.
 
 Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
 `MAGI_DRAFT_MIN_INTERVAL_MS`, `MAGI_DRAFT_MAX_CHARS` (longer drafts are refused with
@@ -1332,8 +1346,8 @@ Settings (defaults in `env.example`): `MAGI_FLOOR_IDLE_SECONDS`,
 questions you asked, or asked again); `GET /api/v1/usage?group=day|provider|model|user|purpose` shows the whole
 instance and needs `usage.read`. `purpose` (also a filter) tells answers (`answer`) from the
 calls around them: `summary`, `suggestions`, `eval_answer`, `judge` and `model_check` (the
-verification of a model added by hand); `answers` counts the
-first, `calls` all of them. Both take `from` and `to` (a day or a date-time, UTC;
+verification of a model added by hand), and `interrupted`, the steps of answers cut off by a
+restart, whose tokens are an estimate; `answers` counts the first, `calls` all of them. Both take `from` and `to` (a day or a date-time, UTC;
 the current month when neither is given) and return counts, tokens and a cost per
 group, plus totals and the currency. They are numbers only: no title, text or session id,
 and sessions the caller cannot read still count in the totals. A cost is the tokens times
@@ -1403,6 +1417,93 @@ else who holds `documents.review`; switching it off withdraws the requests still
 and tells who asked). Everything else (database URL, secret
 key, provider keys, proxies, paths, embedding model, indexer, extraction limits) is
 environment-only: the settings list says only whether it is set, never its value.
+
+## Restarts and upgrades
+
+An answer being written survives a restart of the API: each step is saved when it ends, with
+what the next one needs. The answer goes on from its last finished step and says that it was
+resumed.
+
+- **When.** After a clean stop, within seconds of the next start, or in another API process that
+  is still running. After a crash, once the process has not been heard of for
+  `MAGI_CHAT_STREAM_STALE_SECONDS` (default 120). The answer of a process that is alive is never
+  touched, however long its model is silent.
+- **The step that was cut off** is made again, and shown as interrupted. A tool that only reads
+  is called again. A write whose end is not known is never repeated by itself: the model is told,
+  and the same operation asks a person again, even for a tool marked as safe.
+- **Confirmations and questions** keep waiting until the same time. A decision given while MAGI
+  was down counts. A write a person allowed before the interruption asks again when its time has
+  passed, or when that person could not allow it any more.
+- **Checked again**, as of now: the access and permissions of who asked, that the provider is
+  enabled and configured (before each step of every answer, too), collections, the TLP policy.
+  All of it before any tool that was left to run. If a document already used by a finished step
+  may no longer go to the provider, the answer ends there and nothing more is sent.
+- **Limits** carry over: steps, tokens and time already used count. The tokens of the step that was
+  cut off are not known: an estimate counts for the limits and the budget, and is shown in the usage
+  as `interrupted`.
+- **Stop** holds across a crash: the request is recorded, nothing more of the answer is made, and it
+  is closed as stopped once its process is known to be gone.
+- **How often.** By itself `MAGI_RUN_AUTO_RESUME_MAX` times for each answer (default 1, `0` turns
+  it off). After that it ends as interrupted, and who asked can press Continue to resume it from
+  its steps. For anybody else Continue asks the question again, with their own rights. An
+  interrupted answer can be continued from its steps for `MAGI_RUN_PARKED_DAYS` (default 7); then
+  what was kept for it is erased, and Continue asks the question again.
+- **Stopping.** The API gives open requests 10 seconds (`--timeout-graceful-shutdown` in the
+  Dockerfile), then running answers 10 more; `stop_grace_period` in `compose.yaml` is 30 seconds.
+  Killed sooner, it counts as a crash. Keep the three in step if you change one.
+
+Two limits to know:
+
+- a document that may no longer be used after the downtime (deleted, made personal, forbidden for the
+  provider) ends an answer that already used it: it is not dropped from the context to go on without
+  it;
+- an answer whose saved context was erased meanwhile, with an attachment removed from the session or
+  the material of a deleted user, cannot be resumed.
+
+The audit log records `answer.interrupted` and `answer.resumed`, with the id of the answer.
+
+## E-mail
+
+MAGI sends e-mail for two things only: password recovery and alerts. It is off until an
+administrator sets it up.
+
+**What never leaves by mail.** Nothing of a session or a document: no title, no question, no
+answer, no tool argument, no name of another user or of a provider, nothing marked with a TLP
+level. An alert says what kind of thing happened in words, gives a link into MAGI and the time.
+Following the link needs a login.
+
+**Setup.** Set `MAGI_PUBLIC_URL` (without it there is no recovery and no alert). Then, with
+`settings.manage`, set the SMTP server (`PUT /api/v1/settings/mail`): host, port, security
+(`starttls`, `tls`, or `none` for a server on the same machine unless `allow_insecure` is
+set), optional username and password, sender. TLS certificates are always verified. Send a
+test message (`POST /api/v1/settings/mail/test`), then enable. The password is stored
+encrypted with `MAGI_SECRET_KEY` and `rotate-secret-key` encrypts it again. Each account needs
+an e-mail address: an administrator sets it, or the user changes their own with their password
+(both the old and the new address are told).
+
+**Recovery.** The user asks with their username. If the account is active, has a password and
+an address, a link goes to it: it works once, for 30 minutes, and a later request replaces it.
+The answer on the page is the same for every username.
+
+Recovery sets a new password, signs out every session of the user and revokes their API keys,
+clears a lockout and sends a notice. It does **not** sign the user in, does **not** remove the
+second factor (a lost authenticator still needs a recovery code or an administrator) and does
+not reactivate a disabled account. Whoever reads the user's mail can set their password: with
+MFA off, that is enough to sign in.
+
+**Alerts.** Off for everybody; each user switches them on per kind in their notification
+preferences, for the kinds that can be mailed. They follow the in-app notification, and only
+if the user may still see the thing when the mail is sent.
+
+**Limits.** Recovery: 5 requests per 15 minutes and client address, 3 per hour and username.
+Alerts: one per kind and user every 10 minutes (the others are not mailed; they stay in MAGI),
+20 per user and day. All mail: `mail_max_per_hour` (default 200); over it, mails wait. A mail
+that fails is retried after 1, 5 and 30 minutes, then dropped; a recovery mail expires with
+its link, the others after a day.
+
+**Several processes.** Every API process sends from the same queue, each mail by one of them.
+If a process is killed while sending, that mail is not sent again (it may already have gone
+out): ask again. A server that times out after accepting a message can receive it twice.
 
 ## Operations: backup and restore
 
@@ -1762,6 +1863,10 @@ Upgrading to 0.22.0 (migration 0027) changes what operators and members see in s
 Migration 0027 adds the steps and calls of the answers, the settings of the tools, approvals and
 verdicts. `alembic downgrade 0026` drops them: the answers stay, but without the restrictions
 that came from the results of tools and not from documents.
+
+Migration 0032 adds what answers need to survive a restart. Answers running during that upgrade
+are closed as interrupted, as before; Continue asks their question again. `alembic downgrade
+0031` drops it: interrupted answers can no longer be resumed.
 
 Upgrading to 0.24.0 changes no data. With a Nik that has them, the two operations that ask the
 systems Nik is connected to are shown to the model from the start once an administrator

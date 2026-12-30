@@ -24,7 +24,7 @@ from typing import Any, Final, Literal
 
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, SecretStr
-from sqlalchemy import case, delete, select, update
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -573,10 +573,15 @@ async def refresh(
 
 
 async def refresh_due(now: datetime | None = None) -> int:
-    """Once a day, for an integration that is on (``ExpirySweep``). Never raises."""
+    """Once a day, for an integration that is on (``ExpirySweep``), by one process: the others
+    find the lock taken, or then what it stored. Never raises."""
     now = now or datetime.now(UTC)
     try:
-        async with get_sessionmaker()() as db:
+        # ``guard`` only holds the lock, until it is closed; ``db`` commits meanwhile.
+        async with get_sessionmaker()() as guard, get_sessionmaker()() as db:
+            lock = func.pg_try_advisory_xact_lock(func.hashtext("magi-nik-refresh"))
+            if not (await guard.execute(select(lock))).scalar_one():
+                return 0
             row = await load(db)
             if row is None or not row.enabled:
                 return 0

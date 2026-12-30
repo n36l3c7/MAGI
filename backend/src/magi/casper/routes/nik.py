@@ -12,7 +12,6 @@ TLP of the incident, which the model of the session must be admitted for.
 """
 
 import uuid
-from collections import deque
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
@@ -44,6 +43,7 @@ from magi.casper.models import (
 from magi.casper.routes import chat_sessions, messages, runs
 from magi.casper.run_views import LimitName, QuestionOut
 from magi.casper.schemas import StrictModel, no_nul
+from magi.casper.shared_limits import SlidingWindow
 from magi.config import get_settings
 from magi.integrations import nik, playbooks, results
 from magi.integrations.client import ClientError
@@ -67,34 +67,13 @@ SESSION_PATH = "/sessions/"
 # --- who may call ----------------------------------------------------------------------
 
 
-class RateLimiter:
-    """Requests per key in a sliding window, in the memory of the process."""
-
-    def __init__(self, limit: int, window: timedelta) -> None:
-        self.limit, self.window = limit, window
-        self._seen: dict[uuid.UUID, deque[datetime]] = {}
-
-    def reset(self) -> None:
-        self._seen.clear()
-
-    def wait(self, key: uuid.UUID, now: datetime) -> int | None:
-        """None: counted, go on. Else the seconds to wait."""
-        seen = self._seen.setdefault(key, deque())
-        while seen and now - seen[0] >= self.window:
-            seen.popleft()
-        if len(seen) >= self.limit:
-            return max(1, int((seen[0] + self.window - now).total_seconds()))
-        seen.append(now)
-        return None
+# Per key, in every process together. Without the database: 429.
+requests = SlidingWindow("nik_requests", 240, timedelta(minutes=1))
+questions = SlidingWindow("nik_questions", 20, timedelta(minutes=1))
 
 
-# Only keys of the service user are counted, so there are few.
-requests = RateLimiter(240, timedelta(minutes=1))
-questions = RateLimiter(20, timedelta(minutes=1))
-
-
-def _limited(limiter: RateLimiter, key: uuid.UUID, now: datetime) -> None:
-    if (wait := limiter.wait(key, now)) is not None:
+async def _limited(limiter: SlidingWindow, db: AsyncSession, key: uuid.UUID, now: datetime) -> None:
+    if (wait := await limiter.take(db, str(key), now)) is not None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail={"code": "too_many_requests", "message": "Too many requests with this key"},
@@ -122,7 +101,7 @@ async def _service_user(
             "not_the_service_user",
             "This key does not belong to the service user of the Nik integration",
         )
-    _limited(requests, ctx.api_key.id, ctx.now)
+    await _limited(requests, db, ctx.api_key.id, ctx.now)
     acting = replace(
         ctx,
         permissions=permissions.for_playbooks(ctx.role.permissions),
@@ -365,9 +344,9 @@ async def _ask(
     return answer, True
 
 
-def _count_question(caller: Caller) -> None:
+async def _count_question(db: AsyncSession, caller: Caller) -> None:
     assert caller.ctx.api_key is not None  # noqa: S101 - ``_service_user``
-    _limited(questions, caller.ctx.api_key.id, caller.ctx.now)
+    await _limited(questions, db, caller.ctx.api_key.id, caller.ctx.now)
 
 
 async def _checked_provider(
@@ -401,7 +380,7 @@ async def start_session(
 ) -> RunStartedOut:
     """A session of the service user about an incident, with its first question. Answers at once;
     the answer is followed with ``runs/{run_id}``."""
-    _count_question(caller)
+    await _count_question(db, caller)
     row = caller.row
     key = playbooks.request_key(body.playbook_run_id, body.playbook_step_id)
     request_hash = fingerprint(body.model_dump(mode="json"))
@@ -590,7 +569,7 @@ async def ask_question(
     clock: ClockDep,
 ) -> RunStartedOut:
     """Another question in a session a playbook started."""
-    _count_question(caller)
+    await _count_question(db, caller)
     ctx = caller.ctx
     chat = await _own_session(db, caller, session_id)
     autonomy = chat.autonomy
@@ -749,7 +728,8 @@ async def _run_state(
     if not running and await queries.withheld_answers(db, chat, viewer, [message]):
         return out.model_copy(update={"withheld": True})
     waiting: list[PendingOut] = []
-    if running:
+    # Stopped, and not closed yet because its process is gone: nothing of it waits any more.
+    if running and not await run_state.stop_requested(db, message.id):
         rows = await db.execute(
             # access: internal — calls of a run of the caller, shown below by ``may_see``
             select(ToolCallRecord)
@@ -798,7 +778,9 @@ async def get_run(run_id: uuid.UUID, caller: Playbook, db: DbSession) -> RunOut:
 
 @router.post("/runs/{run_id}/stop")
 async def stop_run(run_id: uuid.UUID, caller: Playbook, db: DbSession) -> RunOut:
-    """Stop a run. One that ended stays as it is."""
+    """Stop a run. One that ended stays as it is. ``status`` is what became of it: one whose
+    process is gone stays ``running``, with nothing more made of it, until that is known and it
+    is closed as ``stopped``. ``409 stop_failed``: it still runs."""
     message, chat = await _own_run(db, caller, run_id)
     if message.status != MessageStatus.STREAMING.value:
         return await _run_out(db, caller, run_id)
@@ -814,8 +796,11 @@ async def stop_run(run_id: uuid.UUID, caller: Playbook, db: DbSession) -> RunOut
         personal=False,
     )
     await db.commit()
-    await live.stop_answer(run_id)
-    return await _run_out(db, caller, run_id)
+    stopped = await live.stop_answer(run_id)
+    out = await _run_out(db, caller, run_id)
+    if not stopped and out.status in ("running", "waiting"):
+        raise api_error(status.HTTP_409_CONFLICT, "stop_failed", "The run could not be stopped")
+    return out
 
 
 class AnswerBody(runs.ReplyBody):

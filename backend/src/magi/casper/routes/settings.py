@@ -11,6 +11,7 @@ from magi.balthasar import service as provider_service
 from magi.balthasar.registry import ProviderUnavailable, registry
 from magi.casper import audit, auth_service, instance_settings, permissions, share_requests
 from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.bus import bus
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.models import InstanceSetting
 from magi.casper.schemas import SecuritySettings
@@ -185,6 +186,7 @@ async def put_instance_settings(
     if checked.get(SHARING_REVIEW) is False:
         await share_requests.close_all_pending(db, ctx)
     await db.commit()
+    bus.send("settings")
     await instance_settings.load(db)
     return _out()
 
@@ -210,5 +212,6 @@ async def reset_instance_setting(key: str, ctx: Manager, db: DbSession) -> Respo
         if key == SHARING_REVIEW and not instance_settings.base_value(key):
             await share_requests.close_all_pending(db, ctx)
     await db.commit()
+    bus.send("settings")
     await instance_settings.load(db)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

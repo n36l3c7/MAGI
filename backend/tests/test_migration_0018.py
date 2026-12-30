@@ -41,7 +41,7 @@ def test_0018_over_existing_rows_down_and_up_again(test_database: URL) -> None:
         assert _holders(url) == {"admin"}
         assert run(url, "SELECT deleted_at FROM users WHERE username = 'mig18'") == [(None,)]
         kept = run(url, "SELECT relname FROM pg_class WHERE relpersistence = 'u' AND relkind = 'r'")
-        assert {name for (name,) in kept} == NEW_TABLES
+        assert {name for (name,) in kept} >= NEW_TABLES  # later migrations add theirs
         run(
             url,
             "UPDATE users SET deleted_at = now(), password_hash = NULL, is_active = false "

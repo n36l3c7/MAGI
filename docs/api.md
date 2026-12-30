@@ -87,6 +87,9 @@ question answers `200` with a stream.
 | Limit | Answer |
 |---|---|
 | 5 wrong passwords or codes lock the account for 15 minutes | the usual refusal of a login |
+| Password recovery: 5 requests per 15 minutes and address; 3 per hour and username | `429 too_many_requests`, `Retry-After` for the address; the usual `202`, and nothing sent, for the username |
+| `recovery/check` and `recovery/complete`: 20 per 15 minutes and address, each counting both | `429 too_many_requests`, `Retry-After` |
+| Test e-mail: 5 per 10 minutes and administrator | `429 too_many_requests`, `Retry-After` |
 | 20 failed API key authentications per minute and address | `429 too_many_requests`, `Retry-After` |
 | Answers streaming at once per user (`MAGI_CHAT_MAX_STREAMS_PER_USER`, 3) | `429 too_many_streams` |
 | Live streams per user and process (`MAGI_LIVE_MAX_STREAMS_PER_USER`, 12) | `429 too_many_live_streams` |
@@ -116,7 +119,9 @@ again: what the last step writes is the answer. The events about calls carry the
 its stream open. `verdict` says with `current` whether that verdict stands. A confirmation may
 be wanted twice for one call: the tool changed after the first.
 
-Closing the connection of an asking request does not stop the answer: use `.../stop`.
+Closing the connection of an asking request does not stop the answer: use `.../stop`. A stream
+that ends without `done` or `error` says nothing of the answer: the server may be restarting, and
+the answer goes on afterwards. Read it from the live channel or from `.../messages`.
 
 ## Stability
 
@@ -150,6 +155,10 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/auth/login` | public | no | Sign in with username and password. |
 | POST | `/api/v1/auth/mfa/verify` | pending MFA | no | Complete a login with a code or a recovery code. |
 | POST | `/api/v1/auth/logout` | login session | no | End the current login session. |
+| PATCH | `/api/v1/auth/me` | signed in | no | Change one's e-mail address: `{"email", "current_password"}`. |
+| POST | `/api/v1/auth/recovery` | public | no | Ask for a password recovery link by e-mail. |
+| POST | `/api/v1/auth/recovery/check` | public | no | Whether a recovery link still works. |
+| POST | `/api/v1/auth/recovery/complete` | public | no | Set a new password with a recovery link. |
 | GET | `/api/v1/auth/me` | signed in (restricted too) | no | The caller, their permissions and restrictions, and the instance settings the application needs (steps of an answer included). `nik_origin`: `scheme://host[:port]` of the Nik in use, null when there is none or the login is restricted. |
 | PUT | `/api/v1/auth/me/instructions` | signed in | no | Set one's personal instructions. |
 | PUT | `/api/v1/auth/me/preferences` | signed in | no | Set one's preferences. |
@@ -158,6 +167,31 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/auth/mfa/confirm` | signed in (restricted too) | no | Confirm the enrolment; returns recovery codes. |
 | POST | `/api/v1/auth/mfa/disable` | signed in (restricted too) | no | Switch TOTP off. |
 | POST | `/api/v1/auth/mfa/recovery-codes` | signed in (restricted too) | no | New recovery codes. |
+
+#### E-mail address and password recovery
+
+`PATCH /api/v1/auth/me` with `{"email": "a@example.org" | null, "current_password": "..."}`,
+both required (`null` removes the address). It answers the user as in `GET /auth/me`
+(`user`). `400 invalid_password` (counts toward the lockout), `422` for a bad address. When
+the address changes, the old and the new one are sent a notice and pending recovery links stop
+working; the same happens when an administrator changes it.
+
+`POST /api/v1/auth/recovery` with `{"username": "..."}` (1 to 320 characters) always answers
+`202 {"accepted": true}`, whether or not the account exists, is active, has an address, or
+mail is set up. `429 too_many_requests` only for the client address.
+
+The link in the mail is `<MAGI_PUBLIC_URL>/recover#token=<token>`: the web application reads
+the token from the fragment and sends it in a body. It works once, for 30 minutes; a later
+request replaces it.
+
+`POST /api/v1/auth/recovery/check` with `{"token": "..."}` answers `200 {"valid": true}`, or
+`400 recovery_invalid` (one code for unknown, used, replaced, expired, and an account that is
+disabled).
+
+`POST /api/v1/auth/recovery/complete` with `{"token": "...", "new_password": "..."}` answers
+`204`. `400 recovery_invalid`; `400 password_policy` (the link stays usable). The password is
+set, every login session and API key of the user is revoked, the lockout is cleared, MFA stays
+as it is and nobody is signed in: the user signs in next.
 
 ### API keys
 
@@ -206,8 +240,59 @@ whether a personal API key may call the route (its scopes still apply).
 | GET | `/api/v1/settings` | settings.manage | no | Instance settings. |
 | PUT | `/api/v1/settings` | settings.manage | no | Change settings, all or nothing. |
 | DELETE | `/api/v1/settings/{key}` | settings.manage | no | Back to the environment value. |
+| GET | `/api/v1/settings/mail` | settings.manage | no | The SMTP server. |
+| PUT | `/api/v1/settings/mail` | settings.manage | no | Change it (only the fields sent). |
+| DELETE | `/api/v1/settings/mail/password` | settings.manage | no | Forget the SMTP password (`204`). |
+| POST | `/api/v1/settings/mail/test` | settings.manage | no | Send a test message now. |
 | GET | `/api/v1/tlp-policy` | signed in | yes | Which providers read which TLP level. |
 | PUT | `/api/v1/tlp-policy` | collections.manage | no | Change the policy. |
+
+#### E-mail settings
+
+`GET` and `PUT /api/v1/settings/mail` answer:
+
+```json
+{"enabled": false, "host": "", "port": 587, "security": "starttls", "allow_insecure": false,
+ "username": null, "has_password": false, "from_address": "", "from_name": "MAGI",
+ "timeout_seconds": 15, "public_url_set": false, "recovery_available": false}
+```
+
+`recovery_available` is true when mail is enabled with a host and a sender and
+`MAGI_PUBLIC_URL` is set.
+
+`PUT` takes any of `enabled`, `host` (at most 253), `port` (1 to 65535), `security`
+(`starttls`, `tls`, `none`), `allow_insecure`, `username` (`null` or `""` removes it),
+`password` (write-only, 1 to 1024), `from_address` (plain ASCII address), `from_name` (at most
+100), `timeout_seconds` (1 to 120). Values with control characters are refused. Errors, all
+`422`:
+
+- `insecure_not_allowed`: `none` towards a host that is not `localhost` or a loopback address,
+  without `allow_insecure`;
+- `mail_incomplete`: enabled without `host` or `from_address`;
+- `password_required`: `host`, `port` or `security` changed while a password is stored, and
+  none was sent;
+- `null_not_allowed`: `null` for anything but `username`;
+- a schema error (list form) for a bad value.
+
+`POST /api/v1/settings/mail/test` with `{"to": "a@example.org"}` sends a fixed message with the
+stored settings, enabled or not, and answers `200`:
+
+```json
+{"ok": false, "recovery_available": false,
+ "checks": [{"name": "connect", "ok": true, "error": null, "reply": null},
+            {"name": "auth", "ok": false, "error": "auth_failed", "reply": "535 ..."}]}
+```
+
+`name` is `connect`, `tls`, `auth` or `send`. Only the stages tried are listed (`tls` not with
+`none`, `auth` not without a username), the failed one last. `error`: `connect_failed`,
+`timeout`, `tls_certificate`, `tls_failed`, `starttls_unsupported`, `auth_failed`,
+`auth_unsupported`, `sender_refused`, `recipient_refused`, `message_refused`, `send_failed`.
+`reply` is the server's text, cut at 200 characters: untrusted, show it as text. Errors:
+`409 mail_not_configured` (no host or sender), `409 password_unreadable` (the secret key
+changed: enter it again), `422 invalid_address`, `429 too_many_requests`.
+
+The instance setting `mail_max_per_hour` (group `system`, 1 to 5000, default 200) is in
+`/api/v1/settings` like the others.
 
 ### Sessions
 
@@ -250,7 +335,7 @@ whether a personal API key may call the route (its scopes still apply).
 
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
-| GET | `/api/v1/sessions/{session_id}/messages` | sessions.use | yes | Questions and answers. |
+| GET | `/api/v1/sessions/{session_id}/messages` | sessions.use | yes | Questions and answers. `resumed_at`: when the answer last went on after a restart. |
 | POST | `/api/v1/sessions/{session_id}/messages` | sessions.use | yes | Ask; the answer streams (SSE). |
 | GET | `/api/v1/sessions/{session_id}/messages/{message_id}/variants` | sessions.use | yes | Every variant of a turn. |
 | POST | `/api/v1/sessions/{session_id}/messages/{message_id}/regenerate` | sessions.use | yes | Answer again (SSE). |
@@ -258,8 +343,8 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/sessions/{session_id}/messages/{message_id}/compare` | sessions.use | yes | Ask another model too (SSE). |
 | POST | `/api/v1/sessions/{session_id}/messages/{message_id}/activate` | sessions.use | yes | Continue from a variant. |
 | POST | `/api/v1/sessions/{session_id}/messages/{message_id}/stop` | sessions.use | yes | Stop a running answer. |
-| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/continue` | sessions.use | yes | Go on from an answer a limit ended (SSE). |
-| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/steps` | sessions.use | yes | Steps of an answer, with its tool calls and results. |
+| POST | `/api/v1/sessions/{session_id}/messages/{message_id}/continue` | sessions.use | yes | Go on from the last answer (SSE): one a limit ended, with a new question; one a restart interrupted (`error_kind` `interrupted`), as the same answer, from its steps, for who asked it. For anybody else, or when it cannot be resumed, its question is asked again. `409 nothing_to_continue` otherwise. |
+| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/steps` | sessions.use | yes | Steps of an answer, with its tool calls and results. `interrupted`: the step was cut off by a restart, and the next one makes it again. |
 | GET | `/api/v1/sessions/{session_id}/messages/{message_id}/steps/{step}/context` | sessions.use | yes | What the model was sent for one step. |
 | PUT | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Rate an answer. |
 | DELETE | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Withdraw the rating. |
@@ -344,7 +429,7 @@ has the scope `integrations.nik.sessions` (the only one it needs). Any other cal
 | POST | `/api/v1/integrations/nik/sessions` | integrations.nik.sessions | only | Start a session about an incident with its first question. Answers at once. |
 | POST | `/api/v1/integrations/nik/sessions/{session_id}/questions` | integrations.nik.sessions | only | Ask again in a session a playbook started. |
 | GET | `/api/v1/integrations/nik/runs/{run_id}` | integrations.nik.sessions | only | State, answer, verdict and what the run waits for. |
-| POST | `/api/v1/integrations/nik/runs/{run_id}/stop` | integrations.nik.sessions | only | Stop it. |
+| POST | `/api/v1/integrations/nik/runs/{run_id}/stop` | integrations.nik.sessions | only | Stop it. Returns the run as it is: one whose process is gone stays `running`, with nothing more made of it, until it is closed as `stopped`. `409 stop_failed`: it still runs. |
 | POST | `/api/v1/integrations/nik/runs/{run_id}/answer` | integrations.nik.sessions | only | Reply to a question of the model: `option` (an index) or `text`. The model is told that no person replied. A confirmation is never given here. |
 
 The service user (`service_user_id` in the `PATCH`) holds `integrations.nik.sessions`,
@@ -405,9 +490,29 @@ saved from the session and the `tlp` of a run have the one the incident has at t
 | GET | `/api/v1/notifications/stream` | signed in | yes | Changes of one's notifications (SSE). |
 | GET | `/api/v1/notifications/preferences` | signed in | yes | Notification switches. |
 | PUT | `/api/v1/notifications/preferences` | signed in | no | Change them. |
+| GET | `/api/v1/notifications/preferences/email` | signed in | yes | E-mail switches. |
+| PUT | `/api/v1/notifications/preferences/email` | signed in | no | Change them. |
 | POST | `/api/v1/notifications/read-all` | signed in | no | Mark all read. |
 | POST | `/api/v1/notifications/{notification_id}/read` | signed in | no | Mark one read. |
 | DELETE | `/api/v1/notifications/{notification_id}` | signed in | no | Delete one. |
+
+#### E-mail switches
+
+Both routes answer one entry for every notification kind:
+
+```json
+{"session.invited": {"email": false, "email_available": true},
+ "comment.reply": {"email": false, "email_available": false}}
+```
+
+`email_available` is true for `run.confirmation_wanted`, `run.answer_wanted`,
+`session.invited`, `api_key.expiring`, `document.review_due`, `share_request.created`,
+`provider.down`, `budget.warning`. `email` is false until switched on.
+
+`PUT` takes a partial map of kind to boolean, for instance `{"session.invited": true}`; nothing
+changes on `422 unknown_kind` or `422 email_not_available` (`true` for a kind that is not
+mailed). The switches of `/notifications/preferences` are separate and unchanged: an e-mail
+goes out only for a notification that is also received in the application.
 
 ### Collections and folders
 

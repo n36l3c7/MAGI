@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -400,7 +401,9 @@ async def test_uploads_at_the_same_time_do_not_share_the_same_room(
 # --- number and duration -------------------------------------------------------------
 
 
-async def test_the_uploads_of_a_user_take_turns(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_uploads_of_a_user_take_turns(
+    clean_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(get_settings(), "attachment_uploads_per_user", 2)
     monkeypatch.setattr(attachments, "_MAX_WAITING", 1)
     user, other = uuid.uuid4(), uuid.uuid4()
@@ -418,20 +421,27 @@ async def test_the_uploads_of_a_user_take_turns(monkeypatch: pytest.MonkeyPatch)
         async with anyio.create_task_group() as tg:
             for _ in range(3):
                 tg.start_soon(one, user)
-            await anyio.wait_all_tasks_blocked()
+            await _until(lambda: running == 2)
+            await anyio.sleep(0.3)  # the third asked and waits
             assert running == 2
             with pytest.raises(Exception, match="429"):
                 await one(user)
             tg.start_soon(one, other)
-            await anyio.wait_all_tasks_blocked()
-            assert running == 3
+            await _until(lambda: running == 3)
             release.set()
     assert running == 0 and attachments._turnstiles == {}
 
 
-async def test_a_turn_that_does_not_come_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+async def _until(done: Callable[[], bool]) -> None:
+    while not done():  # noqa: ASYNC110
+        await anyio.sleep(0.02)
+
+
+async def test_a_turn_that_does_not_come_is_refused(
+    clean_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(get_settings(), "attachment_uploads_per_user", 1)
-    monkeypatch.setattr(attachments, "_MAX_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(attachments, "_MAX_WAIT_SECONDS", 0.5)
     user = uuid.uuid4()
     async with attachments.upload_slot(user):
         with pytest.raises(Exception, match="429"):

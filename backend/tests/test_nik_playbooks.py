@@ -109,8 +109,6 @@ async def scene(
     fake_embedder: Any,
     db_session: AsyncSession,
 ) -> AsyncIterator[Scene]:
-    routes.requests.reset()
-    routes.questions.reset()
     boss = await client_for(await make_user("boss", role="admin"))
     user = await make_user("magi-service", permissions=SERVICE)
     service = await client_for(user)

@@ -379,6 +379,8 @@ export const teamStrings = {
       'answer.compared': 'Answers compared',
       'answer.activated': 'Answer variant activated',
       'answer.continued': 'Answer continued after a limit',
+      'answer.interrupted': 'Answer interrupted by a restart',
+      'answer.resumed': 'Interrupted answer resumed',
       'tool_call.approved': 'Tool action approved',
       'tool_call.denied': 'Tool action denied',
       'tool_call.executed': 'Tool action started',

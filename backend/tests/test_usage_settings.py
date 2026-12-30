@@ -611,6 +611,7 @@ EXPECTED_EDITABLE = {
         "provider_health_interval_seconds": "float",
         "status_cache_seconds": "float",
         "status_history_days": "int",
+        "mail_max_per_hour": "int",
     },
     "chat": {
         "model_knowledge_default": "bool",
@@ -630,6 +631,8 @@ EXPECTED_EDITABLE = {
         "tool_timeout_seconds": "float",
         "tool_confirmation_hours": "int",
         "run_max_wait_hours": "int",
+        "run_auto_resume_max": "int",
+        "run_parked_days": "int",
     },
     "evaluation": {"eval_judge_provider": "string", "eval_judge_model": "string"},
     "governance": {
@@ -821,6 +824,10 @@ async def test_put_changes_the_effective_value_and_delete_restores_it(
         ("provider_health_interval_seconds", 4.9),
         ("provider_health_interval_seconds", 3601),
         ("provider_health_interval_seconds", -1),
+        ("run_auto_resume_max", -1),
+        ("run_auto_resume_max", 6),
+        ("run_parked_days", 0),
+        ("run_parked_days", 91),
     ],
 )
 async def test_bounds_are_enforced_like_the_environment(
