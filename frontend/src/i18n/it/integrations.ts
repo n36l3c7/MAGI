@@ -129,6 +129,7 @@ export const integrationsStrings: Translation<typeof en> = {
     refreshed: 'Catalogo aggiornato: {operations} operazioni.',
     added: 'Aggiunte ({count})',
     removed: 'Rimosse ({count})',
+    renamed: '{count} rinominate, impostazioni mantenute',
     changed: 'Cambiate ({count}): approvazioni e segni «sicuro» vanno ridati',
     reviewList: 'Spente, da ricontrollare ({count})',
     noDifference: 'Nessuna differenza.',

@@ -268,7 +268,10 @@ function Difference({ result }: { result: RefreshResult }) {
   return (
     <div role="status" className={styles.result}>
       <p>{t('integrations.catalogue.refreshed', { operations: result.operations })}</p>
-      {lists.length === 0 ? <p>{t('integrations.catalogue.noDifference')}</p> : null}
+      {lists.length === 0 && result.renamed.count === 0 ? (
+        <p>{t('integrations.catalogue.noDifference')}</p>
+      ) : null}
+      {result.renamed.count > 0 ? <Renames renamed={result.renamed} /> : null}
       {lists.map(([title, list]) => (
         <section key={title} aria-label={title}>
           <h4>{title}</h4>
@@ -283,6 +286,25 @@ function Difference({ result }: { result: RefreshResult }) {
         </section>
       ))}
     </div>
+  );
+}
+
+function Renames({ renamed }: { renamed: RefreshResult['renamed'] }) {
+  const title = t('integrations.catalogue.renamed', { count: renamed.count });
+  return (
+    <section aria-label={title}>
+      <h4>{title}</h4>
+      <ul className={`${styles.list} ${styles.mono}`}>
+        {renamed.names.map(({ from, to }) => (
+          <li key={from}>
+            {from} → {to}
+          </li>
+        ))}
+      </ul>
+      {renamed.count > renamed.names.length ? (
+        <p>{t('integrations.catalogue.more', { count: renamed.count - renamed.names.length })}</p>
+      ) : null}
+    </section>
   );
 }
 

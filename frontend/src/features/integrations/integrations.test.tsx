@@ -150,6 +150,7 @@ function open({ integration = nik(), permissions = ADMIN }: Options = {}) {
         removed: { count: 0, names: [] },
         changed: { count: 1, names: ['nik__add_note'] },
         needs_review: { count: 1, names: ['nik__add_note'] },
+        renamed: { count: 2, names: [{ from: 'nik__old_thing', to: 'nik__fresh_thing' }] },
       }),
     ),
     http.get(`${BASE}/operations`, ({ request }) => {
@@ -419,6 +420,9 @@ describe('Nik operations', () => {
       'nik__add_note',
     );
     expect(screen.queryByRole('region', { name: /Removed/ })).not.toBeInTheDocument();
+    const renamed = screen.getByRole('region', { name: '2 renamed, settings kept' });
+    expect(renamed).toHaveTextContent('nik__old_thing → nik__fresh_thing');
+    expect(renamed).toHaveTextContent('and 1 more');
   });
 
   it('sends the filters to the server', async () => {

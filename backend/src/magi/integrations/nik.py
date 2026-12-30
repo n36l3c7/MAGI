@@ -24,7 +24,7 @@ from typing import Any, Final, Literal
 
 from cryptography.fernet import InvalidToken
 from pydantic import BaseModel, SecretStr
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -38,8 +38,15 @@ from magi.integrations import client, openapi, results, views
 from magi.integrations.client import Answer, BadArgument, ClientError, Connection
 from magi.integrations.models import NIK, Integration, IntegrationSession, IntegrationSnapshot
 from magi.integrations.openapi import Catalogue, Operation
+from magi.orchestrator import runs
 from magi.orchestrator.calls import clean_text
-from magi.orchestrator.models import ToolCallRecord, ToolKind, ToolSetting
+from magi.orchestrator.models import (
+    CallStatus,
+    SessionToolApproval,
+    ToolCallRecord,
+    ToolKind,
+    ToolSetting,
+)
 from magi.orchestrator.tools import (
     EffectUnknown,
     Tool,
@@ -212,6 +219,8 @@ class Refreshed:
     changed: tuple[str, ...] = ()
     # Of the changed ones, those that were on: they are off until somebody looks at them.
     needs_review: tuple[str, ...] = ()
+    # (before, now): the same method and path under another name. Not in added nor removed.
+    renamed: tuple[tuple[str, str], ...] = ()
 
     @property
     def details(self) -> dict[str, object]:
@@ -227,16 +236,45 @@ class Refreshed:
                     ("needs_review", self.needs_review),
                 )
             },
+            "renamed": {
+                "count": len(self.renamed),
+                "names": [{"from": a, "to": b} for a, b in self.renamed[:50]],
+            },
         }
 
 
-def _difference(before: Catalogue | None, after: Catalogue) -> Refreshed:
+def _renames(before: Catalogue, after: Catalogue) -> dict[str, str]:
+    """Old name to new name of the operations that only took another name: the one that went and
+    the one that came with a method and path. Where there is more than one of either, none."""
+
+    def moved(of: Catalogue, other: Catalogue) -> dict[tuple[str, str], list[str]]:
+        found: dict[tuple[str, str], list[str]] = {}
+        for o in of.operations:
+            place = (o.method, o.template)
+            there = other.by_name.get(o.name)
+            if there is None or (there.method, there.template) != place:
+                found.setdefault(place, []).append(o.name)
+        return found
+
+    gone, came = moved(before, after), moved(after, before)
+    return {
+        names[0]: came[place][0]
+        for place, names in sorted(gone.items())
+        if len(names) == 1 and len(came.get(place, ())) == 1
+    }
+
+
+def _difference(
+    before: Catalogue | None, after: Catalogue, renames: Mapping[str, str]
+) -> Refreshed:
     old = {} if before is None else before.by_name
+    targets = set(renames.values())
     return Refreshed(
         operations=len(after.operations),
-        added=tuple(n for n in after.by_name if n not in old),
-        removed=tuple(n for n in old if n not in after.by_name),
+        added=tuple(n for n in after.by_name if n not in old and n not in targets),
+        removed=tuple(n for n in old if n not in after.by_name and n not in renames),
         changed=tuple(n for n, o in after.by_name.items() if n in old and old[n] != o),
+        renamed=tuple(renames.items()),
     )
 
 
@@ -265,10 +303,105 @@ async def _to_review(
     )
     found = list(rows.scalars())
     for setting in found:
-        setting.enabled, setting.needs_review = False, True
-        setting.safe_fingerprint = None
-        setting.updated_at, setting.updated_by = now, None
+        _switch_off(setting, now)
     return tuple(setting.name for setting in found)
+
+
+def _switch_off(setting: ToolSetting, now: datetime) -> None:
+    setting.enabled, setting.needs_review = False, True
+    setting.safe_fingerprint = None
+    setting.updated_at, setting.updated_by = now, None
+
+
+def _redefined(old: Catalogue, new: Catalogue, renames: Mapping[str, str]) -> set[str]:
+    """The new names of the renamed operations that changed in more than their name."""
+    return {
+        to
+        for name, to in renames.items()
+        if _defined(replace(new.by_name[to], name=name)) != _defined(old.by_name[name])
+    }
+
+
+async def _carried(
+    db: AsyncSession,
+    renames: Mapping[str, str],
+    old: Mapping[str, Tool],
+    new: Mapping[str, Tool],
+) -> list[ToolSetting]:
+    """The settings of the renamed operations, to be stored under their new names, and the
+    references that are still in use (approvals of sessions, calls not started yet) moved to
+    them. A "safe" mark or an approval follows only where it held and the name is all that
+    differs: otherwise it stays as it was, which is not valid for the new name."""
+    if not renames:
+        return []
+    rows = await db.execute(
+        select(ToolSetting).where(ToolSetting.name.in_(list(renames))).with_for_update()
+    )
+    settings = {row.name: row for row in rows.scalars()}
+
+    def fingerprint[Mark: str | None](name: str, mark: Mark) -> Mark | str:
+        to = renames[name]
+        if name not in old or to not in new:
+            return mark
+        setting = settings.get(name)
+        now_is = runs.as_set(new[to], setting)
+        held = runs.as_set(old[name], setting).fingerprint
+        same = replace(now_is, name=name).fingerprint == held
+        return now_is.fingerprint if same and mark == held else mark
+
+    carried = [
+        ToolSetting(
+            name=renames[name],
+            enabled=s.enabled,
+            force_write=s.force_write,
+            force_destructive=s.force_destructive,
+            safe_fingerprint=fingerprint(name, s.safe_fingerprint),
+            needs_review=s.needs_review,
+            updated_at=s.updated_at,
+            updated_by=s.updated_by,
+        )
+        for name, s in settings.items()
+    ]
+    approvals = list(
+        (
+            await db.execute(
+                select(SessionToolApproval)
+                .where(SessionToolApproval.tool.in_(list(renames)))
+                .with_for_update()
+            )
+        ).scalars()
+    )
+    moved = [
+        SessionToolApproval(
+            session_id=a.session_id,
+            tool=renames[a.tool],
+            title=a.title,
+            fingerprint=fingerprint(a.tool, a.fingerprint),
+            approved_by=a.approved_by,
+            approved_at=a.approved_at,
+        )
+        for a in approvals
+    ]
+    # All out before any is in: names may be swapped.
+    await db.execute(
+        delete(SessionToolApproval).where(
+            SessionToolApproval.tool.in_([*renames, *renames.values()])
+        )
+    )
+    db.add_all(moved)
+    # One statement: a call is renamed once, also where names are swapped.
+    await db.execute(
+        # access: internal — the name of calls not carried out yet; nothing of them is read
+        update(ToolCallRecord)
+        .where(
+            ToolCallRecord.tool.in_(list(renames)),
+            ToolCallRecord.status.in_(
+                [CallStatus.AWAITING_CONFIRMATION.value, CallStatus.APPROVED.value]
+            ),
+        )
+        .values(tool=case(dict(renames), value=ToolCallRecord.tool))
+    )
+    return carried
 
 
 async def drop_settings(db: AsyncSession, names: Sequence[str] | None = None) -> None:
@@ -330,20 +463,45 @@ async def refresh(
     stored.fetched_at = stored.attempted_at = now
     stored.refresh_error = None
     old = None if before is None else before[1]
-    difference = _difference(old, found)
+    renames = {} if old is None else _renames(old, found)
+    difference = _difference(old, found, renames)
     # A name that went, or that is now the name of something else, is a new operation when it is
     # seen again: off. So is everything when there is nothing to compare with.
-    if old is None:
+    if old is None or before is None:
         await drop_settings(db)
-    elif other := [
-        name
-        for name, o in old.by_name.items()
-        if (now_is := found.by_name.get(name)) is None
-        or (now_is.method, now_is.template) != (o.method, o.template)
-    ]:
-        await drop_settings(db, other)
-    if old is not None:
-        difference = replace(difference, needs_review=await _to_review(db, old, found, now))
+    else:
+        carried: list[ToolSetting] = []
+        if renames:
+            providers = frozenset((await db.execute(select(ProviderRow.id))).scalars())
+            # With the source the registry gives them: it is part of what a mark was given to.
+            tools = [
+                {
+                    t.name: replace(t, source=NIK)
+                    for t in tools_of(*of, current.base_url, current.tlp, providers)
+                }
+                for of in (before, (digest, found))
+            ]
+            carried = await _carried(db, renames, *tools)
+        other = [
+            name
+            for name, o in old.by_name.items()
+            if (now_is := found.by_name.get(name)) is None
+            or (now_is.method, now_is.template) != (o.method, o.template)
+        ]
+        if other or renames:
+            await drop_settings(db, [*other, *renames.values()])
+        off = await _to_review(db, old, found, now)
+        redefined = _redefined(old, found, renames)
+        for setting in carried:
+            if setting.name in redefined and setting.enabled:
+                _switch_off(setting, now)
+                off = (*off, setting.name)
+            db.add(setting)
+        difference = replace(
+            difference,
+            changed=tuple(sorted({*difference.changed, *redefined})),
+            needs_review=tuple(sorted(off)),
+        )
     if changed or actor is not None:
         audit.record(
             db,

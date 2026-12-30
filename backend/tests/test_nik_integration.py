@@ -362,17 +362,22 @@ async def test_a_refresh_follows_the_instance(boss: AsyncClient) -> None:
         paths["/api/iocs/{ioc_id}/enrich"]["post"]["operationId"] = "delete_ioc"
         paths["/api/sigma/rules"]["get"]["summary"] = "Changed"
         out = await ok(await boss.post(f"{NIK}/refresh"))
-        assert out["removed"]["names"] == ["nik__create_ioc", "nik__enrich_ioc"]
-        assert out["added"]["names"] == ["nik__remove_ioc"]
+        assert out["removed"]["names"] == ["nik__create_ioc"]
+        assert out["added"]["names"] == []
+        assert out["renamed"]["names"] == [
+            {"from": "nik__delete_ioc", "to": "nik__remove_ioc"},
+            {"from": "nik__enrich_ioc", "to": "nik__delete_ioc"},
+        ]
         assert out["changed"]["names"] == ["nik__delete_ioc", "nik__list_sigma_rules"]
         assert out["needs_review"]["names"] == ["nik__list_sigma_rules"]
         paths["/api/iocs"]["post"] = document()["paths"]["/api/iocs"]["post"]
         await ok(await boss.post(f"{NIK}/refresh"))
         on = await ok(await boss.get(f"{NIK}/operations?enabled=true&limit=200"))
         names = {o["name"] for o in on["items"]}
-        assert "nik__add_note" in names
-        # Another operation under a known name, and one that came back, are new: off. So is one
-        # with another definition.
+        # What was on under the old name is on under the new one.
+        assert {"nik__add_note", "nik__remove_ioc"} <= names
+        # The known name keeps the setting of the operation that has it now, which was off; one
+        # that came back is new: off. So is one with another definition.
         assert not names & {"nik__delete_ioc", "nik__create_ioc", "nik__list_sigma_rules"}
 
 

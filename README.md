@@ -1091,6 +1091,17 @@ What to know:
 - **Operations left out.** One that takes a file or anything else that is not JSON, or needs a
   header or cookie of its own, is listed with the reason and cannot be switched on.
 
+**When Nik is upgraded and names change.** The tool name of an operation comes from its
+`operationId`. On a refresh, an operation whose name went and one whose name is new, with the same
+HTTP method and path template, are taken as the same operation renamed (where there is more than
+one candidate, nothing is carried over). What an administrator set follows it: on or off,
+`force_write`, `destructive`, the review mark, and the "safe" marks and session approvals that
+still hold. Calls waiting for a confirmation follow too, and are asked again. The rule for a
+changed definition applies as to any operation: one that was on and differs in more than its name
+(kind, arguments, title, description) is off and marked to be reviewed. A change of the API
+version makes "safe" marks and approvals lapse, renamed or not. The answer of the refresh and its
+audit entry list the renames. The history of past calls keeps the old names.
+
 **The Nik tab of a session.** The side panel of a session has a tab "Nik" once one of its
 answers called Nik. It lists every such call of the answers the reader may read, oldest first and
 filtered by category (queries, incidents and alerts, searches, actions), with its arguments,
