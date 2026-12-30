@@ -173,6 +173,61 @@ class UserDeletion(Base):
     purge_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
 
 
+class RestoreRequestStatus(enum.StrEnum):
+    PENDING = "pending"
+    WITHDRAWN = "withdrawn"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+    # It could not stand any more: who asked lost the right to, the role is gone, ...
+    VOID = "void"
+
+
+class RestoreRequest(Base):
+    """Somebody asked to give a deleted user their account back; another person decides
+    (``magi.casper.user_restore``). At most one waits per user. Gone with the
+    ``UserDeletion``: an approved one leaves only its audit events."""
+
+    __tablename__ = "user_restore_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'withdrawn', 'rejected', 'expired', 'void')",
+            name="ck_user_restore_requests_status",
+        ),
+        Index(
+            "uq_user_restore_requests_pending",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("user_deletions.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="pending")
+    # What the account gets back.
+    username: Mapped[str] = mapped_column(String(150), nullable=False)
+    # NULL: the role was deleted meanwhile, and the request cannot be approved.
+    role_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("roles.id", ondelete="SET NULL")
+    )
+    requested_by: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Of a rejection. Never written to the audit log.
+    reason: Mapped[str] = mapped_column(String(500), nullable=False, server_default="")
+
+
 class RecoveryCode(Base):
     __tablename__ = "recovery_codes"
 
@@ -291,6 +346,9 @@ class ChatSession(Base):
     __tablename__ = "sessions"
     __table_args__ = (
         CheckConstraint("visibility IN ('private', 'shared')", name="ck_sessions_visibility"),
+        CheckConstraint(
+            "reasoning IN ('off', 'low', 'medium', 'high')", name="ck_sessions_reasoning"
+        ),
         CheckConstraint("team_access IN ('none', 'read', 'write')", name="ck_sessions_team_access"),
         CheckConstraint(
             "answer_language IN ('auto', 'it', 'en')", name="ck_sessions_answer_language"
@@ -328,7 +386,8 @@ class ChatSession(Base):
     # The language of the answers; NULL: the asker's preference, then the instance's.
     answer_language: Mapped[str | None] = mapped_column(String(8))
     # Whether a model that can reason is asked to, before it answers.
-    reasoning: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # "off", "low", "medium" or "high".
+    reasoning: Mapped[str] = mapped_column(String(8), nullable=False, server_default="off")
     # Whether an answer may go on by itself for more steps (``tool_steps_default``).
     autonomy: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     # The steps of an autonomous answer in this session; NULL: the instance's values.

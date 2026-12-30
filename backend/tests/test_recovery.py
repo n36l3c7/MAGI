@@ -453,9 +453,12 @@ async def test_deletion_ends_links_and_queued_mail_and_restore_brings_none_back(
     assert (await db_session.execute(mine)).all() == []
     links = select(PasswordRecovery.used_at).where(PasswordRecovery.user_id == user.id)
     assert all((await db_session.execute(links)).scalars())
-    r = await admin.post(
-        f"/api/v1/users/deletions/{user.id}/restore",
-        json=proof | {"password": "a temporary passphrase"},
+    asked = await admin.post(f"/api/v1/users/deletions/{user.id}/restore", json=proof)
+    assert asked.status_code == 202, asked.text
+    other = await client_for(await make_user("other-boss", role="admin"))
+    r = await other.post(
+        f"/api/v1/users/deletions/{user.id}/restore-request/approve",
+        json=proof | {"request_id": asked.json()["request"]["id"]},
     )
     assert r.status_code == 200, r.text
     assert invalid(await check(api_client, token))

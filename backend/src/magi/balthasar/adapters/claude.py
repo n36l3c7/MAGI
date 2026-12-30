@@ -10,6 +10,7 @@ import anthropic
 import httpx2
 from anthropic import AsyncAnthropic
 
+from magi.balthasar.adapters._effort import thinking_budget
 from magi.balthasar.adapters._errors import kind_for_status, normalize_stop_reason, provider_error
 from magi.balthasar.adapters._tools import final_stop_reason, refusal_of_tools, tool_call
 from magi.balthasar.provider_config import ResolvedProvider
@@ -37,8 +38,6 @@ KIND = "claude"
 TIMEOUT = anthropic.Timeout(connect=5.0, read=60.0, write=30.0, pool=10.0)
 MAX_RETRIES = 1
 MODELS_PAGE_SIZE = 100
-# The smallest thinking budget the models that need one accept.
-MIN_THINKING_BUDGET = 1024
 # Models seen to reject ``thinking: disabled`` and then answer a plain request; they
 # are asked plainly from then on, to save the refused request on every answer.
 _CANNOT_SWITCH_OFF: set[str] = set()
@@ -303,15 +302,15 @@ class ClaudeProvider:
             yield Done(final_stop_reason(reason, turn.calls, True), turn.payload())
 
     async def _open(self, params: dict[str, object], request: ChatRequest) -> Any:
-        """Open the stream. With reasoning, ask for adaptive thinking; a model that
-        rejects it (400) takes a budget out of ``max_tokens`` instead, and one that takes
-        neither answers without being asked to think. Without reasoning, thinking is
-        switched off explicitly, because recent models think by default; a model that
-        rejects that value (400) is asked plainly. Thinking blocks are only carried back
-        with tool results, never read, and
-        sampling parameters do not go with thinking."""
+        """Open the stream. With reasoning, ask for adaptive thinking at the effort of the
+        level; a model that rejects it (400) takes a budget out of ``max_tokens`` instead,
+        and one that takes neither answers without being asked to think. Without reasoning,
+        thinking is switched off explicitly, because recent models think by default; a
+        model that rejects that value (400) is asked plainly. Thinking blocks are only
+        carried back with tool results, never read, and sampling parameters do not go with
+        thinking."""
         create = self._client.messages.create
-        if not request.reasoning:
+        if request.reasoning == "off":
             model = str(params.get("model"))
             if model in _CANNOT_SWITCH_OFF:
                 return await create(stream=True, **params)  # type: ignore[call-overload]
@@ -322,13 +321,15 @@ class ClaudeProvider:
                 _CANNOT_SWITCH_OFF.add(model)
                 return raw
         plain = {k: v for k, v in params.items() if k != "extra_body"}
-        budget = max(MIN_THINKING_BUDGET, request.max_tokens // 2)
-        ways: list[dict[str, object]] = [{"type": "adaptive"}]
-        if budget < request.max_tokens:
-            ways.append({"type": "enabled", "budget_tokens": budget})
-        for thinking in ways:
+        ways: list[dict[str, object]] = [
+            {"thinking": {"type": "adaptive"}, "output_config": {"effort": request.reasoning}}
+        ]
+        budget = thinking_budget(request.reasoning, request.max_tokens)
+        if budget is not None:
+            ways.append({"thinking": {"type": "enabled", "budget_tokens": budget}})
+        for way in ways:
             try:
-                return await create(stream=True, thinking=thinking, **plain)  # type: ignore[call-overload]
+                return await create(stream=True, **way, **plain)  # type: ignore[call-overload]
             except anthropic.BadRequestError:
                 continue
         return await create(stream=True, **params)  # type: ignore[call-overload]

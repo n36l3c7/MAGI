@@ -55,6 +55,8 @@ _SUBJECTS: dict[str, str] = {
     NotificationKind.SHARE_REQUEST_CREATED.value: "A sharing request is waiting for a review",
     NotificationKind.PROVIDER_DOWN.value: "A model provider is not answering",
     NotificationKind.BUDGET_WARNING.value: "A budget is close to its limit",
+    NotificationKind.USER_RESTORE_REQUESTED.value: "A request to restore an account is waiting",
+    NotificationKind.USER_RESTORE_RULE_CHANGED.value: "The approval of restores was changed",
 }
 
 
@@ -62,8 +64,10 @@ def _when(at: datetime) -> str:
     return at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def alert_path(kind: str, link: dict[str, str]) -> str:
+def alert_path(kind: str, link: dict[str, str] | None) -> str:
     """The page of the web application a notification link leads to."""
+    if link is None:
+        return "/notifications"
     target = link["id"]
     match link["type"]:
         case "session":
@@ -77,6 +81,8 @@ def alert_path(kind: str, link: dict[str, str]) -> str:
             return "/models"
         case "api_keys":
             return "/profile/keys"
+        case "user_deletion":
+            return "/team?tab=deleted"
         case _:
             return "/notifications"
 
@@ -255,7 +261,9 @@ async def _alert(db: AsyncSession, row: MailOutbox) -> tuple[str, str, str] | No
     # The check of the in-app list: no link, the reader may not see the thing.
     shown = await notify.render(db, user.id, frozenset(role.permissions), [notification])
     link = shown[notification.id].link
-    if link is None:
+    # That one is about no page: what it says is shown to who may know it.
+    about_the_rule = notification.kind == NotificationKind.USER_RESTORE_RULE_CHANGED.value
+    if link is None and not (about_the_rule and shown[notification.id].params):
         return None
     subject, body = alert_content(
         notification.kind,

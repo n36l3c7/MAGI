@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 
 import anyio
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.models import ModelSetting
@@ -28,6 +29,7 @@ class Model:
     manual: bool = False
     vision_override: bool | None = None
     reasoning_override: bool | None = None
+    tools_override: bool | None = None
 
 
 async def stored(db: AsyncSession, provider_id: str) -> list[ModelSetting]:
@@ -45,13 +47,16 @@ async def _stored(provider_id: str) -> list[ModelSetting]:
 
 
 def _applied(info: ModelInfo, row: ModelSetting) -> Model:
+    # What was seen beats what is listed; what an admin said beats both.
+    seen = False if row.tools_refused else info.tools
     info = replace(
         info,
         display_name=row.display_name or info.display_name,
         vision=info.vision if row.vision is None else row.vision,
         reasoning=info.reasoning if row.reasoning is None else row.reasoning,
+        tools=seen if row.tools is None else row.tools,
     )
-    return Model(info, row.manual, row.vision, row.reasoning)
+    return Model(info, row.manual, row.vision, row.reasoning, row.tools)
 
 
 def merge(listed: Sequence[ModelInfo], rows: Sequence[ModelSetting]) -> list[Model]:
@@ -102,3 +107,19 @@ async def describe(config: ResolvedProvider, model: str, *, seconds: float) -> M
     if row is None:
         return info
     return _applied(info or ModelInfo(id=model, display_name=model), row).info
+
+
+async def record_tools_refused(db: AsyncSession, provider_id: str, model: str) -> bool:
+    """Remember that the provider refused tools for ``model``; True the first time. The
+    caller commits."""
+    stmt = (
+        insert(ModelSetting)
+        .values(provider_id=provider_id, model_id=model, tools_refused=True)
+        .on_conflict_do_update(
+            index_elements=[ModelSetting.provider_id, ModelSetting.model_id],
+            set_={"tools_refused": True},
+            where=ModelSetting.tools_refused.is_(False),
+        )
+        .returning(ModelSetting.model_id)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none() is not None

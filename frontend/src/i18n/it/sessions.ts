@@ -375,9 +375,10 @@ export const sessionsStrings: Translation<typeof en> = {
     languages: { auto: 'Come la domanda', it: 'Italiano', en: 'English' },
     reasoning: 'Ragionamento esteso',
     reasoningHint:
-      'Risposte più accurate e più lente; i token di ragionamento si pagano e sono mostrati sotto la risposta.',
+      'I livelli più alti ragionano più a lungo e costano più token in uscita; i token di ragionamento compaiono sotto la risposta.',
+    levels: { off: 'Spento', low: 'Basso', medium: 'Medio', high: 'Alto' },
     reasoningUnsupported: '{model} non supporta il ragionamento esteso.',
-    reasoningChip: 'Ragionamento esteso: sì',
+    reasoningChip: 'Ragionamento esteso: {level}',
     languageChip: 'Lingua: {language}',
   },
   usage: {

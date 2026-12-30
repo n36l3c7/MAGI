@@ -76,6 +76,9 @@ export const modelsStrings = {
     visionMark: 'vision',
     reasoningMark: 'reasoning',
     toolsMark: 'Tools',
+    noToolsMark: 'no tools',
+    toolsUndeclaredMark: 'tools not declared',
+    tools: 'Calls tools',
     actionsFor: 'Actions for model {name}',
     deleteTitle: 'Delete the model?',
     deleteBody:

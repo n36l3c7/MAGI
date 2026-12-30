@@ -247,11 +247,11 @@ async def hold_account(db: AsyncSession, ctx: AuthContext, *, alone: bool = Fals
         raise _unauthenticated()
 
 
-async def hold_managers(db: AsyncSession, ctx: AuthContext) -> dict[str, int]:
+async def hold_managers(db: AsyncSession, ctx: AuthContext, *also: uuid.UUID) -> dict[str, int]:
     """``accounts.lock_managers`` for a caller who is one of them, in place of
     ``hold_account``: their row is locked in its turn, so two managers never wait for each
-    other. 401 if the account was closed meanwhile."""
-    holders = await accounts.lock_managers(db)
+    other. 401 if the account was closed meanwhile. ``also``: other accounts to lock."""
+    holders = await accounts.lock_managers(db, ctx.user.id, *also)
     stmt = select(User.is_active, User.deleted_at).where(User.id == ctx.user.id)
     row = (await db.execute(stmt)).one_or_none()
     if row is None or not row.is_active or row.deleted_at is not None:

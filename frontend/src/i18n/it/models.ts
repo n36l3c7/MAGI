@@ -80,6 +80,9 @@ export const modelsStrings: Translation<typeof en> = {
     visionMark: 'visione',
     reasoningMark: 'ragionamento',
     toolsMark: 'Strumenti',
+    noToolsMark: 'senza strumenti',
+    toolsUndeclaredMark: 'strumenti non dichiarati',
+    tools: 'Usa strumenti',
     actionsFor: 'Azioni sul modello {name}',
     deleteTitle: 'Eliminare il modello?',
     deleteBody:

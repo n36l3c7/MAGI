@@ -43,6 +43,13 @@ class AuditAction(enum.StrEnum):
     # account given back, the material removed for good.
     USER_DELETION_VIEWED = "user.deletion_viewed"
     USER_RESTORED = "user.restored"
+    # The request that comes before a restore, and how it ended (``magi.casper.user_restore``).
+    USER_RESTORE_REQUESTED = "user.restore_requested"
+    USER_RESTORE_WITHDRAWN = "user.restore_withdrawn"
+    USER_RESTORE_APPROVED = "user.restore_approved"
+    USER_RESTORE_REJECTED = "user.restore_rejected"
+    USER_RESTORE_EXPIRED = "user.restore_expired"
+    USER_RESTORE_VOIDED = "user.restore_voided"
     USER_PURGED = "user.purged"
     ROLE_CREATED = "role.created"
     ROLE_UPDATED = "role.updated"

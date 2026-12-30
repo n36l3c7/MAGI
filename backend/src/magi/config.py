@@ -396,6 +396,10 @@ class Settings(BaseSettings):
     sharing_review_required: bool = Field(
         default=False, validation_alias="MAGI_SHARING_REVIEW_REQUIRED"
     )
+    # Restoring a deleted user needs the approval of another person who manages users.
+    user_restore_second_approver: bool = Field(
+        default=True, validation_alias="MAGI_USER_RESTORE_SECOND_APPROVER"
+    )
 
     @property
     def resolved_model_cache_dir(self) -> Path:

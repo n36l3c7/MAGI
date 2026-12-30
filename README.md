@@ -180,14 +180,38 @@ While the material is kept, a holder of `users.manage` (never with an API key) c
 - list the pending deletions (`GET /api/v1/users/deletions`) and what each one holds
   (`GET /api/v1/users/deletions/{id}/items`: kind, title, size and dates, never a content
   or a download; every look is audited);
-- **restore** the account (`POST /api/v1/users/deletions/{id}/restore`) with a temporary
-  password, and another username if the old one was taken. The second factor, API keys,
-  logins, places in other people's sessions and sessions that passed to somebody else do not
-  come back; a shared session nobody took over comes back archived;
+- **ask to restore** the account (`POST /api/v1/users/deletions/{id}/restore`), with another
+  username if the old one was taken. **Another person** approves or rejects within 72 hours,
+  both confirming who they are; who asked can withdraw. The second factor, API keys, logins,
+  places in other people's sessions and sessions that passed to somebody else do not come
+  back; a shared session nobody took over comes back archived;
 - **purge** it at once (`DELETE /api/v1/users/deletions/{id}`), confirming who they are as
   for a deletion.
 
-Restoring and purging also need every permission of the deleted account's role
+A restore takes two people because it ends with a password to somebody else's private
+sessions, notes and documents. The server generates that temporary password at the approval
+and shows it once, to the approver only: who asks never sees it, and who approves cannot start
+the restore. The user must change it at the first login. Rights are read again at the approval:
+if who asked was deactivated, deleted or lost a permission, the request is void. A purge gives
+nobody access to anything, so one person is enough.
+
+With a single administrator nobody can approve, and MAGI does not make an exception by itself:
+create a second one, or switch `MAGI_USER_RESTORE_SECOND_APPROVER` off (default on; also under
+Status, Settings). Switched off, one person restores at once and receives the password.
+Changing it in the application needs every permission and a confirmation of identity, is
+audited, and is notified to everybody else who holds `users.manage`.
+
+The rule protects against a single stolen session and a single mistake, not against a
+determined manager acting under two names. Anybody who holds `users.manage` and every
+permission of the role involved, not only a full administrator, can create a second account or
+take one over, and approve with it. Every way to that takes a proof of identity (one's
+password, or a code where MFA applies) and is audited: creating a role with `users.manage` or
+adding it to one; creating a user with such a role or giving it to somebody; and, for somebody
+who has it, reactivating the account, changing its e-mail address, resetting its password or
+its MFA. Whoever approves knows the password until the user changes
+it, and whoever runs the host sets the environment.
+
+Asking, deciding and purging also need every permission of the deleted account's role
 (`403 insufficient_privilege`). Deactivating (`is_active: false`) remains the simple
 reversible choice.
 
@@ -486,26 +510,44 @@ when the session is created or changed.
 **Models added by hand and capabilities.** With `providers.manage`:
 
 - `POST /api/v1/providers/{id}/models` with `model_id` and optionally `display_name`,
-  `vision`, `reasoning`: a model the provider does not list. It is verified with one minimal
+  `vision`, `reasoning`, `tools`: a model the provider does not list. It is verified with one minimal
   call, which counts towards the budget and the usage (`422 model_check_failed`;
   `409 model_exists`, `409 budget_exceeded`), and listed with `manual: true`.
-- `PATCH /api/v1/providers/{id}/models/{model_id}` with `vision`, `reasoning` or
+- `PATCH /api/v1/providers/{id}/models/{model_id}` with `vision`, `reasoning`, `tools` or
   `display_name` overrides any model; `null` goes back to what the provider says.
 - `DELETE /api/v1/providers/{id}/models/{model_id}` removes a model added by hand.
 
-All three are audited. The model list gives the effective `vision` and `reasoning`, and
-`vision_override` / `reasoning_override` when an admin set them.
+All three are audited. The model list gives the effective `vision`, `reasoning` and `tools`,
+and `vision_override` / `reasoning_override` / `tools_override` when an admin set them.
 
-**Reasoning.** A session has `reasoning`: `off` (default) or `on`, only for a model whose
-`reasoning` capability is true (`422 model_without_reasoning`); changing to a model without
-it switches it off. When on, MAGI asks for adaptive thinking from Claude (an older model
-that refuses it gets a budget of half `MAGI_CHAT_MAX_TOKENS`, at least 1024), for a dynamic
-budget from Gemini 2.x and the `high` level from later Gemini models, and for
-`reasoning_effort: "high"` from OpenAI and compatible servers. `off` asks for nothing, so a
-model that reasons by default still does. The reasoning text is never stored or returned:
-only `reasoning_tokens`, on the message, the `done` event and the usage ledger. They are
-part of the output tokens, so costs include them, and `MAGI_CHAT_MAX_TOKENS` bounds
-reasoning and answer together: raise it if answers come out short.
+**Reasoning.** A session has `reasoning`: `off` (default), `low`, `medium` or `high`, above
+`off` only for a model whose `reasoning` capability is true (`422 model_without_reasoning`);
+changing to a model without it sets `off`. `on` is still accepted and means `high`. Higher
+levels cost more output tokens. What MAGI asks for:
+
+- **Claude**: adaptive thinking with that effort (`output_config.effort`). An older model that
+  refuses it gets a budget of 25%, 50% or 75% of `MAGI_CHAT_MAX_TOKENS`, at least 1024 and
+  always leaving room for the answer (none when that does not fit).
+- **Gemini**: the `low`, `medium` or `high` thinking level; 2.x models get a budget in the
+  same proportions.
+- **OpenAI and compatible**: `reasoning_effort` with the level, repeated without it if the
+  server rejects it.
+
+`off` asks Claude not to think; other servers are asked for nothing, so a model that reasons
+by default still does. The reasoning text is never stored or returned: only
+`reasoning_tokens`, on the message, the `done` event and the usage ledger. They are part of
+the output tokens, so costs include them, and `MAGI_CHAT_MAX_TOKENS` bounds reasoning and
+answer together: raise it if answers come out short.
+
+**Tools.** A model also has a `tools` capability. Claude, Gemini and OpenAI chat models are
+taken to call tools; a local server is asked what it declares (Ollama `/api/show`), and where
+it declares nothing `tools` is `null` and tools are tried. When it is `false`, no tool
+definitions are sent (Nik's or the built-in ones), the answer says that the model does not
+call tools, and a playbook of Nik gets `422 model_without_tools`. A model that refuses a
+request with tools is asked again without them and recorded as not calling them: the change
+is audited and the holders of `providers.manage` are notified once. An admin can override the
+capability (`PATCH .../models/{model_id}` with `tools`); sending `null` also forgets a
+recorded refusal.
 
 **Chatting.** `POST /api/v1/sessions/{id}/messages` answers with Server-Sent Events:
 `phase`, then one `delta` per piece of text, then `done` (message id, stop reason,
@@ -1411,10 +1453,11 @@ draft timings, `MAGI_PROVIDER_HEALTH_INTERVAL_SECONDS` (switching the checks on 
 `0` needs a restart), `MAGI_STATUS_CACHE_SECONDS`, `MAGI_MODEL_KNOWLEDGE_DEFAULT`,
 `MAGI_CHAT_MAX_TOKENS`, `MAGI_ANSWER_LANGUAGE`, re-ranking (`MAGI_RERANK_*`), `MAGI_SUGGESTIONS_ENABLED`,
 `MAGI_HISTORY_SUMMARY_ENABLED`, the judge (`MAGI_EVAL_JUDGE_*`), `MAGI_CURRENCY` (ISO 4217, default `EUR`),
-`MAGI_API_KEY_MAX_DAYS` (1 to 365, default 90) and `MAGI_SHARING_REVIEW_REQUIRED`
+`MAGI_API_KEY_MAX_DAYS` (1 to 365, default 90), `MAGI_SHARING_REVIEW_REQUIRED`
 (default off: when on, making a personal document shared needs the approval of someone
 else who holds `documents.review`; switching it off withdraws the requests still pending
-and tells who asked). Everything else (database URL, secret
+and tells who asked) and `MAGI_USER_RESTORE_SECOND_APPROVER` (default on, see "Deleting a
+user"; changing it needs every permission and a proof of identity). Everything else (database URL, secret
 key, provider keys, proxies, paths, embedding model, indexer, extraction limits) is
 environment-only: the settings list says only whether it is set, never its value.
 
@@ -1801,7 +1844,7 @@ see in several places:
 - **Prompt.** Answer language, personal instructions and attached files are part of the
   prompt (`PROMPT_VERSION` 8). Personal instructions reach the provider with every
   question of their author.
-- **Reasoning.** A session can turn reasoning on for a model that has it. Reasoning tokens
+- **Reasoning.** A session can set a reasoning level for a model that has it. Reasoning tokens
   count as output, so answers cost more, and `MAGI_CHAT_MAX_TOKENS` bounds reasoning and
   answer together.
 - **Models added by hand.** An administrator can add a model the provider does not list and

@@ -211,8 +211,9 @@ class ModelCallInFlight(Base):
 
 class ModelSetting(Base):
     """What an admin said about one model of a provider: that it exists although the
-    provider does not list it (``manual``), and whether it reads images or reasons
-    (NULL: as the provider says)."""
+    provider does not list it (``manual``), and whether it reads images, reasons or calls
+    tools (NULL: as the provider says). ``tools_refused``: the provider refused a request
+    with tools for it."""
 
     __tablename__ = "model_settings"
 
@@ -224,6 +225,8 @@ class ModelSetting(Base):
     display_name: Mapped[str | None] = mapped_column(String(200))
     vision: Mapped[bool | None] = mapped_column(Boolean)
     reasoning: Mapped[bool | None] = mapped_column(Boolean)
+    tools: Mapped[bool | None] = mapped_column(Boolean)
+    tools_refused: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { isApiError } from '../../api/errors';
+import { useMe } from '../../api/auth';
+import { ErrorCode, isApiError } from '../../api/errors';
 import {
   instanceSettingsApi,
   type EditableSetting,
@@ -10,10 +11,12 @@ import {
 } from '../../api/governance';
 import { queryKeys } from '../../api/keys';
 import { providersApi } from '../../api/resources';
+import type { IdentityConfirmation } from '../../api/types';
 import {
   Badge,
   Button,
   Card,
+  ConfirmDialog,
   ContextMenu,
   DataTable,
   FormError,
@@ -27,6 +30,8 @@ import {
 } from '../../components';
 import { t } from '../../i18n';
 import { UnsavedDialog, useUnsavedGuard } from '../resources/unsaved';
+import { useIdentity } from '../team/identity';
+import { teamErrorMessage } from '../team/messages';
 import { copyText, governanceErrorText } from './errors';
 import { MailCard } from './MailCard';
 import styles from './Governance.module.css';
@@ -48,6 +53,14 @@ type Drafts = Record<string, string | boolean>;
 
 const JUDGE_PROVIDER = 'eval_judge_provider';
 const JUDGE_MODEL = 'eval_judge_model';
+/** Changing it needs every permission and a proof of identity. */
+const RESTORE_RULE = 'user_restore_second_approver';
+const IDENTITY_CODES = [
+  'invalid_password',
+  'mfa_code_required',
+  'invalid_mfa_code',
+  'too_many_requests',
+];
 
 /** The judge of answer evaluations is chosen among the providers, never typed. */
 function JudgeField({
@@ -232,6 +245,45 @@ function SettingField({
   );
 }
 
+interface GuardedChange {
+  /** The change lets one person restore a deleted user alone. */
+  off: boolean;
+  run: (identity: IdentityConfirmation) => Promise<void>;
+}
+
+function restoreRuleError(error: unknown): string {
+  if (isApiError(error)) {
+    if (error.code === ErrorCode.insufficientPrivilege) {
+      return t('governance.settings.restoreRule.privilege');
+    }
+    if (IDENTITY_CODES.includes(error.code)) return teamErrorMessage(error);
+  }
+  return governanceErrorText(error);
+}
+
+/** Whoever changes who can restore a deleted user proves who they are. */
+function RestoreRuleDialog({ off, run, onClose }: GuardedChange & { onClose: () => void }) {
+  const me = useMe();
+  const identity = useIdentity(me?.user.mfa_enabled === true || me?.mfa_required === true);
+  return (
+    <ConfirmDialog
+      title={t('governance.settings.restoreRule.title')}
+      confirmLabel={t('governance.settings.restoreRule.confirm')}
+      danger={off}
+      confirmDisabled={identity.missing}
+      errorMessage={restoreRuleError}
+      onClose={onClose}
+      onConfirm={async () => {
+        identity.clear();
+        await run(identity.body);
+      }}
+    >
+      <p>{t(`governance.settings.restoreRule.${off ? 'offBody' : 'onBody'}`)}</p>
+      {identity.field}
+    </ConfirmDialog>
+  );
+}
+
 function ReadonlyList({ items, index }: { items: readonly ReadonlySetting[]; index: number }) {
   const columns: Column<ReadonlySetting>[] = [
     {
@@ -269,6 +321,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
   const [groupErrors, setGroupErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<string | null>(null);
   const [resetting, setResetting] = useState<string | null>(null);
+  const [guarded, setGuarded] = useState<GuardedChange | null>(null);
 
   const changedIn = (settings: readonly EditableSetting[]) =>
     settings.filter((s) => isChanged(s, drafts[s.key]));
@@ -324,12 +377,19 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
       setErrors((current) => ({ ...current, ...found }));
       return;
     }
-    setSaving(group);
-    try {
-      const saved = await instanceSettingsApi.put(body);
+    const store = async (identity?: IdentityConfirmation) => {
+      const saved = await instanceSettingsApi.put(body, identity);
       client.setQueryData(queryKeys.instanceSettings, saved);
       dropDraft(changed.map((s) => s.key));
       toast.show(t('governance.settings.saved'));
+    };
+    if (RESTORE_RULE in body) {
+      setGuarded({ off: body[RESTORE_RULE] === false, run: store });
+      return;
+    }
+    setSaving(group);
+    try {
+      await store();
     } catch (error) {
       const fields = isApiError(error) ? (error.fields ?? {}) : {};
       const flagged = changed.filter((s) => s.key in fields);
@@ -347,6 +407,18 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
   };
 
   const reset = async (setting: EditableSetting) => {
+    if (setting.key === RESTORE_RULE) {
+      setGuarded({
+        off: setting.default === false,
+        run: async (identity) => {
+          await instanceSettingsApi.reset(setting.key, identity);
+          await client.invalidateQueries({ queryKey: queryKeys.instanceSettings });
+          dropDraft([setting.key]);
+          toast.show(t('governance.settings.resetDone'));
+        },
+      });
+      return;
+    }
     setResetting(setting.key);
     try {
       await instanceSettingsApi.reset(setting.key);
@@ -450,6 +522,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
           },
         ]}
       />
+      {guarded ? <RestoreRuleDialog {...guarded} onClose={() => setGuarded(null)} /> : null}
       <UnsavedDialog blocker={blocker} />
     </div>
   );

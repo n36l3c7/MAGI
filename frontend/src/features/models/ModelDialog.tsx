@@ -56,6 +56,8 @@ function Form({
   const [vision, setVision] = useState<TriState>(toTri(model?.vision_override ?? null));
   const [reasoning, setReasoning] = useState<TriState>(toTri(model?.reasoning_override ?? null));
 
+  const [tools, setTools] = useState<TriState>(toTri(model?.tools_override ?? null));
+
   const save = useMutation({
     mutationFn: async () => {
       const shown = name.trim();
@@ -65,6 +67,7 @@ function Form({
           ...(shown ? { display_name: shown } : {}),
           ...(vision === 'auto' ? {} : { vision: fromTri(vision) }),
           ...(reasoning === 'auto' ? {} : { reasoning: fromTri(reasoning) }),
+          ...(tools === 'auto' ? {} : { tools: fromTri(tools) }),
         });
         return;
       }
@@ -74,6 +77,7 @@ function Form({
       if (reasoning !== toTri(model.reasoning_override ?? null)) {
         patch.reasoning = fromTri(reasoning);
       }
+      if (tools !== toTri(model.tools_override ?? null)) patch.tools = fromTri(tools);
       if (Object.keys(patch).length > 0) {
         await providerModelsApi.update(providerId, model.id, patch);
       }
@@ -128,6 +132,12 @@ function Form({
         value={reasoning}
         options={options}
         onValueChange={(value) => setReasoning(value as TriState)}
+      />
+      <Select
+        label={t('models.manual.tools')}
+        value={tools}
+        options={options}
+        onValueChange={(value) => setTools(value as TriState)}
       />
       {model ? null : <p className={styles.muted}>{t('models.manual.addHint')}</p>}
       <FormError>{save.error ? modelsErrorMessage(save.error) : null}</FormError>

@@ -952,7 +952,7 @@ async def _begin(
                 chat.answer_language or ctx.user.answer_language or settings.answer_language
             ),
             personal_instructions=ctx.user.personal_instructions,
-            reasoning=chat.reasoning,
+            reasoning=chat.reasoning,  # type: ignore[arg-type]
             asker_name=author.display_name,
             api_key=ctx.key_ref,
             max_steps=ask.max_steps,

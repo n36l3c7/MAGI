@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { paths } from '../../app/paths';
 import {
+  ALWAYS_ON_KINDS,
   NOTIFICATION_KINDS,
   notificationsApi,
   TEAM_SHARED_PREFERENCE,
@@ -47,12 +48,16 @@ type KindKey =
   | 'document_index_failed'
   | 'feedback_received'
   | 'provider_down'
+  | 'provider_model_without_tools'
   | 'evaluation_run_finished'
   | 'budget_warning'
   | 'api_key_expiring'
   | 'run_confirmation_wanted'
   | 'run_answer_wanted'
-  | 'run_finished';
+  | 'run_finished'
+  | 'user_restore_requested'
+  | 'user_restore_decided'
+  | 'user_restore_rule_changed';
 type Filter = 'all' | 'unread';
 
 const failure = (error: unknown) =>
@@ -300,6 +305,12 @@ function Preferences() {
                 <div key={kind} className={styles.prefsRow}>
                   <Switch
                     label={label}
+                    hint={
+                      ALWAYS_ON_KINDS.includes(kind)
+                        ? t('notifications.preferences.alwaysOn')
+                        : undefined
+                    }
+                    disabled={ALWAYS_ON_KINDS.includes(kind)}
                     checked={value[kind]}
                     onChange={(event) => setDraft({ ...value, [kind]: event.target.checked })}
                   />

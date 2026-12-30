@@ -111,6 +111,7 @@ class ModelOut(BaseModel):
     # What an admin set over the provider's own answer; None: nothing.
     vision_override: bool | None = None
     reasoning_override: bool | None = None
+    tools_override: bool | None = None
 
 
 ModelId = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -129,6 +130,7 @@ class ModelAdd(StrictModel):
     display_name: ModelName | None = None
     vision: bool | None = None
     reasoning: bool | None = None
+    tools: bool | None = None
 
 
 class ModelPatch(StrictModel):
@@ -137,6 +139,7 @@ class ModelPatch(StrictModel):
     display_name: ModelName | None = None
     vision: bool | None = None
     reasoning: bool | None = None
+    tools: bool | None = None
 
 
 def _model_out(model: catalog.Model) -> ModelOut:
@@ -150,6 +153,7 @@ def _model_out(model: catalog.Model) -> ModelOut:
         manual=model.manual,
         vision_override=model.vision_override,
         reasoning_override=model.reasoning_override,
+        tools_override=model.tools_override,
     )
 
 
@@ -452,12 +456,18 @@ async def add_model(provider_id: str, body: ModelAdd, ctx: Manager, db: DbSessio
         raise _model_exists()
     row.manual = True
     row.display_name, row.vision, row.reasoning = body.display_name, body.vision, body.reasoning
+    row.tools, row.tools_refused = body.tools, False
     _model_audit(
         db,
         ctx,
         AuditAction.PROVIDER_MODEL_ADDED,
         provider_id,
-        {"model": body.model_id, "vision": body.vision, "reasoning": body.reasoning},
+        {
+            "model": body.model_id,
+            "vision": body.vision,
+            "reasoning": body.reasoning,
+            "tools": body.tools,
+        },
     )
     try:
         await db.commit()
@@ -471,7 +481,8 @@ async def add_model(provider_id: str, body: ModelAdd, ctx: Manager, db: DbSessio
 async def update_model(
     provider_id: str, model_id: str, body: ModelPatch, ctx: Manager, db: DbSession
 ) -> ModelOut:
-    """Override what a model can do (``vision``, ``reasoning``), or rename it."""
+    """Override what a model can do (``vision``, ``reasoning``, ``tools``), or rename it.
+    Sending ``tools`` also forgets that the provider once refused them."""
     config = await _usable(db, provider_id)
     known = {m.info.id: m for m in await _models(config)}
     if model_id not in known:
@@ -487,7 +498,11 @@ async def update_model(
         if value != getattr(row, name):
             setattr(row, name, value)
             changed[name] = value
-    if not row.manual and (row.display_name, row.vision, row.reasoning) == (None, None, None):
+    if "tools" in body.model_fields_set and row.tools_refused:
+        row.tools_refused = False
+        changed["tools"] = body.tools
+    unset = (row.display_name, row.vision, row.reasoning, row.tools) == (None, None, None, None)
+    if not row.manual and unset and not row.tools_refused:
         if row in db.new:
             db.expunge(row)
         else:

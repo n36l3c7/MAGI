@@ -67,6 +67,9 @@ TEST_DATABASE_URL = _derive_test_url()
 # Everything that reads settings from now on (app, Alembic, CLI subprocesses) uses
 # the test database, never the development one.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL.render_as_string(hide_password=False)
+# The root .env only said which database to derive the test one from: what else a developer
+# set there must not change what the tests see (CI has no .env).
+Settings.model_config["env_file"] = None
 get_settings.cache_clear()
 
 from magi import db  # noqa: E402

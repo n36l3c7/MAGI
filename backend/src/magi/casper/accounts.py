@@ -1,8 +1,9 @@
 """Guards for account and role changes: no privilege escalation, no lock-out."""
 
+import uuid
 from collections.abc import Iterable, Mapping
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import permissions
@@ -51,23 +52,22 @@ def forbid_self(message: str) -> AuthServiceError:
     return AuthServiceError(403, INSUFFICIENT_PRIVILEGE, message)
 
 
-async def lock_managers(db: AsyncSession) -> dict[str, int]:
+async def lock_managers(db: AsyncSession, *also: uuid.UUID) -> dict[str, int]:
     """Lock the active users who can manage users or roles, serializing changes that
-    affect them. Returns how many hold each guarded permission before the change."""
+    affect them. Returns how many hold each guarded permission before the change. The
+    accounts ``also`` are locked too, in the same order."""
+    manages = or_(*(Role.permissions.contains([p]) for p, _, _ in GUARDED_PERMISSIONS))
     stmt = (
-        select(User.id, Role.permissions)
+        select(User.id, User.is_active, Role.permissions)
         .join(Role, Role.id == User.role_id)
-        .where(
-            User.is_active.is_(True),
-            or_(*(Role.permissions.contains([p]) for p, _, _ in GUARDED_PERMISSIONS)),
-        )
+        .where(or_(and_(User.is_active.is_(True), manages), User.id.in_(also)))
         .order_by(User.id)  # a stable lock order avoids deadlocks between managers
         # Not against foreign keys: an audit event of a manager waits for nobody.
         .with_for_update(of=User, key_share=True)
     )
     rows = (await db.execute(stmt)).all()
     return {
-        permission: sum(1 for _, held in rows if permission in (held or ()))
+        permission: sum(1 for _, active, held in rows if active and permission in (held or ()))
         for permission, _, _ in GUARDED_PERMISSIONS
     }
 

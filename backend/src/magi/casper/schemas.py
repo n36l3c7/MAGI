@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -15,6 +16,7 @@ from pydantic import (
     model_validator,
 )
 
+from magi.balthasar.types import ReasoningLevel
 from magi.casper import permissions as permission_catalogue
 from magi.casper.models import LoginState
 from magi.casper.security import PASSWORD_MAX_LENGTH
@@ -224,7 +226,19 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class UserCreate(StrictModel):
+class IdentityConfirmation(StrictModel):
+    """Who is signed in proves it again: a TOTP code when MFA applies to them, their
+    current password otherwise."""
+
+    mfa_code: Annotated[str, StringConstraints(max_length=32)] | None = None
+    current_password: Annotated[str, StringConstraints(max_length=PASSWORD_MAX_LENGTH)] | None = (
+        None
+    )
+
+
+class UserCreate(IdentityConfirmation):
+    """The proof of identity is asked for when the role holds ``users.manage``."""
+
     username: Username
     display_name: DisplayName
     email: Email | None = None
@@ -277,7 +291,10 @@ class BootstrapCreated(BaseModel):
     username: str
 
 
-class UserUpdate(StrictModel):
+class UserUpdate(IdentityConfirmation):
+    """The proof of identity is asked for when ``role_id`` makes the user hold
+    ``users.manage``."""
+
     display_name: DisplayName | None = None
     email: Email | None = None
     role_id: uuid.UUID | None = None
@@ -291,7 +308,9 @@ class UserUpdate(StrictModel):
         return self
 
 
-class PasswordResetRequest(StrictModel):
+class PasswordResetRequest(IdentityConfirmation):
+    """The proof of identity is asked for over a user who holds ``users.manage``."""
+
     password: Password
 
 
@@ -334,7 +353,9 @@ class RoleBriefOut(BaseModel):
     is_system: bool
 
 
-class RoleCreate(StrictModel):
+class RoleCreate(IdentityConfirmation):
+    """The proof of identity is asked for when the role holds ``users.manage``."""
+
     name: RoleName
     description: RoleDescription = ""
     mfa_required: bool = False
@@ -343,7 +364,9 @@ class RoleCreate(StrictModel):
     _validate_permissions = field_validator("permissions")(_check_permissions)
 
 
-class RoleUpdate(StrictModel):
+class RoleUpdate(IdentityConfirmation):
+    """The proof of identity is asked for when the role gains ``users.manage``."""
+
     name: RoleName | None = None
     description: RoleDescription | None = None
     mfa_required: bool | None = None
@@ -356,7 +379,7 @@ class RoleUpdate(StrictModel):
 
     @model_validator(mode="after")
     def _no_null_fields(self) -> Self:
-        for name in self.model_fields_set:
+        for name in self.model_fields_set - IdentityConfirmation.model_fields.keys():
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
         return self
@@ -379,7 +402,9 @@ ModelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 
 AnswerLanguage = Literal["auto", "it", "en"]
-ReasoningMode = Literal["off", "on"]
+ReasoningMode = ReasoningLevel
+# ``on`` was the only level there was: it is still accepted, and means ``high``.
+ReasoningInput = Annotated[ReasoningLevel, BeforeValidator(lambda v: "high" if v == "on" else v)]
 
 LABEL_NAME_MAX = 50
 LabelName = Annotated[
@@ -440,7 +465,7 @@ class ChatSessionCreate(StrictModel):
     # instance setting.
     answer_language: AnswerLanguage | None = None
     # Ask the model to reason before it answers; only for a model that can.
-    reasoning: ReasoningMode | None = None
+    reasoning: ReasoningInput | None = None
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
@@ -466,7 +491,7 @@ class ChatSessionUpdate(StrictModel):
     suggestions_enabled: bool | None = None
     # Null: back to each asker's preference, then the instance setting.
     answer_language: AnswerLanguage | None = None
-    reasoning: ReasoningMode | None = None
+    reasoning: ReasoningInput | None = None
     # Answers may go on by themselves for more steps. Needs ``sessions.autonomy``.
     autonomy: bool | None = None
     # The steps of an autonomous answer here. Null: the instance's values. Needs
@@ -847,16 +872,6 @@ class ApiKeyCreate(StrictModel):
     )
 
 
-class IdentityConfirmation(StrictModel):
-    """Who is signed in proves it again: a TOTP code when MFA applies to them, their
-    current password otherwise."""
-
-    mfa_code: Annotated[str, StringConstraints(max_length=32)] | None = None
-    current_password: Annotated[str, StringConstraints(max_length=PASSWORD_MAX_LENGTH)] | None = (
-        None
-    )
-
-
 class DeletionPreviewOut(BaseModel):
     """What stays (shared with the team, shown as written by a deleted user) and which
     accesses end. Personal documents, private sessions and private notes go too: how many
@@ -900,6 +915,49 @@ class UserDeletionOut(BaseModel):
     # What restoring or purging asks the caller for, as in ``DeletionPreviewOut``.
     mfa_required: bool
     password_required: bool
+    # A restore waits for another person (``user_restore_second_approver``).
+    restore_needs_approval: bool
+    # Somebody else could approve: besides who asked, or the caller when nobody did yet.
+    # This and the next two are null when the user's role holds more than the caller's.
+    second_approver_available: bool | None
+    restore_request: "RestoreRequestOut | None"
+    # The last request was rejected.
+    restore_rejection: "RestoreRejectionOut | None"
+
+
+class RestoreRequestOut(BaseModel):
+    """A request to restore a deleted user, waiting for another person."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    # What the account gets back. The role is null when it was deleted meanwhile.
+    username: str
+    role_id: uuid.UUID | None
+    role_name: str | None
+    requested_by_name: str
+    requested_at: datetime
+    expires_at: datetime
+    # The caller made it, and may withdraw it; or may approve or reject it.
+    mine: bool
+    may_decide: bool
+
+
+class RestoreRejectionOut(BaseModel):
+    rejected_by_name: str | None
+    rejected_at: datetime
+    reason: str
+
+
+class RestoreRequestedOut(BaseModel):
+    request: RestoreRequestOut
+    # False: nobody can approve it as things are.
+    second_approver_available: bool
+
+
+class UserRestoredOut(BaseModel):
+    user: UserOut
+    # Shown this once, to who restored the account; it must be changed at the first login.
+    temporary_password: str
 
 
 class RetainedItemOut(BaseModel):
@@ -919,12 +977,24 @@ class RetainedItemOut(BaseModel):
 
 
 class UserRestoreRequest(IdentityConfirmation):
-    # Temporary: the user must change it at first login. Nothing of the old credentials
-    # comes back.
-    password: Password
+    """No password: the server makes a temporary one when the account is restored."""
+
     # Omitted: the one the user had.
     username: Username | None = None
     role_id: uuid.UUID | None = None
+
+
+class RestoreApproval(IdentityConfirmation):
+    # The request the caller was shown: a later one may ask for another name or role.
+    request_id: uuid.UUID
+
+
+class RestoreRejection(RestoreApproval):
+    reason: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, max_length=500),
+        AfterValidator(no_nul),
+    ] = ""
 
 
 class ApiKeyOut(BaseModel):

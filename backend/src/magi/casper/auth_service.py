@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, security
@@ -563,6 +563,29 @@ async def confirm_identity(
         raise AuthServiceError(401, "not_authenticated", "Not authenticated")
     if with_code or user.mfa_enabled:
         await require_fresh_totp(db, user, mfa_code, now)
+
+
+async def settle(db: AsyncSession, user: User, exc: AuthServiceError) -> None:
+    """End the transaction of a request that failed after ``confirm_identity``: nothing is
+    kept unless the error says so, but a code the signed-in ``user`` gave stays used."""
+    if exc.persist:
+        await db.commit()
+        return
+    user_id, step = user.id, user.totp_last_step
+    await db.rollback()
+    if step is None:
+        return
+    await db.execute(
+        update(User)
+        .where(
+            User.id == user_id,
+            User.totp_secret_encrypted.is_not(None),
+            or_(User.totp_last_step.is_(None), User.totp_last_step < step),
+        )
+        .values(totp_last_step=step)
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
 
 
 async def complete_mfa_login(

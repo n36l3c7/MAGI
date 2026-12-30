@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { useMe } from '../../api/auth';
 import { sessionsApi } from '../../api/resources';
-import type { SessionTemplate } from '../../api/types';
+import type { SessionTemplate, ReasoningMode } from '../../api/types';
 import { TemplateChooser } from '../templates/TemplateChooser';
 import {
   AtFieldMark,
@@ -54,7 +54,7 @@ export function NewSessionPage() {
   const defaultKnowledge = useMe()?.model_knowledge_default ?? true;
   const [knowledge, setKnowledge] = useState<boolean | null>(null);
   const [language, setLanguage] = useState<LanguageChoice>(null);
-  const [reasoning, setReasoning] = useState(false);
+  const [reasoning, setReasoning] = useState<ReasoningMode>('off');
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const models = useProviderModels(providerId || null);
@@ -108,7 +108,7 @@ export function NewSessionPage() {
         ...(knowledge === null ? {} : { model_knowledge: knowledge }),
         ...(template ? { template_id: template.id } : {}),
         ...(language === null ? {} : { answer_language: language }),
-        ...(reasoning && canReason ? { reasoning: 'on' as const } : {}),
+        ...(reasoning !== 'off' && canReason ? { reasoning } : {}),
       });
       // A failed selection must not lose the session: report it and carry on.
       let selectionFailed = false;

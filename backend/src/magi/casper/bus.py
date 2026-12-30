@@ -7,13 +7,16 @@ applies the rights of every receiver, exactly as for its own changes.
 
 Nothing depends on a message arriving. A lost connection is opened again and followed by a
 full resync, a full queue is replaced by one, and streams keep checking on their
-heartbeat. A process that is not started (``start``) neither sends nor receives: one
-process alone needs none of this.
+heartbeat. And as a floor, every
+``REFRESH_SECONDS`` the caches kept by a process are dropped whatever arrived. A process
+that is not started (``start``) neither sends nor receives: one process alone needs none
+of this.
 """
 
 import asyncio
 import json
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -32,8 +35,10 @@ log = logging.getLogger(__name__)
 
 CHANNEL = "magi_live"
 RESYNC = "resync"
+REFRESH = "refresh"
 QUEUE_LIMIT = 10_000
 BEAT_SECONDS = 10.0
+REFRESH_SECONDS = 60.0
 # A process not seen for this long is gone.
 FRESH_SECONDS = 45
 RECONNECT_SECONDS = (0.5, 1.0, 2.0, 5.0)
@@ -120,15 +125,24 @@ class Bus:
             kind, data = await self._in.get()
             try:
                 if kind == RESYNC:
-                    for hook in self.resync_hooks:
-                        await hook()
+                    await self._reload_caches()
                     await self.on_resync()
+                elif kind == REFRESH:
+                    await self._reload_caches()
                 elif kind in self.handlers:
                     await self.handlers[kind](kind, data)
                 else:
                     await self.on_message(kind, data)
             except Exception as exc:
                 log.warning("Message %s could not be handled: %s", kind, type(exc).__name__)
+
+    async def _reload_caches(self) -> None:
+        """Every hook runs: one that fails leaves the others their turn."""
+        for hook in self.resync_hooks:
+            try:
+                await hook()
+            except Exception as exc:
+                log.warning("A cache could not be reloaded: %s", type(exc).__name__)
 
     async def _listener(self) -> None:
         attempt = 0
@@ -199,8 +213,12 @@ class Bus:
             log.warning("Processes that are gone could not be recorded: %s", type(exc).__name__)
 
     async def _beat(self) -> None:
+        refreshed = time.monotonic()
         while True:
             await asyncio.sleep(BEAT_SECONDS)
+            if time.monotonic() - refreshed >= REFRESH_SECONDS:
+                refreshed = time.monotonic()
+                self._queue_in(REFRESH, {})
             try:
                 if await self.register():
                     self._queue_in(RESYNC, {})

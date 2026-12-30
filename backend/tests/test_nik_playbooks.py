@@ -373,7 +373,9 @@ async def test_autonomy_is_given_by_the_integration_alone(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Not by a permission of the service user, which their key does not carry."""
-    monkeypatch.setattr(get_settings(), "tool_steps_default", 10)
+    # The two limits only have to differ: few steps, so that no run outlasts the wait.
+    monkeypatch.setattr(get_settings(), "tool_steps_manual", 2)
+    monkeypatch.setattr(get_settings(), "tool_steps_default", 4)
     await grant(scene, "sessions.autonomy")
     await ok(await scene.boss.patch(NIK, json={"allow_autonomy": False}))
     scene.fake.script = lambda r: (

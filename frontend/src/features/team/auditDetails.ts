@@ -4,6 +4,7 @@ import { dictionary } from '../../i18n';
 const REASONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   'api_key.revoked': dictionary.team.audit.revocationReasons,
   'attachment.unsent_removed': dictionary.team.audit.unsentRemovalReasons,
+  'user.restore_voided': dictionary.team.audit.restoreVoidReasons,
   'tool_approval.revoked': dictionary.team.audit.approvalRevocationReasons,
 };
 

@@ -47,7 +47,7 @@ def test_0022_down_and_up_again(test_database: URL) -> None:
         assert NEW <= set(tables(url))
         assert run(url, GROUNDING) == [("none",)]
         sessions = run(url, "SELECT reasoning, answer_language FROM sessions WHERE title='mig22'")
-        assert sessions == [(False, None)]
+        assert sessions == [("off", None)]
         users = run(url, "SELECT personal_instructions FROM users WHERE username = 'mig22'")
         assert users == [("",)]
     finally:
