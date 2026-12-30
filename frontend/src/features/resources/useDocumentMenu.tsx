@@ -15,7 +15,14 @@ import { TrashDialog } from './TrashDialog';
  * The context menu of a document row, with the same actions the page offers and under the
  * same permission checks. `trash` asks for confirmation. Render `node` once.
  */
-export function useDocumentMenu() {
+export function useDocumentMenu({
+  bulk,
+  onTrashed,
+}: {
+  /** The rows for a document that is part of a selection; null when it is not. */
+  bulk?: (doc: DocumentSummary) => readonly MenuItem[] | null;
+  onTrashed?: (doc: DocumentSummary) => void;
+} = {}) {
   const { has } = usePermissions();
   const navigate = useNavigate();
   const menu = useContextMenu<DocumentSummary>();
@@ -79,8 +86,18 @@ export function useDocumentMenu() {
 
   const node: ReactNode = (
     <>
-      <ContextMenu menu={menu} label={t('resources.menu.document')} items={items} />
-      {trashing ? <TrashDialog doc={trashing} onClose={() => setTrashing(null)} /> : null}
+      <ContextMenu
+        menu={menu}
+        label={t('resources.menu.document')}
+        items={(doc) => bulk?.(doc) ?? items(doc)}
+      />
+      {trashing ? (
+        <TrashDialog
+          doc={trashing}
+          onClose={() => setTrashing(null)}
+          onTrashed={() => onTrashed?.(trashing)}
+        />
+      ) : null}
       {moving ? (
         <MoveDialog
           collectionId={moving.collection_id}

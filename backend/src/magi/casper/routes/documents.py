@@ -5,6 +5,7 @@ another user answers 404 everywhere, for every role. Gates are the minimal permi
 the finer rules (own vs shared, sharing) are checked against the loaded document.
 """
 
+import logging
 import re
 import uuid
 from collections.abc import Callable
@@ -12,10 +13,22 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal, Protocol
 
 import anyio.to_thread
-from fastapi import APIRouter, Depends, File, Form, Path, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 from sqlalchemy import Select, any_, case, func, literal, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -25,8 +38,12 @@ from magi.casper import audit, instance_settings, live, permissions, share_reque
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import (
     AuthContext,
+    ClockDep,
     DbSession,
     api_error,
+    current_login,
+    current_self_service,
+    current_user,
     hold_account,
     require,
     require_any,
@@ -44,22 +61,22 @@ from magi.melchior.models import (
     DocumentKind,
     DocumentVersion,
     DocumentVisibility,
+    Folder,
     ShareRequest,
     ShareRequestStatus,
     Tlp,
 )
 
 router = APIRouter(prefix="/documents", tags=["documents"])
+logger = logging.getLogger(__name__)
 
 Reader = Annotated[
     AuthContext,
     Depends(require_any(permissions.DOCUMENTS_READ_SHARED, permissions.DOCUMENTS_WRITE_OWN)),
 ]
 Creator = Annotated[AuthContext, Depends(require(permissions.DOCUMENTS_WRITE_OWN))]
-Editor = Annotated[
-    AuthContext,
-    Depends(require_any(permissions.DOCUMENTS_WRITE_OWN, permissions.DOCUMENTS_EDIT_SHARED)),
-]
+_require_editor = require_any(permissions.DOCUMENTS_WRITE_OWN, permissions.DOCUMENTS_EDIT_SHARED)
+Editor = Annotated[AuthContext, Depends(_require_editor)]
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 DocTypeName = Literal["manual", "runbook", "technology", "incident_report", "research", "other"]
@@ -275,6 +292,91 @@ class ContentBody(StrictModel):
     note: Note | None = None
 
     _content = field_validator("content")(_no_nul)
+
+
+BULK_MAX_IDS = 200
+
+
+class _Bulk(StrictModel):
+    ids: Annotated[list[uuid.UUID], Field(min_length=1, max_length=BULK_MAX_IDS)]
+
+    @field_validator("ids")
+    @classmethod
+    def _unique(cls, value: list[uuid.UUID]) -> list[uuid.UUID]:
+        if len(set(value)) != len(value):
+            raise ValueError("ids must be unique")
+        return value
+
+
+class BulkMove(_Bulk):
+    action: Literal["move"]
+    collection_id: uuid.UUID | None = None
+    # Null: the top of the collection, as in ``DocumentPatch``.
+    folder_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _destination(self) -> "BulkMove":
+        if not self.model_fields_set & {"collection_id", "folder_id"}:
+            raise ValueError("collection_id or folder_id is required")
+        if "collection_id" in self.model_fields_set and self.collection_id is None:
+            raise ValueError("collection_id cannot be null")
+        return self
+
+
+class BulkTag(_Bulk):
+    action: Literal["tag"]
+    add: list[str] = Field(default_factory=list)
+    remove: list[str] = Field(default_factory=list)
+
+    @field_validator("add", "remove")
+    @classmethod
+    def _tags(cls, value: list[str]) -> list[str]:
+        return _tags_or_422(value)
+
+    @model_validator(mode="after")
+    def _something(self) -> "BulkTag":
+        if not (self.add or self.remove):
+            raise ValueError("add or remove is required")
+        return self
+
+
+class BulkSetTlp(_Bulk):
+    action: Literal["set_tlp"]
+    tlp: TlpName
+
+
+class BulkSetVisibility(_Bulk):
+    action: Literal["set_visibility"]
+    visibility: VisibilityName
+
+
+class BulkDelete(_Bulk):
+    action: Literal["delete"]
+
+
+class BulkRestore(_Bulk):
+    action: Literal["restore"]
+
+
+BulkBody = Annotated[
+    BulkMove | BulkTag | BulkSetTlp | BulkSetVisibility | BulkDelete | BulkRestore,
+    Field(discriminator="action"),
+]
+
+
+class BulkResult(BaseModel):
+    id: uuid.UUID
+    status: Literal["done", "unchanged", "refused", "not_found"]
+    # Only for ``refused`` and ``not_found``.
+    code: str | None = None
+    message: str | None = None
+
+
+class BulkOut(BaseModel):
+    results: list[BulkResult]
+    done: int
+    # Refused or not found.
+    failed: int
 
 
 # --- helpers -------------------------------------------------------------------------
@@ -909,6 +1011,134 @@ async def review_counts(
     return ReviewCountsOut(due=due, overdue=overdue, none=none)
 
 
+# --- many documents ------------------------------------------------------------------
+
+
+async def _check_destination(db: DbSession, body: BulkMove) -> None:
+    """422, before anything changes, when the destination does not exist. What depends on
+    the document (archived collection, providers, folder of its collection) is checked
+    for each one, by the rules of a single change."""
+    try:
+        if body.collection_id is not None:
+            await service.get_collection(db, body.collection_id)
+            if body.folder_id is not None:
+                await folders.get_folder(db, body.folder_id, body.collection_id)
+        elif body.folder_id is not None:
+            found = await db.execute(select(Folder.id).where(Folder.id == body.folder_id))
+            if found.scalar_one_or_none() is None:
+                raise service.MelchiorError(422, "folder_not_found", "The folder does not exist")
+    except service.MelchiorError as exc:
+        raise _service_error(exc) from None
+
+
+def _tag_patch(doc: Document, body: BulkTag) -> DocumentPatch:
+    kept = [t for t in doc.tags if t not in body.remove or t in body.add]
+    try:
+        tags = service.normalize_tags([*kept, *body.add])
+    except service.MelchiorError as exc:
+        raise _service_error(exc) from None
+    return DocumentPatch.model_construct(_fields_set={"tags"}, tags=tags)
+
+
+async def _apply_bulk(db: DbSession, ctx: AuthContext, body: _Bulk, doc_id: uuid.UUID) -> bool:
+    """One document, exactly as its own route would handle it. True if it changed."""
+    if isinstance(body, BulkRestore):
+        await _restore(db, ctx, await _load_deleted(db, ctx, doc_id))
+        return True
+    doc = await _load_for_edit(db, ctx, doc_id)
+    if isinstance(body, BulkDelete):
+        await _delete(db, ctx, doc)
+        return True
+    if isinstance(body, BulkTag):
+        patch = _tag_patch(doc, body)
+    else:
+        sent = body.model_fields_set - {"ids", "action"}
+        patch = DocumentPatch.model_validate(body.model_dump(include=sent))
+    return await _patch(db, ctx, doc, patch)
+
+
+async def _bulk_item(db: DbSession, ctx: AuthContext, body: _Bulk, doc_id: uuid.UUID) -> BulkResult:
+    """One document in a transaction of its own, committed here."""
+    result = BulkResult(id=doc_id, status="unchanged")
+    savepoint = await db.begin_nested()
+    try:
+        changed = await _apply_bulk(db, ctx, body, doc_id)
+        await savepoint.commit()
+        if changed:
+            result.status = "done"
+    except HTTPException as exc:
+        await savepoint.rollback()
+        detail: Any = exc.detail
+        result.status = "not_found" if detail["code"] == "document_not_found" else "refused"
+        result.code, result.message = detail["code"], detail["message"]
+    except SQLAlchemyError:
+        logger.exception("Bulk change failed on one document")
+        await savepoint.rollback()
+        result.status = "refused"
+        result.code, result.message = "update_failed", "The document could not be changed"
+    await db.commit()
+    return result
+
+
+async def _caller_again(request: Request, db: DbSession, clock: ClockDep) -> AuthContext:
+    """The caller of an ``Editor`` request, authenticated and authorized anew by the steps
+    of its dependency: a long request must not go on with what was true when it began."""
+    ctx = await current_login(request, db, clock)
+    return await _require_editor(await current_user(await current_self_service(ctx)))
+
+
+@router.post("/bulk", response_model_exclude_none=True)
+async def bulk_documents(
+    body: BulkBody, request: Request, ctx: Editor, db: DbSession, clock: ClockDep
+) -> BulkOut:
+    """One action on several documents. Each is handled as its single route would, in its
+    own transaction: one that fails is left untouched and the others go on. A document the
+    caller cannot see is ``not_found``, like one that does not exist. The caller is checked
+    again before each one: what they may no longer do is ``refused``."""
+    await hold_account(db, ctx)
+    if isinstance(body, BulkMove):
+        await _check_destination(db, body)
+    await db.commit()
+    # Every audit event of this request carries it.
+    db.info[audit.BULK_ID_INFO] = str(uuid.uuid4())
+    results: list[BulkResult] = []
+    try:
+        for doc_id in body.ids:
+            # Nothing read for an earlier document, the caller included, is reused: it
+            # may have changed since.
+            db.expunge_all()
+            try:
+                # Outside the savepoint: these may commit, or end the caller's rights.
+                ctx = await _caller_again(request, db, clock)
+                await hold_account(db, ctx)
+            except HTTPException as exc:
+                await db.rollback()
+                refusal: Any = exc.detail
+                results += [
+                    BulkResult(
+                        id=left,
+                        status="refused",
+                        code=refusal["code"],
+                        message=refusal["message"],
+                    )
+                    for left in body.ids[len(results) :]
+                ]
+                break
+            results.append(await _bulk_item(db, ctx, body, doc_id))
+    finally:
+        # Who may read a running answer built from these documents may have changed. The
+        # same actions as their single routes, once: the check is not per document.
+        if not isinstance(body, BulkDelete | BulkRestore) and any(
+            r.status == "done" for r in results
+        ):
+            live.hub.recheck_answers()
+    return BulkOut(
+        results=results,
+        done=sum(r.status == "done" for r in results),
+        failed=sum(r.status in ("refused", "not_found") for r in results),
+    )
+
+
 # --- one document --------------------------------------------------------------------
 
 
@@ -929,6 +1159,17 @@ async def update_document(
     doc_id: uuid.UUID, body: DocumentPatch, ctx: Editor, db: DbSession
 ) -> DocumentOut:
     doc = await _load_for_edit(db, ctx, doc_id)
+    changed = await _patch(db, ctx, doc, body)
+    await db.commit()
+    if changed:
+        # Who may read a running answer built from this document may have changed.
+        live.hub.recheck_answers()
+    return await document_out(db, ctx, doc.id)
+
+
+async def _patch(db: DbSession, ctx: AuthContext, doc: Document, body: DocumentPatch) -> bool:
+    """``PATCH`` on a document loaded for editing, without the commit. True if anything
+    changed."""
     fields = body.model_fields_set
     changed: list[str] = []
 
@@ -1049,16 +1290,18 @@ async def update_document(
             at=ctx.now,
             personal=_personal(doc),
         )
-    await db.commit()
-    if changed or visibility_changed:
-        # Who may read a running answer built from this document may have changed.
-        live.hub.recheck_answers()
-    return await document_out(db, ctx, doc.id)
+    return bool(changed) or visibility_changed
 
 
 @router.delete("/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Response:
     doc = await _load_for_edit(db, ctx, doc_id)
+    await _delete(db, ctx, doc)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _delete(db: DbSession, ctx: AuthContext, doc: Document) -> None:
     await share_requests.close_pending(db, ctx, doc)
     doc.deleted_at = ctx.now
     doc.deleted_by = ctx.user.id
@@ -1071,14 +1314,20 @@ async def delete_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Resp
         at=ctx.now,
         personal=_personal(doc),
     )
-    await db.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{doc_id}/restore")
 async def restore_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> DocumentOut:
     """Undo a soft delete: the author (with ``documents.write_own``), or a holder of
     ``documents.edit_shared`` for a shared document. Others get 404."""
+    doc = await _load_deleted(db, ctx, doc_id)
+    await _restore(db, ctx, doc)
+    await db.commit()
+    return await document_out(db, ctx, doc.id)
+
+
+async def _load_deleted(db: DbSession, ctx: AuthContext, doc_id: uuid.UUID) -> Document:
+    """A soft-deleted document the caller may restore, locked."""
     edit_shared = ctx.has(permissions.DOCUMENTS_EDIT_SHARED)
     await hold_account(db, ctx)
     doc = (
@@ -1094,6 +1343,10 @@ async def restore_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Doc
     shared = doc.visibility == DocumentVisibility.SHARED.value and edit_shared
     if not (own or shared):
         raise _denied()
+    return doc
+
+
+async def _restore(db: DbSession, ctx: AuthContext, doc: Document) -> None:
     doc.deleted_at = None
     doc.deleted_by = None
     audit.record(
@@ -1105,8 +1358,6 @@ async def restore_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Doc
         at=ctx.now,
         personal=_personal(doc),
     )
-    await db.commit()
-    return await document_out(db, ctx, doc.id)
 
 
 @router.put("/{doc_id}/content")

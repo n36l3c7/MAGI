@@ -60,6 +60,9 @@ def normalize_tags(tags: Iterable[str]) -> list[str]:
         if cleaned:
             seen.setdefault(cleaned, None)
     result = list(seen)
+    # PostgreSQL text cannot hold it.
+    if any("\x00" in t for t in result):
+        raise MelchiorError(422, "invalid_tags", "NUL characters are not allowed")
     if len(result) > MAX_TAGS or any(len(t) > MAX_TAG_LENGTH for t in result):
         raise MelchiorError(
             422, "invalid_tags", f"At most {MAX_TAGS} tags of {MAX_TAG_LENGTH} characters"
