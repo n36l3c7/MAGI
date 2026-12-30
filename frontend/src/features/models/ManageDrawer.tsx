@@ -17,6 +17,8 @@ export function ManageDrawer({ provider, onClose }: { provider: Provider; onClos
   const accepts = (name: string) => provider.setting_keys?.includes(name) ?? false;
   return (
     <Drawer
+      id="provider"
+      size="simple"
       open
       onClose={onClose}
       title={t('models.manage.title', { name: provider.display_name })}

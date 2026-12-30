@@ -43,10 +43,11 @@
   position: fixed;
   z-index: var(--z-drawer);
   bottom: var(--panel-bottom, 1rem);
-  left: max(8px, min(var(--panel-left, 1rem), calc(100vw - 24.5rem)));
+  --panel-width: min(clamp(420px, 32vw, 560px), calc(100vw - 16px));
+  left: max(8px, min(var(--panel-left, 1rem), calc(100vw - var(--panel-width) - 8px)));
   display: flex;
   flex-direction: column;
-  width: min(24rem, calc(100vw - 16px));
+  width: var(--panel-width);
   max-height: min(34rem, calc(100dvh - 16px));
   border: 1px solid var(--color-line-strong);
   border-top: 2px solid var(--color-orange);

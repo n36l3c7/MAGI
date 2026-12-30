@@ -25,7 +25,9 @@ export type IconName =
   | 'list'
   | 'quote'
   | 'pin'
-  | 'bell';
+  | 'bell'
+  | 'expand'
+  | 'restore';
 
 const PATHS: Record<IconName, string> = {
   sessions: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
@@ -54,6 +56,8 @@ const PATHS: Record<IconName, string> = {
   paperclip:
     'M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.700 4.700l-8.400 8.400a1.700 1.700 0 0 1-2.400-2.400L14.500 7',
   pin: 'M9 3h6l-1 6 4 4H6l4-4zM12 13v8',
+  expand: 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
+  restore: 'M19 11h-6V5M13 11l7-7M5 13h6v6M11 13l-7 7',
   bell: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21h4',
 };
 

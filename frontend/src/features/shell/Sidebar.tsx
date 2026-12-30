@@ -14,6 +14,8 @@ import {
   useCommandPalette,
   useShortcutsHelp,
 } from '../../components';
+import { ResizeHandle } from '../../components/ResizeHandle';
+import { useResizableWidth, type ResizableOptions } from '../../components/useResizableWidth';
 import { cx } from '../../components/cx';
 import { t } from '../../i18n';
 import styles from './Sidebar.module.css';
@@ -29,6 +31,17 @@ interface SidebarProps {
   drawer?: { open: boolean; onClose: () => void };
 }
 
+/** `--sidebar-width` in pixels. */
+const DEFAULT_WIDTH = 248;
+
+const RESIZING: ResizableOptions = {
+  storageKey: 'magi.sidebar.width',
+  min: 220,
+  max: () => 420,
+  fallback: () => DEFAULT_WIDTH,
+  wide: () => 420,
+};
+
 export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
   const me = useMe();
   const slotTarget = useSidebarSlotTarget();
@@ -37,6 +50,8 @@ export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
   const onNavigate = drawer?.onClose;
 
   const asideRef = useRef<HTMLElement>(null);
+  const resizable = useResizableWidth(RESIZING);
+  const resizes = !drawer && !collapsed;
   const drawerOpen = drawer?.open ?? false;
   const closeDrawer = drawer?.onClose;
   useEffect(() => {
@@ -61,6 +76,7 @@ export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
         drawer?.open && styles.drawerOpen,
       )}
       inert={drawer && !drawer.open ? true : undefined}
+      style={resizes && resizable.custom ? { width: resizable.width } : undefined}
     >
       <div className={styles.head}>
         <Link to={paths.home} className={styles.brand} aria-label="MAGI" onClick={onNavigate}>
@@ -143,6 +159,14 @@ export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
 
       <SystemPlates collapsed={collapsed} onNavigate={onNavigate} />
       <UserMenu collapsed={collapsed} />
+      {resizes ? (
+        <ResizeHandle
+          edge="right"
+          label={t('shell.resize.sidebar')}
+          resizable={resizable}
+          targetRef={asideRef}
+        />
+      ) : null}
     </aside>
   );
 }
