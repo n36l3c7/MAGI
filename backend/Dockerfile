@@ -33,6 +33,7 @@ ENV PATH="/app/.venv/bin:$PATH" MAGI_DATA_DIR=/data MAGI_MODEL_CACHE_DIR=/data/m
 
 EXPOSE 8000
 # Live event streams never end on their own: bound the wait for open connections, then
-# the application shutdown stops running answers and closes the streams.
+# the application shutdown leaves running answers to be resumed and closes the streams, in
+# another 10 s (STOP_WAIT_SECONDS). stop_grace_period in compose.yaml covers both.
 CMD ["uvicorn", "magi.main:app", "--host", "0.0.0.0", "--port", "8000", \
      "--timeout-graceful-shutdown", "10"]

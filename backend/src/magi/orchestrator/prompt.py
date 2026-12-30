@@ -43,6 +43,12 @@ import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
+# What the model is told of a write that may have happened.
+UNKNOWN_EFFECT = (
+    "Whether the call had its effect is not known. Do not make it again: say so in the answer, "
+    "and ask people to check."
+)
+
 PROMPT_VERSION = "10"
 
 BLOCK_TAG = "reference_material"

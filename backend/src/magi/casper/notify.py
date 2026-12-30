@@ -73,10 +73,32 @@ MAX_PER_USER = 500
 ReviewStage = Literal["soon", "due"]
 KINDS: tuple[str, ...] = tuple(k.value for k in NotificationKind)
 
+# The kinds that can also be sent by e-mail, to who switched that on.
+MAILABLE: frozenset[NotificationKind] = frozenset(
+    {
+        NotificationKind.RUN_CONFIRMATION_WANTED,
+        NotificationKind.RUN_ANSWER_WANTED,
+        NotificationKind.SESSION_INVITED,
+        NotificationKind.API_KEY_EXPIRING,
+        NotificationKind.DOCUMENT_REVIEW_DUE,
+        NotificationKind.SHARE_REQUEST_CREATED,
+        NotificationKind.PROVIDER_DOWN,
+        NotificationKind.BUDGET_WARNING,
+    }
+)
+
 _TARGETS = ("session_id", "message_id", "document_id", "run_id", "provider_id")
 
 
 # --- emitting ------------------------------------------------------------------------
+
+
+async def mail_queue(db: AsyncSession, kind: str, rows: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
+    """Queue the e-mails of new notifications (``rows``: user id, notification id)."""
+    # Imported here: the queue renders notifications with this module.
+    from magi.casper import mail_outbox
+
+    await mail_outbox.add_alerts(db, kind, rows)
 
 
 def _holders(permission: str) -> ColumnElement[bool]:
@@ -172,6 +194,8 @@ async def _emit(
     ]
     notification_stream.note(db, "created", rows)
     added = [user_id for user_id, _ in rows]
+    if added and kind in MAILABLE:
+        await mail_queue(db, kind.value, rows)
     if added:
         await _trim(db, added)
     return added

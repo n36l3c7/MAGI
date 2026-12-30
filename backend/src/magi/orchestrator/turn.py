@@ -21,6 +21,12 @@ whatever the outcome (complete, error or cancelled). The answer's provenance clo
 soon as the context is assembled, before the provider is called: whatever text the row
 ever holds, even after a crash, is covered by it. The sink then learns the assembled
 context, so it can decide who may read the answer before any text.
+
+An answer survives the process that writes it: each step is saved with what the next one is
+built from (``checkpoint``). When the process stops cleanly the answer is left as it is
+(``suspended``) and another process goes on from the last finished step (``Turn.resumed``),
+with the same limits and every check made again. A step that had not ended keeps its row, as
+interrupted, and is made again under the next number.
 """
 
 import logging
@@ -33,7 +39,7 @@ from typing import Any, Protocol
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.balthasar import catalog, costs
+from magi.balthasar import at_field, catalog, costs
 from magi.balthasar.at_field import ATFieldViolation
 from magi.balthasar.dispatch import dispatch
 from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
@@ -58,6 +64,7 @@ from magi.casper.models import Grounding, MessageStatus, RunLimit, User
 from magi.db import get_sessionmaker
 from magi.orchestrator import (
     attachments,
+    checkpoint,
     pipeline,
     prompt,
     queries,
@@ -67,6 +74,7 @@ from magi.orchestrator import (
     tool_provenance,
     tool_runner,
 )
+from magi.orchestrator.checkpoint import message_tokens as _tokens
 from magi.orchestrator.context import FileStatus
 from magi.orchestrator.grounding import grounding_of
 from magi.orchestrator.history import estimate_tokens
@@ -128,6 +136,15 @@ class Turn:
     heartbeat_seconds: float
     # Set once the answer is saved as complete: what the suggestions are made from.
     finished: "FinishedAnswer | None" = None
+    # ``MessageRun.claim_id``: this process writes the answer as long as it holds it. None: the
+    # answer has no such row.
+    claim: uuid.UUID | None = None
+    # The answer goes on from its steps.
+    resumed: bool = False
+    # The process is stopping: the answer is left for another one, not closed.
+    suspended: bool = False
+    # The answer is not this process's any more (suspended, or taken over): it did not end.
+    left: bool = False
 
     @property
     def provider_id(self) -> str:
@@ -177,6 +194,8 @@ class _Progress:
     # True once the request may have left (the AT Field check passed): from then on the
     # context is saved with the answer.
     dispatched: bool = False
+    # Why the run stopped being this process's, or was told to stop.
+    ended: "store.Superseded | store.StopRequested | None" = None
     blocked: ATFieldViolation | None = None
     cited: list[str] = field(default_factory=list)
     # The context (and audit event) are written once, with the first successful close.
@@ -208,18 +227,25 @@ class _Progress:
         )
 
 
-async def _write_provenance(turn: Turn, prepared: PreparedContext) -> None:
+async def _write_provenance(
+    turn: Turn, prepared: PreparedContext, state: checkpoint.Resumed
+) -> None:
     """Record the provenance closure before any text exists (fails the turn otherwise)."""
     async with get_sessionmaker()() as db:
-        pipeline.add_provenance(db, turn.message_id, prepared.provenance)
-        attachments.add_provenance(db, turn.message_id, prepared.attachments)
+        whole = await checkpoint.lock_documents(db, prepared)
+        await store.hold(db, turn.message_id, turn.claim)
+        await pipeline.add_provenance(db, turn.message_id, prepared.provenance)
+        await attachments.add_provenance(db, turn.message_id, prepared.attachments)
         await tool_provenance.add(db, turn.message_id, prepared.past_calls)
+        if state.prepared is None and whole:
+            await checkpoint.save_base(db, turn.message_id, prepared)
         await db.commit()
 
 
 async def _write_partial(turn: Turn, progress: _Progress) -> None:
     progress.last_persist = time.monotonic()
     async with get_sessionmaker()() as db:
+        await store.hold(db, turn.message_id, turn.claim)
         await store.save_partial(db, turn.message_id, progress.text, turn.clock.now())
         await db.commit()
 
@@ -284,6 +310,7 @@ async def _close(
 ) -> None:
     usage = progress.usage
     async with get_sessionmaker()() as db:
+        await store.hold(db, turn.message_id, turn.claim)
         await store.finalize(
             db,
             turn.message_id,
@@ -357,6 +384,8 @@ async def _finalize(
     try:
         await _close(turn, progress, status, error_kind, minimal=False, extras=True)
         return status
+    except store.Superseded:
+        raise
     except Exception as exc:
         log.warning("Finalizing with full data failed (%s); retrying minimal", type(exc).__name__)
     try:
@@ -371,17 +400,18 @@ async def _finalize(
 
 
 async def abort_turn(turn: Turn) -> None:
-    """The turn was stopped before it ran: close the answer as cancelled, release the
-    lease."""
+    """The turn was stopped before it ran: close the answer as cancelled (or leave it, when
+    the process stops), release the lease."""
     try:
-        await _safe_finalize(turn, _Progress(), MessageStatus.CANCELLED)
+        await _stopped(turn, _Progress())
     finally:
         await turn.lease.release()
 
 
-async def _heartbeat(turn: Turn, progress: _Progress) -> None:
+async def _heartbeat(turn: Turn, progress: _Progress, scope: anyio.CancelScope) -> None:
     """Keep the ``streaming`` row alive while the provider is quiet, so the stale-stream
-    expiry never closes a healthy answer. Listeners get their own keep-alives."""
+    expiry never closes a healthy answer. Listeners get their own keep-alives. ``scope`` is
+    cancelled when the answer is not this process's any more, or somebody stopped it."""
     interval = turn.heartbeat_seconds
     while True:
         await anyio.sleep(interval)
@@ -390,8 +420,13 @@ async def _heartbeat(turn: Turn, progress: _Progress) -> None:
             progress.last_persist = now
             try:
                 async with get_sessionmaker()() as db:
+                    await store.hold(db, turn.message_id, turn.claim, begins=True)
                     await store.touch(db, turn.message_id, turn.clock.now())
                     await db.commit()
+            except (store.Superseded, store.StopRequested) as exc:
+                progress.ended = exc
+                scope.cancel()
+                return
             except Exception as exc:
                 log.warning("Could not refresh a streaming message: %s", type(exc).__name__)
 
@@ -432,12 +467,58 @@ async def _prepare(turn: Turn, send: Send, progress: _Progress) -> PreparedConte
     assembly = pipeline.assemble(inp, retrieval, room)
     async with anyio.create_task_group() as tg:
         # A model may be writing the summary: the answer row must not look abandoned.
-        tg.start_soon(_heartbeat, turn, progress)
+        tg.start_soon(_heartbeat, turn, progress, tg.cancel_scope)
         assembly = await summary.extend(
             inp, retrieval, assembly, turn.lease, room, turn.clock.now()
         )
         tg.cancel_scope.cancel()
+    if progress.ended is not None:
+        raise progress.ended
     return PreparedContext(inp, retrieval, assembly)
+
+
+async def _restore(turn: Turn, send: Send, state: checkpoint.Resumed) -> PreparedContext:
+    """The context of an answer that goes on from its steps, announced like a new one."""
+    prepared = state.prepared
+    assert prepared is not None  # noqa: S101 - a step finished
+    await send(
+        "phase",
+        {
+            "phase": "melchior",
+            "warnings": list(prepared.retrieval.warnings),
+            "personal_sources_disabled": not turn.input.own_personal,
+        },
+    )
+    await send(
+        "phase",
+        {
+            "phase": "at_field",
+            "excluded": prepared.retrieval.at_field_excluded,
+            "retrieved_count": len(prepared.retrieval.retrieved),
+        },
+    )
+    return prepared
+
+
+async def _take_up(turn: Turn, progress: _Progress) -> checkpoint.Resumed:
+    """The state of the answer: nothing for a new one. For one that goes on, who asked must
+    still be allowed to (``AskerRevoked``), and has the rights of now."""
+    if not turn.resumed:
+        return checkpoint.Resumed()
+    tools = await tool_runner.offer(turn.input)
+    async with get_sessionmaker()() as db:
+        state = await checkpoint.restore(db, turn.message_id, turn.input, tools)
+    progress.spent, progress.tokens = list(state.spent), state.tokens
+    progress.usage_event = state.usage_event
+    if state.prepared is not None:
+        progress.tools = "available"
+        # The steps before were sent with it: it is saved with the answer, however it ends.
+        progress.context, progress.dispatched = state.prepared, True
+    async with get_sessionmaker()() as db:
+        turn.input, _ = await pipeline.as_of_now(db, turn.input)
+    if state.prepared is not None:
+        state.prepared.input = turn.input
+    return state
 
 
 async def _offer(turn: Turn, progress: _Progress, room: int) -> tuple[tuple[Tool, ...], int]:
@@ -465,8 +546,14 @@ async def _model_info(turn: Turn) -> ModelInfo | None:
     )
 
 
-async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress: _Progress) -> None:
-    """The steps of the answer. Raises on failure."""
+async def _generate(
+    turn: Turn,
+    prepared: PreparedContext,
+    send: Send,
+    progress: _Progress,
+    state: checkpoint.Resumed,
+) -> None:
+    """The steps of the answer, from ``state`` on. Raises on failure."""
     inp = turn.input
     info = await _model_info(turn)
     reasoning = inp.reasoning and info is not None and info.reasoning is True
@@ -476,19 +563,53 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress:
     if info is not None and info.context_window:
         most = min(most, info.context_window - inp.max_tokens - settings.context_safety_margin)
     runner = progress.runner = ToolRunner(
-        inp, turn.message_id, prepared.retrieval.tools, prepared.assembly.items, turn.clock, send
+        inp,
+        turn.message_id,
+        prepared.retrieval.tools,
+        prepared.assembly.items,
+        turn.clock,
+        send,
+        claim=turn.claim,
+        before=state.calls,
     )
-    started = time.monotonic()
+    started = time.monotonic() - state.active
     base = await attachments.with_images(prepared.assembly.messages, prepared.assembly.images)
     # What the steps so far added: only ever appended to.
-    added: list[ChatMessage] = []
-    step = 1
+    added: list[ChatMessage] = list(state.added)
+
+    async def carry_out(step: int, spoken: ChatMessage, known: dict[int, Any]) -> None:
+        """The calls of a finished step (``known``: those already recorded), and their
+        results for the next one."""
+        runner.room = (
+            most - int(prepared.assembly.composition["total"]) - _tokens(added) - _tokens([spoken])
+        )
+        results = await runner.run(step, spoken.tool_calls, known)
+        if runner.blocked:
+            _report_blocked(prepared, runner.blocked)
+        added.extend([spoken, ChatMessage("user", "", tool_results=tuple(results))])
+        prepared.assembly.composition["tool_results"] = _tokens(added)
+
+    if state.last is not None:
+        # Before any call that was left: a run that could not go on makes none.
+        await _check_carried(turn, prepared, runner, progress)
+        await send("run", {})
+        await send("phase", {"phase": "tools", "step": state.last.step})
+        await carry_out(state.last.step, state.last.turn, state.last.known)
+    step = state.step
     while True:
         limit: RunLimit | None = None
-        if step > 1:
+        if added:
             runner.room = most - int(prepared.assembly.composition["total"]) - _tokens(added)
             active = time.monotonic() - started - runner.paused
-            limit = await _limit(turn, runner, step, active, progress.tokens)
+            # Steps that were cut off are not counted: they are made again.
+            count = step - state.unfinished
+            limit = state.limit or await _limit(turn, runner, count, active, progress.tokens)
+        if step == state.step and state.unfinished and progress.tokens >= settings.run_token_budget:
+            # The step cut off was already the last one its tokens allowed, or there is nothing
+            # to conclude from: each interruption would add another one.
+            progress.limit = RunLimit.TOKENS
+            raise NoAnswer
+        if added or turn.resumed:
             await budget.enforce(turn.provider_id, turn.clock.now())
         notice = "" if limit is None else prompt.run_notice(NOTICES[limit])
         if notice:
@@ -509,6 +630,8 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress:
             tool_choice="none" if limit is not None else "auto",
         )
         # Last before sending: what is read here must be as fresh as it can be.
+        await _renew_lease(turn)
+        await _still_ours(turn)
         items = await pipeline.second_barrier(
             inp, prepared.assembly, runner.documents, runner.calls
         )
@@ -518,11 +641,11 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress:
             await _stream(turn, request, items, send, progress)
         except ATFieldViolation as exc:
             # Raised before anything of this step was sent.
-            progress.dispatched = step > 1
+            progress.dispatched = bool(added)
             progress.blocked = exc
             raise
         except ProviderError as exc:
-            if exc.code != TOOLS_UNSUPPORTED or step > 1 or not request.tools or progress.text:
+            if exc.code != TOOLS_UNSUPPORTED or added or not request.tools or progress.text:
                 raise
             # The same context without the tools: what they took is kept free, so nothing
             # enters that the provenance does not know.
@@ -531,44 +654,52 @@ async def _generate(turn: Turn, prepared: PreparedContext, send: Send, progress:
             prepared.assembly = pipeline.assemble(inp, prepared.retrieval, prepared.assembly.budget)
             runner.items = prepared.assembly.items
             request = replace(request, system=prepared.assembly.system, tools=())
+            await _renew_lease(turn)
+            await _still_ours(turn)
             items = await pipeline.second_barrier(inp, prepared.assembly)
             await _stream(turn, request, items, send, progress)
         progress.tokens += _used(request, progress)
         calls = progress.calls if progress.stop_reason == "tool_use" else []
         if not calls or limit is not None or not request.tools:
-            if step > 1 and not progress.text.strip():
+            if added and not progress.text.strip():
                 raise NoAnswer
             return
         await _end_step(turn, progress, step)
         await send("run", {})
         await send("phase", {"phase": "tools", "step": step})
-        spent = [ChatMessage("assistant", progress.text, tool_calls=tuple(calls))]
-        spent[0] = replace(spent[0], payload=progress.payload)
-        runner.room = (
-            most - int(prepared.assembly.composition["total"]) - _tokens(added) - _tokens(spent)
+        spoken = ChatMessage(
+            "assistant", progress.text, tool_calls=tuple(calls), payload=progress.payload
         )
-        paused = runner.paused
-        results = await runner.run(step, calls)
-        if runner.blocked:
-            _report_blocked(prepared, runner.blocked)
-        added += [*spent, ChatMessage("user", "", tool_results=tuple(results))]
-        prepared.assembly.composition["tool_results"] = _tokens(added)
-        if runner.paused > paused:
-            await _renew_lease(turn)
+        await carry_out(step, spoken, {})
         step += 1
+
+
+async def _still_ours(turn: Turn) -> None:
+    """``Superseded`` or ``StopRequested`` when nothing more of the answer may be sent."""
+    async with get_sessionmaker()() as db:
+        await store.hold(db, turn.message_id, turn.claim, begins=True)
+        await db.commit()
+
+
+async def _check_carried(
+    turn: Turn, prepared: PreparedContext, runner: ToolRunner, progress: _Progress
+) -> None:
+    """What is checked before each request, for an answer that goes on with the calls of its last
+    step: the provider, the claim, who asked, and the AT Field of all it was sent so far."""
+    await _renew_lease(turn)
+    await _still_ours(turn)
+    items = await pipeline.second_barrier(
+        turn.input, prepared.assembly, runner.documents, runner.calls
+    )
+    try:
+        at_field.check(turn.provider_id, items)
+    except ATFieldViolation as exc:
+        progress.blocked = exc
+        raise
 
 
 class NoAnswer(Exception):
     """The last step of a run ended without a text."""
-
-
-def _tokens(messages: list[ChatMessage]) -> int:
-    return sum(
-        estimate_tokens(m.content)
-        + sum(estimate_tokens(str(c.arguments)) for c in m.tool_calls)
-        + sum(estimate_tokens(r.content) for r in m.tool_results)
-        for m in messages
-    )
 
 
 def _used(request: ChatRequest, progress: _Progress) -> int:
@@ -634,6 +765,7 @@ async def _begin_step(
     if limit is not None:
         progress.limit = limit
     async with get_sessionmaker()() as db:
+        await store.hold(db, turn.message_id, turn.claim, begins=True)
         await runs.begin_step(
             db,
             turn.message_id,
@@ -648,14 +780,20 @@ async def _begin_step(
 
 async def _end_step(turn: Turn, progress: _Progress, step: int) -> None:
     """A step that called tools is over: its text and what it used are saved, and count for
-    the budget at once."""
+    the budget at once; and, in the same transaction, what the next step is built from."""
     usage, total = progress.step_usage, progress.usage
     async with get_sessionmaker()() as db:
+        await store.hold(db, turn.message_id, turn.claim)
         await runs.end_step(
             db,
             turn.message_id,
             step,
             StepStatus.COMPLETE,
+            model_turn=(
+                None
+                if turn.claim is None
+                else checkpoint.model_turn(progress.calls, progress.payload)
+            ),
             text=progress.text,
             stop_reason=progress.stop_reason,
             input_tokens=None if usage is None else usage.input_tokens,
@@ -673,14 +811,15 @@ async def _end_step(turn: Turn, progress: _Progress, step: int) -> None:
                 output_tokens=total.output_tokens,
                 reasoning_tokens=total.reasoning_tokens,
             )
+            await runs.save_usage_event(db, turn.message_id, event)
         await store.save_partial(db, turn.message_id, progress.text, turn.clock.now())
         await db.commit()
     progress.usage_event = event
 
 
 async def _renew_lease(turn: Turn) -> None:
-    """After a wait for people, which may take hours, the provider is asked for again: it may
-    have been changed or switched off."""
+    """The provider as the database has it now, before each request: it may have been switched
+    off, or its key changed or removed, since the last one."""
     try:
         async with get_sessionmaker()() as db:
             config = await registry.load(db, turn.provider_id)
@@ -822,14 +961,28 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
     try:
         failure: str | None = None
         prepared: PreparedContext | None = None
+        state = checkpoint.Resumed()
         try:
-            prepared = await _prepare(turn, send, progress)
+            state = await _take_up(turn, progress)
+            if state.prepared is None:
+                prepared = await _prepare(turn, send, progress)
+                prepared.earlier = state.provenance
+            else:
+                prepared = await _restore(turn, send, state)
+        except pipeline.AskerRevoked:
+            failure = "access_revoked"
+        except checkpoint.NotResumable:
+            failure = store.ERROR_INTERRUPTED
+        except (store.Superseded, store.StopRequested):
+            raise
         except Exception as exc:
             log.error("Building the context failed: %s", type(exc).__name__)
             failure = "internal"
         if prepared is not None:
             try:
-                await _write_provenance(turn, prepared)
+                await _write_provenance(turn, prepared, state)
+            except store.Superseded:
+                raise
             except Exception as exc:
                 log.error("Saving the provenance failed: %s", type(exc).__name__)
                 failure, prepared = "internal", None
@@ -839,9 +992,11 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
             await sink.context_ready(prepared)
             await send("phase", {"phase": "balthasar"})
             async with anyio.create_task_group() as tg:
-                tg.start_soon(_heartbeat, turn, progress)
+                tg.start_soon(_heartbeat, turn, progress, tg.cancel_scope)
                 try:
-                    await _generate(turn, prepared, send, progress)
+                    await _generate(turn, prepared, send, progress, state)
+                except (store.Superseded, store.StopRequested) as exc:
+                    progress.ended = exc
                 except ProviderError as exc:
                     failure = exc.kind
                 except ATFieldViolation:
@@ -858,6 +1013,8 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
                     failure = "internal"
                 finally:
                     tg.cancel_scope.cancel()
+            if progress.ended is not None:  # raised here: a task group would wrap it
+                raise progress.ended
 
         if failure is None and prepared is not None:
             progress.cited = prompt.parse_citations(progress.text, prepared.assembly.labels())
@@ -886,9 +1043,19 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
     except anyio.get_cancelled_exc_class():
         with anyio.CancelScope(shield=True):
             progress.cited = []
+            await _stopped(turn, progress)
+            if not turn.left:
+                await _announce_closed(send, progress)
+        raise
+    except store.Superseded:
+        # Whoever writes it now, or closed it, tells how it ends.
+        turn.left = True
+        log.info("An answer is not this process's any more")
+    except store.StopRequested:
+        with anyio.CancelScope(shield=True):
+            progress.cited = []
             await _safe_finalize(turn, progress, MessageStatus.CANCELLED)
             await _announce_closed(send, progress)
-        raise
     except Exception as exc:
         log.error("Chat turn could not be saved: %s", type(exc).__name__)
         with anyio.CancelScope(shield=True):
@@ -898,6 +1065,35 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
     finally:
         with anyio.CancelScope(shield=True):
             await turn.lease.release()
+
+
+async def _stopped(turn: Turn, progress: _Progress) -> None:
+    """The turn was cancelled: by a person, and the answer ends; or because the process stops,
+    and it is left to be resumed."""
+    if turn.suspended and turn.claim is not None:
+        try:
+            await _suspend(turn, progress)
+            return
+        except Exception as exc:
+            # Still this process's: resumed once it is known to be gone.
+            log.error("Could not leave an answer to be resumed: %s", type(exc).__name__)
+            return
+        finally:
+            turn.left = True
+    await _safe_finalize(turn, progress, MessageStatus.CANCELLED)
+
+
+async def _suspend(turn: Turn, progress: _Progress) -> None:
+    now = turn.clock.now()
+    async with get_sessionmaker()() as db:
+        await store.hold(db, turn.message_id, turn.claim)
+        if progress.step:
+            await runs.save_text(db, turn.message_id, progress.step, progress.text)
+            await store.save_partial(db, turn.message_id, progress.text, now)
+        await store.interrupt(db, turn.message_id, now)
+        await runs.release(db, turn.message_id)
+        await store.audit_run(db, AuditAction.ANSWER_INTERRUPTED, turn.message_id, now)
+        await db.commit()
 
 
 async def _safe_finalize(

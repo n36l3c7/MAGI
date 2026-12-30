@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import audit, security
 from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.mail_models import PasswordRecovery
 from magi.casper.models import (
     ApiKey,
     InstanceSetting,
@@ -608,9 +609,19 @@ async def change_own_password(
         message="Current password is not correct",
     )
     await set_password(user, new_password, must_change=False)
+    await invalidate_recovery(db, user.id, now)
     await revoke_user_sessions(db, user.id, now, except_session_id=login_session.id)
     await revoke_user_keys(db, user.id, user, now, reason="password_changed")
     audit.record(db, user, AuditAction.PASSWORD_CHANGED, AuditTarget.USER, user.id, at=now)
+
+
+async def invalidate_recovery(db: AsyncSession, user_id: uuid.UUID, now: datetime) -> None:
+    """The user's unused password recovery links stop working."""
+    await db.execute(
+        update(PasswordRecovery)
+        .where(PasswordRecovery.user_id == user_id, PasswordRecovery.used_at.is_(None))
+        .values(used_at=now)
+    )
 
 
 # --- MFA -----------------------------------------------------------------------------

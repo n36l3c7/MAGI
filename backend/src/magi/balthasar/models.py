@@ -186,6 +186,8 @@ class UsagePurpose(enum.StrEnum):
     JUDGE = "judge"
     # The call that verifies a model added by hand.
     MODEL_CHECK = "model_check"
+    # A step of an answer cut off by a restart: its tokens are an estimate.
+    INTERRUPTED = "interrupted"
 
 
 class ModelCallInFlight(Base):

@@ -242,18 +242,6 @@ async def test_failed_attempts_are_rate_limited_per_address(
         assert (await here.get(SESSIONS, headers=bad)).status_code == 401
 
 
-def test_the_failure_limiter_is_bounded(clock: FakeClock) -> None:
-    limiter = api_keys.FailureLimiter(2, timedelta(minutes=1), max_addresses=3)
-    for i in range(10):
-        limiter.record(f"a{i}", clock.now())
-    assert set(limiter._failures) == {"a7", "a8", "a9"}
-    limiter.record(None, clock.now())
-    limiter.record(None, clock.now())
-    assert limiter.retry_after(None, clock.now()) == 60
-    clock.advance(timedelta(minutes=1))
-    assert limiter.retry_after(None, clock.now()) is None
-
-
 async def test_last_use_is_written_at_most_once_a_minute(
     make_user: MakeUser,
     client_for: ClientFor,

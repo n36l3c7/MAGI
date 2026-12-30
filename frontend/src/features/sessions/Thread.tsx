@@ -290,7 +290,10 @@ export function Thread({
         },
       );
     }
-    const onContinue = redo && answer.limit_reached ? () => turn.onContinue(answer.id) : undefined;
+    const onContinue =
+      redo && (answer.limit_reached || isInterrupted(answer))
+        ? () => turn.onContinue(answer.id)
+        : undefined;
     if (onContinue) {
       items.push({
         id: 'continue',
@@ -679,7 +682,12 @@ function Stamp({ at }: { at: string | undefined }) {
   ) : null;
 }
 
+/** By a restart of the server, and not resumed by itself. */
+const isInterrupted = (message: Message): boolean =>
+  message.status === 'error' && message.error_kind === 'interrupted';
+
 function statusText(message: Message): string | null {
+  if (isInterrupted(message)) return t('tools.restart.interrupted');
   switch (message.status) {
     case 'error':
       return t('sessions.chat.statusError', { reason: streamErrorText(message.error_kind) });
@@ -852,12 +860,15 @@ function AssistantBubble({
           <Badge tone="muted">{status}</Badge>
         </p>
       ) : null}
+      {message.resumed_at ? <p className={styles.notice}>{t('tools.restart.resumed')}</p> : null}
       {message.tools === 'unsupported' ? (
         <p className={styles.notice}>{t('tools.unsupported')}</p>
       ) : null}
-      {message.limit_reached ? (
+      {message.limit_reached || controls.onContinue ? (
         <div className={styles.limit}>
-          <span role="status">{t(`tools.limits.${message.limit_reached}`)}</span>
+          {message.limit_reached ? (
+            <span role="status">{t(`tools.limits.${message.limit_reached}`)}</span>
+          ) : null}
           {controls.onContinue ? (
             <Button size="sm" onClick={controls.onContinue}>
               {t('tools.limits.continue')}

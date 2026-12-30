@@ -155,14 +155,13 @@ async def _key_context(
     address = request_address(request)
     caller = await api_keys.authenticate(db, token, now)
     if caller is None:
-        wait = api_keys.failures.retry_after(address, now)
+        wait = await api_keys.failures.take(db, address or "", now)
         if wait is not None:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 detail={"code": "too_many_requests", "message": "Too many failed attempts"},
                 headers={"Retry-After": str(wait)},
             )
-        api_keys.failures.record(address, now)
         raise _unauthenticated()
     if await api_keys.touch(db, caller.key, address, now):
         await db.commit()

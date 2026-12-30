@@ -29,6 +29,11 @@ async def main(port: int) -> None:
         fake.release.set()
         fake.release = anyio.Event()
 
+    @app.get("/_test/requests")
+    async def requests() -> list[str]:
+        # What this process sent to its providers.
+        return [repr(r) for r in fake.requests]
+
     async with AsyncExitStack() as stack:
         for kind in ("claude", "openai_compatible"):
             await stack.enter_async_context(registry.override_kind(kind, fake.factory))

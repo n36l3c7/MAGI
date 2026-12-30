@@ -39,7 +39,8 @@ from magi.db import get_sessionmaker
 from magi.melchior import access
 from magi.melchior.models import Document
 from magi.orchestrator import calls as model_calls
-from magi.orchestrator import context, pipeline, prompt, runs, tool_provenance
+from magi.orchestrator import context, pipeline, prompt, runs, store, tool_provenance
+from magi.orchestrator.checkpoint import Calls, dump_items
 from magi.orchestrator.context import Item
 from magi.orchestrator.history import estimate_tokens
 from magi.orchestrator.models import (
@@ -87,10 +88,7 @@ BLOCKED = (
 )
 
 # What the model is told of a write that may have happened.
-UNKNOWN_EFFECT = (
-    "Whether the call had its effect is not known. Do not make it again: say so in the answer, "
-    "and ask people to check."
-)
+UNKNOWN_EFFECT = prompt.UNKNOWN_EFFECT
 
 Send = Callable[[str, dict[str, Any]], Awaitable[None]]
 
@@ -230,7 +228,13 @@ class ToolRunner:
         items: list[Item],
         clock: Clock,
         send: Send,
+        *,
+        claim: uuid.UUID | None = None,
+        before: Calls | None = None,
     ) -> None:
+        # ``before``: what the calls made before an interruption leave to these.
+        before = before or Calls()
+        self.claim = claim
         self.inp = inp
         self.message_id = message_id
         self.offered = {tool.name: tool for tool in tools}
@@ -240,26 +244,36 @@ class ToolRunner:
         self.send = send
         # Behind the results so far: every document, and the calls with restrictions of
         # their own.
-        self.documents: set[uuid.UUID] = set()
-        self.calls: set[uuid.UUID] = set()
+        self.documents: set[uuid.UUID] = before.documents
+        self.calls: set[uuid.UUID] = before.restricted
         # Tools (title by name) whose result was left out for the provider.
-        self.blocked: dict[str, str] = {}
-        # Seconds spent waiting for people.
+        self.blocked: dict[str, str] = before.blocked
+        # Seconds this process spent waiting for people.
         self.paused = 0.0
-        self.looping = False
+        self.looping = before.looping
+        self._waited = timedelta(seconds=before.waited)
         # No time is left to wait for people.
-        self.waited_out = False
-        self._waited = timedelta()
-        self._questions = 0
+        self.waited_out = self._waited >= self._most_waiting()
+        self._questions = before.questions
         # Tokens the results may still take, set by the loop before each step.
         self.room = 0
-        self._seen: Counter[tuple[str, str]] = Counter()
+        self._seen: Counter[tuple[str, str]] = before.seen
 
-    async def run(self, step: int, calls: Sequence[ToolCall]) -> list[ToolResult]:
-        """Carry out the calls of a step, in order. One result for each, whatever happens."""
+    async def run(
+        self,
+        step: int,
+        calls: Sequence[ToolCall],
+        known: Mapping[int, ToolCallRecord] | None = None,
+    ) -> list[ToolResult]:
+        """Carry out the calls of a step, in order. One result for each, whatever happens.
+        ``known``: the calls recorded before an interruption, by position."""
         results: list[ToolResult] = []
         for ordinal, call in enumerate(calls, start=1):
-            text, failed = await self._one(step, ordinal, call)
+            row = (known or {}).get(ordinal)
+            if row is None:
+                text, failed = await self._one(step, ordinal, call)
+            else:
+                text, failed = await self._take_up(step, row)
             self.room -= estimate_tokens(text)
             results.append(ToolResult(call.id, call.name, text, failed))
         return results
@@ -322,6 +336,104 @@ class ToolRunner:
         await self.send("run", {})
         return await self._execute(call_id, step, tool, stored, now_inp)
 
+    async def _take_up(self, step: int, row: ToolCallRecord) -> tuple[str, bool]:
+        """Go on with a call from where an interruption left it. One that ended keeps its
+        result; a read is made again; a write that had begun is ``effect_unknown`` and is not;
+        one that waits goes on waiting, and a decision taken meanwhile counts."""
+        status = CallStatus(row.status)
+        cut_off = status is CallStatus.RUNNING or (
+            status is CallStatus.CANCELLED and row.error == store.ERROR_INTERRUPTED
+        )
+        if row.result_text and not cut_off and status.value not in OPEN:
+            return row.result_text, status is not CallStatus.DONE
+        if row.kind == ToolKind.WRITE.value and cut_off:
+            async with get_sessionmaker()() as db:
+                await store.hold(db, self.message_id, self.claim)
+                now = self.clock.now()
+                text = await store.effect_unknown(db, self.message_id, row.id, row.tool, now)
+                await db.commit()
+            await self.send("run", {})
+            return text, True
+        now_inp, current = await self._current(row.tool)
+        # As it was asked for: whether it still is that is decided before it runs.
+        tool = current or Tool(
+            name=row.tool,
+            title=row.title,
+            description="",
+            parameters={},
+            kind=ToolKind(row.kind),
+            permission=row.permission,
+            handler=None,
+        )
+        arguments = dict(row.arguments)
+        if row.question is not None:
+            return await self._reply(row.id, tool, began=row.requested_at)
+        if row.kind == ToolKind.WRITE.value:
+            asks = row.decision not in (CallDecision.SAFE.value, CallDecision.REMEMBERED.value)
+            began: datetime | None = row.requested_at
+            if status is CallStatus.APPROVED:
+                if current is None:
+                    return await self._gone(row.id, tool)
+                # What allowed it is looked at again, as of now.
+                if asks:
+                    allowed = await self._still_approved(row)
+                else:
+                    allowed = await self._allowed_already(tool, arguments) is not None
+                    began = None
+                if not allowed:
+                    asks, began = True, None
+                    status, values = (
+                        CallStatus.AWAITING_CONFIRMATION,
+                        {"expires_at": self._expiry()},
+                    )
+                    if not await self._ask_again(row.id, tool, status, values):
+                        return await self._gone(row.id, tool)
+            # Asked again, it is asked as it is now.
+            shown = tool.fingerprint if asks and began is None else row.fingerprint
+            return await self._carry_out(
+                row.id, step, tool, shown, arguments, asks=asks, began=began
+            )
+        if current is None or current.kind.value != row.kind:
+            return await self._gone(row.id, tool)
+        async with get_sessionmaker()() as db:
+            await store.hold(db, self.message_id, self.claim, begins=True)
+            await runs.change_call(
+                db,
+                row.id,
+                [status],
+                status=CallStatus.RUNNING.value,
+                started_at=self.clock.now(),
+                completed_at=None,
+                error=None,
+            )
+            await db.commit()
+        await self.send("run", {})
+        return await self._execute(row.id, step, current, arguments, now_inp)
+
+    async def _still_approved(self, row: ToolCallRecord) -> bool:
+        """Whether what a person allowed before an interruption still stands: in time, and by
+        somebody who may still allow it."""
+        if row.decided_by is None or row.expires_at is None or row.expires_at <= self.clock.now():
+            return False
+        async with get_sessionmaker()() as db:
+            return await runs.may_approve(
+                db, self.inp.session_id, row.decided_by, row.permission or None
+            )
+
+    async def _gone(self, call_id: uuid.UUID, tool: Tool) -> tuple[str, bool]:
+        message = "Not carried out: the tool changed or is not available any more."
+        text = prompt.tool_result(tool.name, message, error="true")
+        async with get_sessionmaker()() as db:
+            await store.hold(db, self.message_id, self.claim)
+            # Also one that was closed when the answer was interrupted.
+            await runs.change_call(
+                db, call_id, [CallStatus.CANCELLED], status=CallStatus.RUNNING.value
+            )
+            await self._finish(call_id, tool, CallStatus.FAILED, text, db=db, error="not_available")
+            await db.commit()
+        await self.send("run", {})
+        return text, True
+
     @staticmethod
     def _storable(arguments: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -367,6 +479,7 @@ class ToolRunner:
         """Store a call. Returns its id and the arguments as they are stored: the only ones
         used from here on, and the ones the hash is of."""
         async with get_sessionmaker()() as db:
+            await store.hold(db, self.message_id, self.claim, begins=True)
             row = ToolCallRecord(
                 message_id=self.message_id,
                 step=step,
@@ -423,6 +536,7 @@ class ToolRunner:
         text = prompt.tool_result(shown, prompt.escape_text(message), error="true")
         now = self.clock.now()
         async with get_sessionmaker()() as db:
+            await store.hold(db, self.message_id, self.claim)
             db.add(
                 ToolCallRecord(
                     message_id=self.message_id,
@@ -464,6 +578,7 @@ class ToolRunner:
                 await self._finish(call_id, tool, status, text, db=own, **values)
                 await own.commit()
             return
+        await store.hold(db, self.message_id, self.claim)
         await runs.change_call(
             db,
             call_id,
@@ -515,11 +630,17 @@ class ToolRunner:
     # waiting for people
 
     async def _wait(
-        self, call_id: uuid.UUID, tool: Tool, waiting: CallStatus
+        self,
+        call_id: uuid.UUID,
+        tool: Tool,
+        waiting: CallStatus,
+        began: datetime | None = None,
     ) -> tuple[ToolCallRecord, str]:
         """Wait until somebody decides, or the time is over. Returns the call and the name of
-        who decided. ``AskerRevoked`` as soon as the runner loses access."""
-        started, began = time.monotonic(), self.clock.now()
+        who decided. ``AskerRevoked`` as soon as the runner loses access. ``began``: it waits
+        since then, not since now."""
+        started, began = time.monotonic(), began or self.clock.now()
+        ended: datetime | None = None
         event = runs.waiting(call_id)
         await self.send("run", {})
         try:
@@ -535,6 +656,7 @@ class ToolRunner:
                         )
                     ).one()
                 if row.status != waiting.value:
+                    ended = row.decided_at
                     await self.send("run", {})
                     return row, name or ""
                 now = self.clock.now()
@@ -547,7 +669,7 @@ class ToolRunner:
         finally:
             runs.done_waiting(call_id)
             self.paused += time.monotonic() - started
-            self._waited += self.clock.now() - began
+            self._waited += max((ended or self.clock.now()) - began, timedelta())
             self.waited_out = self._waited >= self._most_waiting()
 
     async def _expire(
@@ -556,6 +678,7 @@ class ToolRunner:
         """Nobody decided in time: a confirmation is refused, a question goes unanswered."""
         asked = waiting is CallStatus.AWAITING_ANSWER
         async with get_sessionmaker()() as db:
+            await store.hold(db, self.message_id, self.claim)
             changed = await runs.change_call(
                 db,
                 call_id,
@@ -610,7 +733,13 @@ class ToolRunner:
             question=question,
             expires_at=self._expiry(),
         )
-        row, name = await self._wait(call_id, tool, CallStatus.AWAITING_ANSWER)
+        return await self._reply(call_id, tool)
+
+    async def _reply(
+        self, call_id: uuid.UUID, tool: Tool, began: datetime | None = None
+    ) -> tuple[str, bool]:
+        """Wait for the reply to a question, and give it to the model."""
+        row, name = await self._wait(call_id, tool, CallStatus.AWAITING_ANSWER, began)
         if row.decision not in (CallDecision.ANSWER.value, CallDecision.PLAYBOOK.value):
             message = "Nobody replied in time. Go on without the reply, and say what is missing."
             text = prompt.tool_result(tool.name, message, error="true")
@@ -663,19 +792,33 @@ class ToolRunner:
     async def _write(
         self, step: int, ordinal: int, tool: Tool, arguments: dict[str, Any]
     ) -> tuple[str, bool]:
-        call_id: uuid.UUID | None = None
+        allowed = await self._allowed_already(tool, arguments)
+        values = allowed or {"expires_at": self._expiry()}
+        status = CallStatus.APPROVED if allowed else CallStatus.AWAITING_CONFIRMATION
+        call_id, _ = await self._record(step, ordinal, tool, arguments, status, **values)
+        return await self._carry_out(
+            call_id, step, tool, tool.fingerprint, arguments, asks=allowed is None
+        )
+
+    async def _carry_out(
+        self,
+        call_id: uuid.UUID,
+        step: int,
+        tool: Tool,
+        shown: str,
+        arguments: dict[str, Any],
+        *,
+        asks: bool,
+        began: datetime | None = None,
+    ) -> tuple[str, bool]:
+        """Make a recorded write call, once a person allowed it if one has to (``asks``).
+        ``shown``: the fingerprint of the definition it was asked, or allowed, with."""
         stored: dict[str, Any] | None = None
         while True:
-            allowed = await self._allowed_already(tool, arguments)
-            values = allowed or {"expires_at": self._expiry()}
-            status = CallStatus.APPROVED if allowed else CallStatus.AWAITING_CONFIRMATION
-            if call_id is None:
-                call_id, _ = await self._record(step, ordinal, tool, arguments, status, **values)
-            elif not await self._ask_again(call_id, tool, status, values):
-                break
             called = tool.name
-            if allowed is None:
-                row, name = await self._wait(call_id, tool, CallStatus.AWAITING_CONFIRMATION)
+            if asks:
+                row, name = await self._wait(call_id, tool, CallStatus.AWAITING_CONFIRMATION, began)
+                began = None
                 if row.status != CallStatus.APPROVED.value:
                     return await self._denied(row, tool, name)
                 # A refresh may have given the operation another name meanwhile.
@@ -683,19 +826,21 @@ class ToolRunner:
             now_inp, current = await self._current(called)
             if current is None:
                 break
-            if current.fingerprint == tool.fingerprint:
+            if current.fingerprint == shown:
                 stored = await self._start(call_id, current)
                 break
             # Not what was allowed. The arguments stay the ones of the call.
             if schema.problems(arguments, current.parameters):
                 break
-            tool = current
+            tool, shown = current, current.fingerprint
+            allowed = await self._allowed_already(tool, arguments)
+            values = allowed or {"expires_at": self._expiry()}
+            status = CallStatus.APPROVED if allowed else CallStatus.AWAITING_CONFIRMATION
+            if not await self._ask_again(call_id, tool, status, values):
+                break
+            asks = allowed is None
         if stored is None or current is None:
-            message = "Not carried out: the tool changed or is not available any more."
-            text = prompt.tool_result(tool.name, message, error="true")
-            await self._finish(call_id, tool, CallStatus.FAILED, text, error="not_available")
-            await self.send("run", {})
-            return text, True
+            return await self._gone(call_id, tool)
         await self.send("run", {})
         return await self._execute(call_id, step, current, stored, now_inp)
 
@@ -705,6 +850,7 @@ class ToolRunner:
         """The tool changed after its call was allowed: the call stands as a new one of the
         tool as it is now. False: it was closed meanwhile."""
         async with get_sessionmaker()() as db:
+            await store.hold(db, self.message_id, self.claim, begins=True)
             changed = await runs.change_call(
                 db,
                 call_id,
@@ -719,6 +865,7 @@ class ToolRunner:
                     "decision": None,
                     "decided_by": None,
                     "decided_at": None,
+                    "decision_note": None,
                     "expires_at": None,
                     **values,
                 },
@@ -752,8 +899,11 @@ class ToolRunner:
 
     async def _start(self, call_id: uuid.UUID, tool: Tool) -> dict[str, Any] | None:
         """Mark a confirmed call as running and audit it, before it has any effect. Returns
-        the stored arguments; None when they are not the ones that were confirmed."""
+        the stored arguments; None when they are not the ones that were confirmed.
+        ``Superseded``, and nothing runs, when another process goes on with the answer;
+        ``StopRequested`` when somebody stopped it."""
         async with get_sessionmaker()() as db:
+            await store.hold(db, self.message_id, self.claim, begins=True)
             row = (
                 await db.execute(
                     # access: internal — the call about to run, for the one who runs it
@@ -944,6 +1094,7 @@ class ToolRunner:
                 result_providers=None if providers is None else sorted(providers),
                 web_url=output.web_url,
                 result_view=None if output.view is None else dict(output.view),
+                found=None if self.claim is None else dump_items(rendered.items),
             )
             versions = {p.passage.document_id: p.passage.version_id for p in output.passages}
             await runs.add_documents(

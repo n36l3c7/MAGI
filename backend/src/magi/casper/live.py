@@ -88,7 +88,9 @@ log = logging.getLogger(__name__)
 # Frames (and bytes) waiting for one subscriber before it is dropped as too slow.
 QUEUE_LIMIT = 1000
 QUEUE_BYTES_LIMIT = 2 * 1024 * 1024
-# How long stop and shutdown wait for a turn to close its answer.
+# How long stop and shutdown wait for a turn to close its answer. The shutdown comes after
+# uvicorn's --timeout-graceful-shutdown (Dockerfile): stop_grace_period in compose.yaml has to
+# cover both.
 STOP_WAIT_SECONDS = 10.0
 REMOTE_STOP_POLL_SECONDS = 0.1
 # Entries of the draft rate limit before the expired ones are pruned.
@@ -573,7 +575,13 @@ class LiveTurn:
             return
         try:
             async with get_sessionmaker()() as db:
-                await db.execute(delete(LiveAnswer).where(LiveAnswer.message_id == self.message_id))
+                # Not that of the process that goes on with it.
+                await db.execute(
+                    delete(LiveAnswer).where(
+                        LiveAnswer.message_id == self.message_id,
+                        LiveAnswer.instance_id == bus.id,
+                    )
+                )
                 await db.commit()
         except Exception as exc:  # swept later
             log.warning("Could not retire a running answer: %s", type(exc).__name__)
@@ -818,6 +826,12 @@ class LiveTurn:
         )
         if not self.mirror:
             bus.send("suggestions", s=self.session_id, m=self.message_id)
+
+    def leave(self) -> None:
+        """The answer goes on in another process, or after a restart: request streams end,
+        and nobody is told that it is over."""
+        for sub in self.direct:
+            sub.end()
 
     def finish(self) -> None:
         """The answer has ended (its row is closed): last events, request streams end."""
@@ -1082,6 +1096,9 @@ class Hub:
     def turn_started(self, live: LiveTurn, message: dict[str, Any], state: FloorState) -> None:
         room = self.room(live.session_id)
         room.turn = live
+        # A resumed answer is told from the start: who may read it is decided again.
+        for sub in room.listeners():
+            sub.decisions.pop(live.message_id, None)
         for sub in live.direct:
             self._recheck_if_moved(sub)
         if room.draft is not None:
@@ -1533,6 +1550,7 @@ class TurnManager:
 
     def reset(self) -> None:
         self._running.clear()
+        store.running_here.clear()
 
     @property
     def active(self) -> int:
@@ -1545,6 +1563,7 @@ class TurnManager:
     def start(self, turn: Turn, live: LiveTurn) -> None:
         entry = _Running(turn, live)
         self._running[turn.message_id] = entry
+        store.running_here.add(turn.message_id)
         entry.task = asyncio.get_running_loop().create_task(self._run(entry))
 
     async def _run(self, entry: _Running) -> None:
@@ -1565,6 +1584,14 @@ class TurnManager:
 
     async def _ended(self, entry: _Running) -> None:
         live = entry.live
+        if entry.turn.left:
+            live.leave()
+            hub.turn_ended(live)
+            self._running.pop(entry.turn.message_id, None)
+            store.running_here.discard(entry.turn.message_id)
+            entry.done.set()
+            await live.retire()
+            return
         try:
             # The asker's hold of the floor ends with the answer, before it is announced.
             await refresh_floor(live.session_id, live.clock, answer_of=live.asker_id)
@@ -1572,6 +1599,7 @@ class TurnManager:
             live.finish()
             hub.turn_ended(live)
             self._running.pop(entry.turn.message_id, None)
+            store.running_here.discard(entry.turn.message_id)
             entry.done.set()
             if live.acting is not None:  # a playbook asked: nobody was watching
                 hub.spawn(_tell_finished(live.message_id))
@@ -1595,8 +1623,11 @@ class TurnManager:
         return True
 
     async def shutdown(self) -> None:
+        """The process stops: running answers are left to be resumed (``casper.run_recovery``).
+        One that somebody is stopping ends."""
         entries = list(self._running.values())
         for entry in entries:
+            entry.turn.suspended = not entry.stop_requested
             entry.stop_requested = True
             if entry.scope is not None:
                 entry.scope.cancel()
@@ -1612,8 +1643,8 @@ manager = TurnManager()
 
 
 async def shutdown() -> None:
-    """Application shutdown: running answers are stopped (closed as cancelled, leases
-    released), every live stream ends."""
+    """Application shutdown: running answers are left to be resumed, their leases released;
+    every live stream ends."""
     await manager.shutdown()
     hub.close_all()
     notification_stream.hub.close_all()
@@ -1665,6 +1696,8 @@ async def save_started(
     typed as is gone. The caller commits."""
     if not bus.active:
         return
+    # Of the process that wrote it before, when it is resumed.
+    await db.execute(delete(LiveAnswer).where(LiveAnswer.message_id == message_id))
     db.add(
         LiveAnswer(
             message_id=message_id,
@@ -1933,6 +1966,9 @@ async def _follow(turn: LiveTurn) -> bool:
     if row is None:  # deleted with its session
         hub.turn_ended(turn)
         return False
+    if row.phases is not None and len(row.phases) < len(turn.phases):
+        # Another process resumed it: its phases start again.
+        turn.phases = []
     for data in (row.phases or [])[len(turn.phases) :]:
         if data.get("phase") == "balthasar" and turn.document_ids is None:
             if documents is None:
@@ -2011,11 +2047,24 @@ async def _remote_suggestions(session_id: uuid.UUID, message_id: uuid.UUID) -> N
 
 async def stop_answer(message_id: uuid.UUID) -> bool:
     """Stop a running answer wherever it runs, and wait (bounded) for it to be closed.
-    False when no process runs it."""
+    One that waits to be resumed ends too. False when it is not running. The request is recorded
+    first: when its process is gone without a word, the answer is closed as soon as that is
+    known, and nothing more of it is made (``store.StopRequested``)."""
+    try:
+        async with get_sessionmaker()() as db:
+            stored = await store.request_stop(db, message_id, SystemClock().now())
+            await db.commit()
+    except Exception as exc:  # this process can still stop what it runs
+        if not manager.running(message_id):
+            raise
+        log.warning("Could not record that an answer was stopped: %s", type(exc).__name__)
+        stored = False
     if await manager.stop(message_id):
         return True
+    if await _stop_lost(message_id):
+        return True
     if not bus.active:
-        return False
+        return stored
 
     async def running() -> bool:
         async with get_sessionmaker()() as db:
@@ -2032,7 +2081,7 @@ async def stop_answer(message_id: uuid.UUID) -> bool:
             return found.first() is not None
 
     if not await running():
-        return False
+        return stored
     bus.send("stop", m=message_id)
     with anyio.move_on_after(STOP_WAIT_SECONDS):
         while True:
@@ -2040,6 +2089,31 @@ async def stop_answer(message_id: uuid.UUID) -> bool:
                 break
             await asyncio.sleep(REMOTE_STOP_POLL_SECONDS)
     return True
+
+
+async def _stop_lost(message_id: uuid.UUID) -> bool:
+    """Close an answer whose process is gone, before it is resumed."""
+    now = SystemClock().now()
+    cutoff = now - timedelta(seconds=get_settings().chat_stream_stale_seconds)
+    async with get_sessionmaker()() as db:
+        closed = await store.close_lost(db, [message_id], now=now, cutoff=cutoff)
+        await db.commit()
+    if not closed:
+        return False
+    await answer_closed(message_id, SystemClock())
+    return True
+
+
+async def answer_closed(message_id: uuid.UUID, clock: Clock) -> None:
+    """An answer nobody wrote any more was closed: its floor is given back, and whoever looks
+    at the session reads it again."""
+    async with get_sessionmaker()() as db:
+        session_id = await db.scalar(select(Message.session_id).where(Message.id == message_id))
+    if session_id is None:
+        return
+    await refresh_floor(session_id, clock)
+    hub.session_changed(session_id, members=False)
+    bus.send("answer", s=session_id, m=message_id)
 
 
 async def stop_answers_of(user_id: uuid.UUID, now: datetime) -> None:
@@ -2051,7 +2125,7 @@ async def stop_answers_of(user_id: uuid.UUID, now: datetime) -> None:
         await stop_answer(message_id)
     async with get_sessionmaker()() as db:
         cutoff = now - timedelta(seconds=get_settings().chat_stream_stale_seconds)
-        await store.expire_stale(db, now=now, cutoff=cutoff)
+        await store.close_lost(db, ids, now=now, cutoff=cutoff)
         await db.commit()
 
 

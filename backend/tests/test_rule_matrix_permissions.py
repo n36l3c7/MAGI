@@ -144,6 +144,9 @@ def test_the_table_is_complete() -> None:
         "GET /api/v1/auth/bootstrap",
         "POST /api/v1/auth/bootstrap",
         "POST /api/v1/auth/login",
+        "POST /api/v1/auth/recovery",
+        "POST /api/v1/auth/recovery/check",
+        "POST /api/v1/auth/recovery/complete",
     }
     assert len(PROTECTED) >= 40
     # Every permission gates a route through a dependency, except sharing, which is
@@ -313,6 +316,7 @@ NOT_WITH_A_KEY = {
     "PATCH /api/v1/tools/sources/{source}",
     "PUT /api/v1/sessions/{session_id}/verdict",
     "PUT /api/v1/notifications/preferences",
+    "PUT /api/v1/notifications/preferences/email",
     "POST /api/v1/notifications/read-all",
     "POST /api/v1/notifications/{notification_id}/read",
     "DELETE /api/v1/notifications/{notification_id}",

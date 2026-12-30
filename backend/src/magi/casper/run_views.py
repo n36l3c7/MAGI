@@ -128,6 +128,8 @@ class StepOut(BaseModel):
     status: Literal["running", "complete", "error", "cancelled"]
     # What the model wrote in the step. The text of the last one is the answer.
     text: str
+    # The server stopped while the step was written: it was made again as the next one.
+    interrupted: bool = False
     # The model was told to conclude (a limit).
     closing: bool = False
     input_tokens: int | None = None
@@ -272,6 +274,7 @@ async def steps_out(
                 step=step.row.step,
                 status=step.row.status,  # type: ignore[arg-type]  # database checked
                 text=step.row.text,
+                interrupted=step.row.error_kind == store.ERROR_INTERRUPTED,
                 closing=step.row.tool_choice == "none",
                 input_tokens=step.row.input_tokens,
                 output_tokens=step.row.output_tokens,

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.models import ProviderRow
 from magi.balthasar.provider_config import decrypt_api_key, encrypt_api_key
-from magi.casper import security
+from magi.casper import mail, security
 from magi.casper.models import User
 from magi.casper.security import SecretDecryptionError
 from magi.integrations import nik
@@ -27,6 +27,7 @@ ENCRYPTED_COLUMNS = frozenset(
         "users.totp_secret_encrypted",
         "providers.api_key_encrypted",
         "integrations.api_key_encrypted",
+        "mail_settings.password_encrypted",
     }
 )
 
@@ -40,6 +41,7 @@ class Rotated:
     providers: int
     authenticators: int
     integrations: int = 0
+    mail: int = 0
 
 
 async def rotate(db: AsyncSession) -> Rotated:
@@ -108,4 +110,16 @@ async def rotate(db: AsyncSession) -> Rotated:
             .where(Integration.id == integration_id)
             .values(api_key_encrypted=fresh, updated_at=Integration.updated_at)
         )
-    return Rotated(len(providers), len(users), len(integrations))
+    # Queued recovery mails are not rewritten: they live 30 minutes.
+    server = await mail.load(db, lock=True)
+    stored_password = None if server is None else server.password_encrypted
+    if server is not None and stored_password is not None:
+        try:
+            fresh = mail.encrypt_password(mail.decrypt_password(stored_password))
+        except SecretDecryptionError as exc:
+            raise RotationError(
+                "The password of the SMTP server cannot be read with either key"
+            ) from exc
+        server.password_encrypted = fresh
+        await db.flush()
+    return Rotated(len(providers), len(users), len(integrations), int(stored_password is not None))

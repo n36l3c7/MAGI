@@ -57,6 +57,10 @@ class Bus:
         self.on_message: Handler = _nothing
         # The process may have missed messages: read everything again.
         self.on_resync: Hook = _nothing
+        # Caches kept by a process: what drops one, by kind of message, and what drops them
+        # all when messages may have been missed.
+        self.handlers: dict[str, Handler] = {}
+        self.resync_hooks: list[Hook] = []
         self.on_beat: Hook = _nothing
         # Processes that stopped without signing off: (started_at, seen_at) of each.
         self.on_lost: Lost = _nothing
@@ -116,7 +120,11 @@ class Bus:
             kind, data = await self._in.get()
             try:
                 if kind == RESYNC:
+                    for hook in self.resync_hooks:
+                        await hook()
                     await self.on_resync()
+                elif kind in self.handlers:
+                    await self.handlers[kind](kind, data)
                 else:
                     await self.on_message(kind, data)
             except Exception as exc:

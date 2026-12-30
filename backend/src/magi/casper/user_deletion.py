@@ -131,7 +131,7 @@ from magi.melchior.models import (
     ShareRequestStatus,
     VersionChunk,
 )
-from magi.orchestrator import runs
+from magi.orchestrator import checkpoint, runs
 from magi.orchestrator.models import (
     MessageContext,
     MessageContextItem,
@@ -923,6 +923,19 @@ async def _forget_name(db: AsyncSession, user: User, kept: Sequence[uuid.UUID]) 
             )
         )
     )
+    # The contexts running answers were given may hold all of that: they are kept only to
+    # resume them.
+    await checkpoint.forget(
+        db,
+        or_(
+            Message.session_id.in_(sessions),
+            and_(Message.run_by_id == user.id, elsewhere),
+            Message.id.in_(
+                # access: internal — ids of answers, nothing is read
+                select(ToolCallRecord.message_id).where(ToolCallRecord.decided_by == user.id)
+            ),
+        ),
+    )
     old_answers = select(Message.id).where(Message.session_id.in_(sessions))
     # access: internal — erases summaries, nothing is read
     old_summaries = delete(SessionSummary).where(SessionSummary.session_id.in_(sessions))
@@ -1092,6 +1105,7 @@ async def _empty_documents(db: AsyncSession, ids: set[uuid.UUID], now: datetime)
         .where(MessageContextItem.document_id.in_(ids))
         .values(title="", heading_path="", content="", reasons=[], scores={})
     )
+    await checkpoint.forget_documents(db, ids)
     # What tools returned holds copies too. (What the model wrote stays, like its answers.)
     # access: internal — documents of the user being deleted, by id; nothing is read
     behind = select(ToolCallDocument.tool_call_id).where(ToolCallDocument.document_id.in_(ids))

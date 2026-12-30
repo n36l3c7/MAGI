@@ -15,11 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.registry import registry
 from magi.casper import live as live_module
+from magi.casper import run_recovery
 from magi.casper.clock import FakeClock
 from magi.config import get_settings
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.live_helpers import API, live, of, wait_closed, wait_for
+from tests.sse_driver import wait_until
 from tests.test_live_channel import answer_id, invite, named, new_session
 
 pytestmark = pytest.mark.integration
@@ -139,8 +141,9 @@ async def statuses_ids(db: AsyncSession, sid: str) -> list[str]:
     return result
 
 
-async def test_shutdown_cancels_running_answers_cleanly(
+async def test_shutdown_leaves_running_answers_to_be_resumed(
     app: Any,
+    clock: FakeClock,
     make_user: MakeUser,
     client_for: ClientFor,
     auth_headers: AuthHeaders,
@@ -160,21 +163,28 @@ async def test_shutdown_cancels_running_answers_cleanly(
             await live_module.shutdown()
         await wait_closed(post)
         await wait_closed(o)
-    assert post.events[-1] == ("error", {"kind": "cancelled", "message": "The answer was stopped"})
-    assert of(o, "answer.done")[-1]["status"] == "cancelled"
-    assert await statuses(db_session, sid) == [("complete", "q"), ("cancelled", "Hello")]
+    # The streams end without saying that the answer did: it goes on after the restart.
+    assert post.events[-1] == ("delta", {"text": "Hello"})
+    assert of(o, "answer.done") == [] and of(o, "answer.error") == []
+    assert await statuses(db_session, sid) == [("complete", "q"), ("streaming", "Hello")]
+    owner_id = "SELECT instance_id FROM message_runs"
+    assert (await db_session.execute(text(owner_id))).scalar_one() is None
+    await db_session.commit()
     assert fake_provider.streams_closed == 1
     assert not live_module.manager._running
     # The provider lease was released: invalidating closes the adapter at once.
     await registry.invalidate("local")
     assert fake_provider.aclose_calls == 1
-    # The floor held for the answer was released too.
-    row = (
-        await db_session.execute(
-            text("SELECT floor_user_id FROM sessions WHERE id = :s"), {"s": sid}
-        )
-    ).scalar_one()
-    assert row is None
+    # The answer still holds the floor, until it ends.
+    holder = "SELECT floor_user_id FROM sessions"
+    assert (await db_session.execute(text(holder))).scalar_one() == owner_user.id
+    await db_session.commit()
+    fake_provider.hang_after = None
+    assert await run_recovery.sweep(clock) == 1
+    with anyio.fail_after(10):
+        await wait_until(lambda: not live_module.manager._running)
+    assert (await statuses(db_session, sid))[-1] == ("complete", "Hello, world")
+    assert (await db_session.execute(text(holder))).scalar_one() is None
 
 
 async def test_a_healthy_answer_outlives_the_stale_timeout(

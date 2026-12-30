@@ -12,7 +12,16 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
-from magi.casper import accounts, api_keys, audit, auth_service, live, permissions, user_deletion
+from magi.casper import (
+    accounts,
+    api_keys,
+    audit,
+    auth_service,
+    live,
+    permissions,
+    recovery,
+    user_deletion,
+)
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.deps import (
@@ -333,6 +342,7 @@ async def update_user(user_id: uuid.UUID, body: UserUpdate, ctx: Manager, db: Db
         user.display_name = body.display_name  # type: ignore[assignment]
         changed.append("display_name")
     if "email" in fields and body.email != user.email:
+        await recovery.email_changed(db, user, user.email, body.email, ctx.now)
         user.email = body.email
         changed.append("email")
     if "role_id" in fields and body.role_id != user.role_id:
@@ -401,6 +411,7 @@ async def reset_password(
         raise_service_error(exc)
     user.failed_logins = 0
     user.locked_until = None
+    await auth_service.invalidate_recovery(db, user.id, ctx.now)
     await auth_service.revoke_user_sessions(db, user.id, ctx.now)
     await auth_service.revoke_user_keys(db, user.id, ctx.user, ctx.now, reason="password_reset")
     audit.record(db, ctx.user, AuditAction.PASSWORD_RESET, AuditTarget.USER, user.id, at=ctx.now)

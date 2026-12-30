@@ -38,6 +38,7 @@ from magi.orchestrator.models import (
     CallDecision,
     CallStatus,
     MessageProvenance,
+    MessageRun,
     MessageStep,
     SessionToolApproval,
     SessionVerdict,
@@ -121,6 +122,44 @@ async def end_step(
     )
 
 
+async def save_text(db: AsyncSession, message_id: uuid.UUID, step: int, text: str) -> None:
+    """The text so far of the step being written."""
+    await db.execute(
+        update(MessageStep)
+        .where(
+            MessageStep.message_id == message_id,
+            MessageStep.step == step,
+            MessageStep.status == StepStatus.RUNNING.value,
+        )
+        .values(text=text)
+    )
+
+
+async def save_usage_event(
+    db: AsyncSession, message_id: uuid.UUID, event_id: uuid.UUID | None
+) -> None:
+    await db.execute(
+        update(MessageRun)
+        .where(MessageRun.message_id == message_id)
+        .values(usage_event_id=event_id)
+    )
+
+
+async def stop_requested(db: AsyncSession, message_id: uuid.UUID) -> bool:
+    """Whether somebody stopped the answer, which is not closed yet."""
+    found = await db.scalar(
+        select(MessageRun.stop_requested_at).where(MessageRun.message_id == message_id)
+    )
+    return found is not None
+
+
+async def release(db: AsyncSession, message_id: uuid.UUID) -> None:
+    """This process stops writing the answer: any other one may take it over at once."""
+    await db.execute(
+        update(MessageRun).where(MessageRun.message_id == message_id).values(instance_id=None)
+    )
+
+
 # --- calls -----------------------------------------------------------------------------
 
 
@@ -168,12 +207,17 @@ async def decide(
     running = exists().where(
         Message.id == ToolCallRecord.message_id, Message.status == MessageStatus.STREAMING.value
     )
+    stopping = exists().where(
+        MessageRun.message_id == ToolCallRecord.message_id,
+        MessageRun.stop_requested_at.is_not(None),
+    )
     return await change_call(
         db,
         call_id,
         [waiting_for],
         ToolCallRecord.expires_at > now,
         running,
+        not_(stopping),
         status=status.value,
         decision=decision.value,
         decision_note=note,
@@ -249,8 +293,11 @@ def is_safe(tool: Tool, setting: ToolSetting | None) -> bool:
     )
 
 
-async def may_approve(db: AsyncSession, session_id: uuid.UUID, user_id: uuid.UUID) -> bool:
-    """Whether the user may decide on write tools in the session, now."""
+async def may_approve(
+    db: AsyncSession, session_id: uuid.UUID, user_id: uuid.UUID, permission: str | None = None
+) -> bool:
+    """Whether the user may decide on write tools in the session, now; on one that asks for
+    ``permission``, if given."""
     row = (
         await db.execute(
             select(Role.permissions, raw_level(user_id))
@@ -266,6 +313,7 @@ async def may_approve(db: AsyncSession, session_id: uuid.UUID, user_id: uuid.UUI
     return {
         permissions.SESSIONS_USE,
         permissions.SESSIONS_TOOLS_APPROVE,
+        *([permission] if permission else ()),
     } <= granted and at_least(effective_level(row[1], granted), Level.WRITE)
 
 
