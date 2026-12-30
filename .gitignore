@@ -24,3 +24,6 @@ data/
 backups/
 *.pass
 *.magibak*
+
+# Documentation site build
+site/

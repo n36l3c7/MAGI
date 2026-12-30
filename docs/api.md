@@ -20,7 +20,8 @@ of the application is in `GET /health`.
 - **Personal API key:** `Authorization: Bearer magi_<id>_<secret>`. A key has its own scopes,
   narrowed to what its owner holds, and never carries `users.manage`, `users.delete`,
   `roles.manage`, `providers.manage`, `settings.manage`, `collections.manage`, `audit.read`,
-  `sessions.autonomy`, `sessions.tools.approve` or `integrations.manage`. Some routes refuse any key (`403 not_allowed_with_api_key`): the "Key" column.
+  `sessions.autonomy`, `sessions.tools.approve`, `integrations.manage`, `documents.review` or
+  `comments.moderate`. Some routes refuse any key (`403 not_allowed_with_api_key`): the "Key" column.
 
 A login may answer a `state` other than `full`: with `mfa_pending` only
 `/auth/mfa/verify` and logout work; while a password change or an MFA enrolment is required
@@ -519,7 +520,7 @@ has the scope `integrations.nik.sessions` (the only one it needs). Any other cal
 
 The service user (`service_user_id` in the `PATCH`) holds `integrations.nik.sessions`,
 `sessions.use`, `api_keys.use` (to own the key) and, for the tools of Nik, `integrations.nik.use`;
-see "Nik integration" in the [README](../README.md). A start that names no `provider` and `model`
+see the [Nik integration guide](admin/nik-integration.md). A start that names no `provider` and `model`
 uses `default_provider` and `default_model` of the integration, `422 model_required` when there
 are none; `409 provider_not_allowed` when the TLP of the incident does not admit the provider;
 `422 model_without_tools` when the model does not call tools.
