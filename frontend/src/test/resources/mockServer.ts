@@ -370,6 +370,26 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
       d.deleted_at = null;
       return HttpResponse.json(summary(d));
     }),
+    http.post(`${BASE}/documents/bulk`, async ({ request }) => {
+      const body = (await record(request)) as { ids: string[]; action: string };
+      if (!has('documents.write_own') && !has('documents.edit_shared')) {
+        return fail(403, 'permission_denied');
+      }
+      if (body.ids.length > 200) return fail(422, 'validation_error');
+      const results = body.ids.map((id) => {
+        const d = find(id);
+        const trashed = body.action === 'restore';
+        if (!d || !(trashed ? deletedFor(d) : visible(d))) {
+          return { id, status: 'not_found', code: 'document_not_found' };
+        }
+        if (!canEdit(d)) return { id, status: 'refused', code: 'permission_denied' };
+        if (body.action === 'delete') d.deleted_at = '2026-04-01T10:00:00Z';
+        if (body.action === 'restore') d.deleted_at = null;
+        return { id, status: 'done' };
+      });
+      const done = results.filter((r) => r.status === 'done').length;
+      return HttpResponse.json({ results, done, failed: results.length - done });
+    }),
     http.put(`${BASE}/documents/:id/content`, async ({ request, params }) => {
       const body = (await record(request)) as { content: string; note?: string };
       const d = find(String(params['id']));

@@ -353,6 +353,11 @@ async def _update_document(e: Env) -> httpx.Response:
     return await e.c.patch(f"{API}/documents/{await e.doc()}", json={"title": "Renamed"})
 
 
+async def _bulk_documents(e: Env) -> httpx.Response:
+    body = {"ids": [await e.doc()], "action": "delete"}
+    return await e.c.post(f"{API}/documents/bulk", json=body)
+
+
 async def _delete_document(e: Env) -> httpx.Response:
     return await e.c.delete(f"{API}/documents/{await e.doc()}")
 
@@ -919,6 +924,7 @@ RECIPES: dict[str, Recipe] = {
     "DELETE /api/v1/folders/{folder_id}": _delete_folder,
     "POST /api/v1/documents": _create_document,
     "POST /api/v1/documents/import": _import_document,
+    "POST /api/v1/documents/bulk": _bulk_documents,
     "PATCH /api/v1/documents/{doc_id}": _update_document,
     "DELETE /api/v1/documents/{doc_id}": _delete_document,
     "POST /api/v1/documents/{doc_id}/restore": _restore_document,

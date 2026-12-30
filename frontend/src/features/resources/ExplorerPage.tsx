@@ -54,7 +54,10 @@ import { docTypeLabel, tlpLabel, visibilityLabel } from './labels';
 import { resourceErrorMessage } from './messages';
 import { resourcePaths } from './paths';
 import { SearchResults } from './SearchResults';
+import { SelectPage, SelectRow, selectionKeys } from './selectionControls';
+import { useBulkActions } from './useBulkActions';
 import { useDocumentMenu } from './useDocumentMenu';
+import { useSelection, type Selection } from './useSelection';
 
 /** Text filters wait for a pause in typing before they change the URL. */
 function DebouncedField({
@@ -128,8 +131,18 @@ function FolderCell({ folder, actions }: { folder: Folder; actions: FolderAction
 function explorerColumns(
   collectionName: (id: string) => string,
   actions: FolderActions,
+  page: readonly DocumentSummary[],
+  selection: Selection,
 ): Column<Row>[] {
-  return documentColumns(true, collectionName).map((column) => ({
+  const select: Column<Row> = {
+    key: 'select',
+    header: <SelectPage page={page} selection={selection} />,
+    headerText: t('resources.bulk.selectPage'),
+    // Folders are not selectable.
+    render: (row) =>
+      row.doc ? <SelectRow doc={row.doc} page={page} selection={selection} /> : null,
+  };
+  const columns: Column<Row>[] = documentColumns(true, collectionName).map((column) => ({
     ...column,
     render: (row: Row) => {
       if (row.doc) return column.render(row.doc);
@@ -145,6 +158,7 @@ function explorerColumns(
       }
     },
   }));
+  return [select, ...columns];
 }
 
 export function ExplorerPage() {
@@ -161,7 +175,15 @@ export function ExplorerPage() {
     : undefined;
   const documents = useExplorerDocuments(filters, sort, offset, false, folderParam);
   const folders = useFolders(selectedId);
-  const docMenu = useDocumentMenu();
+  // Sorting keeps the selection; another folder, filter or search drops it.
+  const selectionKey = JSON.stringify([filters, params.folder, params.search]);
+  const selection = useSelection(selectionKey);
+  const bulk = useBulkActions(selection, selectionKey);
+  const docMenu = useDocumentMenu({
+    bulk: (doc) => (selection.has(doc.id) ? bulk.items : null),
+    onTrashed: (doc) => selection.remove(doc.id),
+  });
+  const page = documents.data?.items ?? [];
 
   // Search draft: the query is committed with Enter, the scope and grouping with it.
   const [query, setQuery] = useState(params.search?.query ?? '');
@@ -209,7 +231,11 @@ export function ExplorerPage() {
   useShortcut(
     'Delete',
     () => {
-      if (focused && documentCapabilities(has, focused).delete) docMenu.requestTrash(focused);
+      if (focused && selection.has(focused.id)) {
+        if (bulk.items.some((i) => i.id === 'delete')) bulk.requestDelete();
+      } else if (focused && documentCapabilities(has, focused).delete) {
+        docMenu.requestTrash(focused);
+      }
     },
     { description: t('resources.shortcuts.trash'), enabled: focused !== null },
   );
@@ -359,7 +385,12 @@ export function ExplorerPage() {
           })
         : {}),
       tabIndex: 0,
-      'aria-selected': docMenu.menu.state?.target.id === doc.id || undefined,
+      'aria-selected':
+        selection.has(doc.id) || docMenu.menu.state?.target.id === doc.id || undefined,
+      // Shift-click selects a range, not the text under it.
+      onMouseDown: (event: MouseEvent<HTMLTableRowElement>) => {
+        if (event.shiftKey) event.preventDefault();
+      },
       onFocus: () => setFocused(doc),
       onBlur: (event: FocusEvent<HTMLTableRowElement>) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -367,12 +398,21 @@ export function ExplorerPage() {
         }
       },
       onClick: (event: MouseEvent<HTMLTableRowElement>) => {
-        if ((event.target as Element).closest('a, button')) return;
-        docMenu.open(doc);
+        if ((event.target as Element).closest('a, button, label, input')) return;
+        if (event.shiftKey || event.ctrlKey || event.metaKey) {
+          selection.toggle(doc, page, event.shiftKey);
+        } else {
+          docMenu.open(doc);
+        }
       },
       onKeyDown: (event: KeyboardEvent<HTMLTableRowElement>) => {
         bound.onKeyDown(event);
-        if (event.key === 'Enter' && event.target === event.currentTarget) docMenu.open(doc);
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter') docMenu.open(doc);
+        if (event.key === ' ') {
+          event.preventDefault();
+          selection.toggle(doc, page);
+        }
       },
     };
   };
@@ -444,7 +484,7 @@ export function ExplorerPage() {
     <div aria-busy={documents.isFetching} className={styles.tableWrap}>
       <DataTable
         caption={t('resources.table.caption')}
-        columns={explorerColumns(collectionName, actions)}
+        columns={explorerColumns(collectionName, actions, page, selection)}
         rows={rows}
         getRowKey={(row) => (row.doc ? row.doc.id : `folder-${row.folder.id}`)}
         sort={sort}
@@ -456,21 +496,33 @@ export function ExplorerPage() {
         total={data?.total ?? 0}
         limit={PAGE_SIZE}
         offset={offset}
-        onChange={params.setOffset}
+        onChange={(next) => {
+          // What is on another page is not acted on unseen.
+          selection.clear();
+          params.setOffset(next);
+        }}
       />
     </div>
   );
 
+  const selectable = (
+    // The keys come from the focusable rows and checkboxes inside.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div className={styles.selectable} onKeyDown={selectionKeys(page, selection)}>
+      {bulk.bar}
+      {list}
+    </div>
+  );
   const body = selected ? (
     // Right click on empty space: create here. The toolbar above has the same actions.
     <div
       onContextMenu={actions.bind({ id: openFolder, space: true }).onContextMenu}
       className={folderStyles.content}
     >
-      {list}
+      {selectable}
     </div>
   ) : (
-    list
+    selectable
   );
 
   const tabValue = (DOC_TYPES as readonly string[]).includes(filters.docType)
@@ -584,6 +636,7 @@ export function ExplorerPage() {
         tabs
       )}
       {docMenu.node}
+      {bulk.node}
       {actions.node}
     </>
   );

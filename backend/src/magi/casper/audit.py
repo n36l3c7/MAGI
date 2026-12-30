@@ -201,6 +201,9 @@ PERSONAL_KEY = "personal"
 # was made with. Set where the caller is authenticated, so every event recorded through
 # that session names the key.
 API_KEY_INFO = "api_key_public_id"
+# ``info`` entry of the session of a bulk request: the id every event it records carries,
+# so that they can be read together.
+BULK_ID_INFO = "bulk_id"
 
 
 class AuditDetailsError(ValueError):
@@ -241,6 +244,8 @@ def record(
     ``API_KEY_INFO``).
     """
     payload = dict(details or {})
+    if BULK_ID_INFO in session.info:
+        payload[BULK_ID_INFO] = session.info[BULK_ID_INFO]
     _check_details(payload)
     if str(target_type) == AuditTarget.DOCUMENT.value:
         if personal is None:
