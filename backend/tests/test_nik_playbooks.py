@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.casper import permissions
 from magi.casper.models import User
 from magi.casper.routes import nik as routes
+from magi.config import get_settings
 from magi.integrations import nik, playbooks
 from magi.orchestrator import pipeline
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
@@ -354,8 +355,11 @@ async def test_requests_are_limited_per_key(scene: Scene, monkeypatch: pytest.Mo
 # --- the rules -------------------------------------------------------------------------
 
 
-async def test_autonomy_is_given_by_the_integration_alone(scene: Scene) -> None:
+async def test_autonomy_is_given_by_the_integration_alone(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Not by a permission of the service user, which their key does not carry."""
+    monkeypatch.setattr(get_settings(), "tool_steps_default", 10)
     await grant(scene, "sessions.autonomy")
     await ok(await scene.boss.patch(NIK, json={"allow_autonomy": False}))
     scene.fake.script = lambda r: (

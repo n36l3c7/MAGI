@@ -295,6 +295,7 @@ class ChatSession(Base):
         CheckConstraint(
             "answer_language IN ('auto', 'it', 'en')", name="ck_sessions_answer_language"
         ),
+        CheckConstraint("step_limit BETWEEN 2 AND 500", name="ck_sessions_step_limit"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -330,6 +331,8 @@ class ChatSession(Base):
     reasoning: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     # Whether an answer may go on by itself for more steps (``tool_steps_default``).
     autonomy: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # The steps of an autonomous answer in this session; NULL: the instance's values.
+    step_limit: Mapped[int | None] = mapped_column(Integer)
     # Copied from the template the session was created from, whatever happens to it later.
     instructions: Mapped[str | None] = mapped_column(Text)
     template_id: Mapped[uuid.UUID | None] = mapped_column(

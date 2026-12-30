@@ -217,8 +217,8 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/sessions` | sessions.use | yes | Create a session. |
 | GET | `/api/v1/sessions/ownerless` | users.delete | no | Sessions of deleted users nobody took over (no content). |
 | GET | `/api/v1/sessions/search` | sessions.use | yes | Search questions and answers. |
-| GET | `/api/v1/sessions/{session_id}` | sessions.use | yes | One session, with its verdict like the list. |
-| PATCH | `/api/v1/sessions/{session_id}` | sessions.use | yes | Change title, model, sharing, archive, autonomy (turning it on needs sessions.autonomy). |
+| GET | `/api/v1/sessions/{session_id}` | sessions.use | yes | One session, with its verdict like the list. Like the list, `step_limit` (the session's own, null for none) and `step_allowance` (the steps the next autonomous answer may take). |
+| PATCH | `/api/v1/sessions/{session_id}` | sessions.use | yes | Change title, model, sharing, archive, autonomy (turning it on needs sessions.autonomy), `step_limit` (2 to 500 or null; needs sessions.autonomy; above the instance's `tool_steps_default` also settings.manage, else `403 step_limit_above_default`). |
 | DELETE | `/api/v1/sessions/{session_id}` | sessions.use | yes | Delete (owner; ownerless ones need users.delete). |
 | GET | `/api/v1/sessions/{session_id}/members` | sessions.use | yes | Members. |
 | PUT | `/api/v1/sessions/{session_id}/members/{user_id}` | sessions.use | yes | Invite or change a level (owner). |

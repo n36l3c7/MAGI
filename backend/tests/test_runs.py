@@ -470,6 +470,7 @@ async def test_how_far_a_run_goes(
     verdict: tuple[str, str] | None,
     steps: int,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "tool_steps_default", 10)
     monkeypatch.setattr(get_settings(), "tool_steps_investigation", 14)
     async with registered(FakeTools(output=ToolOutput("x"))):
         sid = await new_session(ann)

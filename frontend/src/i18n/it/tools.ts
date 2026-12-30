@@ -189,6 +189,10 @@ export const toolsStrings: Translation<typeof en> = {
       'Passi per domanda: {manual} senza autonomia, {standard} con autonomia, {investigation} per un vero positivo grave con confidenza almeno {floor}%.',
     noPermission: 'Il tuo ruolo non può attivare l’autonomia.',
   },
+  stepLimit: {
+    label: 'Limite di passi per questa sessione',
+    hint: 'Vuoto: il valore predefinito, {steps}. Al massimo {max}.',
+  },
   approvals: {
     title: 'Approvati per questa sessione',
     empty: 'Nessuno strumento approvato per questa sessione.',

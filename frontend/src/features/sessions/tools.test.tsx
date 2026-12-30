@@ -646,7 +646,11 @@ describe('verdict, limits and tool support', () => {
 
 describe('session settings', () => {
   async function openSettings(permissions: string[], backend: Partial<Backend> = {}) {
-    const view = renderSessions('/sessions/s1', { permissions, backend });
+    const view = renderSessions('/sessions/s1', {
+      permissions,
+      backend,
+      me: { tool_steps_default: 50 },
+    });
     await view.user.click(await screen.findByRole('button', { name: 'More actions' }));
     await view.user.click(screen.getByRole('menuitem', { name: /settings/i }));
     const dialog = await screen.findByRole('dialog', { name: /settings/i });
@@ -661,6 +665,66 @@ describe('session settings', () => {
       expect(backend.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
         { autonomy: true },
       ]),
+    );
+  });
+
+  const autonomous = { autonomy: true, step_limit: null };
+  const stepField = (dialog: HTMLElement) =>
+    within(dialog).getByRole('spinbutton', { name: 'Step limit for this session' });
+  const patches = (backend: Backend) =>
+    backend.calls.filter((c) => c.method === 'PATCH').map((c) => c.body);
+
+  it('asks for a step limit only with autonomy, up to the default', async () => {
+    const { dialog, user, backend } = await openSettings(EDITOR, {
+      sessions: [makeSession()],
+    });
+    expect(within(dialog).queryByRole('spinbutton')).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('switch', { name: /^Autonomy/ }));
+    const field = stepField(dialog);
+    expect(field).toHaveAttribute('max', '50');
+    expect(field).toHaveAttribute('placeholder', '50');
+    await user.type(field, '51');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(patches(backend)).toEqual([]);
+    await user.clear(field);
+    await user.type(field, '20');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patches(backend)).toEqual([{ autonomy: true, step_limit: 20 }]));
+  });
+
+  it('lets who manages the settings go up to 500', async () => {
+    const { dialog } = await openSettings([...EDITOR, 'settings.manage'], {
+      sessions: [makeSession(autonomous)],
+    });
+    expect(stepField(dialog)).toHaveAttribute('max', '500');
+  });
+
+  it('sends null when the limit is emptied', async () => {
+    const { dialog, user, backend } = await openSettings(EDITOR, {
+      sessions: [makeSession({ autonomy: true, step_limit: 300 })],
+    });
+    expect(stepField(dialog)).toHaveValue(300);
+    await user.clear(stepField(dialog));
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(patches(backend)).toEqual([{ step_limit: null }]));
+  });
+
+  it('shows why the server refuses a limit', async () => {
+    const { dialog, user } = await openSettings(EDITOR, {
+      sessions: [makeSession(autonomous)],
+    });
+    server.use(
+      http.patch('/api/v1/sessions/:id', () =>
+        HttpResponse.json(
+          { detail: { code: 'step_limit_above_default', message: 'no' } },
+          { status: 403 },
+        ),
+      ),
+    );
+    await user.type(stepField(dialog), '40');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'more steps than the default',
     );
   });
 

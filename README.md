@@ -981,9 +981,14 @@ last step writes the answer. The built-in tools are:
   waiting for people, the monthly budget, and the same call made three times; at most five
   questions to people. The answer says which limit ended it and can be continued. Steps are few
   unless the owner turns autonomy on for the session; it counts while both the owner and who asks
-  hold `sessions.autonomy`, and never for questions asked with an API key.
+  hold `sessions.autonomy`, and never for questions asked with an API key. Without autonomy an
+  answer takes at most 5 steps, with it 50 (`MAGI_TOOL_STEPS_DEFAULT`, up to 500), and 80 for
+  the verdict below. A session can have its own limit with autonomy, which replaces the last two:
+  its owner, holding `sessions.autonomy`, sets it up to the default, and only a holder of
+  `settings.manage` above it, up to 500.
 - **Verdict.** Only the answer that sets a verdict of true positive, of high or critical severity
-  and sure enough (`MAGI_VERDICT_CONFIDENCE_FLOOR`), may take more steps. Anybody who may write in
+  and sure enough (`MAGI_VERDICT_CONFIDENCE_FLOOR`), may take more steps (`MAGI_TOOL_STEPS_INVESTIGATION`,
+  never fewer than the default), unless the session has its own limit. Anybody who may write in
   the session can correct the verdict: theirs stands against the answer being written.
 - **Waiting.** An answer that waits for a person still runs: it holds the session, counts among
   the running answers of who asked, and can be stopped. A restart of the server closes it.

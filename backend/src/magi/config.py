@@ -194,7 +194,7 @@ class Settings(BaseSettings):
         default=5, ge=2, le=50, validation_alias="MAGI_TOOL_STEPS_MANUAL"
     )
     tool_steps_default: int = Field(
-        default=10, ge=2, le=200, validation_alias="MAGI_TOOL_STEPS_DEFAULT"
+        default=50, ge=2, le=500, validation_alias="MAGI_TOOL_STEPS_DEFAULT"
     )
     tool_steps_investigation: int = Field(
         default=80, ge=2, le=500, validation_alias="MAGI_TOOL_STEPS_INVESTIGATION"
