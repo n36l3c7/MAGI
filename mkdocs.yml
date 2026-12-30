@@ -1,0 +1,120 @@
+# The documentation site: https://n36l3c7.github.io/MAGI/
+# Built by .github/workflows/docs.yml with the versions in requirements-docs.txt.
+# Locally: pip install -r requirements-docs.txt && mkdocs serve
+site_name: MAGI
+site_description: A self-hosted knowledge and LLM engine for a cybersecurity team.
+site_url: https://n36l3c7.github.io/MAGI/
+repo_url: https://github.com/n36l3c7/MAGI
+repo_name: n36l3c7/MAGI
+edit_uri: edit/main/docs/
+docs_dir: docs
+strict: true
+
+theme:
+  name: material
+  language: en
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    scheme: slate
+    primary: custom
+    accent: custom
+  icon:
+    repo: fontawesome/brands/github
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - navigation.instant
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.tabs.link
+    - toc.follow
+
+extra_css:
+  - assets/magi.css
+
+plugins:
+  - search
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+validation:
+  anchors: warn
+
+nav:
+  - Home: index.md
+  - Get started:
+      - get-started/index.md
+      - Install: get-started/install.md
+      - First administrator: get-started/first-administrator.md
+      - Connect a model provider: get-started/model-provider.md
+      - Your first session: get-started/first-session.md
+  - Guide:
+      - guide/index.md
+      - The web application: guide/web-application.md
+      - Sessions and models: guide/sessions.md
+      - Knowledge base and resources: guide/knowledge-base.md
+      - How an answer is built: guide/answers.md
+      - Sources and citations: guide/sources.md
+      - Answer quality: guide/quality.md
+      - Collaborative sessions: guide/collaboration.md
+      - Tools and autonomous answers: guide/tools.md
+      - Working with Nik: guide/nik.md
+      - Daily work: guide/daily-work.md
+      - Personal API keys: guide/api-keys.md
+      - Notifications and e-mail: guide/notifications.md
+  - Administration:
+      - admin/index.md
+      - Configuration: admin/configuration.md
+      - Model providers: admin/providers.md
+      - Users, roles and permissions: admin/users.md
+      - Governance: admin/governance.md
+      - Security model: admin/security.md
+      - Network exposure: admin/network.md
+      - E-mail: admin/email.md
+      - Nik integration: admin/nik-integration.md
+      - Status page: admin/status.md
+      - Search and indexing: admin/search-indexing.md
+      - Backup and restore: admin/backup.md
+      - Restarts and upgrades: admin/upgrades.md
+      - Migrations: admin/migrations.md
+  - Reference:
+      - reference/index.md
+      - API: api.md
+      - Permissions: reference/permissions.md
+      - Repository layout: reference/layout.md
+      - Development:
+          - Development: reference/development.md
+          - Releasing: admin/releasing.md
+  - Changelog: changelog.md

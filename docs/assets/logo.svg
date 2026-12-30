@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="MAGI">
+  <g fill="none" stroke="#ff8a1f" stroke-width="3" stroke-linejoin="round">
+    <rect x="16" y="4" width="16" height="12"/>
+    <rect x="4" y="31" width="16" height="12"/>
+    <rect x="28" y="31" width="16" height="12"/>
+    <path d="M24 16v6M20 34l2-6M28 34l-2-6"/>
+  </g>
+  <circle cx="24" cy="25" r="3" fill="#ff8a1f"/>
+</svg>
