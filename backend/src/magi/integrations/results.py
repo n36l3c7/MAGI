@@ -5,6 +5,7 @@ for its TLP, made shorter in a way that says so, and searched for the address of
 """
 
 import json
+import re
 from collections.abc import Iterator
 from typing import Any, Final
 from urllib.parse import urljoin, urlsplit
@@ -14,6 +15,7 @@ from magi.orchestrator.pipeline import TLP_SEVERITY
 
 STRICTEST: Final = TLP_SEVERITY[0]
 MAX_URL_CHARS = 2000
+_INCIDENT_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 # Items shown of a list, characters of a text: the largest pair that fits is used.
 _CUTS = ((200, 20_000), (100, 8_000), (50, 4_000), (25, 2_000), (10, 1_000), (5, 500), (3, 300))
 _MAX_NODES = 200_000
@@ -136,10 +138,9 @@ def own_url(origin: str, value: object) -> str | None:
     return url if len(url) <= MAX_URL_CHARS else None
 
 
-def incident_url(origin: str, number: object) -> str | None:
-    """The screen of an incident, by its number. The documentation of Nik does not state its
-    addresses: this is what is used when an answer has no ``web_url``."""
-    text = str(number)
-    if isinstance(number, bool) or not isinstance(number, (int, str)):
+def incident_url(origin: str, incident_id: object) -> str | None:
+    """The page of an incident in Nik, ``/incident/{id}``, for when an answer states no
+    ``web_url``. The id of an incident is a UUID; for anything else there is no link."""
+    if not isinstance(incident_id, str) or _INCIDENT_ID.fullmatch(incident_id) is None:
         return None
-    return f"{origin}/incidents/{text}" if text.isascii() and text.isdigit() else None
+    return f"{origin}/incident/{incident_id}"

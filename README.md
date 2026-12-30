@@ -1004,8 +1004,8 @@ last step writes the answer. The built-in tools are:
 
 MAGI can work on the incidents of [Nik](https://n36l3c7.github.io/Nik/): the model reads and, with
 a confirmation, changes them, and a playbook of Nik can start a session of MAGI and read its
-answer. It was written from the public documentation of Nik and tested against a mock only: try
-it on a test instance first.
+answer. It needs **Nik 7.5 or later**. Its automated tests run against a stand-in for Nik: try it
+on a test instance first.
 
 **In Nik**: create an account for MAGI (for example `magi`, with the role `analyst`; not an
 administrator) and an API key for it.
@@ -1067,6 +1067,24 @@ What to know:
   disabling the service user, stops the runs going on. No evaluation case can be made from such a
   session. The
   provider of the session must be admitted for the TLP of the incident.
+- **What MAGI reads of `x-nik-tool`.** What Nik says of an operation only restricts: `exclude`
+  leaves it out, and `kind` other than `read`, `changes_outside` or `destructive` make it need a
+  confirmation. One exception: a fixed list of MAGI of POSTs that change nothing (checking and
+  counting a query, the dependencies of a pack, what a bulk action would do) are reads while Nik
+  also declares them `read`; neither the list nor the declaration is enough alone. Trying a
+  connector, a mapper, a rule or a script stays confirmed. `permission` is shown to administrators as "Nik permission" and decides nothing.
+  `safe_default` is not used: every operation is off until an administrator switches it on.
+- **Headers.** Each call carries `X-MAGI-Session`, `X-MAGI-Run`, `X-MAGI-On-Behalf-Of` (who
+  asked) and, for a confirmed write, `X-MAGI-Approved-By`. Their values are UTF-8, percent-encoded
+  only where needed: `%` itself, control characters, non-ASCII characters and a space at either
+  end; all other printable ASCII is as it is. A value is at most 256 bytes after encoding, cut
+  between characters. Nik records them and decides nothing by them.
+- **Accounts.** A person of MAGI whose username in Nik an administrator set in MAGI is looked up
+  by that username, and this mapping always wins. Anybody else is looked up first by their MAGI
+  username as written on an account of Nik (`magi_username`) and, when no account has it, by the
+  same username. The result is what the accounts list and the ping show. Who takes part in the
+  session of a playbook as assignee is still found by the mapping set in MAGI, or else by the
+  same username.
 - **What only Nik checks.** Patterns, formats and the like, and what lies under a schema that
   contains itself, are not checked by MAGI: the operation is offered, marked with what was
   loosened, and Nik refuses what it does not accept.

@@ -56,6 +56,22 @@ _WORD = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z0-9]+(?![a-z])")
 _SECRETS = re.compile(r"(?:tokens?|secrets?|passwords?|credentials?)")
 # POST operations that only read, by the last segment of the path. Short on purpose.
 READ_ONLY_POSTS = frozenset({"query", "search", "parse", "validate", "plan"})
+# POST operations of Nik that only read and that the words above do not say so: whole paths, each
+# one checked in the code of Nik. Read only while Nik also declares them ``read``: this list alone
+# is not enough, and neither is the declaration. Kept short on purpose: checks of a query and dry
+# runs. ``POST /api/audit/chain/verify`` is not here (it writes to the audit log of Nik and to the
+# state of its chain), and neither are the operations that try a connector, a rule or a script:
+# they run code or reach another system, which a model does not do without a confirmation.
+DECLARED_READ_POSTS = frozenset(
+    {
+        "/api/query/check",
+        "/api/query/aggregate",
+        "/api/packs/dependencies",
+        "/api/incidents/bulk/plan",
+        "/api/artifacts/bulk/plan",
+        "/api/iocs/bulk/plan",
+    }
+)
 # What cannot be undone, or stands for many changes, or approves something in Nik itself.
 DESTRUCTIVE = re.compile(
     r"(?:archive|purge|delete|remove|erase|wipe|destroy|clear|merge|bulk|approvals?|approve)"
@@ -106,6 +122,8 @@ class Operation:
     in_query: tuple[tuple[str, str], ...] = ()
     # What the schema of the arguments does not say, and only the other side checks.
     loosened: tuple[str, ...] = ()
+    # What Nik says its key needs, one of them. Shown to administrators, never used to decide.
+    nik_permission: tuple[str, ...] = ()
 
     @property
     def pinned(self) -> bool:
@@ -225,7 +243,8 @@ def fits(operation: "Operation", path: str) -> bool:
 
 
 def kind_of(method: str, template: str, hint: Mapping[str, Any]) -> tuple[ToolKind, bool]:
-    """(kind, destructive) by method and path; a hint only adds."""
+    """(kind, destructive) by method and path; a hint only adds, but for the paths of
+    ``DECLARED_READ_POSTS``."""
     words = {w for s in _segments(template) if not s.startswith("{") for w in re.split(r"[-_]", s)}
     destructive = method == "delete" or (
         method not in _SAFE_METHODS and any(DESTRUCTIVE.fullmatch(w) for w in words)
@@ -233,6 +252,8 @@ def kind_of(method: str, template: str, hint: Mapping[str, Any]) -> tuple[ToolKi
     reads = method in _SAFE_METHODS or (
         method == "post" and _segments(template)[-1] in READ_ONLY_POSTS and not destructive
     )
+    if method == "post" and shape(template) in DECLARED_READ_POSTS and hint.get("kind") == "read":
+        reads, destructive = True, False
     if hint.get("destructive") not in (None, False):
         destructive = True
     if hint.get("changes_outside") not in (None, False) or hint.get("kind") not in (None, "read"):
@@ -614,6 +635,14 @@ def _described(
     return title or place[:200], whole[:MAX_DESCRIPTION_CHARS]
 
 
+def _permissions(hint: Mapping[str, Any]) -> tuple[str, ...]:
+    """``permission`` of a hint as short lines of text; nothing for any other shape."""
+    stated = hint.get("permission")
+    found = stated if isinstance(stated, list) else [stated]
+    names = (clean_text(n, one_line=True)[:60] for n in found[:10] if isinstance(n, str))
+    return tuple(n for n in names if n)
+
+
 def _entries(document: Mapping[str, Any]) -> Iterator[tuple[str, str, Mapping[str, Any], Any]]:
     paths = document.get("paths")
     if not isinstance(paths, Mapping):
@@ -692,6 +721,7 @@ def build(document: Mapping[str, Any]) -> Catalogue:
                 in_path=() if arguments is None else arguments.in_path,
                 in_query=() if arguments is None else arguments.in_query,
                 loosened=loosened,
+                nik_permission=_permissions(hint),
             )
         )
     names = Counter(o.name for o in found)

@@ -41,6 +41,7 @@ READ_SECONDS: Final = 60.0
 MAX_BODY_BYTES: Final = 4 * 1024 * 1024
 MAX_ATTEMPTS: Final = 3
 MAX_ETAG_CHARS: Final = 200
+MAX_HEADER_BYTES: Final = 256
 REMOVED: Final = "[removed]"
 
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9.\-]*[a-z0-9])?|\[[0-9a-f:.]+\]")
@@ -133,8 +134,25 @@ def if_match(value: str) -> str:
 
 
 def header_text(value: str) -> str:
-    """A name as a header value: ASCII without control characters."""
-    return quote(value, safe=" !#$&'()*+,-./:;<=>?@[]^_`{|}~")[:200]
+    """A name as the value of an ``X-MAGI-*`` header, which the other side percent-decodes as
+    UTF-8. Printable ASCII goes as it is; ``%``, control characters, anything that is not ASCII
+    and a space at either end (a header cannot begin or end with one) are written as the
+    ``%XX`` of their UTF-8 bytes. At most ``MAX_HEADER_BYTES``: what does not fit is left out, a
+    whole character at a time."""
+    pieces: list[str] = []
+    size = 0
+    for at, ch in enumerate(value):
+        edge = ch == " " and at in (0, len(value) - 1)
+        if " " <= ch <= "~" and ch != "%" and not edge:
+            piece = ch
+        else:
+            piece = "".join(f"%{byte:02X}" for byte in ch.encode("utf-8", "replace"))
+        size += len(piece)
+        if size > MAX_HEADER_BYTES:
+            break
+        pieces.append(piece)
+    # A cut can leave a space at the end.
+    return "".join(pieces).rstrip(" ")
 
 
 # --- trust -----------------------------------------------------------------------------
