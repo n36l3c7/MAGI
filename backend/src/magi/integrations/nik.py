@@ -15,7 +15,7 @@ import logging
 import re
 import time
 import uuid
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -212,6 +212,28 @@ async def build(document: Mapping[str, Any]) -> tuple[str, Catalogue]:
 
 
 @dataclass(frozen=True, slots=True)
+class Carried:
+    """What followed one renamed operation."""
+
+    before: str
+    after: str
+    setting: bool
+    approvals: int
+    # Calls not started yet.
+    calls: int
+
+    @property
+    def details(self) -> dict[str, object]:
+        return {
+            "from": self.before,
+            "to": self.after,
+            "setting": self.setting,
+            "approvals": self.approvals,
+            "calls": self.calls,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class Refreshed:
     operations: int
     added: tuple[str, ...] = ()
@@ -221,6 +243,8 @@ class Refreshed:
     needs_review: tuple[str, ...] = ()
     # (before, now): the same method and path under another name. Not in added nor removed.
     renamed: tuple[tuple[str, str], ...] = ()
+    # Of the renames, those that took something along. For the audit log only, every one.
+    carried: tuple[Carried, ...] = ()
 
     @property
     def details(self) -> dict[str, object]:
@@ -327,13 +351,13 @@ async def _carried(
     renames: Mapping[str, str],
     old: Mapping[str, Tool],
     new: Mapping[str, Tool],
-) -> list[ToolSetting]:
+) -> tuple[list[ToolSetting], tuple[Carried, ...]]:
     """The settings of the renamed operations, to be stored under their new names, and the
     references that are still in use (approvals of sessions, calls not started yet) moved to
     them. A "safe" mark or an approval follows only where it held and the name is all that
     differs: otherwise it stays as it was, which is not valid for the new name."""
     if not renames:
-        return []
+        return [], ()
     rows = await db.execute(
         select(ToolSetting).where(ToolSetting.name.in_(list(renames))).with_for_update()
     )
@@ -390,7 +414,7 @@ async def _carried(
     )
     db.add_all(moved)
     # One statement: a call is renamed once, also where names are swapped.
-    await db.execute(
+    calls = await db.execute(
         # access: internal — the name of calls not carried out yet; nothing of them is read
         update(ToolCallRecord)
         .where(
@@ -400,8 +424,28 @@ async def _carried(
             ),
         )
         .values(tool=case(dict(renames), value=ToolCallRecord.tool))
+        .returning(ToolCallRecord.tool)
     )
-    return carried
+    called = Counter(calls.scalars())
+    approved = Counter(a.tool for a in moved)
+    took = tuple(
+        Carried(name, to, name in settings, approved[to], called[to])
+        for name, to in renames.items()
+        if name in settings or approved[to] or called[to]
+    )
+    return carried, took
+
+
+async def _drop_orphans(db: AsyncSession, old: Catalogue, new: Catalogue) -> None:
+    """Delete the settings of Nik under a name that neither catalogue knows. The two doors to
+    the operations are in none."""
+    doors = (openapi.PREFIX + "find_operation", openapi.PREFIX + "call_operation")
+    await db.execute(
+        delete(ToolSetting).where(
+            ToolSetting.name.startswith(openapi.PREFIX, autoescape=True),
+            ToolSetting.name.not_in([*old.by_name, *new.by_name, *doors]),
+        )
+    )
 
 
 async def drop_settings(db: AsyncSession, names: Sequence[str] | None = None) -> None:
@@ -436,17 +480,20 @@ async def refresh(
         digest, found = await build(document)
     except ClientError as exc:
         failed = exc
-    try:
-        before = await catalogue_of(db, integration_id)
-    except openapi.BadDocument:  # stored by a version with other rules
-        before = None
     if hold is not None:
         await hold()
     current = await load(db, lock=True)
     if current is None or current.id != integration_id or current.base_url != origin:
         await db.rollback()
         raise ClientError("changed_meanwhile")
-    stored = await db.get(IntegrationSnapshot, integration_id, with_for_update=True)
+    # What was stored is read under the lock: another refresh may have replaced it meanwhile.
+    try:
+        before = await catalogue_of(db, integration_id)
+    except openapi.BadDocument:  # stored by a version with other rules
+        before = None
+    stored = await db.get(
+        IntegrationSnapshot, integration_id, with_for_update=True, populate_existing=True
+    )
     if failed is not None or found is None:
         code = failed.code if failed is not None else "unreachable"
         if stored is not None:
@@ -471,6 +518,7 @@ async def refresh(
         await drop_settings(db)
     else:
         carried: list[ToolSetting] = []
+        took: tuple[Carried, ...] = ()
         if renames:
             providers = frozenset((await db.execute(select(ProviderRow.id))).scalars())
             # With the source the registry gives them: it is part of what a mark was given to.
@@ -481,7 +529,7 @@ async def refresh(
                 }
                 for of in (before, (digest, found))
             ]
-            carried = await _carried(db, renames, *tools)
+            carried, took = await _carried(db, renames, *tools)
         other = [
             name
             for name, o in old.by_name.items()
@@ -490,6 +538,7 @@ async def refresh(
         ]
         if other or renames:
             await drop_settings(db, [*other, *renames.values()])
+        await _drop_orphans(db, old, found)
         off = await _to_review(db, old, found, now)
         redefined = _redefined(old, found, renames)
         for setting in carried:
@@ -501,15 +550,20 @@ async def refresh(
             difference,
             changed=tuple(sorted({*difference.changed, *redefined})),
             needs_review=tuple(sorted(off)),
+            carried=took,
         )
-    if changed or actor is not None:
+    if changed or actor is not None or difference.renamed:
         audit.record(
             db,
             actor,
             AuditAction.INTEGRATION_REFRESHED,
             AuditTarget.INTEGRATION,
             NIK,
-            {"api_version": found.version, **difference.details},
+            {
+                "api_version": found.version,
+                **difference.details,
+                "carried": [c.details for c in difference.carried],
+            },
             actor_username="system" if actor is None else None,
             at=now,
         )
