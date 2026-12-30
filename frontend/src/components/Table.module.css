@@ -112,3 +112,9 @@ td.right {
   text-align: center !important;
   color: var(--color-text-muted);
 }
+
+/* After a column of checkboxes, the second one is the name of the row. */
+.table td:first-child:has(input[type='checkbox']) + td {
+  color: var(--color-text);
+  font-weight: 500;
+}

@@ -23,6 +23,8 @@ import type {
   UserDeletion,
   UserRestore,
   DeletionPreview,
+  BulkAction,
+  BulkOut,
   DocumentCreate,
   DocumentDetail,
   DocumentEntities,
@@ -170,6 +172,7 @@ export const documentsApi = {
   update: (id: Uuid, body: DocumentPatch) => api.patch<DocumentSummary>(`/documents/${id}`, body),
   remove: (id: Uuid) => api.delete(`/documents/${id}`),
   restore: (id: Uuid) => api.post<DocumentSummary>(`/documents/${id}/restore`),
+  bulk: (body: BulkAction & { ids: Uuid[] }) => api.post<BulkOut>('/documents/bulk', body),
   saveContent: (id: Uuid, content: string, note?: string | null) =>
     api.put<ContentSaved>(`/documents/${id}/content`, { content, ...(note ? { note } : {}) }),
   reindex: (id: Uuid) => api.post<DocumentSummary>(`/documents/${id}/reindex`),

@@ -15,10 +15,12 @@ interface TagsInputProps {
   value: string[];
   onChange: (tags: string[]) => void;
   disabled?: boolean;
+  /** Instead of "Tags", where the field stands for something narrower. */
+  label?: string;
 }
 
 /** Tags as removable chips. Enter or comma adds the typed tag; Backspace on empty input removes the last. */
-export function TagsInput({ value, onChange, disabled }: TagsInputProps) {
+export function TagsInput({ value, onChange, disabled, label }: TagsInputProps) {
   const id = useId();
   const [draft, setDraft] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -54,7 +56,7 @@ export function TagsInput({ value, onChange, disabled }: TagsInputProps) {
   return (
     <div className={styles.tags}>
       <label htmlFor={id} className={styles.label}>
-        {t('resources.tags.label')}
+        {label ?? t('resources.tags.label')}
       </label>
       {value.length > 0 ? (
         <ul className={styles.chips} aria-label={t('resources.tags.current')}>
