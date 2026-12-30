@@ -1013,7 +1013,7 @@ administrator) and an API key for it.
    automation are never offered.
    Two of the ones that read ask the systems Nik is connected to (an EDR, a SIEM, threat
    intelligence) through the read commands of its connectors: "list queries"
-   (`GET /api/playground/queries`) and "run query" (`POST /api/playground/query`, Nik 7.1 or
+   (`GET /api/playground/queries`) and "run query" (`POST /api/playground/query`, Nik 7.5 or
    later). Nik refuses there every command that changes something outside, so they need no
    confirmation, and once switched on the model sees them from the start: asked about an alert
    that is not an incident of Nik, it looks for it in those systems. What they return is data of
