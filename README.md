@@ -8,17 +8,44 @@ providers), plus an orchestrator that runs the request pipeline.
 
 ## Install
 
-With Docker or Podman (with Compose) already installed, one command sets up MAGI with
-HTTPS. From the repository:
+You need git and Docker or Podman (with Compose).
+
+```sh
+git clone <repository-url> magi && cd magi
+./init.sh                              # Windows: .\init.ps1
+podman compose up -d --build           # or: docker compose up -d --build
+```
+
+Then open <http://localhost:8080> on the same machine. The first visit asks you to create
+the first administrator, which is possible only while MAGI has no user. Until that account
+exists, whoever reaches the address first becomes the administrator: create it before you
+expose MAGI to a network. The page creates the account only when MAGI is opened as
+`localhost`, by IP address or under the host of `MAGI_PUBLIC_URL`; under any other name, set
+that variable or use the [command line](#first-administrator).
+
+`init.sh` and `init.ps1` start nothing: they create `.env` with random secrets and never
+change an existing one. If PowerShell refuses to run scripts, use
+`powershell -ExecutionPolicy Bypass -File init.ps1`. With Podman, use Docker's Compose plugin
+as the provider of `podman compose`, or podman-compose 1.6 or newer (older versions misread
+`compose.yaml`); on Windows and macOS start the Podman machine first.
+
+This serves plain HTTP on the loopback address only. To open MAGI from other machines, use
+HTTPS as below.
+
+### HTTPS
+
+One command sets up MAGI with HTTPS:
 
 ```sh
 bash deploy/install.sh                                               # Linux
 powershell -ExecutionPolicy Bypass -File deploy\install.ps1         # Windows
 ```
 
-The script creates `.env` with random secrets (an existing one is kept), generates a
+The script creates `.env` as `init.sh` does (an existing one is kept), generates a
 self-signed certificate in `deploy/certs/`, builds and starts the stack, and prints the
-address (`https://<host>:8443`) and the command that creates the first administrator.
+address (`https://<host>:8443`). While MAGI has no user it offers to create the administrator
+before the web application is started; declined, or with `--yes`, it starts it anyway and warns
+with the command to run.
 Options: `--engine docker|podman`, `--host NAME`, `--https-port`, `--http-port`,
 `--no-start`, `--yes`, `--help`. Running it again only rebuilds what changed and restarts.
 
@@ -31,9 +58,8 @@ Options: `--engine docker|podman`, `--host NAME`, `--https-port`, `--http-port`,
 - **Certificate:** replace `deploy/certs/magi.crt` (full chain) and `magi.key` (no
   passphrase) with your own and run the script again. The files must be readable by the
   container (mode 644 inside the private `deploy/certs/` directory; the script sets it).
-- **Podman:** rootless Podman cannot publish ports below 1024, hence 8443. Short image
-  names must resolve to Docker Hub (`unqualified-search-registries = ["docker.io"]` in
-  `registries.conf`). On Windows and macOS start the Podman machine first.
+- **Podman:** rootless Podman cannot publish ports below 1024, hence 8443. On Windows and
+  macOS start the Podman machine first.
 - **Upgrade:** make a [backup](#operations-backup-and-restore), `git pull`, run the script
   again.
 - **Own reverse proxy:** it can reach port 8080 over plain HTTP when it is listed in
@@ -48,7 +74,7 @@ Options: `--engine docker|podman`, `--host NAME`, `--https-port`, `--http-port`,
 ## Setup
 
 ```sh
-cp env.example .env      # then set the passwords and MAGI_SECRET_KEY
+./init.sh                # creates .env with random secrets (Windows: .\init.ps1)
 docker compose up -d --wait
 ```
 
@@ -73,15 +99,18 @@ row there; set the same on a PostgreSQL server of your own.
 
 ## First administrator
 
-Nobody can self-register. Create the first admin from the command line (it prompts
-for the password, or reads `MAGI_ADMIN_PASSWORD`):
+Nobody can self-register. While MAGI has no user, the web application asks the first visitor
+to create the administrator. The administrator then creates the other accounts.
+
+The command line does the same, and remains the way to add an administrator when the web page
+is not an option (it prompts for the password, or reads `MAGI_ADMIN_PASSWORD`):
 
 ```sh
-cd backend
-uv run python -m magi.cli create-admin --username admin
+docker compose exec api python -m magi.cli create-admin --username admin   # or: podman compose
 ```
 
-The admin then creates the other accounts through the API.
+With the backend running on the host, use `uv run python -m magi.cli ...` from `backend/`, as
+in the commands below.
 
 Two more commands help when nobody with the right permissions can log in. Both are
 recorded in the audit log with the actor `cli`:
