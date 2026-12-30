@@ -672,6 +672,8 @@ class OperationOut(BaseModel):
     unavailable_reason: str | None
     # What of its arguments MAGI does not check, and only Nik does (``pattern``, ``recursion``...).
     loosened: list[str]
+    # What Nik says its key needs for it (one of these). Nothing is decided by it.
+    nik_permission: list[str]
     enabled: bool
     force_write: bool
     safe: bool
@@ -724,6 +726,7 @@ def _operation_out(
             None if tool is not None else operation.unavailable or "refused by the rules on tools"
         ),
         loosened=list(operation.loosened),
+        nik_permission=list(operation.nik_permission),
         enabled=shown is not None and setting is not None and setting.enabled,
         force_write=setting is not None and setting.force_write,
         safe=safe,
@@ -877,13 +880,15 @@ class AccountOut(BaseModel):
     active: bool
     # In Nik.
     external_username: str
-    # Set by hand; else it is the username of MAGI.
+    # Set by hand; else the account of Nik that states this username of MAGI, or has the same.
     mapped: bool
     state: AccountState
     is_service_user: bool
 
 
-async def _states(db: AsyncSession, row: Integration, names: list[str]) -> dict[str, AccountState]:
+async def _states(
+    db: AsyncSession, row: Integration, people: list[nik.Person]
+) -> dict[nik.Person, nik.Match]:
     """Never fails: what cannot be told is ``unknown``."""
     try:
         to = nik.connection(row)
@@ -891,7 +896,7 @@ async def _states(db: AsyncSession, row: Integration, names: list[str]) -> dict[
         return {}
     found = await _catalogue(db, row.id)
     await db.commit()
-    return await nik.account_states(to, found, names)
+    return await nik.account_states(to, found, people)
 
 
 @router.get("/accounts")
@@ -933,7 +938,9 @@ async def list_accounts(
             .offset(offset)
         )
     ).all()
-    states = await _states(db, row, [r[4] or r[1] for r in rows])
+    people = [nik.Person(r[4] or r[1], r[4] is not None) for r in rows]
+    found = await _states(db, row, people)
+    matches = [found.get(p) or nik.Match("unknown", p.name) for p in people]
     return Page(
         items=[
             AccountOut(
@@ -941,12 +948,14 @@ async def list_accounts(
                 username=username,
                 display_name=display_name,
                 active=active,
-                external_username=external or username,
+                external_username=match.username,
                 mapped=external is not None,
-                state=states.get(external or username, "unknown"),
+                state=match.state,
                 is_service_user=person == service_user_id,
             )
-            for person, username, display_name, active, external in rows
+            for (person, username, display_name, active, external), match in zip(
+                rows, matches, strict=True
+            )
         ],
         total=total,
         limit=limit,
@@ -1010,14 +1019,15 @@ async def set_account(
     name, is_service = wanted or user.username, row.service_user_id == user_id
     shown = (user.username, user.display_name, user.is_active)
     await db.commit()
-    states = await _states(db, await _loaded(db), [name])
+    asked = nik.Person(name, wanted is not None)
+    match = (await _states(db, await _loaded(db), [asked])).get(asked) or nik.Match("unknown", name)
     return AccountOut(
         user_id=user_id,
         username=shown[0],
         display_name=shown[1],
         active=shown[2],
-        external_username=name,
+        external_username=match.username,
         mapped=wanted is not None,
-        state=states.get(name, "unknown"),
+        state=match.state,
         is_service_user=is_service,
     )

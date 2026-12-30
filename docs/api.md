@@ -313,6 +313,12 @@ The `tool_result` events tell when to read it again.
 Set by administrators signed in to MAGI. The API key of Nik is written and never returned:
 answers say `has_api_key`.
 
+MAGI calls Nik (7.5 or later) with `X-MAGI-Session`, `X-MAGI-Run`, `X-MAGI-On-Behalf-Of` and,
+for a confirmed write, `X-MAGI-Approved-By`. Their values are UTF-8 with `%XX` for `%`, control
+characters, non-ASCII characters and a space at either end only, at most 256 bytes after
+encoding, cut between characters. For the playbook routes, an optional field of a body sent as
+an empty or blank text is the same as a field left out.
+
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
 | GET | `/api/v1/integrations/nik` | integrations.manage | no | Settings, state of the catalogue, last test. `null`: never set up. |
@@ -322,7 +328,7 @@ answers say `has_api_key`.
 | POST | `/api/v1/integrations/nik/test` | integrations.manage | no | Connection, health, account behind the key, API description. |
 | POST | `/api/v1/integrations/nik/refresh` | integrations.manage | no | Read the API description again (`502` with a code when it fails). `needs_review`: operations switched off because their definition changed. |
 | GET | `/api/v1/integrations/nik/service-user-candidates` | integrations.manage | no | Active users of MAGI, with the permissions each lacks for playbooks. Nik is not asked. |
-| GET | `/api/v1/integrations/nik/operations` | integrations.manage | no | Operations of Nik as tools, by tag and then by name, as Nik declares them and as they are set. Filters `tag`, `kind`, `enabled`, `available`, `needs_review`, `q`. |
+| GET | `/api/v1/integrations/nik/operations` | integrations.manage | no | Operations of Nik as tools, by tag and then by name, as Nik declares them and as they are set; `nik_permission` lists what Nik says its key needs. Filters `tag`, `kind`, `enabled`, `available`, `needs_review`, `q`. |
 | PATCH | `/api/v1/integrations/nik/operations/{name}` | integrations.manage | no | Switch one on or off. |
 | POST | `/api/v1/integrations/nik/operations/bulk` | integrations.manage | no | Switch many off (by `tag`, by `kind`, or all), or on those that read (`kind: "read"`, a `tag` narrows). What writes is switched on one by one. |
 | GET | `/api/v1/integrations/nik/accounts` | integrations.manage | no | People of MAGI, their name in Nik and whether it exists there, asked now for the page shown. `user_id` checks one. |

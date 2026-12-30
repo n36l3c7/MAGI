@@ -810,5 +810,8 @@ def test_a_link_leads_only_to_the_instance(value: object) -> None:
 def test_links() -> None:
     assert results.own_url(URL, "/incidents/7") == f"{URL}/incidents/7"
     assert results.own_url(URL, f"{URL}/incidents/7") == f"{URL}/incidents/7"
-    assert results.incident_url(URL, 7) == f"{URL}/incidents/7"
-    assert results.incident_url(URL, "7/../x") is None
+    found = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
+    assert results.incident_url(URL, found) == f"{URL}/incident/{found}"
+    # Never by number, and nothing that is not an id.
+    for wrong in (7, "7", None, "inc-1", f"{found}/..", f"{found}?a=1", f"{found}\n", "a" * 36):
+        assert results.incident_url(URL, wrong) is None, wrong
