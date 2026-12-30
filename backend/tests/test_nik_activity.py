@@ -112,6 +112,7 @@ async def test_a_query_ends_with_its_view_stored_and_the_model_text_unchanged(
         "rows": [[ROW, "3"]],
         "total": 1,
         "shown": 1,
+        "meta": [{"name": "command", "value": COMMAND}, {"name": "status", "value": "done"}],
     }
     assert made["result_view"] == view and made["source"] == "nik"
     assert made["operation"] == {"method": "POST", "path": "/api/playground/query"}
