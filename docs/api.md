@@ -325,7 +325,7 @@ an empty or blank text is the same as a field left out.
 | PATCH | `/api/v1/integrations/nik` | integrations.manage | no | Create or change it. Switching it off, another service user or another `base_url` stops the runs going on. Another `base_url` needs `api_key` again, leaves the sessions so far without a link to their incident (which counts as `red`) and forgets the pinned certificate and the operations. |
 | DELETE | `/api/v1/integrations/nik` | integrations.manage | no | Forget the key, the operations and the accounts, and stop the runs going on. Sessions stay. |
 | POST | `/api/v1/integrations/nik/probe` | integrations.manage | no | The certificate the address shows, to be compared and accepted. Nothing is sent or accepted. |
-| POST | `/api/v1/integrations/nik/test` | integrations.manage | no | Connection, health, account behind the key, API description. |
+| POST | `/api/v1/integrations/nik/test` | integrations.manage | no | Connection, health, account behind the key, API description. Without `MAGI_PUBLIC_URL` the check `public_url` is added, `ok` with the warning `public_url_not_set`. |
 | POST | `/api/v1/integrations/nik/refresh` | integrations.manage | no | Read the API description again (`502` with a code when it fails). `needs_review`: operations switched off because their definition changed. |
 | GET | `/api/v1/integrations/nik/service-user-candidates` | integrations.manage | no | Active users of MAGI, with the permissions each lacks for playbooks. Nik is not asked. |
 | GET | `/api/v1/integrations/nik/operations` | integrations.manage | no | Operations of Nik as tools, by tag and then by name, as Nik declares them and as they are set; `nik_permission` lists what Nik says its key needs. Filters `tag`, `kind`, `enabled`, `available`, `needs_review`, `q`. |
@@ -340,12 +340,20 @@ has the scope `integrations.nik.sessions` (the only one it needs). Any other cal
 
 | Method | Path | Permission | Key | What it does |
 |---|---|---|---|---|
-| GET | `/api/v1/integrations/nik/ping` | integrations.nik.sessions | only | Version, the user of the key and their account in Nik. |
+| GET | `/api/v1/integrations/nik/ping` | integrations.nik.sessions | only | Version, the user of the key, their account in Nik and `public_url_set`. |
 | POST | `/api/v1/integrations/nik/sessions` | integrations.nik.sessions | only | Start a session about an incident with its first question. Answers at once. |
 | POST | `/api/v1/integrations/nik/sessions/{session_id}/questions` | integrations.nik.sessions | only | Ask again in a session a playbook started. |
 | GET | `/api/v1/integrations/nik/runs/{run_id}` | integrations.nik.sessions | only | State, answer, verdict and what the run waits for. |
 | POST | `/api/v1/integrations/nik/runs/{run_id}/stop` | integrations.nik.sessions | only | Stop it. |
 | POST | `/api/v1/integrations/nik/runs/{run_id}/answer` | integrations.nik.sessions | only | Reply to a question of the model: `option` (an index) or `text`. The model is told that no person replied. A confirmation is never given here. |
+
+The service user (`service_user_id` in the `PATCH`) holds `integrations.nik.sessions`,
+`sessions.use`, `api_keys.use` (to own the key) and, for the tools of Nik, `integrations.nik.use`;
+see "Nik integration" in the [README](../README.md). A start that names no `provider` and `model`
+uses `default_provider` and `default_model` of the integration, `422 model_required` when there
+are none; `409 provider_not_allowed` when the TLP of the incident does not admit the provider.
+The tools of Nik are offered to the model only when the TLP of the integration admits its
+provider. `session_url` is null when `MAGI_PUBLIC_URL` is not set.
 
 `playbook_run_id` with `playbook_step_id` make a request the same one: a retry returns the run
 that exists (`created: false`), and another question with the same two is `409 request_conflict`.

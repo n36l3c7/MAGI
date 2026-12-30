@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper import key_rotation, security
 from magi.casper.clock import FakeClock
+from magi.config import get_settings
 from magi.integrations import client as nik_client
 from magi.integrations import nik
 from magi.integrations.client import Certificate
@@ -88,7 +89,7 @@ async def test_set_up_stores_an_encrypted_key_and_never_returns_it(
         assert out["has_api_key"] is True and out["catalogue"] is None
         tested = await ok(await boss.post(f"{NIK}/test"))
         assert tested["ok"] and [c["name"] for c in tested["checks"]] == [
-            *("tls", "health", "account", "openapi"),
+            *("tls", "health", "account", "openapi", "public_url"),
         ]
         assert tested["account"] == {
             "username": "magi",
@@ -209,6 +210,7 @@ async def test_a_failed_test_and_a_failed_refresh_say_why_and_keep_what_there_wa
         assert {c["name"]: c["error"] for c in out["checks"]} == {
             **{"tls": None, "health": None},
             **{"account": "http_401", "openapi": "http_401"},
+            "public_url": "public_url_not_set",
         }
         r = await boss.post(f"{NIK}/refresh")
         assert (r.status_code, code(r)) == (502, "http_401")
@@ -217,7 +219,23 @@ async def test_a_failed_test_and_a_failed_refresh_say_why_and_keep_what_there_wa
         assert shown["catalogue"]["operations"] > 30
         mock.answers["GET", "/api/health"] = httpx2.ConnectError("password=hunter2")
         out = await ok(await boss.post(f"{NIK}/test"))
-        assert out["checks"] == [{"name": "tls", "ok": False, "error": "unreachable"}]
+        assert out["checks"] == [
+            {"name": "tls", "ok": False, "error": "unreachable"},
+            {"name": "public_url", "ok": True, "error": "public_url_not_set"},
+        ]
+
+
+async def test_the_test_warns_until_the_public_address_is_set(
+    boss: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    warning = {"name": "public_url", "ok": True, "error": "public_url_not_set"}
+    with served(MockNik()):
+        await set_up(boss)
+        out = await ok(await boss.post(f"{NIK}/test"))
+        assert out["ok"] and out["checks"][-1] == warning
+        monkeypatch.setattr(get_settings(), "public_url", "https://magi.example.org")
+        out = await ok(await boss.post(f"{NIK}/test"))
+        assert out["ok"] and "public_url" not in [c["name"] for c in out["checks"]]
 
 
 async def test_deleting_forgets_the_key_and_the_operations(
