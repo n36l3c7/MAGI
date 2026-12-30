@@ -31,8 +31,12 @@ from magi.casper.deps import (
 )
 from magi.casper.models import ChatSession, Message, MessageStatus
 from magi.casper.routes.chat_sessions import private
+from magi.casper.routes.common import Pagination
 from magi.casper.routes.sources import MessageContextOut, message_context_out
 from magi.casper.run_views import (
+    CallStatusName,
+    DecisionName,
+    HttpTargetOut,
     LimitName,
     StepOut,
     ToolCallOut,
@@ -43,10 +47,11 @@ from magi.casper.run_views import (
     steps_out,
     verdicts_out,
 )
-from magi.casper.schemas import AskerOut, StrictModel, no_nul
+from magi.casper.schemas import AskerOut, Page, StrictModel, no_nul
 from magi.casper.session_access import Level, SessionAccess, at_least, require_write
 from magi.integrations import playbooks
 from magi.integrations.models import NIK
+from magi.integrations.views import Category, ResultView, TableView, category
 from magi.orchestrator import queries, runs, store
 from magi.orchestrator.models import (
     WAITING,
@@ -149,6 +154,121 @@ async def get_steps(
         tools=state.tools,  # type: ignore[arg-type]
         limit_reached=state.limit,  # type: ignore[arg-type]
         steps=steps,
+    )
+
+
+class NikCallOut(BaseModel):
+    """A call to Nik, as ``ToolCallOut`` shows it to the caller. When ``withheld``, the
+    arguments, the summary and everything about the result are left out."""
+
+    call_id: uuid.UUID
+    message_id: uuid.UUID
+    step: int
+    ordinal: int
+    # When the model asked for it.
+    time: datetime
+    tool: str
+    title: str
+    category: Category
+    status: CallStatusName
+    withheld: bool
+    arguments: dict[str, Any]
+    summary: str
+    decision: DecisionName | None
+    decision_note: str | None
+    decided_by: AskerOut | None
+    decided_at: datetime | None
+    error: str | None
+    at_field_blocked: bool
+    tlp: str | None
+    web_url: str | None
+    operation: HttpTargetOut | None
+    truncated: bool
+    result_view: ResultView | None
+
+
+def _nik_call(message_id: uuid.UUID, call: ToolCallOut, row: ToolCallRecord) -> NikCallOut:
+    view = call.result_view
+    summary = call.summary
+    if not summary and isinstance(view, TableView):
+        summary = f"{view.total} rows"
+    return NikCallOut(
+        call_id=call.id,
+        message_id=message_id,
+        step=call.step,
+        ordinal=call.ordinal,
+        time=call.requested_at,
+        tool=call.tool,
+        title=call.title,
+        category=category(row.http_method, row.http_template),
+        status=call.status,
+        withheld=call.withheld,
+        arguments=call.arguments,
+        summary=summary,
+        decision=call.decision,
+        decision_note=call.decision_note,
+        decided_by=call.decided_by,
+        decided_at=call.decided_at,
+        error=call.error,
+        at_field_blocked=call.at_field_blocked,
+        tlp=call.tlp,
+        web_url=call.web_url,
+        operation=call.operation,
+        truncated=call.truncated,
+        result_view=view,
+    )
+
+
+@router.get("/sessions/{session_id}/nik-activity")
+async def nik_activity(
+    session_id: uuid.UUID, ctx: Member, db: DbSession, page: Pagination
+) -> Page[NikCallOut]:
+    """Every call to Nik of the answers the caller may read, oldest first."""
+    chat = (await session_access.load(db, ctx, session_id)).chat
+    viewer = _viewer(ctx)
+    found = (
+        await db.execute(
+            # access: internal — ids only; answers and results are filtered below
+            select(ToolCallRecord.id, ToolCallRecord.message_id)
+            .join(Message, Message.id == ToolCallRecord.message_id)
+            .where(
+                Message.session_id == session_id,
+                ToolCallRecord.tool.startswith(NIK + SEPARATOR, autoescape=True),
+            )
+            .order_by(
+                ToolCallRecord.requested_at,
+                Message.seq,
+                ToolCallRecord.step,
+                ToolCallRecord.ordinal,
+                ToolCallRecord.id,
+            )
+        )
+    ).all()
+    states = await runs.load(db, list({row[1] for row in found}))
+    # Asked after the calls were read: the documents behind them are recorded first.
+    answers = list((await db.execute(select(Message).where(Message.id.in_(states)))).scalars())
+    ended = [a for a in answers if a.status != MessageStatus.STREAMING.value]
+    hidden = await queries.withheld_answers(db, chat, viewer, ended)
+    for answer in answers:
+        if answer.status == MessageStatus.STREAMING.value:
+            if not await _may_read(db, chat, answer, viewer):
+                hidden.add(answer.id)
+    listed = [(call_id, message_id) for call_id, message_id in found if message_id not in hidden]
+    shown = listed[page.offset : page.offset + page.limit]
+    wanted = list({message_id for _, message_id in shown})
+    steps = await steps_out(db, [states[m] for m in wanted], viewer, results=True)
+    calls = {
+        call.id: (message_id, call)
+        for message_id, of_answer in zip(wanted, steps, strict=True)
+        for step in of_answer
+        for call in step.calls
+    }
+    rows = {c.row.id: c.row for m in wanted for s in states[m].steps for c in s.calls}
+    return Page(
+        items=[_nik_call(*calls[call_id], rows[call_id]) for call_id, _ in shown],
+        total=len(listed),
+        limit=page.limit,
+        offset=page.offset,
     )
 
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type HTMLAttributes } from 'react';
+import { useState, type HTMLAttributes, type ReactNode } from 'react';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession, Collection, SessionSource } from '../../api/types';
@@ -16,11 +16,14 @@ import {
   Tabs,
   useContextMenu,
   useToast,
+  type TabItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { reviewNote } from '../reviews/reviewNote';
 import { apiErrorText } from './errors';
+import { NikActivity } from './nik/NikActivity';
+import { useNikActivity } from './nik/useNikActivity';
 import { PanelBoundary } from './PanelBoundary';
 import { useCollections, useSources } from './queries';
 import { SourceReader } from './SourceReader';
@@ -40,10 +43,20 @@ interface Props {
   onReader: (target: ReaderTarget | null) => void;
   /** Latest cited version of each document, from the answers of this session. */
   citedVersions: ReadonlyMap<string, number>;
+  /** A call to Nik to show, when the panel was opened from it. */
+  nikFocus?: string | null;
 }
 
 /** Side panel: documents used in the session, the reader of a cited version, collections. */
-export function SourcesPanel({ session, open, onClose, reader, onReader, citedVersions }: Props) {
+export function SourcesPanel({
+  session,
+  open,
+  onClose,
+  reader,
+  onReader,
+  citedVersions,
+  nikFocus = null,
+}: Props) {
   const list = (
     <PanelBoundary name={t('sessions.sources.listName')}>
       <SourceList session={session} citedVersions={citedVersions} onReader={onReader} />
@@ -60,27 +73,53 @@ export function SourcesPanel({ session, open, onClose, reader, onReader, citedVe
             onBack={() => onReader(null)}
           />
         </PanelBoundary>
-      ) : session.owned ? (
-        <Tabs
-          label={t('sessions.sources.title')}
-          items={[
-            { id: 'documents', label: t('sessions.sources.listName'), content: list },
-            {
-              id: 'collections',
-              label: t('sessions.collections.title'),
-              content: (
-                <PanelBoundary name={t('sessions.collections.title')}>
-                  <CollectionsEditor session={session} />
-                </PanelBoundary>
-              ),
-            },
-          ]}
-        />
       ) : (
-        list
+        <PanelTabs session={session} list={list} nikFocus={nikFocus} />
       )}
     </Drawer>
   );
+}
+
+/** Mounted with the open panel: it starts again on the documents each time. */
+function PanelTabs({
+  session,
+  list,
+  nikFocus,
+}: {
+  session: ChatSession;
+  list: ReactNode;
+  nikFocus: string | null;
+}) {
+  const nik = useNikActivity(session.id);
+  const [tab, setTab] = useState(nikFocus ? 'nik' : 'documents');
+  const hasNik = (nik.data?.length ?? 0) > 0 || nikFocus !== null;
+  if (!session.owned && !hasNik) return list;
+  const items: TabItem[] = [
+    { id: 'documents', label: t('sessions.sources.listName'), content: list },
+  ];
+  if (session.owned) {
+    items.push({
+      id: 'collections',
+      label: t('sessions.collections.title'),
+      content: (
+        <PanelBoundary name={t('sessions.collections.title')}>
+          <CollectionsEditor session={session} />
+        </PanelBoundary>
+      ),
+    });
+  }
+  if (hasNik) {
+    items.push({
+      id: 'nik',
+      label: t('tools.nik.tab'),
+      content: (
+        <PanelBoundary name={t('tools.nik.tab')}>
+          <NikActivity activity={nik} focus={nikFocus} />
+        </PanelBoundary>
+      ),
+    });
+  }
+  return <Tabs label={t('sessions.sources.title')} items={items} value={tab} onChange={setTab} />;
 }
 
 function SourceList({

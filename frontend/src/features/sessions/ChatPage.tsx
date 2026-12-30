@@ -52,6 +52,7 @@ import { TemplateNotice } from '../templates/TemplateNotice';
 import { SourcesPanel, type ReaderTarget } from './SourcesPanel';
 import { Thread, type OpenCitation } from './Thread';
 import { useCopy } from './useCopy';
+import { NikFocusProvider } from './nik/focus';
 import { useChatStream, type TurnRequest } from './useChatStream';
 import { holderFromError, useDraftSync, type FloorHolder } from './useDraftSync';
 import { useSessionEvents } from './useSessionEvents';
@@ -122,6 +123,7 @@ function ChatView({ sessionId }: { sessionId: string }) {
   const [applied, setApplied] = useState(handed?.template ?? null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [nikFocus, setNikFocus] = useState<Uuid | null>(null);
   const [reader, setReader] = useState<ReaderTarget | null>(null);
   const [contextFor, setContextFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -259,6 +261,12 @@ function ChatView({ sessionId }: { sessionId: string }) {
     scope: t('shell.shortcuts.scopePage'),
     enabled: lastAnswer !== undefined,
   });
+
+  const openNik = useCallback((callId: Uuid) => {
+    setReader(null);
+    setNikFocus(callId);
+    setSourcesOpen(true);
+  }, []);
 
   const data = session.data;
   if (!data) return null;
@@ -481,58 +489,60 @@ function ChatView({ sessionId }: { sessionId: string }) {
             <Button onClick={() => void messages.refetch()}>{t('common.retry')}</Button>
           </div>
         ) : (
-          <Thread
-            session={data}
-            messages={messages.data}
-            live={live}
-            meId={meId}
-            waiting={stream.sending && live === null}
-            canStop={canStop}
-            onStop={stop}
-            onOpenCitation={openCitation}
-            onOpenContext={setContextFor}
-            onSuggest={suggestable ? suggest : null}
-            liveSuggestions={events.suggestions ?? null}
-            turn={{
-              canAct: canType && writable && !stream.sending,
-              editingId: editing,
-              renderEditor: (question, author) => (
-                <div data-edit>
-                  <EditQuestion
-                    sessionId={sessionId}
-                    question={question}
-                    author={author}
-                    attachments={attachments}
-                    blocked={shownRefusal?.ids ?? []}
-                    busy={streaming || stream.sending}
-                    onCancel={cancelEdit}
-                    onSubmit={(content, ids) => submitEdit(question.id, content, ids)}
-                  />
-                </div>
-              ),
-              onEdit: (question) => {
-                attachments.discard('edit');
-                clearErrors();
-                setEditing(question.id);
-              },
-              onRegenerate: (answerId) => {
-                clearErrors();
-                setCompare(null);
-                stream.start({ kind: 'regenerate', answerId });
-              },
-              onCompare: setCompareFor,
-              onContinue: (answerId) => {
-                clearErrors();
-                setCompare(null);
-                stream.start({ kind: 'continue', answerId });
-              },
-              onActivate: activate,
-              compareId: compare?.id ?? null,
-              onCloseCompare: () => setCompare(null),
-              notes,
-              liveModel: live && compare?.id === live.messageId ? compare.model : null,
-            }}
-          />
+          <NikFocusProvider value={openNik}>
+            <Thread
+              session={data}
+              messages={messages.data}
+              live={live}
+              meId={meId}
+              waiting={stream.sending && live === null}
+              canStop={canStop}
+              onStop={stop}
+              onOpenCitation={openCitation}
+              onOpenContext={setContextFor}
+              onSuggest={suggestable ? suggest : null}
+              liveSuggestions={events.suggestions ?? null}
+              turn={{
+                canAct: canType && writable && !stream.sending,
+                editingId: editing,
+                renderEditor: (question, author) => (
+                  <div data-edit>
+                    <EditQuestion
+                      sessionId={sessionId}
+                      question={question}
+                      author={author}
+                      attachments={attachments}
+                      blocked={shownRefusal?.ids ?? []}
+                      busy={streaming || stream.sending}
+                      onCancel={cancelEdit}
+                      onSubmit={(content, ids) => submitEdit(question.id, content, ids)}
+                    />
+                  </div>
+                ),
+                onEdit: (question) => {
+                  attachments.discard('edit');
+                  clearErrors();
+                  setEditing(question.id);
+                },
+                onRegenerate: (answerId) => {
+                  clearErrors();
+                  setCompare(null);
+                  stream.start({ kind: 'regenerate', answerId });
+                },
+                onCompare: setCompareFor,
+                onContinue: (answerId) => {
+                  clearErrors();
+                  setCompare(null);
+                  stream.start({ kind: 'continue', answerId });
+                },
+                onActivate: activate,
+                compareId: compare?.id ?? null,
+                onCloseCompare: () => setCompare(null),
+                notes,
+                liveModel: live && compare?.id === live.messageId ? compare.model : null,
+              }}
+            />
+          </NikFocusProvider>
         )}
       </PanelBoundary>
 
@@ -648,7 +658,11 @@ function ChatView({ sessionId }: { sessionId: string }) {
       <SourcesPanel
         session={data}
         open={sourcesOpen}
-        onClose={() => setSourcesOpen(false)}
+        onClose={() => {
+          setSourcesOpen(false);
+          setNikFocus(null);
+        }}
+        nikFocus={nikFocus}
         reader={reader}
         onReader={setReader}
         citedVersions={citedVersions}

@@ -15,17 +15,20 @@ from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.casper.schemas import AskerOut
+from magi.integrations.models import NIK
+from magi.integrations.views import ResultView
 from magi.melchior.models import Document
 from magi.orchestrator import prompt, queries, runs, store
 from magi.orchestrator.models import SessionVerdict, ToolCallRecord
 from magi.orchestrator.pipeline import TLP_SEVERITY
 from magi.orchestrator.queries import Viewer
 from magi.orchestrator.runs import RunState
+from magi.orchestrator.tools import BUILTIN, SEPARATOR
 
 ToolKindName = Literal["read", "write", "interaction"]
 CallStatusName = Literal[
@@ -100,6 +103,13 @@ class ToolCallOut(BaseModel):
     # The request behind the call, for a tool that is one to another system: what will really be
     # called, whatever its title says.
     http: HttpTargetOut | None = None
+    # Who offers the tool: ``nik``, ``builtin`` or another source. None: there is no such tool.
+    source: str | None = None
+    # The request to Nik, for its calls. Omitted like the arguments.
+    operation: HttpTargetOut | None = None
+    # The result structured, for the calls of Nik that have one. Omitted exactly when
+    # ``result`` is.
+    result_view: ResultView | None = None
     documents: list[CallDocumentOut] = Field(default_factory=list)
     # ``playbook``: a question answered by a playbook; ``decided_by`` is null.
     decision: DecisionName | None = None
@@ -176,6 +186,18 @@ def _of_version(
     return document.model_copy(update={"version": read})
 
 
+_VIEW: TypeAdapter[ResultView] = TypeAdapter(ResultView)
+
+
+def _source(row: ToolCallRecord) -> str | None:
+    if row.tool.startswith(NIK + SEPARATOR):
+        return NIK
+    if not row.permission:  # there is no such tool
+        return None
+    source, found, _ = row.tool.partition(SEPARATOR)
+    return source if found else BUILTIN
+
+
 def _call(
     call: runs.CallState,
     documents: dict[uuid.UUID, CallDocumentOut],
@@ -198,6 +220,7 @@ def _call(
         kind=row.kind,  # type: ignore[arg-type]  # database checked, like the ones below
         destructive=row.destructive,
         status=row.status,  # type: ignore[arg-type]
+        source=_source(row),
         withheld=withheld,
         arguments_hash="" if withheld else row.arguments_hash,
         error=row.error,
@@ -214,6 +237,12 @@ def _call(
     )
     if withheld:
         return out
+    http = (
+        None
+        if row.http_method is None
+        else HttpTargetOut(method=row.http_method, path=row.http_path or row.http_template or "")
+    )
+    view = row.result_view if results else None
     return out.model_copy(
         update={
             "arguments": row.arguments,
@@ -222,13 +251,9 @@ def _call(
             "result": prompt.plain_result(row.result_text) if results else None,
             "truncated": row.truncated,
             "web_url": row.web_url,
-            "http": (
-                None
-                if row.http_method is None
-                else HttpTargetOut(
-                    method=row.http_method, path=row.http_path or row.http_template or ""
-                )
-            ),
+            "http": http,
+            "operation": http if out.source == NIK else None,
+            "result_view": None if view is None else _VIEW.validate_python(view),
             "tlp": _strictest([row.result_tlp, *(d.tlp for d in shown)]),
         }
     )

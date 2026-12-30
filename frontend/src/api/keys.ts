@@ -57,6 +57,7 @@ export const queryKeys = {
     ['sessions', 'detail', sessionId, 'collections'] as const,
   steps: (sessionId: Uuid, messageId: Uuid, version: string | number = 'saved') =>
     ['sessions', 'detail', sessionId, 'steps', messageId, version] as const,
+  nikActivity: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'nik-activity'] as const,
   stepContext: (sessionId: Uuid, messageId: Uuid, step: number) =>
     ['sessions', 'detail', sessionId, 'steps', messageId, 'context', step] as const,
   toolApprovals: (sessionId: Uuid) => ['sessions', 'detail', sessionId, 'tool-approvals'] as const,

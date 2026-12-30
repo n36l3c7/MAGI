@@ -126,6 +126,8 @@ class ToolOutput:
     # Where people find it in the system it comes from: an address of that system, checked by
     # the source.
     web_url: str | None = None
+    # The result as people are shown it, structured; never given to the model.
+    view: Mapping[str, Any] | None = None
 
 
 Handler = Callable[[ToolContext, dict[str, Any]], Awaitable[ToolOutput]]

@@ -579,6 +579,28 @@ export interface DocumentPatch {
   review_owner_id?: Uuid | null;
 }
 
+export type BulkAction =
+  | { action: 'move'; collection_id?: Uuid; folder_id?: Uuid | null }
+  | { action: 'tag'; add: string[]; remove: string[] }
+  | { action: 'set_tlp'; tlp: Tlp }
+  | { action: 'set_visibility'; visibility: DocumentVisibility }
+  | { action: 'delete' }
+  | { action: 'restore' };
+
+export interface BulkResult {
+  id: Uuid;
+  status: 'done' | 'unchanged' | 'refused' | 'not_found';
+  /** Only for `refused` and `not_found`. */
+  code?: string;
+  message?: string;
+}
+
+export interface BulkOut {
+  results: BulkResult[];
+  done: number;
+  failed: number;
+}
+
 export interface DocumentImport {
   file: File;
   collection_id: Uuid;
