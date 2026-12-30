@@ -1,5 +1,8 @@
+import type { integrationsStrings as en } from '../en/integrations';
+import type { Translation } from '../types';
+
 /** Italian strings of wave 22: the Nik integration and the sessions its playbooks start. */
-export const integrationsStrings = {
+export const integrationsStrings: Translation<typeof en> = {
   tab: 'Integrazioni',
   palette: 'Vai alle integrazioni',
   intro: 'Il collegamento con Nik: indirizzo, chiave, operazioni offerte ai modelli e account.',
@@ -233,4 +236,4 @@ export const integrationsStrings = {
     http: 'Nik ha risposto con errore {status}.',
     other: 'Errore: {code}',
   },
-} as const;
+};

@@ -59,7 +59,7 @@ function serveDocuments(tlp: string | null = 'amber') {
 describe('session print page', () => {
   it('shows the header, the thread, the sources and the strictest TLP, with no shell', async () => {
     const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
-    const { user } = renderSessions('/sessioni/s1/stampa', {
+    const { user } = renderSessions('/sessions/s1/print', {
       backend: {
         sessions: [makeSession({ id: 's1', title: 'Analisi del phishing' })],
         messages: {
@@ -83,7 +83,7 @@ describe('session print page', () => {
     ).toBeInTheDocument();
     // Owner, model, and who exported it.
     expect(screen.getByText('claude · claude-test')).toBeInTheDocument();
-    expect(screen.getByText(/Esportato da MAGI il .* · Alice Rossi/)).toBeInTheDocument();
+    expect(screen.getByText(/Exported from MAGI on .* · Alice Rossi/)).toBeInTheDocument();
     // Both documents are readable: the banner is the stricter one (AMBER over GREEN).
     await waitFor(() => expect(screen.getByRole('note')).toHaveTextContent('TLP:AMBER'));
     // Thread and sources of each answer.
@@ -92,32 +92,32 @@ describe('session print page', () => {
     expect(screen.getByText(/\[S1\] Runbook ransomware \(v2\) · Contenimento/)).toBeInTheDocument();
     expect(screen.getByText(/\[S1\] Guida VPN \(v1\)/)).toBeInTheDocument();
     // No sidebar, no navigation: outside the shell.
-    expect(screen.queryByRole('navigation', { name: 'Navigazione principale' })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Main navigation' })).toBeNull();
     expect(screen.queryByRole('complementary')).toBeNull();
     // The print button calls the browser's print and is not part of the printed page.
-    const button = screen.getByRole('button', { name: 'Stampa' });
+    const button = screen.getByRole('button', { name: 'Print' });
     await waitFor(() => expect(button).toBeEnabled());
     await user.click(button);
     expect(print).toHaveBeenCalledTimes(1);
   });
 
   it('prints the same placeholder as the message list for an answer the reader may not see', async () => {
-    renderSessions('/sessioni/s1/stampa', {
+    renderSessions('/sessions/s1/print', {
       backend: {
         sessions: [makeSession({ id: 's1', title: 'Analisi del phishing' })],
         messages: { s1: thread().slice(2) },
       },
     });
     expect(
-      await screen.findByText('Risposta non visibile: usa fonti a cui non hai accesso.'),
+      await screen.findByText('Answer not visible: it uses sources you do not have access to.'),
     ).toBeInTheDocument();
     // Nothing is cited, so no source carries a marking.
-    expect(screen.getByRole('note')).toHaveTextContent('Nessuna fonte classificata');
+    expect(screen.getByRole('note')).toHaveTextContent('No classified sources');
   });
 
   it('says so when the session is not available', async () => {
-    renderSessions('/sessioni/zzz/stampa', { backend: { sessions: [] } });
-    expect(await screen.findByRole('alert')).toHaveTextContent('Sessione non disponibile.');
+    renderSessions('/sessions/zzz/print', { backend: { sessions: [] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Session not available.');
   });
 
   it('does not read a document the reader cannot open as a marking', async () => {
@@ -126,21 +126,21 @@ describe('session print page', () => {
         HttpResponse.json(errorBody('document_not_found'), { status: 404 }),
       ),
     );
-    renderSessions('/sessioni/s1/stampa', {
+    renderSessions('/sessions/s1/print', {
       backend: {
         sessions: [makeSession({ id: 's1' })],
         messages: { s1: thread().slice(0, 2) },
       },
     });
     const note = await screen.findByRole('note');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Stampa' })).toBeEnabled());
-    expect(note).toHaveTextContent('Nessuna fonte classificata');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Print' })).toBeEnabled());
+    expect(note).toHaveTextContent('No classified sources');
   });
 });
 
 describe('session print page banner', () => {
   const open = () =>
-    renderSessions('/sessioni/s1/stampa', {
+    renderSessions('/sessions/s1/print', {
       backend: {
         sessions: [makeSession({ id: 's1', title: 'Analisi del phishing' })],
         messages: { s1: thread().slice(0, 2) },
@@ -166,7 +166,7 @@ describe('session print page banner', () => {
     serveDocuments(null);
     await screen.findByRole('heading', { name: 'Analisi del phishing', level: 1 });
     await waitFor(() =>
-      expect(screen.getByRole('note')).toHaveTextContent('Nessuna fonte classificata'),
+      expect(screen.getByRole('note')).toHaveTextContent('No classified sources'),
     );
   });
 });
@@ -174,7 +174,7 @@ describe('session print page banner', () => {
 describe('document print page', () => {
   it('shows title, author, collection, date, TLP and the text, with no shell', async () => {
     const print = vi.spyOn(window, 'print').mockImplementation(() => undefined);
-    const { user } = renderResources(`/risorse/documenti/${D_RUNBOOK}/stampa`, EDITOR_PERMISSIONS);
+    const { user } = renderResources(`/resources/documents/${D_RUNBOOK}/print`, EDITOR_PERMISSIONS);
     expect(
       await screen.findByRole('heading', { name: 'Runbook ransomware', level: 1 }),
     ).toBeInTheDocument();
@@ -183,27 +183,27 @@ describe('document print page', () => {
     expect(within(head).getByText('Alice Rossi')).toBeInTheDocument();
     await waitFor(() => expect(within(head).getByText('Incident response')).toBeInTheDocument());
     expect(screen.getByRole('heading', { name: 'Ransomware' })).toBeInTheDocument();
-    expect(screen.getByText(/Esportato da MAGI il .* · Alice Rossi/)).toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Navigazione principale' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Stampa' }));
+    expect(screen.getByText(/Exported from MAGI on .* · Alice Rossi/)).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Main navigation' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Print' }));
     expect(print).toHaveBeenCalledTimes(1);
   });
 
   it('prints the version in ?version= instead of the current text', async () => {
-    renderResources(`/risorse/documenti/${D_RUNBOOK}/stampa?version=1`, EDITOR_PERMISSIONS);
+    renderResources(`/resources/documents/${D_RUNBOOK}/print?version=1`, EDITOR_PERMISSIONS);
     expect(
       await screen.findByRole('heading', { name: 'Runbook ransomware', level: 1 }),
     ).toBeInTheDocument();
     const head = screen.getByRole('banner');
-    expect(within(head).getByText('Versione')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Stampa' })).toBeEnabled();
+    expect(within(head).getByText('Version')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Print' })).toBeEnabled();
   });
 
   it('says so when the document cannot be read', async () => {
     renderResources(
-      '/risorse/documenti/00000000-0000-4000-8000-000000000000/stampa',
+      '/resources/documents/00000000-0000-4000-8000-000000000000/print',
       EDITOR_PERMISSIONS,
     );
-    expect(await screen.findByRole('alert')).toHaveTextContent('Documento non disponibile.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Document not available.');
   });
 });

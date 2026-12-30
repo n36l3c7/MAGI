@@ -9,7 +9,7 @@ import { nikErrorText } from './errors';
 import { NikCard } from './NikCard';
 import styles from './Integrations.module.css';
 
-/** Stato, "Integrazioni": the Nik card, then what depends on it. */
+/** Status, "Integrations": the Nik card, then what depends on it. */
 export function IntegrationsTab() {
   const query = useQuery({
     queryKey: queryKeys.nik,

@@ -54,7 +54,7 @@ export const KEY_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.network]: 'common.networkError',
 };
 
-/** Italian text for a failure of the key routes. */
+/** Interface text for a failure of the key routes. */
 export function keysErrorText(error: unknown): string {
   return apiErrorMessage(error, {
     codes: KEY_ERROR_CODES,

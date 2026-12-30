@@ -1,5 +1,5 @@
 import type { EditableSetting, SettingValue } from '../../api/governance';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 
 /** Settings whose lower bound is exclusive. */
 const EXCLUSIVE_MIN = new Set(['ocr_timeout_seconds', 'floor_idle_seconds']);
@@ -16,27 +16,27 @@ export function settingKind(setting: EditableSetting): SettingKind {
   return 'text';
 }
 
-/** The label in Italian for a known key, otherwise null (the page shows the key itself). */
+/** The interface label for a known key, otherwise null (the page shows the key itself). */
 export function settingLabel(key: string): string | null {
-  const labels = it.governance.settings.labels as Record<string, string>;
+  const labels = dictionary.governance.settings.labels as Record<string, string>;
   return labels[key] ?? null;
 }
 
 export function settingDescription(key: string): string | undefined {
-  return (it.governance.settings.descriptions as Record<string, string>)[key];
+  return (dictionary.governance.settings.descriptions as Record<string, string>)[key];
 }
 
 /** The text of one choice of a setting; the value itself when it has none. */
 export function choiceLabel(key: string, value: string): string {
-  const all = it.governance.settings.choiceLabels as Record<string, Record<string, string>>;
+  const all = dictionary.governance.settings.choiceLabels as Record<string, Record<string, string>>;
   return all[key]?.[value] ?? value;
 }
 
 export function groupLabel(group: string): string {
-  return (it.governance.settings.groups as Record<string, string>)[group] ?? group;
+  return (dictionary.governance.settings.groups as Record<string, string>)[group] ?? group;
 }
 
-/** How a value is written in "predefinito: X". */
+/** How a value is written in "default: X". */
 export function writeValue(value: SettingValue | null | undefined): string {
   if (value === null || value === undefined) return '—';
   if (typeof value === 'boolean')
@@ -79,14 +79,14 @@ export function parseDraft(setting: EditableSetting, draft: string | boolean): P
   return { ok: true, value };
 }
 
-/** "0 = nessun limite" for a setting that can be switched off; nothing otherwise. */
+/** "0 = no limit." for a setting that can be switched off; nothing otherwise. */
 export function offHint(setting: EditableSetting): string | undefined {
   return setting.off_value == null
     ? undefined
     : t('governance.settings.offValue', { value: String(setting.off_value) });
 }
 
-/** The Italian text for a value the server refused, built from the known bounds. */
+/** The interface text for a value the server refused, built from the known bounds. */
 export function boundsMessage(setting: EditableSetting): string {
   return [rangeMessage(setting), offHint(setting)].filter(Boolean).join(' ');
 }

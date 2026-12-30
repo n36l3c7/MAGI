@@ -1,11 +1,11 @@
 import type { ChatSession } from '../../api/types';
 import { Badge, ContextMenu, TlpBadge, useContextMenu, type MenuItem } from '../../components';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 import { useCopy } from '../sessions/useCopy';
 import { openInNewTab, useNikLink } from './links';
 import styles from './Integrations.module.css';
 
-const SEVERITIES: Readonly<Record<string, string>> = it.tools.verdict.severities;
+const SEVERITIES: Readonly<Record<string, string>> = dictionary.tools.verdict.severities;
 
 /** The incident a session is about, linked to its screen in Nik when the link is safe. */
 export function IncidentBadge({ session }: { session: ChatSession }) {

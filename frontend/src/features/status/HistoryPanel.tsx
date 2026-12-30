@@ -14,7 +14,7 @@ import {
   useToast,
   type MenuItem,
 } from '../../components';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { MODULE_IDS } from '../shell/useSystemStatus';
 import { levelWord, type ProviderCell } from './board';
@@ -27,7 +27,7 @@ type Filter = 'all' | StatusEvent['module'];
 
 function detailText(detail: string): string {
   if (detail === 'No longer checked') return t('status.history.noLongerChecked');
-  const reasons: Record<string, string> = it.status.reasons;
+  const reasons: Record<string, string> = dictionary.status.reasons;
   return Object.hasOwn(reasons, detail) ? reasons[detail]! : detail;
 }
 

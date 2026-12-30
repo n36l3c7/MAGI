@@ -21,17 +21,17 @@ const withFolders: Setup = ({ state }) => {
   ];
 };
 
-const open = async (route = `/risorse?c=${C1}`, permissions?: string[], empty = false) => {
+const open = async (route = `/resources?c=${C1}`, permissions?: string[], empty = false) => {
   const app = renderResources(route, permissions, withFolders);
-  const tree = await screen.findByRole('tree', { name: 'Cartelle' });
+  const tree = await screen.findByRole('tree', { name: 'Folders' });
   await within(tree).findByRole('treeitem', { name: /Procedure/ });
   // An empty folder shows no table.
-  if (!empty) await screen.findByRole('table', { name: 'Documenti' });
+  if (!empty) await screen.findByRole('table', { name: 'Documents' });
   return { ...app, tree };
 };
 
 const item = (tree: HTMLElement, name: RegExp) => within(tree).getByRole('treeitem', { name });
-const table = () => screen.getByRole('table', { name: 'Documenti' });
+const table = () => screen.getByRole('table', { name: 'Documents' });
 const folderRow = (name: string) =>
   within(table()).getByRole('link', { name }).closest('tr') as HTMLTableRowElement;
 const menuNames = () =>
@@ -42,13 +42,13 @@ const rightClick = (user: UserEvent, target: Element) =>
   user.pointer({ keys: '[MouseRight]', target });
 
 const FOLDER_MENU = [
-  'Apri',
-  'Nuova cartella',
-  'Nuovo documento',
-  'Importa un file',
-  'Rinomina',
-  'Sposta in…',
-  'Elimina cartella',
+  'Open',
+  'New folder',
+  'New document',
+  'Import a file',
+  'Rename',
+  'Move to…',
+  'Delete folder',
 ];
 
 function transfer() {
@@ -73,7 +73,7 @@ describe('folders: explorer', () => {
 
     await user.dblClick(folderRow('Procedure').cells[1]!);
     await waitFor(() => expect(router.state.location.search).toBe(`?c=${C1}&f=${F_IR}`));
-    const crumbs = screen.getByRole('navigation', { name: 'Percorso' });
+    const crumbs = screen.getByRole('navigation', { name: 'Path' });
     expect(within(crumbs).getByRole('link', { name: 'Procedure' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -83,7 +83,7 @@ describe('folders: explorer', () => {
     folderRow('Log').focus();
     await user.keyboard('{Enter}');
     await waitFor(() => expect(router.state.location.search).toBe(`?c=${C1}&f=${F_LOG}`));
-    expect(await screen.findByText('La cartella è vuota')).toBeInTheDocument();
+    expect(await screen.findByText('The folder is empty')).toBeInTheDocument();
 
     await router.navigate(-1);
     await waitFor(() => expect(router.state.location.search).toBe(`?c=${C1}&f=${F_IR}`));
@@ -106,15 +106,15 @@ describe('folders: explorer', () => {
   });
 
   it('creates a folder inside the open one and shows a refusal', async () => {
-    const { user, state, callsTo } = await open(`/risorse?c=${C1}&f=${F_IR}`);
-    await user.click(screen.getByRole('button', { name: 'Nuova cartella' }));
+    const { user, state, callsTo } = await open(`/resources?c=${C1}&f=${F_IR}`);
+    await user.click(screen.getByRole('button', { name: 'New folder' }));
     const dialog = within(await screen.findByRole('dialog'));
-    await user.type(dialog.getByLabelText('Nome'), 'Playbook');
+    await user.type(dialog.getByLabelText('Name'), 'Playbook');
     state.folderError = { status: 409, code: 'folder_name_taken' };
-    await user.click(dialog.getByRole('button', { name: 'Crea' }));
-    expect(await dialog.findByText('Qui esiste già una cartella con questo nome.')).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
+    expect(await dialog.findByText('A folder with this name already exists here.')).toBeVisible();
     state.folderError = null;
-    await user.click(dialog.getByRole('button', { name: 'Crea' }));
+    await user.click(dialog.getByRole('button', { name: 'Create' }));
     await within(table()).findByRole('link', { name: 'Playbook' });
     expect(callsTo('POST', /folders$/).at(-1)?.body).toEqual({
       name: 'Playbook',
@@ -126,7 +126,7 @@ describe('folders: explorer', () => {
     const { user, callsTo } = await open();
     folderRow('Rete').focus();
     await user.keyboard('{F2}');
-    const input = screen.getByRole('textbox', { name: 'Nuovo nome di "Rete"' });
+    const input = screen.getByRole('textbox', { name: 'New name of "Rete"' });
     expect(input).toHaveFocus();
     await user.clear(input);
     await user.type(input, 'Reti{Enter}');
@@ -135,13 +135,13 @@ describe('folders: explorer', () => {
   });
 
   it('deletes after saying where the content goes, and leaves the deleted folder', async () => {
-    const { user, router, callsTo } = await open(`/risorse?c=${C1}&f=${F_LOG}`, undefined, true);
+    const { user, router, callsTo } = await open(`/resources?c=${C1}&f=${F_LOG}`, undefined, true);
     const tree = screen.getByRole('tree');
     item(tree, /Procedure/).focus();
     await user.keyboard('{Delete}');
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText(/passano alla cartella superiore/)).toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Elimina cartella' }));
+    expect(dialog.getByText(/move to the parent folder/)).toBeInTheDocument();
+    await user.click(dialog.getByRole('button', { name: 'Delete folder' }));
     await waitFor(() => expect(callsTo('DELETE', /folders/)).toHaveLength(1));
     await waitFor(() => expect(router.state.location.search).toBe(`?c=${C1}`));
   });
@@ -150,10 +150,10 @@ describe('folders: explorer', () => {
     const { user, callsTo, tree, state } = await open();
     const doc = within(table()).getByText('Runbook ransomware').closest('tr')!;
     await rightClick(user, doc);
-    await user.click(screen.getByRole('menuitem', { name: 'Sposta in…' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Move to…' }));
     const dialog = within(await screen.findByRole('dialog'));
     await chooseOption(user, dialog.getByRole('combobox'), F_LOG);
-    await user.click(dialog.getByRole('button', { name: 'Sposta' }));
+    await user.click(dialog.getByRole('button', { name: 'Move' }));
     await waitFor(() =>
       expect(callsTo('PATCH', /documents/)[0]?.body).toEqual({ folder_id: F_LOG }),
     );
@@ -176,7 +176,7 @@ describe('folders: explorer', () => {
     const dataTransfer = transfer();
     fireEvent.dragStart(folderRow('Rete'), { dataTransfer });
     fireEvent.drop(item(tree, /Procedure/), { dataTransfer });
-    expect(await screen.findByText(/otto livelli di cartelle/)).toBeInTheDocument();
+    expect(await screen.findByText(/eight levels deep/)).toBeInTheDocument();
   });
 
   it('has a context menu on rows, tree nodes, breadcrumbs and empty space', async () => {
@@ -189,35 +189,35 @@ describe('folders: explorer', () => {
     expect(menuNames()).toEqual(FOLDER_MENU);
     await user.keyboard('{Escape}');
 
-    const crumbs = screen.getByRole('navigation', { name: 'Percorso' });
+    const crumbs = screen.getByRole('navigation', { name: 'Path' });
     await rightClick(user, within(crumbs).getByRole('link', { name: 'Incident response' }));
-    expect(menuNames()).toEqual(['Apri', 'Nuova cartella', 'Nuovo documento', 'Importa un file']);
+    expect(menuNames()).toEqual(['Open', 'New folder', 'New document', 'Import a file']);
     await user.keyboard('{Escape}');
 
     await rightClick(user, table().parentElement!);
-    expect(menuNames()).toEqual(['Nuova cartella', 'Nuovo documento', 'Importa un file']);
+    expect(menuNames()).toEqual(['New folder', 'New document', 'Import a file']);
     expect(screen.getAllByRole('menu')).toHaveLength(1);
   });
 
   it('offers no folder actions without documents.edit_shared', async () => {
-    const { user, tree } = await open(`/risorse?c=${C1}`, READER_ONLY);
-    expect(screen.queryByRole('button', { name: 'Nuova cartella' })).not.toBeInTheDocument();
+    const { user, tree } = await open(`/resources?c=${C1}`, READER_ONLY);
+    expect(screen.queryByRole('button', { name: 'New folder' })).not.toBeInTheDocument();
     await rightClick(user, folderRow('Rete'));
-    expect(menuNames()).toEqual(['Apri']);
+    expect(menuNames()).toEqual(['Open']);
     await user.keyboard('{Escape}');
     item(tree, /Procedure/).focus();
     await user.keyboard('{F2}{Delete}');
-    expect(screen.queryByRole('textbox', { name: /Nuovo nome/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /New name/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(folderRow('Rete')).not.toHaveAttribute('draggable');
   });
 
   it('creates a new document in the open folder', async () => {
-    const { user, router, callsTo } = await open(`/risorse?c=${C1}&f=${F_IR}`);
-    await user.click(screen.getAllByRole('link', { name: 'Nuovo documento' })[0]!);
+    const { user, router, callsTo } = await open(`/resources?c=${C1}&f=${F_IR}`);
+    await user.click(screen.getAllByRole('link', { name: 'New document' })[0]!);
     await waitFor(() => expect(router.state.location.search).toBe(`?c=${C1}&f=${F_IR}`));
-    await user.type(await screen.findByLabelText(/Titolo/), 'Nota');
-    await user.click(screen.getByRole('button', { name: 'Crea il documento' }));
+    await user.type(await screen.findByLabelText(/Title/), 'Notes');
+    await user.click(screen.getByRole('button', { name: 'Create document' }));
     await waitFor(() =>
       expect(callsTo('POST', /^\/documents$/)[0]?.body).toMatchObject({ folder_id: F_IR }),
     );
@@ -225,7 +225,7 @@ describe('folders: explorer', () => {
 
   it('explains the limit on the number of folders and a held collection', () => {
     const text = (code: string) => resourceErrorMessage(new ApiError(409, code, ''));
-    expect(text('too_many_folders')).toMatch(/numero massimo di cartelle/);
-    expect(text('collection_held')).toMatch(/potresti non poter vedere/);
+    expect(text('too_many_folders')).toMatch(/maximum number of folders/);
+    expect(text('collection_held')).toMatch(/may not be able to see/);
   });
 });

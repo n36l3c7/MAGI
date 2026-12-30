@@ -1,7 +1,7 @@
 /** Pure helpers behind the Stato board and the console view: one model from GET /status. */
 import type { HealthLabel, Provider, SystemStatusResponse } from '../../api/types';
 import { statusText, type StatusLevel } from '../../components';
-import { t } from '../../i18n';
+import { locale, t } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 import { MODULE_IDS, type ModuleId } from '../shell/useSystemStatus';
 import { readBalthasar, readCasper, readMelchior, readUptime } from './details';
@@ -34,7 +34,7 @@ export interface Verdict {
   /** Modules that are operational. */
   operational: number;
   total: number;
-  /** "Sistema degradato", "Stato non disponibile"... */
+  /** "System degraded", "Status not available"... */
   title: string;
   /** "2 su 3 operativi"; null when there is no answer. */
   count: string | null;
@@ -131,7 +131,7 @@ export interface ModuleView {
   role: string;
   level: StatusLevel;
   word: string;
-  /** The written reason, in Italian; null when no answer is available. */
+  /** The written reason, localised; null when no answer is available. */
   reason: string | null;
   /** Up to two short facts that come from the payload. */
   facts: string[];
@@ -406,7 +406,7 @@ export function formatClock(iso: string | null): string {
   if (!iso) return '--:--:--';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '--:--:--';
-  return d.toLocaleTimeString('it-IT', { hour12: false });
+  return d.toLocaleTimeString(locale, { hour12: false });
 }
 
 /** Cut a text to `max` characters with an ellipsis, for lines that cannot wrap in a drawing. */

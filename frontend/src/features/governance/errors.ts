@@ -24,7 +24,7 @@ export const GOVERNANCE_ERROR_CODES: Record<string, StringKey> = {
   provider_not_configured: 'sessions.errors.providerUnavailable',
 };
 
-/** Italian text for a failure of the usage, settings, prices and TLP routes. */
+/** Interface text for a failure of the usage, settings, prices and TLP routes. */
 export function governanceErrorText(error: unknown): string {
   return apiErrorMessage(error, {
     codes: GOVERNANCE_ERROR_CODES,

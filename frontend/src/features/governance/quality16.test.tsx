@@ -43,16 +43,16 @@ describe('usage by purpose', () => {
       http.get('/api/v1/usage/budgets', () => HttpResponse.json({ items: [], currency: 'EUR' })),
       http.get('/api/v1/providers', () => HttpResponse.json([])),
     );
-    const { user } = renderApp('/stato/consumi');
-    await user.click(await screen.findByRole('button', { name: 'Scopo' }));
-    const table = await screen.findByRole('table', { name: 'Consumi del periodo' });
-    const row = (await within(table).findByText('Giudizio delle risposte')).closest('tr')!;
+    const { user } = renderApp('/status/usage');
+    await user.click(await screen.findByRole('button', { name: 'Purpose' }));
+    const table = await screen.findByRole('table', { name: 'Usage in the period' });
+    const row = (await within(table).findByText('Answer judging')).closest('tr')!;
     expect(row).toHaveTextContent('7');
-    expect(within(table).getByText('Chiamate')).toBeInTheDocument();
+    expect(within(table).getByText('Calls')).toBeInTheDocument();
     await user.pointer({ keys: '[MouseRight]', target: row });
-    expect(await screen.findByRole('menuitem', { name: 'Copia i valori' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Copy values' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
-    await chooseOption(user, screen.getByRole('combobox', { name: 'Scopo' }), 'eval_answer');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Purpose' }), 'eval_answer');
     await waitFor(() => expect(queries.at(-1)!.get('purpose')).toBe('eval_answer'));
   });
 });
@@ -73,18 +73,18 @@ describe('judge settings', () => {
         HttpResponse.json([{ id: 'claude-test', display_name: 'Claude Test', context_window: 1 }]),
       ),
     );
-    const { user } = renderApp('/stato/impostazioni');
-    const provider = await screen.findByRole('combobox', { name: 'Provider del giudice' });
-    expect(provider).toHaveTextContent('Nessun giudice');
-    expect(screen.getByText(/legge solo ciò che il suo provider/)).toBeInTheDocument();
+    const { user } = renderApp('/status/settings');
+    const provider = await screen.findByRole('combobox', { name: 'Judge provider' });
+    expect(provider).toHaveTextContent('No judge');
+    expect(screen.getByText(/reads only what its provider/)).toBeInTheDocument();
     await chooseOption(user, provider, 'claude');
     const save = screen.getByRole('button', {
-      name: 'Salva le modifiche del gruppo Valutazione',
+      name: 'Save the changes of group Evaluation',
     });
     await user.click(save);
-    expect(await screen.findByText(/Scegli il modello del giudice, oppure/)).toBeInTheDocument();
+    expect(await screen.findByText(/Choose the judge model, or/)).toBeInTheDocument();
     expect(puts).toHaveLength(0);
-    const model = screen.getByRole('combobox', { name: 'Modello del giudice' });
+    const model = screen.getByRole('combobox', { name: 'Judge model' });
     await waitFor(() => expect(model).toBeEnabled());
     await chooseOption(user, model, 'claude-test');
     await user.click(save);
@@ -110,10 +110,8 @@ describe('history summary setting', () => {
     ];
     mockAuthServer(makeMe({ permissions: ['sessions.use', 'settings.manage'] }));
     server.use(http.get('/api/v1/settings', () => HttpResponse.json({ editable, readonly: [] })));
-    renderApp('/stato/impostazioni');
-    expect(
-      await screen.findByText('Riassumi i turni vecchi nelle sessioni lunghe'),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/i turni vecchi escono dal contesto/)).toBeInTheDocument();
+    renderApp('/status/settings');
+    expect(await screen.findByText('Summarise old turns in long sessions')).toBeInTheDocument();
+    expect(screen.getByText(/old turns drop out of the context/)).toBeInTheDocument();
   });
 });

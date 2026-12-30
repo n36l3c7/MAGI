@@ -1,5 +1,8 @@
+import type { qualityStrings as en } from '../en/quality';
+import type { Translation } from '../types';
+
 /** Italian strings of the answer-quality tabs of Stato: Riscontri and Valutazione. */
-export const qualityStrings = {
+export const qualityStrings: Translation<typeof en> = {
   tabs: {
     label: 'Sezioni dello stato',
     status: 'Stato',
@@ -355,4 +358,4 @@ export const qualityStrings = {
       onlyThere: 'Solo nel confronto',
     },
   },
-} as const;
+};

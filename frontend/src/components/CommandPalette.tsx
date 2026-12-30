@@ -308,7 +308,7 @@ function PaletteBody({
           <Kbd>↓</Kbd> {t('shell.palette.hintMove')}
         </span>
         <span>
-          <Kbd>Invio</Kbd> {t('shell.palette.hintOpen')}
+          <Kbd>{t('shell.keys.enter')}</Kbd> {t('shell.palette.hintOpen')}
         </span>
         <span>
           <Kbd>Esc</Kbd> {t('shell.palette.hintClose')}

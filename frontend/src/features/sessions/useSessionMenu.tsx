@@ -122,7 +122,7 @@ export function useSessionMenu({ onDeleted }: Options = {}) {
       list.push({
         id: 'open',
         label: t('sessions.menu.open'),
-        shortcut: 'Invio',
+        shortcut: t('resources.menu.enterKey'),
         onSelect: () => void navigate(sessionPath(session.id)),
       });
     }

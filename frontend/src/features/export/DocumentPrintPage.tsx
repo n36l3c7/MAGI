@@ -12,7 +12,7 @@ import { personName } from '../../lib/person';
 import { PrintFrame, PrintStatus } from './PrintFrame';
 
 /**
- * `/risorse/documenti/:id/stampa`: the current text, or the version in `?version=`, from the
+ * `/resources/documents/:id/print`: the current text, or the version in `?version=`, from the
  * same queries the document page uses.
  */
 export function DocumentPrintPage() {

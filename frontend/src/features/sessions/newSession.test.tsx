@@ -10,7 +10,7 @@ import { chooseOption, openSelect } from '../../test/select';
 const twoProviders = () => ({
   providers: [
     makeProvider({ id: 'claude', display_name: 'Claude' }),
-    makeProvider({ id: 'local', display_name: 'Locale', kind: 'ollama' }),
+    makeProvider({ id: 'local', display_name: 'Local', kind: 'ollama' }),
     makeProvider({ id: 'gemini', display_name: 'Gemini', configured: false }),
     makeProvider({ id: 'openai', display_name: 'OpenAI', enabled: false }),
   ],
@@ -33,48 +33,48 @@ async function openChip(user: ReturnType<typeof renderSessions>['user'], name: R
 
 describe('new session', () => {
   it('is an empty state with a title, a composer and plain starters that only fill the field', async () => {
-    const { user, backend } = renderSessions('/sessioni/nuova', { backend: twoProviders() });
+    const { user, backend } = renderSessions('/sessions/new', { backend: twoProviders() });
     expect(
-      await screen.findByRole('heading', { level: 1, name: /Cosa esaminiamo oggi\?/ }),
+      await screen.findByRole('heading', { level: 1, name: /What are we examining today\?/ }),
     ).toBeInTheDocument();
-    const field = screen.getByRole('textbox', { name: 'La tua domanda' });
-    await user.click(screen.getByRole('button', { name: /Triage di un alert/ }));
-    expect((field as HTMLTextAreaElement).value).toContain('Ho ricevuto questo alert');
+    const field = screen.getByRole('textbox', { name: 'Your question' });
+    await user.click(screen.getByRole('button', { name: /Alert triage/ }));
+    expect((field as HTMLTextAreaElement).value).toContain('I received this alert');
     expect(field).toHaveFocus();
     // Nothing was created or sent.
     expect(backend.calls.some((c) => c.method === 'POST')).toBe(false);
   });
 
   it('offers only enabled and configured providers and loads models per provider', async () => {
-    const { user } = renderSessions('/sessioni/nuova', { backend: twoProviders() });
-    const chip = await screen.findByRole('button', { name: /Modello: Claude · Claude Test/ });
+    const { user } = renderSessions('/sessions/new', { backend: twoProviders() });
+    const chip = await screen.findByRole('button', { name: /Model: Claude · Claude Test/ });
     expect(chip).toBeInTheDocument();
-    const popover = await openChip(user, /^Modello:/);
+    const popover = await openChip(user, /^Model:/);
     const provider = popover.getByLabelText('Provider');
     expect((await openSelect(user, provider)).map((o) => o.textContent)).toEqual([
       'Claude',
-      'Locale',
+      'Local',
     ]);
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(popover.getByLabelText('Modello')).toHaveValue('claude-test'));
+    await waitFor(() => expect(popover.getByLabelText('Model')).toHaveValue('claude-test'));
     await chooseOption(user, provider, 'local');
-    await waitFor(() => expect(popover.getByLabelText('Modello')).toHaveValue('llama'));
-    expect(screen.getByRole('button', { name: /Modello: Locale · llama/ })).toBeInTheDocument();
+    await waitFor(() => expect(popover.getByLabelText('Model')).toHaveValue('llama'));
+    expect(screen.getByRole('button', { name: /Model: Local · llama/ })).toBeInTheDocument();
   });
 
   it('marks collections the provider cannot read with the AT FIELD mark and keeps them out of the selection', async () => {
-    const { user, backend } = renderSessions('/sessioni/nuova', { backend: twoProviders() });
-    await screen.findByRole('button', { name: /Modello: Claude · Claude Test/ });
-    const popover = await openChip(user, /^Collezioni:/);
+    const { user, backend } = renderSessions('/sessions/new', { backend: twoProviders() });
+    await screen.findByRole('button', { name: /Model: Claude · Claude Test/ });
+    const popover = await openChip(user, /^Collections:/);
     const blocked = popover.getByRole('checkbox', { name: 'Incidenti riservati' });
     expect(blocked).toBeDisabled();
     expect(popover.getByText('AT FIELD')).toBeInTheDocument();
-    expect(popover.getByText(/non può leggerla/)).toBeInTheDocument();
+    expect(popover.getByText(/cannot read it/)).toBeInTheDocument();
 
     // With a provider that may read it, the collection becomes selectable.
-    const model = await openChip(user, /^Modello:/);
+    const model = await openChip(user, /^Model:/);
     await chooseOption(user, model.getByLabelText('Provider'), 'local');
-    const collections = await openChip(user, /^Collezioni:/);
+    const collections = await openChip(user, /^Collections:/);
     await waitFor(() =>
       expect(collections.getByRole('checkbox', { name: 'Incidenti riservati' })).toBeEnabled(),
     );
@@ -82,12 +82,12 @@ describe('new session', () => {
     await user.click(collections.getByRole('checkbox', { name: 'Incidenti riservati' }));
 
     // Back to the first provider: the choice is dropped, not silently kept.
-    const again = await openChip(user, /^Modello:/);
+    const again = await openChip(user, /^Model:/);
     await chooseOption(user, again.getByLabelText('Provider'), 'claude');
-    const last = await openChip(user, /^Collezioni:/);
+    const last = await openChip(user, /^Collections:/);
     await user.click(await last.findByRole('checkbox', { name: 'Procedure' }));
-    await user.type(screen.getByRole('textbox', { name: 'La tua domanda' }), 'Domanda');
-    await user.click(screen.getByRole('button', { name: 'Invia' }));
+    await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Question');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() =>
       expect(backend.calls.find((c) => c.method === 'PUT')?.body).toEqual({
         collection_ids: ['c1'],
@@ -96,21 +96,21 @@ describe('new session', () => {
   });
 
   it('keeps send disabled until there is a question', async () => {
-    const { user } = renderSessions('/sessioni/nuova', { backend: twoProviders() });
-    await screen.findByRole('button', { name: /Modello: Claude · Claude Test/ });
-    expect(screen.getByRole('button', { name: 'Invia' })).toBeDisabled();
-    await user.type(screen.getByRole('textbox', { name: 'La tua domanda' }), 'Ciao');
-    expect(screen.getByRole('button', { name: 'Invia' })).toBeEnabled();
+    const { user } = renderSessions('/sessions/new', { backend: twoProviders() });
+    await screen.findByRole('button', { name: /Model: Claude · Claude Test/ });
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Ciao');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
   it('creates the session from the first question, opens the chat and sends it', async () => {
-    const { user, backend, router } = renderSessions('/sessioni/nuova', {
+    const { user, backend, router } = renderSessions('/sessions/new', {
       backend: {
         ...twoProviders(),
         stream: {
           frames: [
             frame('phase', { phase: 'balthasar' }),
-            frame('delta', { text: 'Risposta' }),
+            frame('delta', { text: 'Answer' }),
             frame('done', {
               message_id: 'a1',
               stop_reason: 'end_turn',
@@ -119,16 +119,16 @@ describe('new session', () => {
               context: { total_tokens: 10, items: 0, cited: 0 },
             }),
           ],
-          saved: { id: 'a1', content: 'Risposta', model: 'claude-test', citations: [] },
+          saved: { id: 'a1', content: 'Answer', model: 'claude-test', citations: [] },
         },
       },
     });
-    await screen.findByRole('button', { name: /Modello: Claude · Claude Test/ });
+    await screen.findByRole('button', { name: /Model: Claude · Claude Test/ });
     await user.type(
-      screen.getByRole('textbox', { name: 'La tua domanda' }),
+      screen.getByRole('textbox', { name: 'Your question' }),
       'Che cos’è un beacon?{Enter}',
     );
-    await waitFor(() => expect(router.state.location.pathname).toBe('/sessioni/s2'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sessions/s2'));
     expect(backend.calls.find((c) => c.method === 'POST')?.body).toEqual({
       title: 'Che cos’è un beacon?',
       provider: 'claude',
@@ -145,22 +145,22 @@ describe('new session', () => {
   });
 
   it('shows a clear state and a retry when the provider is unreachable', async () => {
-    const { user } = renderSessions('/sessioni/nuova', { backend: twoProviders() });
+    const { user } = renderSessions('/sessions/new', { backend: twoProviders() });
     server.use(
       http.get('/api/v1/providers/claude/models', () =>
         HttpResponse.json(errorBody('provider_unavailable'), { status: 502 }),
       ),
     );
-    await screen.findByRole('button', { name: /^Modello:/ });
-    const popover = await openChip(user, /^Modello:/);
+    await screen.findByRole('button', { name: /^Model:/ });
+    const popover = await openChip(user, /^Model:/);
     await chooseOption(user, popover.getByLabelText('Provider'), 'local');
     await chooseOption(user, popover.getByLabelText('Provider'), 'claude');
     // The popover shows the problem too; closed, the page keeps saying it.
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(await screen.findByText(/Il provider non risponde/)).toBeInTheDocument();
-    await user.type(screen.getByRole('textbox', { name: 'La tua domanda' }), 'Ciao');
-    expect(screen.getByRole('button', { name: 'Invia' })).toBeDisabled();
+    expect(await screen.findByText(/The provider is not answering/)).toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Your question' }), 'Ciao');
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
 
     server.use(
       http.get('/api/v1/providers/claude/models', () =>
@@ -169,14 +169,14 @@ describe('new session', () => {
         ]),
       ),
     );
-    await user.click(screen.getByRole('button', { name: 'Riprova' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Invia' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
   });
 
   it('says so when no provider is usable', async () => {
-    renderSessions('/sessioni/nuova', {
+    renderSessions('/sessions/new', {
       backend: { providers: [makeProvider({ configured: false })] },
     });
-    expect(await screen.findByText(/Nessun provider è attivo/)).toBeInTheDocument();
+    expect(await screen.findByText(/No provider is enabled/)).toBeInTheDocument();
   });
 });

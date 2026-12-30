@@ -89,7 +89,7 @@ export const SESSION_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.network]: 'sessions.errors.network',
 };
 
-/** Clear Italian text for any failure of a sessions request. */
+/** Clear interface text for any failure of a sessions request. */
 export function apiErrorText(error: unknown): string {
   return apiErrorMessage(error, {
     codes: SESSION_ERROR_CODES,
@@ -127,7 +127,7 @@ export function streamErrorText(kind: string | null | undefined): string {
   }
 }
 
-/** A warning of the search phase: a known code in Italian, anything else as received. */
+/** A warning of the search phase: a known code localised, anything else as received. */
 export function searchWarningText(warning: string): string {
   const key = warning === 'semantic_unavailable' ? SESSION_ERROR_CODES[warning] : undefined;
   return key ? t(key) : warning;

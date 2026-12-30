@@ -8,20 +8,20 @@ const backendWith = (context = makeContext(), owned = true) => ({
   messages: {
     s1: [
       makeMessage({ id: 'u1', seq: 1 }),
-      makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta' }),
+      makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Answer' }),
     ],
   },
   contexts: { m2: context },
 });
 
 async function openContext(user: ReturnType<typeof renderSessions>['user']) {
-  await user.click(await screen.findByRole('button', { name: 'Contesto' }));
-  return screen.findByRole('dialog', { name: 'Contesto della risposta' });
+  await user.click(await screen.findByRole('button', { name: 'Context' }));
+  return screen.findByRole('dialog', { name: 'Answer context' });
 }
 
 describe('context view', () => {
   it('shows a note instead of the exact prompt when the server withholds it', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: backendWith(
         makeContext({ system_prompt: null, user_turn: null, prompt_withheld: true }),
         false,
@@ -30,32 +30,32 @@ describe('context view', () => {
     const dialog = await openContext(user);
     expect(
       await within(dialog).findByText(
-        'Il prompt esatto è visibile solo a chi ha creato la sessione.',
+        'The exact prompt is visible only to whoever created the session.',
       ),
     ).toBeInTheDocument();
-    expect(within(dialog).queryByText('Prompt esatto inviato al modello')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Exact prompt sent to the model')).not.toBeInTheDocument();
   });
 
   it('shows the composition in tokens as a table with the total', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backendWith() });
+    const { user } = renderSessions('/sessions/s1', { backend: backendWith() });
     const dialog = await openContext(user);
     const table = await within(dialog).findByRole('table', {
-      name: 'Token per ogni parte del contesto',
+      name: 'Tokens for each part of the context',
     });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => r.textContent)).toEqual([
-      'Istruzioni120',
-      'Documenti fissati300',
-      'Documenti trovati900',
-      'Storia della sessione200',
-      'Domanda30',
-      'Totale1550',
+      'Instructions120',
+      'Pinned documents300',
+      'Retrieved documents900',
+      'Session history200',
+      'Question30',
+      'Total1,550',
     ]);
-    expect(within(dialog).getByText(/budget 8000 token/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/budget 8,000 token/)).toBeInTheDocument();
   });
 
   it('shows dashes and no personal-instructions line when the answer is withheld', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: backendWith(
         makeContext({
           provider: null,
@@ -71,9 +71,9 @@ describe('context view', () => {
     });
     const dialog = await openContext(user);
     expect(
-      await within(dialog).findByText('Provider — · modello — · budget — token'),
+      await within(dialog).findByText('Provider — · model — · budget — tokens'),
     ).toBeInTheDocument();
-    expect(within(dialog).queryByText(/istruzioni personali/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/personal instructions/i)).not.toBeInTheDocument();
   });
 
   it.each([
@@ -81,23 +81,23 @@ describe('context view', () => {
     [false, 0],
     [null, 0],
   ])('with personal_instructions %s shows the line %i times', async (value, times) => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: backendWith(makeContext({ personal_instructions: value })),
     });
     const dialog = await openContext(user);
-    await within(dialog).findByRole('table', { name: /Estratti inviati/ });
-    expect(within(dialog).queryAllByText(/istruzioni personali di chi/)).toHaveLength(times);
+    await within(dialog).findByRole('table', { name: /Excerpts sent/ });
+    expect(within(dialog).queryAllByText(/personal instructions of whoever/)).toHaveLength(times);
   });
 
   it('distinguishes cited from retrieved-but-not-cited with text, and lists reasons and scores', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backendWith() });
+    const { user } = renderSessions('/sessions/s1', { backend: backendWith() });
     const dialog = await openContext(user);
-    const table = await within(dialog).findByRole('table', { name: /Estratti inviati/ });
+    const table = await within(dialog).findByRole('table', { name: /Excerpts sent/ });
     const cited = within(table).getByText('Runbook ransomware').closest('tr')!;
     const notCited = within(table).getByText('Guida VPN').closest('tr')!;
-    expect(within(cited).getByText('Citato')).toBeInTheDocument();
-    expect(within(cited).queryByText('Recuperato ma non citato')).not.toBeInTheDocument();
-    expect(within(notCited).getByText('Recuperato ma non citato')).toBeInTheDocument();
+    expect(within(cited).getByText('Cited')).toBeInTheDocument();
+    expect(within(cited).queryByText('Retrieved but not cited')).not.toBeInTheDocument();
+    expect(within(notCited).getByText('Retrieved but not cited')).toBeInTheDocument();
     expect(within(cited).getByText('exact')).toBeInTheDocument();
     expect(within(cited).getByText('semantic')).toBeInTheDocument();
     expect(within(cited).getByText('exact 0.910')).toBeInTheDocument();
@@ -105,7 +105,7 @@ describe('context view', () => {
   });
 
   it('lists the collections the AT Field left out', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: backendWith(
         makeContext({ at_field_excluded: [{ id: 'c2', name: 'Incidenti riservati' }] }),
       ),
@@ -116,32 +116,32 @@ describe('context view', () => {
   });
 
   it('shows the exact prompt, collapsed, to the owner only', async () => {
-    const owner = renderSessions('/sessioni/s1', {
+    const owner = renderSessions('/sessions/s1', {
       backend: backendWith(
-        makeContext({ system_prompt: 'Sei MAGI.', user_turn: '<documenti>…</documenti>' }),
+        makeContext({ system_prompt: 'Sei MAGI.', user_turn: '<documenti>…</documents>' }),
       ),
     });
     const dialog = await openContext(owner.user);
-    const details = (await within(dialog).findByText('Prompt esatto inviato al modello')).closest(
+    const details = (await within(dialog).findByText('Exact prompt sent to the model')).closest(
       'details',
     )!;
     expect(details).not.toHaveAttribute('open');
     expect(within(details).getByText('Sei MAGI.')).toBeInTheDocument();
     owner.unmount();
 
-    const reader = renderSessions('/sessioni/s1', { backend: backendWith(makeContext(), false) });
+    const reader = renderSessions('/sessions/s1', { backend: backendWith(makeContext(), false) });
     const readerDialog = await openContext(reader.user);
-    await within(readerDialog).findByRole('table', { name: /Estratti inviati/ });
+    await within(readerDialog).findByRole('table', { name: /Excerpts sent/ });
     expect(
-      within(readerDialog).queryByText('Prompt esatto inviato al modello'),
+      within(readerDialog).queryByText('Exact prompt sent to the model'),
     ).not.toBeInTheDocument();
   });
 
   it('says so when the context was not saved', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: { ...backendWith(), contexts: {} },
     });
     const dialog = await openContext(user);
-    expect(await within(dialog).findByText(/non è stato salvato il contesto/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/No context was saved/)).toBeInTheDocument();
   });
 });

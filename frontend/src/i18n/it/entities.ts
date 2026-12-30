@@ -1,5 +1,8 @@
+import type { entitiesStrings as en } from '../en/entities';
+import type { Translation } from '../types';
+
 /** Italian strings of the Entities section. Owned by the Entities feature. */
-export const entitiesStrings = {
+export const entitiesStrings: Translation<typeof en> = {
   title: 'Entità',
   description: 'Indicatori trovati nei documenti che puoi leggere',
   search: {

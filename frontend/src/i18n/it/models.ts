@@ -1,5 +1,8 @@
+import type { modelsStrings as en } from '../en/models';
+import type { Translation } from '../types';
+
 /** Italian strings of the Modelli page. */
-export const modelsStrings = {
+export const modelsStrings: Translation<typeof en> = {
   title: 'Modelli',
   intro: 'I provider di modelli a cui MAGI può mandare il contesto di una sessione.',
   listLabel: 'Provider di modelli',
@@ -191,4 +194,4 @@ export const modelsStrings = {
     modelNotFound: 'Il modello non esiste più.',
     providerUnavailable: 'Il provider non è raggiungibile. Riprova più tardi.',
   },
-} as const;
+};

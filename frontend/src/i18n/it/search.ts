@@ -1,5 +1,8 @@
+import type { sessionSearchStrings as en } from '../en/search';
+import type { Translation } from '../types';
+
 /** Strings of the search in past sessions. */
-export const sessionSearchStrings = {
+export const sessionSearchStrings: Translation<typeof en> = {
   modeLabel: 'Cerca per',
   modeTitles: 'Titoli',
   modeContent: 'Contenuto',
@@ -34,4 +37,4 @@ export const sessionSearchStrings = {
   copyFailed: 'Non riesco a copiare il link.',
   paletteItem: 'Cerca nelle sessioni: «{q}»',
   paletteGroup: 'Ricerca',
-} as const;
+};

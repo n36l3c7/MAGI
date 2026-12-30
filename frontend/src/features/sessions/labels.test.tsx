@@ -73,7 +73,7 @@ function labelServer(data: Backend['sessions'], failure?: { status: number; code
 
 function open(failure?: { status: number; code: string }) {
   const data = sessions();
-  const utils = renderSessions('/sessioni', { backend: { sessions: data } });
+  const utils = renderSessions('/sessions', { backend: { sessions: data } });
   const calls = labelServer(data, failure);
   return { ...utils, calls };
 }
@@ -86,24 +86,24 @@ describe('labels and pins', () => {
   it('marks pinned sessions, shows chips and lists them apart in the sidebar', async () => {
     open();
     const row = await rowOf('Analisi del phishing');
-    expect(within(row).getByRole('img', { name: 'Fissata' })).toBeInTheDocument();
+    expect(within(row).getByRole('img', { name: 'Pinned' })).toBeInTheDocument();
     expect(within(row).getByText('phishing')).toBeInTheDocument();
-    const pinned = await screen.findByRole('region', { name: 'Fissate' });
+    const pinned = await screen.findByRole('region', { name: 'Pinned' });
     expect(within(pinned).getByRole('link', { name: 'Analisi del phishing' })).toBeInTheDocument();
-    const recent = screen.getByRole('region', { name: 'Sessioni recenti' });
+    const recent = screen.getByRole('region', { name: 'Recent sessions' });
     expect(within(recent).queryByRole('link', { name: 'Analisi del phishing' })).toBeNull();
   });
 
   it('filters by label and by pinned, asking the server', async () => {
     const { user } = open();
-    const bar = within(await screen.findByRole('group', { name: 'Filtra per etichetta' }));
+    const bar = within(await screen.findByRole('group', { name: 'Filter by label' }));
     await user.click(await bar.findByRole('button', { name: 'phishing' }));
     await waitFor(async () =>
       expect((await table()).queryByRole('link', { name: 'Regola Sigma' })).toBeNull(),
     );
     await user.click(bar.getByRole('button', { name: 'phishing' }));
     await (await table()).findByRole('link', { name: 'Regola Sigma' });
-    await user.click(bar.getByRole('button', { name: 'Fissate' }));
+    await user.click(bar.getByRole('button', { name: 'Pinned' }));
     await waitFor(async () =>
       expect((await table()).queryByRole('link', { name: 'Regola Sigma' })).toBeNull(),
     );
@@ -112,24 +112,24 @@ describe('labels and pins', () => {
   it('pins and unpins from the context menu', async () => {
     const { user, calls } = open();
     await user.pointer({ keys: '[MouseRight]', target: await rowOf('Regola Sigma') });
-    await user.click(screen.getByRole('menuitem', { name: 'Fissa' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Pin' }));
     await waitFor(() => expect(calls).toContain('PUT /sessions/s2/pin'));
     await user.pointer({ keys: '[MouseRight]', target: await rowOf('Analisi del phishing') });
-    await user.click(screen.getByRole('menuitem', { name: 'Togli dalle fissate' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Unpin' }));
     await waitFor(() => expect(calls).toContain('DELETE /sessions/s1/pin'));
   });
 
   it('assigns, removes and creates labels from the row menu button', async () => {
     const { user, calls } = open();
     await user.click(within(await rowOf('Analisi del phishing')).getByRole('button'));
-    await user.click(screen.getByRole('menuitem', { name: 'Etichette…' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Etichette della sessione' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Labels…' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Session labels' }));
     const box = await dialog.findByRole('checkbox', { name: 'phishing' });
     expect(box).toBeChecked();
     await user.click(box);
     await waitFor(() => expect(box).not.toBeChecked());
     await user.click(dialog.getByRole('checkbox', { name: 'incidente' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Nuova etichetta' }), 'runbook{Enter}');
+    await user.type(dialog.getByRole('textbox', { name: 'New label' }), 'runbook{Enter}');
     expect(await dialog.findByRole('checkbox', { name: 'runbook' })).toBeChecked();
     expect(calls).toEqual(
       expect.arrayContaining([
@@ -142,25 +142,23 @@ describe('labels and pins', () => {
   });
 
   it.each([
-    ['label_exists', 409, /Hai già un’etichetta/],
-    ['too_many_labels', 422, /numero massimo/],
-    ['label_not_found', 404, /non esiste più/],
+    ['label_exists', 409, /You already have a label/],
+    ['too_many_labels', 422, /maximum number/],
+    ['label_not_found', 404, /no longer exists/],
   ])('says %s in the dialog', async (code, status, text) => {
     const { user } = open({ code, status });
-    await user.click(await screen.findByRole('button', { name: 'Gestisci etichette' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Gestisci etichette' }));
-    await user.type(dialog.getByRole('textbox', { name: 'Nuova etichetta' }), 'x{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Manage labels' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Manage labels' }));
+    await user.type(dialog.getByRole('textbox', { name: 'New label' }), 'x{Enter}');
     expect(await dialog.findByRole('alert')).toHaveTextContent(text);
   });
 
   it('renames with the button and deletes from the context menu', async () => {
     const { user, calls } = open();
-    await user.click(await screen.findByRole('button', { name: 'Gestisci etichette' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Gestisci etichette' }));
-    await user.click(
-      await dialog.findByRole('button', { name: 'Rinomina l’etichetta «incidente»' }),
-    );
-    const field = dialog.getByRole('textbox', { name: 'Nuovo nome di «incidente»' });
+    await user.click(await screen.findByRole('button', { name: 'Manage labels' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Manage labels' }));
+    await user.click(await dialog.findByRole('button', { name: 'Rename label “incidente”' }));
+    const field = dialog.getByRole('textbox', { name: 'New name of “incidente”' });
     await user.clear(field);
     await user.type(field, 'allarme{Enter}');
     await waitFor(() => expect(calls).toContain('PATCH /session-labels/l1'));
@@ -168,8 +166,8 @@ describe('labels and pins', () => {
       keys: '[MouseRight]',
       target: (await dialog.findByText('allarme')).closest('li')!,
     });
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
-    await user.click(dialog.getByRole('button', { name: 'Conferma l’eliminazione di «allarme»' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    await user.click(dialog.getByRole('button', { name: 'Confirm deletion of “allarme”' }));
     await waitFor(() => expect(calls).toContain('DELETE /session-labels/l1'));
   });
 });

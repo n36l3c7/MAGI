@@ -1,5 +1,8 @@
+import type { exportStrings as en } from '../en/exports';
+import type { Translation } from '../types';
+
 /** Strings of the Markdown export and of the print pages. */
-export const exportStrings = {
+export const exportStrings: Translation<typeof en> = {
   action: 'Esporta in Markdown',
   actionDialog: 'Esporta…',
   answerAction: 'Esporta risposta…',
@@ -50,4 +53,4 @@ export const exportStrings = {
     emptySession: 'La sessione non ha messaggi.',
     hint: 'Per salvare in PDF scegli «Salva come PDF» nella finestra di stampa.',
   },
-} as const;
+};

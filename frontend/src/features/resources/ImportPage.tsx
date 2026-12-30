@@ -16,7 +16,7 @@ import {
   LinkButton,
 } from '../../components';
 import { formatBytes } from '../../lib/format';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 import styles from './Import.module.css';
 import doc from './Document.module.css';
 import { useCollections, useInvalidateDocuments } from './hooks';
@@ -48,7 +48,7 @@ export function extensionOf(name: string): string {
   return dot === -1 ? '' : name.slice(dot).toLowerCase();
 }
 
-/** A client-side refusal, as an Italian message, or null when the file may be sent. */
+/** A client-side refusal, as an interface message, or null when the file may be sent. */
 export function checkFile(file: File): string | null {
   if (!(ACCEPTED_EXTENSIONS as readonly string[]).includes(extensionOf(file.name))) {
     return t('resources.errors.unsupportedFileType');
@@ -65,9 +65,9 @@ export function checkFile(file: File): string | null {
 
 const IMPORT_META: MetaValues = { ...DEFAULT_META, tlp: 'as_stated' };
 
-/** The Italian sentence of a known warning; the server's own for a code we do not know. */
+/** The interface sentence of a known warning; the server's own for a code we do not know. */
 function warningText(warning: ImportWarning): string {
-  const known: Record<string, string> = it.resources.import.warning;
+  const known: Record<string, string> = dictionary.resources.import.warning;
   const template = Object.hasOwn(known, warning.code) ? known[warning.code] : undefined;
   if (!template) return warning.message;
   return template.replace(/\{(\w+)\}/g, (match, key: string) =>

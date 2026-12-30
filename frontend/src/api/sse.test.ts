@@ -175,10 +175,10 @@ describe('streamMessage', () => {
       }),
     );
     const { calls, callbacks } = collect();
-    await streamMessage('s1', 'Domanda', callbacks);
+    await streamMessage('s1', 'Question', callbacks);
     expect(seen).toMatchObject({
       csrf: '1',
-      body: { content: 'Domanda' },
+      body: { content: 'Question' },
       credentials: 'same-origin',
     });
     expect(calls.phases.map((p) => p.phase)).toEqual(['melchior', 'at_field', 'balthasar']);

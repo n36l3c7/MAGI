@@ -1,12 +1,12 @@
 import type { Person, ToolCall } from '../../../api/tools';
-import { it, t } from '../../../i18n';
+import { locale, dictionary, t } from '../../../i18n';
 import { nikCodeLabel } from '../../integrations/errors';
 import { formatStamp } from '../stamps';
 
-const NAMES: Readonly<Record<string, string>> = it.tools.names;
-const ERRORS: Readonly<Record<string, string>> = it.tools.callErrors;
+const NAMES: Readonly<Record<string, string>> = dictionary.tools.names;
+const ERRORS: Readonly<Record<string, string>> = dictionary.tools.callErrors;
 
-/** The Italian name of a tool; one without a label keeps its title, then its name. */
+/** The interface name of a tool; one without a label keeps its title, then its name. */
 export const toolLabel = (tool: string, title = ''): string =>
   // The title of a Nik operation comes from Nik: it says where it is from.
   NAMES[tool] ?? (tool.startsWith('nik__') && title ? `Nik · ${title}` : title || tool);
@@ -39,7 +39,7 @@ export function callSeconds(call: ToolCall): string | null {
   const from = Date.parse(call.started_at ?? '');
   const to = Date.parse(call.completed_at ?? '');
   if (Number.isNaN(from) || Number.isNaN(to)) return null;
-  return (Math.max(0, to - from) / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 });
+  return (Math.max(0, to - from) / 1000).toLocaleString(locale, { maximumFractionDigits: 1 });
 }
 
 export const formatArguments = (args: Record<string, unknown>): string =>

@@ -29,14 +29,14 @@ afterEach(() => {
 });
 
 const png = (name = 'shot.png') => new File(['png'], name, { type: 'image/png' });
-const txt = (name = 'note.txt') => new File(['testo'], name, { type: 'text/plain' });
+const txt = (name = 'note.txt') => new File(['text'], name, { type: 'text/plain' });
 
-const field = () => screen.findByRole('textbox', { name: 'La tua domanda' });
-const tiles = () => screen.getByRole('list', { name: 'Allegati da inviare' });
-const picker = () => screen.getByLabelText<HTMLInputElement>('File da allegare');
+const field = () => screen.findByRole('textbox', { name: 'Your question' });
+const tiles = () => screen.getByRole('list', { name: 'Attachments to send' });
+const picker = () => screen.getByLabelText<HTMLInputElement>('Files to attach');
 
 async function open(backend: Partial<Backend> = {}, permissions?: string[]) {
-  const utils = renderSessions('/sessioni/s1', {
+  const utils = renderSessions('/sessions/s1', {
     backend,
     ...(permissions ? { permissions } : {}),
   });
@@ -72,30 +72,30 @@ describe('adding attachments', () => {
     expect(uploads[0]!.tlp).toBe('amber');
     act(() => uploads[0]!.progress(62, 100));
     expect(within(tiles()).getByRole('progressbar')).toHaveAttribute('value', '62');
-    expect(within(tiles()).getByText(/caricamento 62%/)).toBeInTheDocument();
+    expect(within(tiles()).getByText(/uploading 62%/)).toBeInTheDocument();
     await user.type(await field(), 'Guarda');
-    expect(screen.getByRole('button', { name: 'Invia' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
 
     await finish(uploads[0]!, makeAttachment({ filename: 'note.txt', media_type: 'text/plain' }));
-    expect(within(tiles()).getByText(/testo estratto/)).toBeInTheDocument();
-    expect(screen.getByText('note.txt caricato.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Invia' })).toBeEnabled();
+    expect(within(tiles()).getByText(/text extracted/)).toBeInTheDocument();
+    expect(screen.getByText('note.txt uploaded.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
   });
 
   it('cancels a running upload', async () => {
     const { user } = await open();
     await user.upload(picker(), txt());
-    await user.click(screen.getByRole('button', { name: 'Annulla il caricamento di note.txt' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel upload of note.txt' }));
     expect(uploads[0]!.aborted).toBe(true);
-    expect(screen.queryByRole('list', { name: 'Allegati da inviare' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Attachments to send' })).not.toBeInTheDocument();
   });
 
   it('explains a failed upload and tries again', async () => {
     const { user } = await open();
     await user.upload(picker(), txt());
     act(() => uploads[0]!.respond(413, { detail: { code: 'file_too_large', message: 'x' } }));
-    expect(await within(tiles()).findByText(/dimensione massima/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Riprova il caricamento di note.txt' }));
+    expect(await within(tiles()).findByText(/maximum allowed size/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry upload of note.txt' }));
     expect(uploads).toHaveLength(2);
   });
 
@@ -108,8 +108,8 @@ describe('adding attachments', () => {
     expect(uploads).toHaveLength(0);
     fireEvent.paste(input, { clipboardData: { files: [png('image.png')], getData: () => '' } });
     expect(uploads).toHaveLength(1);
-    expect(uploads[0]!.name).toMatch(/^incolla-\d\d-\d\d-\d{4}\.png$/);
-    expect(within(tiles()).getByText(/immagine incollata/)).toBeInTheDocument();
+    expect(uploads[0]!.name).toMatch(/^paste-\d\d-\d\d-\d{4}\.png$/);
+    expect(within(tiles()).getByText(/pasted image/)).toBeInTheDocument();
   });
 
   it('accepts files dropped onto the chat, showing where', async () => {
@@ -117,9 +117,9 @@ describe('adding attachments', () => {
     const input = await field();
     const dataTransfer = { types: ['Files'], files: [txt('a.log'), txt('b.log')] };
     fireEvent.dragEnter(input, { dataTransfer });
-    expect(screen.getByText('Rilascia per allegare')).toBeInTheDocument();
+    expect(screen.getByText('Drop to attach')).toBeInTheDocument();
     fireEvent.drop(input, { dataTransfer });
-    expect(screen.queryByText('Rilascia per allegare')).not.toBeInTheDocument();
+    expect(screen.queryByText('Drop to attach')).not.toBeInTheDocument();
     expect(uploads.map((u) => u.name)).toEqual(['a.log', 'b.log']);
   });
 
@@ -129,7 +129,7 @@ describe('adding attachments', () => {
     mockTurnEndpoints(server_);
     expect(await screen.findByText('report.pdf')).toBeInTheDocument();
     expect(screen.getByText('schermata.png')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Rimuovi report.pdf' }));
+    await user.click(screen.getByRole('button', { name: 'Remove report.pdf' }));
     await waitFor(() =>
       expect(server_.calls).toContainEqual(
         expect.objectContaining({ method: 'DELETE', path: '/sessions/s1/attachments/a1' }),
@@ -147,7 +147,7 @@ describe('adding attachments', () => {
       }),
     );
     const { user } = await open({ attachments: [makeAttachment()] });
-    const select = await screen.findByRole('combobox', { name: 'TLP di report.pdf' });
+    const select = await screen.findByRole('combobox', { name: 'TLP of report.pdf' });
     await user.selectOptions(select, 'red');
     await waitFor(() => expect(bodies).toEqual([{ tlp: 'red' }]));
     await waitFor(() => expect(select).toBeEnabled());
@@ -156,9 +156,9 @@ describe('adding attachments', () => {
   });
 
   it.each([
-    ['invalid_tlp', 422, 'Livello TLP sconosciuto.', true],
-    ['tlp_too_low', 422, /non può essere più basso/, true],
-    ['attachment_sent', 409, /già stato inviato/, false],
+    ['invalid_tlp', 422, 'Unknown TLP level.', true],
+    ['tlp_too_low', 422, /cannot be lower/, true],
+    ['attachment_sent', 409, /already been sent/, false],
   ])('explains a refused TLP change (%s)', async (code, status, text, stays) => {
     server.use(
       http.patch('/api/v1/sessions/s1/attachments/a1', () =>
@@ -166,7 +166,7 @@ describe('adding attachments', () => {
       ),
     );
     const { user } = await open({ attachments: [makeAttachment()] });
-    const select = await screen.findByRole('combobox', { name: 'TLP di report.pdf' });
+    const select = await screen.findByRole('combobox', { name: 'TLP of report.pdf' });
     await user.selectOptions(select, 'green');
     expect(await screen.findByText(text)).toBeInTheDocument();
     if (stays) expect(select).toHaveValue('amber');
@@ -177,15 +177,15 @@ describe('adding attachments', () => {
     await open({
       attachments: [makeAttachment({ tlp: 'red', tlp_marked: 'red', tlp_raised: true })],
     });
-    expect(await screen.findByText(/TLP alzato a TLP:RED/)).toBeInTheDocument();
-    const select = screen.getByRole('combobox', { name: 'TLP di report.pdf' });
+    expect(await screen.findByText(/TLP raised to TLP:RED/)).toBeInTheDocument();
+    const select = screen.getByRole('combobox', { name: 'TLP of report.pdf' });
     expect(within(select).getByRole('option', { name: 'TLP:AMBER' })).toBeDisabled();
     expect(within(select).getByRole('option', { name: 'TLP:RED' })).toBeEnabled();
   });
 
   it.each([
-    ['attachment_quota_exceeded', 413, /Hai troppi allegati non ancora inviati/],
-    ['upload_timeout', 408, /troppo ad arrivare/],
+    ['attachment_quota_exceeded', 413, /You have too many unsent attachments/],
+    ['upload_timeout', 408, /too long to arrive/],
   ])('explains an upload refused with %s', async (code, status, text) => {
     const { user } = await open();
     await user.upload(picker(), txt());
@@ -200,12 +200,12 @@ describe('adding attachments', () => {
       await user.upload(picker(), txt());
       for (let i = 0; i < 3; i += 1) {
         act(() => uploads[i]!.respond(429, errorBody('too_many_uploads')));
-        expect(await within(tiles()).findByText(/in coda/)).toBeInTheDocument();
+        expect(await within(tiles()).findByText(/queued/)).toBeInTheDocument();
         await act(() => vi.advanceTimersByTimeAsync(5000));
         expect(uploads).toHaveLength(i + 2);
       }
       act(() => uploads[3]!.respond(429, errorBody('too_many_uploads')));
-      expect(await within(tiles()).findByText(/Troppi caricamenti/)).toBeInTheDocument();
+      expect(await within(tiles()).findByText(/Too many uploads/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -217,13 +217,13 @@ describe('adding attachments', () => {
         claude: [{ id: 'claude-test', display_name: 'T', context_window: 1000, vision: false }],
       },
     });
-    await screen.findByText(/non legge le immagini: scegli un altro modello/);
+    await screen.findByText(/does not read images: choose another model/);
     await user.upload(picker(), [png(), txt()]);
     expect(uploads.map((u) => u.name)).toEqual(['note.txt']);
   });
 
   it('gives a reader no way to attach', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         sessions: [
           makeSession({
@@ -236,13 +236,13 @@ describe('adding attachments', () => {
         messages: {
           s1: [
             makeMessage({ id: 'u1', content: 'Domanda altrui' }),
-            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta' }),
+            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Answer' }),
           ],
         },
       },
     });
     await screen.findByText('Domanda altrui');
-    for (const name of ['Allega file o immagini', 'Modifica', 'Rigenera', 'Confronta con…']) {
+    for (const name of ['Attach files or images', 'Edit', 'Regenerate', 'Compare with…']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
   });
@@ -278,29 +278,29 @@ describe('sending attachments', () => {
         return HttpResponse.json({ items, total: items.length, limit: 200, offset: 0 });
       }),
     );
-    await user.click(screen.getByRole('button', { name: 'Invia' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
     expect(
-      await screen.findByText('«report.pdf» non è stato inviato: non c’era spazio nel contesto.'),
+      await screen.findByText('“report.pdf” was not sent: there was no room in the context.'),
     ).toBeInTheDocument();
     expect(backend.calls.find((c) => c.method === 'POST')?.body).toEqual({
       content: 'Leggi',
       attachment_ids: ['a1'],
     });
-    expect(screen.queryByRole('list', { name: 'Allegati da inviare' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Attachments to send' })).not.toBeInTheDocument();
   });
 
   it.each([
-    ['attachment_tlp_blocked', 409, /non consente l’invio a claude · claude-test/],
-    ['model_without_vision', 422, /non legge le immagini: «schermata.png»/],
-    ['image_type_unsupported', 422, /non accetta il formato di «schermata.png»/],
-    ['image_too_large', 422, /supera il limite del provider claude/],
-    ['too_many_images', 422, /troppe, o troppo pesanti/],
+    ['attachment_tlp_blocked', 409, /does not allow sending to claude · claude-test/],
+    ['model_without_vision', 422, /does not read images: «schermata.png»/],
+    ['image_type_unsupported', 422, /does not accept the format of «schermata.png»/],
+    ['image_too_large', 422, /over the limit of provider claude/],
+    ['too_many_images', 422, /Too many images, or too heavy/],
   ])('explains %s and keeps the question and its files', async (code, status, text) => {
     const { user } = await open({ attachments: [makeImage()] });
     await screen.findByText('schermata.png');
     refuseAsk(code, status, ['i1']);
     await user.type(await field(), 'Cosa vedi?');
-    await user.click(screen.getByRole('button', { name: 'Invia' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(text);
     expect(await field()).toHaveValue('Cosa vedi?');
@@ -326,8 +326,8 @@ describe('sending attachments', () => {
     await screen.findByText('schermata.png');
     refuseAsk('image_too_large', 422, ['i1']);
     await user.type(await field(), 'Cosa vedi?');
-    await user.click(screen.getByRole('button', { name: 'Invia' }));
-    await user.click(await screen.findByRole('button', { name: 'Riduci e allega' }));
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await user.click(await screen.findByRole('button', { name: 'Shrink and attach' }));
     await waitFor(() => expect(uploads).toHaveLength(1));
     expect(draw).toHaveBeenCalledWith(expect.anything(), 0, 0, 2048, 1024);
     expect(close).toHaveBeenCalled();
@@ -337,7 +337,7 @@ describe('sending attachments', () => {
         expect.objectContaining({ method: 'DELETE', path: '/sessions/s1/attachments/i1' }),
       ),
     );
-    expect(screen.queryByRole('button', { name: 'Riduci e allega' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Shrink and attach' })).not.toBeInTheDocument();
   });
 });
 
@@ -362,15 +362,15 @@ describe('attachments in the thread', () => {
   async function thread(permissions?: string[], content?: string | null) {
     const utils = await open(withFiles, permissions);
     mockTurnEndpoints(utils.backend, content === undefined ? {} : { content });
-    await screen.findByRole('list', { name: 'Allegati' });
+    await screen.findByRole('list', { name: 'Attachments' });
     return utils;
   }
 
   it('opens an image in the viewer, moves between images and closes with Escape', async () => {
     const { user } = await thread();
-    const tile = screen.getByRole('button', { name: 'Apri schermata.png' });
+    const tile = screen.getByRole('button', { name: 'Open schermata.png' });
     await user.click(tile);
-    const viewer = await screen.findByRole('dialog', { name: 'Immagine allegata' });
+    const viewer = await screen.findByRole('dialog', { name: 'Attached image' });
     expect(await within(viewer).findByRole('img', { name: 'schermata.png' })).toBeInTheDocument();
     await user.keyboard('{ArrowRight}');
     expect(await within(viewer).findByRole('heading', { name: 'seconda.png' })).toBeInTheDocument();
@@ -385,42 +385,42 @@ describe('attachments in the thread', () => {
     const { user } = await thread(['documents.write_own', ...READER_PERMISSIONS]);
     await user.pointer({
       keys: '[MouseRight]',
-      target: screen.getByRole('button', { name: 'Apri schermata.png' }),
+      target: screen.getByRole('button', { name: 'Open schermata.png' }),
     });
-    let menu = await screen.findByRole('menu', { name: 'Azioni sull’allegato' });
+    let menu = await screen.findByRole('menu', { name: 'Attachment actions' });
     const names = () =>
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.firstElementChild?.textContent);
     expect(names()).toEqual([
-      'Apri',
-      'Scarica',
-      'Salva come documento',
-      'Copia nome',
-      'Rimuovi allegato',
+      'Open',
+      'Download',
+      'Save as document',
+      'Copy name',
+      'Remove attachment',
     ]);
     // Not the menu of the question the tile is in.
     expect(screen.getAllByRole('menu')).toHaveLength(1);
     await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('button', { name: 'Azioni per report.pdf' }));
-    menu = await screen.findByRole('menu', { name: 'Azioni sull’allegato' });
-    expect(names()).toContain('Salva come documento');
+    await user.click(screen.getByRole('button', { name: 'Actions for report.pdf' }));
+    menu = await screen.findByRole('menu', { name: 'Attachment actions' });
+    expect(names()).toContain('Save as document');
   });
 
   it('saves a file as a document with the chosen fields', async () => {
     const { user, backend } = await thread(['documents.write_own', ...READER_PERMISSIONS]);
-    await user.click(screen.getByRole('button', { name: 'Azioni per report.pdf' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Salva come documento' }));
+    await user.click(screen.getByRole('button', { name: 'Actions for report.pdf' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Save as document' }));
     const dialog = await screen.findByRole('dialog', {
-      name: 'Salva l’allegato come documento',
+      name: 'Save attachment as document',
     });
     await chooseOption(
       user,
-      await within(dialog).findByRole('combobox', { name: /Collezione/ }),
+      await within(dialog).findByRole('combobox', { name: /Collection/ }),
       'c1',
     );
-    await user.click(within(dialog).getByRole('button', { name: 'Salva il documento' }));
-    expect(await within(dialog).findByText('Documento «report.pdf» creato.')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Save document' }));
+    expect(await within(dialog).findByText('Document “report.pdf” created.')).toBeInTheDocument();
     expect(backend.calls.at(-1)).toMatchObject({
       path: '/sessions/s1/attachments/a1/save-as-document',
       body: {
@@ -446,30 +446,26 @@ describe('attachments in the thread', () => {
         }),
       ),
     );
-    await user.click(screen.getByRole('button', { name: 'Azioni per report.pdf' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Salva come documento' }));
+    await user.click(screen.getByRole('button', { name: 'Actions for report.pdf' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Save as document' }));
     const dialog = await screen.findByRole('dialog', {
-      name: 'Salva l’allegato come documento',
+      name: 'Save attachment as document',
     });
     await chooseOption(
       user,
-      await within(dialog).findByRole('combobox', { name: /Collezione/ }),
+      await within(dialog).findByRole('combobox', { name: /Collection/ }),
       'c1',
     );
-    await chooseOption(
-      user,
-      await within(dialog).findByRole('combobox', { name: /Cartella/ }),
-      'f1',
-    );
-    await user.click(within(dialog).getByRole('button', { name: 'Salva il documento' }));
-    await within(dialog).findByText('Documento «report.pdf» creato.');
+    await chooseOption(user, await within(dialog).findByRole('combobox', { name: /Folder/ }), 'f1');
+    await user.click(within(dialog).getByRole('button', { name: 'Save document' }));
+    await within(dialog).findByText('Document “report.pdf” created.');
     expect(backend.calls.at(-1)).toMatchObject({ body: { folder_id: 'f1' } });
   });
 
   it('says when a file is gone', async () => {
     const { user } = await thread(undefined, null);
-    await user.click(screen.getByRole('button', { name: 'Scarica report.pdf' }));
-    expect((await screen.findAllByText(/non più disponibile/)).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole('button', { name: 'Download report.pdf' }));
+    expect((await screen.findAllByText(/no longer available/)).length).toBeGreaterThan(0);
   });
 });
 
@@ -489,14 +485,14 @@ describe('what became of the files', () => {
         ],
       },
     });
-    const notes = await screen.findByRole('list', { name: 'Cosa è successo agli allegati' });
+    const notes = await screen.findByRole('list', { name: 'What happened to the attachments' });
     expect(
       within(notes)
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual([
-      '«lungo.log» è stato inviato solo in parte.',
-      '«vuoto.pdf» non ha testo leggibile: il modello non ne ha visto il contenuto.',
+      '“lungo.log” was sent only in part.',
+      '“vuoto.pdf” has no readable text: the model did not see its content.',
     ]);
   });
 
@@ -511,7 +507,7 @@ describe('what became of the files', () => {
         excluded: [{ id: 'x', name: 'segreto.pdf', reason: 'attachment_tlp', tlp: 'red' }],
       }),
     );
-    expect(await screen.findByText(/segreto\.pdf \(TLP:RED\) escluso/)).toBeInTheDocument();
+    expect(await screen.findByText(/segreto\.pdf \(TLP:RED\) excluded/)).toBeInTheDocument();
   });
 });
 
@@ -536,21 +532,21 @@ describe('removing a sent attachment', () => {
     const { user } = await open(backend);
     await user.pointer({
       keys: '[MouseRight]',
-      target: await screen.findByRole('button', { name: 'Scarica report.pdf' }),
+      target: await screen.findByRole('button', { name: 'Download report.pdf' }),
     });
-    await user.click(await screen.findByRole('menuitem', { name: 'Rimuovi allegato' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Rimuovere l’allegato?' });
-    expect(within(dialog).getByText(/non si può annullare/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Rimuovi allegato' }));
-    const list = screen.getByRole('list', { name: 'Allegati' });
-    expect(await within(list).findByText('Allegato rimosso')).toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove attachment' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove the attachment?' });
+    expect(within(dialog).getByText(/cannot be undone/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Remove attachment' }));
+    const list = screen.getByRole('list', { name: 'Attachments' });
+    expect(await within(list).findByText('Attachment removed')).toBeInTheDocument();
     expect(within(list).getByText('report.pdf')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Scarica report.pdf' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download report.pdf' })).not.toBeInTheDocument();
   });
 
   it.each([
-    ['attachment_removal_not_allowed', 403, /Può rimuovere l’allegato solo/],
-    ['stream_in_progress', 409, /sta già arrivando una risposta/],
+    ['attachment_removal_not_allowed', 403, /can remove the attachment/],
+    ['stream_in_progress', 409, /answer is already arriving/],
   ])('keeps the dialog open on %s, opened from the viewer', async (code, status, text) => {
     server.use(
       http.delete('/api/v1/sessions/s1/attachments/i1', () =>
@@ -564,11 +560,11 @@ describe('removing a sent attachment', () => {
         HttpResponse.json(errorBody(code), { status }),
       ),
     );
-    await user.click(await screen.findByRole('button', { name: 'Apri schermata.png' }));
-    const viewer = await screen.findByRole('dialog', { name: 'Immagine allegata' });
-    await user.click(within(viewer).getByRole('button', { name: 'Rimuovi allegato' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Rimuovere l’allegato?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Rimuovi allegato' }));
+    await user.click(await screen.findByRole('button', { name: 'Open schermata.png' }));
+    const viewer = await screen.findByRole('dialog', { name: 'Attached image' });
+    await user.click(within(viewer).getByRole('button', { name: 'Remove attachment' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove the attachment?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove attachment' }));
     expect(await within(dialog).findByText(text)).toBeInTheDocument();
   });
 
@@ -579,8 +575,8 @@ describe('removing a sent attachment', () => {
         HttpResponse.json(errorBody('attachment_removed'), { status: 410 }),
       ),
     );
-    await user.click(await screen.findByRole('button', { name: 'Scarica report.pdf' }));
-    expect(await screen.findByText('L’allegato è stato rimosso.')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Download report.pdf' }));
+    expect(await screen.findByText('The attachment was removed.')).toBeInTheDocument();
   });
 
   it('is not offered to who neither uploaded it nor owns the session', async () => {
@@ -605,9 +601,9 @@ describe('removing a sent attachment', () => {
         ],
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Azioni per report.pdf' }));
-    await screen.findByRole('menuitem', { name: 'Scarica' });
-    expect(screen.queryByRole('menuitem', { name: 'Rimuovi allegato' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Actions for report.pdf' }));
+    await screen.findByRole('menuitem', { name: 'Download' });
+    expect(screen.queryByRole('menuitem', { name: 'Remove attachment' })).not.toBeInTheDocument();
   });
 });
 
@@ -616,7 +612,7 @@ describe('cost and who regenerated', () => {
     await open({
       messages: {
         s1: [
-          makeMessage({ id: 'u1', content: 'Domanda' }),
+          makeMessage({ id: 'u1', content: 'Question' }),
           makeMessage({
             id: 'm2',
             seq: 2,
@@ -631,8 +627,8 @@ describe('cost and who regenerated', () => {
         ],
       },
     });
-    expect(await screen.findByText(/costo 0,0012/)).toBeInTheDocument();
-    expect(screen.getByText(/rigenerata da utente eliminato/i)).toBeInTheDocument();
+    expect(await screen.findByText(/cost €0\.0012/)).toBeInTheDocument();
+    expect(screen.getByText(/regenerated by deleted user/i)).toBeInTheDocument();
   });
 });
 
@@ -643,16 +639,16 @@ describe('files in the edit box', () => {
         s1: [
           makeMessage({
             id: 'u1',
-            content: 'Domanda',
+            content: 'Question',
             attachments: [makeAttachment({ id: 'gone', filename: 'vecchio.pdf', removed: true })],
           }),
           makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta.' }),
         ],
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Modifica' }));
-    const edit = screen.getByRole('textbox', { name: 'Modifica la domanda' });
-    expect(screen.queryByRole('list', { name: 'Allegati della domanda' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const edit = screen.getByRole('textbox', { name: 'Edit question' });
+    expect(screen.queryByRole('list', { name: 'Question attachments' })).not.toBeInTheDocument();
     fireEvent.paste(edit, { clipboardData: { files: [png()], getData: () => '' } });
     fireEvent.drop(edit, { dataTransfer: { types: ['Files'], files: [txt('drop.log')] } });
     expect(uploads).toHaveLength(2);

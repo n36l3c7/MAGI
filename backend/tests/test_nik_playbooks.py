@@ -139,7 +139,7 @@ async def test_a_playbook_starts_a_session_and_reads_its_answer(scene: Scene) ->
     ]
     started = await scene.start()
     assert started["created"] is True and started["autonomy"] is True
-    assert started["session_url"] == f"http://test/sessioni/{started['session_id']}"
+    assert started["session_url"] == f"http://test/sessions/{started['session_id']}"
     done = await scene.until(started["run_id"], "done", "failed")
     assert done["status"] == "done", done
     assert done["answer"] == "It is **real**."

@@ -10,7 +10,7 @@ import { ExportSessionDialog } from './ExportSessionDialog';
 import { openPrintTab, sessionPrintPath } from './links';
 
 /** Pages that live beside the sessions and are not sessions themselves. */
-const SIBLING_PAGES = new Set(['nuova', 'modelli']);
+const SIBLING_PAGES = new Set(['new', 'templates']);
 
 /**
  * Palette items "Esporta la sessione" and "Stampa la sessione", present only while a session

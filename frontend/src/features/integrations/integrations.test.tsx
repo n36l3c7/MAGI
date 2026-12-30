@@ -239,7 +239,7 @@ function open({ integration = nik(), permissions = ADMIN }: Options = {}) {
     ),
     http.get('/api/v1/providers', () => HttpResponse.json([])),
   );
-  return { ...renderApp('/stato/integrazioni'), calls };
+  return { ...renderApp('/status/integrations'), calls };
 }
 
 const sent = (calls: [string, unknown][], kind: string) =>
@@ -248,26 +248,26 @@ const sent = (calls: [string, unknown][], kind: string) =>
 describe('integrations tab', () => {
   it('is offered only with integrations.manage', async () => {
     mockAuthServer(makeMe({ permissions: READER_PERMISSIONS }));
-    const { router } = renderApp('/stato/integrazioni');
+    const { router } = renderApp('/status/integrations');
     await waitFor(() => expect(router.state.location.pathname).toBeDefined());
-    expect(screen.queryByRole('tab', { name: 'Integrazioni' })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Indirizzo di Nik')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Integrations' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Nik address')).not.toBeInTheDocument();
   });
 
   it('creates the integration and never shows the key again', async () => {
     const { user, calls } = open({ integration: null });
-    await user.click(await screen.findByRole('button', { name: 'Salva' }));
-    expect(screen.getByText('Scrivi l’indirizzo di Nik.')).toBeInTheDocument();
-    await user.type(screen.getByLabelText('Indirizzo di Nik'), 'https://nik.test:8443');
-    const key = screen.getByLabelText('Chiave API');
+    await user.click(await screen.findByRole('button', { name: 'Save' }));
+    expect(screen.getByText('Enter the Nik address.')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Nik address'), 'https://nik.test:8443');
+    const key = screen.getByLabelText('API key');
     expect(key).toHaveAttribute('type', 'password');
     await user.type(key, SECRET);
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
-    expect(await screen.findByText('Chiave salvata in MAGI')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Key saved in MAGI')).toBeInTheDocument();
     expect(sent(calls, 'PATCH')).toEqual([
       { base_url: 'https://nik.test:8443', tlp: 'amber', api_key: SECRET },
     ]);
-    expect(screen.getByLabelText('Chiave API')).toHaveValue('');
+    expect(screen.getByLabelText('API key')).toHaveValue('');
     expect(document.body.innerHTML).not.toContain(SECRET);
   });
 
@@ -276,34 +276,34 @@ describe('integrations tab', () => {
     server.use(
       http.patch(BASE, () => HttpResponse.json(errorBody('api_key_required'), { status: 422 })),
     );
-    const url = await screen.findByLabelText('Indirizzo di Nik');
+    const url = await screen.findByLabelText('Nik address');
     await user.type(url, '0');
-    await user.type(screen.getByLabelText('Chiave API'), SECRET);
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
-    expect(await screen.findByText('Serve la chiave API.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Chiave API')).toHaveValue('');
+    await user.type(screen.getByLabelText('API key'), SECRET);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('The API key is required.')).toBeInTheDocument();
+    expect(screen.getByLabelText('API key')).toHaveValue('');
   });
 
   it('explains the TLP and warns about a service user that holds too much', async () => {
     open();
     expect(
-      await screen.findByText('TLP:AMBER: provider ammessi: locali e fidati.'),
+      await screen.findByText('TLP:AMBER: allowed providers: local and trusted.'),
     ).toBeInTheDocument();
-    expect(screen.getByText(/Ha più permessi di quelli che servono/)).toBeInTheDocument();
-    expect(screen.getByText('Gestire i membri')).toBeInTheDocument();
+    expect(screen.getByText(/It has more permissions than needed/)).toBeInTheDocument();
+    expect(screen.getByText('Manage members')).toBeInTheDocument();
   });
 
   it('accepts a certificate only after showing it with a warning', async () => {
     const { user, calls } = open();
-    await user.click(await screen.findByRole('button', { name: 'Controlla il certificato' }));
+    await user.click(await screen.findByRole('button', { name: 'Check certificate' }));
     expect(await screen.findByText(FINGERPRINT)).toBeInTheDocument();
     expect(screen.getAllByText('CN=nik.test').length).toBeGreaterThan(0);
-    await user.click(screen.getByRole('button', { name: 'Accetta questo certificato' }));
-    const dialog = screen.getByRole('dialog', { name: 'Accettare questo certificato?' });
+    await user.click(screen.getByRole('button', { name: 'Accept this certificate' }));
+    const dialog = screen.getByRole('dialog', { name: 'Accept this certificate?' });
     expect(dialog.querySelector('[data-hazard]')).not.toBeNull();
-    expect(within(dialog).getByRole('alert')).toHaveTextContent('riceve la chiave API');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('receives the API key');
     expect(sent(calls, 'PATCH')).toEqual([]);
-    await user.click(within(dialog).getByRole('button', { name: 'Accetta' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Accept' }));
     await waitFor(() =>
       expect(sent(calls, 'PATCH')).toEqual([
         { tls_trust: 'pinned', certificate_fingerprint: FINGERPRINT },
@@ -313,10 +313,10 @@ describe('integrations tab', () => {
 
   it('shows what the connection test found', async () => {
     const { user } = open();
-    await user.click(await screen.findByRole('button', { name: 'Prova connessione' }));
-    const panel = await screen.findByRole('region', { name: 'Esito della prova' });
-    expect(panel).toHaveTextContent('Account della chiave: non riuscito');
-    expect(panel).toHaveTextContent('Nik ha risposto con errore 401.');
+    await user.click(await screen.findByRole('button', { name: 'Test connection' }));
+    const panel = await screen.findByRole('region', { name: 'Test outcome' });
+    expect(panel).toHaveTextContent('Key account: failed');
+    expect(panel).toHaveTextContent('Nik answered with error 401.');
     expect(panel).toHaveTextContent('MAGI bot (magi)');
     expect(panel).toHaveTextContent('analyst');
     expect(panel).toHaveTextContent('212');
@@ -325,8 +325,8 @@ describe('integrations tab', () => {
   it('has a context menu on the card', async () => {
     open();
     fireEvent.contextMenu(await screen.findByRole('group', { name: 'Nik' }));
-    const menu = screen.getByRole('menu', { name: 'Azioni sull’integrazione' });
-    for (const name of ['Prova connessione', 'Attiva l’integrazione', 'Rimuovi l’integrazione']) {
+    const menu = screen.getByRole('menu', { name: 'Integration actions' });
+    for (const name of ['Test connection', 'Enable integration', 'Remove integration']) {
       expect(within(menu).getByRole('menuitem', { name })).toBeInTheDocument();
     }
   });
@@ -336,22 +336,20 @@ describe('Nik operations', () => {
   it('groups by tag, renders Nik text as text and keeps unavailable ones off', async () => {
     open();
     const group = await screen.findByRole('region', { name: 'incidents' });
-    expect(group).toHaveTextContent('incidents · 0 attive su 2');
+    expect(group).toHaveTextContent('incidents · 0 enabled of 2');
     expect(group).toHaveTextContent('<img src=x onerror=alert(1)> Read one incident.');
     expect(document.querySelector('img[src="x"]')).toBeNull();
     const evidence = screen.getByRole('region', { name: 'evidence' });
-    expect(evidence).toHaveTextContent('Non disponibile: multipart body');
-    expect(within(evidence).getByRole('switch', { name: 'Attivo: nik__upload' })).toBeDisabled();
+    expect(evidence).toHaveTextContent('Not available: multipart body');
+    expect(within(evidence).getByRole('switch', { name: 'Enabled: nik__upload' })).toBeDisabled();
   });
 
   it('enables one, and in bulk only what reads', async () => {
     const { user, calls } = open();
-    await user.click(await screen.findByRole('switch', { name: 'Attivo: nik__get_incident' }));
-    await user.click(screen.getByRole('button', { name: 'Abilita tutte le letture' }));
-    await user.click(screen.getByRole('button', { name: 'Disattiva il gruppo «incidents»' }));
-    await user.click(
-      screen.getByRole('button', { name: 'Attiva le letture del gruppo «incidents»' }),
-    );
+    await user.click(await screen.findByRole('switch', { name: 'Enabled: nik__get_incident' }));
+    await user.click(screen.getByRole('button', { name: 'Enable all reads' }));
+    await user.click(screen.getByRole('button', { name: 'Disable group “incidents”' }));
+    await user.click(screen.getByRole('button', { name: 'Enable the reads of group “incidents”' }));
     await waitFor(() =>
       expect(sent(calls, 'BULK')).toEqual([
         { enabled: true, kind: 'read' },
@@ -365,12 +363,12 @@ describe('Nik operations', () => {
   it('flags what Nik validates and what has to be looked at again', async () => {
     const { user, calls } = open();
     const group = await screen.findByRole('region', { name: 'incidents' });
-    expect(group).toHaveTextContent('validata da Nik');
-    expect(group).toHaveTextContent('Controllato solo da Nik: pattern');
-    expect(within(group).getByText('da rivedere')).toBeInTheDocument();
-    expect(screen.getByText(/1 da rivedere/)).toBeInTheDocument();
-    await user.click(screen.getByRole('combobox', { name: 'Revisione' }));
-    await user.click(screen.getByRole('option', { name: 'Solo da rivedere' }));
+    expect(group).toHaveTextContent('validated by Nik');
+    expect(group).toHaveTextContent('Checked only by Nik: pattern');
+    expect(within(group).getByText('to review')).toBeInTheDocument();
+    expect(screen.getByText(/1 to review/)).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: 'Review' }));
+    await user.click(screen.getByRole('option', { name: 'To review only' }));
     await waitFor(() =>
       expect(sent(calls, 'GET operations').at(-1)).toContain('needs_review=true'),
     );
@@ -391,55 +389,55 @@ describe('Nik operations', () => {
       ),
     );
     expect(
-      await screen.findByRole('switch', { name: 'Distruttivo: nik__get_incident' }),
+      await screen.findByRole('switch', { name: 'Destructive: nik__get_incident' }),
     ).toBeDisabled();
   });
 
   it('marks tools as the Strumenti tab does', async () => {
     const { user, calls } = open();
     await user.click(
-      await screen.findByRole('switch', { name: 'Sicuro (senza conferma): nik__add_note' }),
+      await screen.findByRole('switch', { name: 'Safe (no confirmation): nik__add_note' }),
     );
-    const dialog = await screen.findByRole('dialog', { name: /come sicuro/ });
-    await user.click(within(dialog).getByRole('button', { name: 'Segna come sicuro' }));
+    const dialog = await screen.findByRole('dialog', { name: /as safe/ });
+    await user.click(within(dialog).getByRole('button', { name: 'Mark as safe' }));
     await waitFor(() => expect(sent(calls, 'TOOL nik__add_note')).toEqual([{ safe: true }]));
   });
 
   it('shows what a refresh changed', async () => {
     const { user } = open();
-    await user.click(await screen.findByRole('button', { name: 'Aggiorna da Nik' }));
-    expect(await screen.findByRole('region', { name: 'Aggiunte (1)' })).toHaveTextContent(
+    await user.click(await screen.findByRole('button', { name: 'Update from Nik' }));
+    expect(await screen.findByRole('region', { name: 'Added (1)' })).toHaveTextContent(
       'nik__new_thing',
     );
-    expect(screen.getByRole('region', { name: /Cambiate \(1\)/ })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: /Changed \(1\)/ })).toHaveTextContent(
       'nik__add_note',
     );
-    expect(screen.getByRole('region', { name: 'Spente, da ricontrollare (1)' })).toHaveTextContent(
+    expect(screen.getByRole('region', { name: 'Off, to recheck (1)' })).toHaveTextContent(
       'nik__add_note',
     );
-    expect(screen.queryByRole('region', { name: /Rimosse/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Removed/ })).not.toBeInTheDocument();
   });
 
   it('sends the filters to the server', async () => {
     const { user, calls } = open();
-    await user.type(await screen.findByLabelText('Cerca tra le operazioni'), 'note');
+    await user.type(await screen.findByLabelText('Search the operations'), 'note');
     await waitFor(() => expect(sent(calls, 'GET operations').at(-1)).toContain('q=note'));
   });
 
   it('has context menus on rows and group headers', async () => {
     open();
     fireEvent.contextMenu(await screen.findByText('Add note'));
-    const rows = screen.getByRole('menu', { name: 'Azioni sull’operazione' });
-    for (const name of ['Attiva', 'Segna come sicuro', 'Copia il nome']) {
+    const rows = screen.getByRole('menu', { name: 'Operation actions' });
+    for (const name of ['Enable', 'Mark as safe', 'Copy name']) {
       expect(await within(rows).findByRole('menuitem', { name })).toBeInTheDocument();
     }
     fireEvent.keyDown(rows, { key: 'Escape' });
     fireEvent.contextMenu(screen.getByRole('heading', { name: /incidents ·/ }));
-    const group = screen.getByRole('menu', { name: 'Azioni sul gruppo' });
+    const group = screen.getByRole('menu', { name: 'Group actions' });
     for (const name of [
-      'Attiva le letture del gruppo',
-      'Disattiva il gruppo',
-      'Mostra solo questo gruppo',
+      'Enable the reads of the group',
+      'Disable the group',
+      'Show only this group',
     ]) {
       expect(within(group).getByRole('menuitem', { name })).toBeInTheDocument();
     }
@@ -449,26 +447,24 @@ describe('Nik operations', () => {
 describe('Nik accounts', () => {
   it('shows every state and edits a name inline', async () => {
     const { user, calls } = open();
-    const table = await screen.findByRole('table', { name: /account in Nik/ });
-    for (const state of ['presente', 'mancante', 'disattivato', 'sconosciuto']) {
+    const table = await screen.findByRole('table', { name: /Nik account/ });
+    for (const state of ['present', 'missing', 'disabled', 'unknown']) {
       expect(within(table).getByText(state)).toBeInTheDocument();
     }
-    await user.click(
-      within(table).getByRole('button', { name: 'Modifica il nome in Nik di Persona 2' }),
-    );
-    const input = within(table).getByLabelText('Nome in Nik di Persona 2');
+    await user.click(within(table).getByRole('button', { name: 'Edit the Nik name of Persona 2' }));
+    const input = within(table).getByLabelText('Nik name of Persona 2');
     await user.clear(input);
     await user.type(input, 'p.due');
-    await user.click(within(table).getByRole('button', { name: 'Salva nome' }));
+    await user.click(within(table).getByRole('button', { name: 'Save name' }));
     await waitFor(() => expect(sent(calls, 'PUT u2')).toEqual([{ external_username: 'p.due' }]));
   });
 
   it('has a context menu on each row', async () => {
     open();
-    const table = await screen.findByRole('table', { name: /account in Nik/ });
+    const table = await screen.findByRole('table', { name: /Nik account/ });
     fireEvent.contextMenu(within(table).getByText('Persona 1'));
-    const menu = screen.getByRole('menu', { name: 'Azioni sull’account' });
-    for (const name of ['Modifica nome', 'Ricontrolla', 'Copia il nome in Nik']) {
+    const menu = screen.getByRole('menu', { name: 'Account actions' });
+    for (const name of ['Edit name', 'Recheck', 'Copy the Nik name']) {
       expect(within(menu).getByRole('menuitem', { name })).toBeInTheDocument();
     }
   });
@@ -477,13 +473,13 @@ describe('Nik accounts', () => {
 describe('Nik service user and recheck', () => {
   it('picks among the candidates, warns, and sends the autonomy switch', async () => {
     const { user, calls } = open();
-    const autonomy = await screen.findByRole('switch', { name: /proseguono da sole/ });
+    const autonomy = await screen.findByRole('switch', { name: /continue on their own/ });
     expect(autonomy).toBeChecked();
     await user.click(autonomy);
-    await user.click(screen.getByRole('combobox', { name: 'Utente di servizio' }));
+    await user.click(screen.getByRole('combobox', { name: 'Service user' }));
     await user.click(await screen.findByRole('option', { name: 'Automa (bot)' }));
-    expect(screen.getByText(/Gli mancano permessi/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
+    expect(screen.getByText(/It lacks permissions/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(sent(calls, 'PATCH')).toEqual([{ allow_autonomy: false, service_user_id: 'u3' }]),
     );
@@ -491,14 +487,14 @@ describe('Nik service user and recheck', () => {
 
   it('offers the candidates before the first setup', async () => {
     const { user } = open({ integration: null });
-    await user.click(await screen.findByRole('combobox', { name: 'Utente di servizio' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Service user' }));
     expect(await screen.findByRole('option', { name: 'Automa (bot)' })).toBeInTheDocument();
   });
 
   it('asks again about one person only', async () => {
     const { user, calls } = open();
-    const table = await screen.findByRole('table', { name: /account in Nik/ });
-    await user.click(within(table).getByRole('button', { name: 'Ricontrolla Persona 2' }));
+    const table = await screen.findByRole('table', { name: /Nik account/ });
+    await user.click(within(table).getByRole('button', { name: 'Recheck Persona 2' }));
     expect(await within(table).findByText('ricontrollata')).toBeInTheDocument();
     expect(sent(calls, 'RECHECK')).toEqual(['u2']);
     expect(within(table).getByText('Persona 1')).toBeInTheDocument();
@@ -520,7 +516,7 @@ describe('labels of the integration', () => {
     ]) {
       expect(actionLabel(`integration.${action}`)).not.toBe(`integration.${action}`);
     }
-    expect(targetTypeLabel('integration')).toBe('Integrazione');
+    expect(targetTypeLabel('integration')).toBe('Integration');
     expect(settingLabel('public_url')).not.toBeNull();
   });
 });

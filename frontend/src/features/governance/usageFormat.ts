@@ -4,7 +4,7 @@ import {
   type UsageItem,
   type UsageReport,
 } from '../../api/governance';
-import { t, type StringKey } from '../../i18n';
+import { locale, t, type StringKey } from '../../i18n';
 import { formatNumber } from '../../lib/format';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -25,13 +25,13 @@ export function formatCost(cost: string | number | null | undefined, currency: s
   const amount = Number(cost);
   if (Number.isNaN(amount)) return '—';
   try {
-    return new Intl.NumberFormat('it-IT', {
+    return new Intl.NumberFormat(locale, {
       style: 'currency',
       currency,
       maximumFractionDigits: 4,
     }).format(amount);
   } catch {
-    return `${new Intl.NumberFormat('it-IT', { maximumFractionDigits: 4 }).format(amount)} ${currency}`;
+    return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 4 }).format(amount)} ${currency}`;
   }
 }
 
@@ -48,7 +48,7 @@ export const GROUP_LABEL: Record<UsageGroup, () => string> = {
   purpose: () => t('governance.usage.groupPurpose'),
 };
 
-/** The Italian name of a purpose of a model call; an unknown one as received. */
+/** The interface name of a purpose of a model call; an unknown one as received. */
 export function purposeLabel(key: string): string {
   return (USAGE_PURPOSES as readonly string[]).includes(key)
     ? t(`governance.usage.purposes.${key}` as StringKey)

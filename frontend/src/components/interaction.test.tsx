@@ -262,11 +262,11 @@ describe('shortcuts', () => {
     );
     screen.getByRole('button', { name: 'Altro' }).focus();
     await user.keyboard('?');
-    const dialog = screen.getByRole('dialog', { name: 'Scorciatoie da tastiera' });
+    const dialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
     const scope = within(dialog).getByRole('region', { name: 'Prova' });
     expect(within(scope).getByText('Prova g s')).toBeInTheDocument();
     expect(within(scope).getByText('Prova mod+k')).toBeInTheDocument();
-    expect(within(dialog).getByRole('region', { name: 'Generale' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('region', { name: 'General' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByRole('button', { name: 'Altro' })).toHaveFocus();

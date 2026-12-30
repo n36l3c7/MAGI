@@ -11,5 +11,5 @@ export const entityPaths = {
   /** Resources with the full-text search filled in. */
   searchInDocuments: (value: string) => `${paths.resources}?s=${encodeURIComponent(value)}`,
   /** A new session with the composer pre-filled. */
-  newSession: (value: string) => `${paths.sessions}/nuova?q=${encodeURIComponent(value)}`,
+  newSession: (value: string) => `${paths.sessions}/new?q=${encodeURIComponent(value)}`,
 } as const;

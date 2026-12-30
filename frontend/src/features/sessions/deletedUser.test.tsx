@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { frame, makeMessage, makeSession, OTHER_USER } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
 
-const GONE = 'Deleted user';
-const TRANSFERRED = /Proprietà trasferita il .*2026/;
+// The name stored for a deleted account: the interface must not show it.
+const GONE = 'removed-account';
+const TRANSFERRED = /Ownership transferred on .*2026/;
 
 const theirs = (overrides: Parameters<typeof makeSession>[0] = {}) =>
   makeSession({
@@ -20,7 +21,7 @@ const theirs = (overrides: Parameters<typeof makeSession>[0] = {}) =>
 
 describe('deleted accounts', () => {
   it('names a deleted asker and owner from the flags, in the chat', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         sessions: [theirs()],
         messages: {
@@ -36,21 +37,21 @@ describe('deleted accounts', () => {
         },
       },
     });
-    expect(await screen.findByRole('heading', { name: 'Utente eliminato' })).toBeInTheDocument();
-    expect(screen.getByText('Condivisa da Utente eliminato')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Deleted user' })).toBeInTheDocument();
+    expect(screen.getByText('Shared by Deleted user')).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(GONE))).not.toBeInTheDocument();
     expect(screen.queryByText(TRANSFERRED)).not.toBeInTheDocument();
   });
 
-  it('keeps the name of a person who is really called like the placeholder', async () => {
-    renderSessions('/sessioni/s1', {
+  it('keeps the stored name while the account is not deleted', async () => {
+    renderSessions('/sessions/s1', {
       backend: { sessions: [theirs({ owner_deleted: false })] },
     });
-    expect(await screen.findByText(`Condivisa da ${GONE}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Shared by ${GONE}`)).toBeInTheDocument();
   });
 
   it('shows a deleted owner and a transferred ownership in the list', async () => {
-    renderSessions('/sessioni', {
+    renderSessions('/sessions', {
       backend: {
         sessions: [
           theirs({ title: 'Orfana' }),
@@ -64,14 +65,14 @@ describe('deleted accounts', () => {
     });
     const rows = within(await screen.findByRole('table'));
     const orphan = (await rows.findByRole('link', { name: 'Orfana' })).closest('tr')!;
-    expect(within(orphan).getByText('Utente eliminato')).toBeInTheDocument();
+    expect(within(orphan).getByText('Deleted user')).toBeInTheDocument();
     expect(within(orphan).queryByText(TRANSFERRED)).not.toBeInTheDocument();
     const inherited = rows.getByRole('link', { name: 'Ereditata' }).closest('tr')!;
     expect(within(inherited).getByText(TRANSFERRED)).toBeInTheDocument();
   });
 
   it('says in the chat header when the ownership was transferred', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: { sessions: [makeSession({ owner_transferred_at: '2026-12-21T09:00:00Z' })] },
     });
     expect(await screen.findByText(TRANSFERRED)).toBeInTheDocument();
@@ -83,7 +84,7 @@ describe('joining a running answer late', () => {
     'counts the elapsed time of %s from the real start',
     async (event) => {
       const startedAt = new Date(Date.now() - 90_000).toISOString();
-      renderSessions('/sessioni/s1', {
+      renderSessions('/sessions/s1', {
         backend: {
           sessions: [theirs()],
           eventsInitial: {

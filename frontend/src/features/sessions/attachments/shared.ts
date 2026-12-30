@@ -37,7 +37,7 @@ const TEXT_STATUS = {
   error: 'sessions.attachments.noText',
 } as const;
 
-/** "PDF · 2,4 MB · testo estratto" or "PNG · 182 KB · 1280×800". */
+/** "PDF · 2.4 MB · text extracted" or "PNG · 182 KB · 1280×800". */
 export function metaLine(attachment: Attachment): string {
   const parts = [
     typeLabel(attachment.filename, attachment.media_type),

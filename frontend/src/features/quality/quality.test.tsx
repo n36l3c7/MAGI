@@ -175,7 +175,7 @@ function mockQuality(data: Data = {}) {
         : HttpResponse.json(errorBody('not_found'), { status: 404 });
     }),
     http.get('/api/v1/providers', () =>
-      HttpResponse.json([makeProvider(), makeProvider({ id: 'local', display_name: 'Locale' })]),
+      HttpResponse.json([makeProvider(), makeProvider({ id: 'local', display_name: 'Local' })]),
     ),
     http.get('/api/v1/collections', () =>
       HttpResponse.json([
@@ -225,110 +225,108 @@ const tabNames = (list: HTMLElement) =>
 
 describe('feedback search', () => {
   it('is done by the server', async () => {
-    const { user, calls } = open('/stato/riscontri', ['feedback.read']);
-    await user.type(await screen.findByRole('searchbox', { name: 'Cerca nei riscontri' }), 'vpn');
+    const { user, calls } = open('/status/feedback', ['feedback.read']);
+    await user.type(await screen.findByRole('searchbox', { name: 'Search the feedback' }), 'vpn');
     await waitFor(() => expect(calls.list.some((q) => q.includes('q=vpn'))).toBe(true));
   });
 });
 
 describe('Stato tabs', () => {
   it('shows no tabs to a plain member, and keeps the console button', async () => {
-    open('/stato', MEMBER);
-    expect(await screen.findByRole('link', { name: 'Vista console' })).toBeInTheDocument();
-    expect(screen.queryByRole('tablist', { name: 'Sezioni dello stato' })).toBeNull();
+    open('/status', MEMBER);
+    expect(await screen.findByRole('link', { name: 'Console view' })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: 'Status sections' })).toBeNull();
   });
 
   it('shows only the tabs the role may use', async () => {
-    const { unmount } = open('/stato', [...MEMBER, 'feedback.read']);
-    expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
-      'Stato',
-      'Riscontri',
+    const { unmount } = open('/status', [...MEMBER, 'feedback.read']);
+    expect(tabNames(await screen.findByRole('tablist', { name: 'Status sections' }))).toEqual([
+      'Status',
+      'Feedback',
     ]);
     unmount();
-    open('/stato', REVIEWER);
-    expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
-      'Stato',
-      'Riscontri',
-      'Valutazione',
+    open('/status', REVIEWER);
+    expect(tabNames(await screen.findByRole('tablist', { name: 'Status sections' }))).toEqual([
+      'Status',
+      'Feedback',
+      'Evaluation',
     ]);
-    expect(screen.getByRole('link', { name: 'Vista console' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Console view' })).toBeInTheDocument();
   });
 
   it('hides Valutazione without documents.read_shared, which the server also requires', async () => {
-    open('/stato', ['sessions.use', 'feedback.read', 'evaluation.read']);
-    expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
-      'Stato',
-      'Riscontri',
+    open('/status', ['sessions.use', 'feedback.read', 'evaluation.read']);
+    expect(tabNames(await screen.findByRole('tablist', { name: 'Status sections' }))).toEqual([
+      'Status',
+      'Feedback',
     ]);
   });
 
   it('moves between tabs through the routes', async () => {
-    const { user, router } = open('/stato', REVIEWER);
-    await user.click(await screen.findByRole('tab', { name: 'Riscontri' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/stato/riscontri'));
-    expect(
-      await screen.findByRole('table', { name: 'Riscontri sulle risposte' }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Vista console' })).toBeNull();
-    await user.click(screen.getByRole('tab', { name: 'Valutazione' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/stato/valutazione'));
+    const { user, router } = open('/status', REVIEWER);
+    await user.click(await screen.findByRole('tab', { name: 'Feedback' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/feedback'));
+    expect(await screen.findByRole('table', { name: 'Feedback on answers' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Console view' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Evaluation' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/evaluation'));
   });
 
   it('keeps the same header on every tab', async () => {
-    const { user } = open('/stato', REVIEWER);
-    const header = 'Salute dei moduli e gestione dell’istanza';
+    const { user } = open('/status', REVIEWER);
+    const header = 'Module health and instance management';
     expect(await screen.findByText(header)).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Riscontri' }));
-    await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    await user.click(screen.getByRole('tab', { name: 'Feedback' }));
+    await screen.findByRole('table', { name: 'Feedback on answers' });
     expect(screen.getByText(header)).toBeInTheDocument();
   });
 
   it('refuses the routes without the permission', async () => {
-    open('/stato/riscontri', MEMBER);
-    expect(await screen.findAllByText('Accesso non consentito')).not.toHaveLength(0);
-    expect(screen.queryByRole('table', { name: 'Riscontri sulle risposte' })).toBeNull();
+    open('/status/feedback', MEMBER);
+    expect(await screen.findAllByText('Access not allowed')).not.toHaveLength(0);
+    expect(screen.queryByRole('table', { name: 'Feedback on answers' })).toBeNull();
   });
 
   it('adds Riscontri and Valutazione to the palette only when permitted', async () => {
-    const first = open('/stato', MEMBER);
-    await screen.findByRole('link', { name: 'Vista console' });
+    const first = open('/status', MEMBER);
+    await screen.findByRole('link', { name: 'Console view' });
     await first.user.keyboard('{Control>}k{/Control}');
     await screen.findByRole('dialog');
-    expect(screen.queryByRole('option', { name: /Riscontri/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: /Feedback/ })).toBeNull();
     first.unmount();
-    const second = open('/stato', REVIEWER);
-    await screen.findByRole('tablist', { name: 'Sezioni dello stato' });
+    const second = open('/status', REVIEWER);
+    await screen.findByRole('tablist', { name: 'Status sections' });
     await second.user.keyboard('{Control>}k{/Control}');
-    expect(await screen.findByRole('option', { name: /Riscontri/ })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: /Valutazione/ })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /Feedback/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Evaluation/ })).toBeInTheDocument();
   });
 });
 
-describe('Riscontri', () => {
+describe('Feedback', () => {
   it('shows counts per model and the list, with the session linked to the message', async () => {
-    open('/stato/riscontri', REVIEWER);
+    open('/status/feedback', REVIEWER);
     const card = (await screen.findByRole('heading', { name: 'claude · claude-test' })).closest(
       'section',
     )!;
     expect(within(card).getByText('7')).toBeInTheDocument();
     expect(within(card).getByText('2')).toBeInTheDocument();
-    const table = await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    const table = await screen.findByRole('table', { name: 'Feedback on answers' });
     const row = within(table).getByText('Bruno Verdi').closest('tr')!;
-    expect(within(row).getByText('Non utile')).toBeInTheDocument();
-    expect(within(row).getByText('Fonte sbagliata, Inventato')).toBeInTheDocument();
-    expect(within(row).getByText('Fonti parziali')).toBeInTheDocument();
+    expect(within(row).getByText('Not helpful')).toBeInTheDocument();
+    expect(within(row).getByText('Wrong source, Made up')).toBeInTheDocument();
+    expect(within(row).getByText('Partly sourced')).toBeInTheDocument();
     expect(within(row).getByRole('link', { name: 'Triage del beacon' })).toHaveAttribute(
       'href',
-      '/sessioni/s9#message-m9',
+      '/sessions/s9#message-m9',
     );
   });
 
   it('sends the filters to the server', async () => {
-    const { user, calls } = open('/stato/riscontri', REVIEWER);
-    await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
-    await user.click(screen.getByRole('button', { name: /^Filtri/ }));
-    await chooseOption(user, screen.getByRole('combobox', { name: 'Giudizio' }), 'down');
-    await chooseOption(user, screen.getByRole('combobox', { name: 'Motivo' }), 'invented');
+    const { user, calls } = open('/status/feedback', REVIEWER);
+    await screen.findByRole('table', { name: 'Feedback on answers' });
+    await user.click(screen.getByRole('button', { name: /^Filters/ }));
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Rating' }), 'down');
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Reason' }), 'invented');
     await chooseOption(user, screen.getByRole('combobox', { name: 'Provider' }), 'local');
     await waitFor(() => {
       const last = new URLSearchParams(calls.list.filter((s) => s.startsWith('?')).at(-1));
@@ -336,44 +334,40 @@ describe('Riscontri', () => {
       expect(last.get('reason')).toBe('invented');
       expect(last.get('provider')).toBe('local');
     });
-    expect(await screen.findByText(/Giudizio: Non utile/)).toBeInTheDocument();
+    expect(await screen.findByText(/Rating: Not helpful/)).toBeInTheDocument();
   });
 
   it('says why an answer about an incident cannot become a case', async () => {
-    const { user } = open('/stato/riscontri', MANAGER);
+    const { user } = open('/status/feedback', MANAGER);
     server.use(
       http.post('/api/v1/evaluation/cases/from-feedback', () =>
         HttpResponse.json({ detail: { code: 'incident_session', message: 'x' } }, { status: 409 }),
       ),
     );
-    const table = await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    const table = await screen.findByRole('table', { name: 'Feedback on answers' });
     const row = within(table).getByText('Bruno Verdi').closest('tr')!;
     await user.pointer({ keys: '[MouseRight]', target: row });
     await user.click(
       within(await screen.findByRole('menu')).getByRole('menuitem', {
-        name: 'Crea un caso di valutazione',
+        name: 'Create an evaluation case',
       }),
     );
-    expect(await screen.findByText(/sessione su un incidente/)).toBeInTheDocument();
+    expect(await screen.findByText(/incident session/)).toBeInTheDocument();
   });
 
   it('creates an evaluation case from a row, for those who manage the evaluation', async () => {
-    const { user, calls } = open('/stato/riscontri', MANAGER);
-    const table = await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    const { user, calls } = open('/status/feedback', MANAGER);
+    const table = await screen.findByRole('table', { name: 'Feedback on answers' });
     const row = within(table).getByText('Bruno Verdi').closest('tr')!;
     await user.pointer({ keys: '[MouseRight]', target: row });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul riscontro' });
-    expect(labelsOf(menu)).toEqual([
-      'Apri la sessione',
-      'Crea un caso di valutazione',
-      'Copia la nota',
-    ]);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Crea un caso di valutazione' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Nuovo caso di valutazione' }));
+    const menu = await screen.findByRole('menu', { name: 'Feedback actions' });
+    expect(labelsOf(menu)).toEqual(['Open session', 'Create an evaluation case', 'Copy note']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Create an evaluation case' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New evaluation case' }));
     await waitFor(() => expect(calls.fromFeedback).toEqual([{ feedback_id: 'f1' }]));
-    expect(dialog.getByRole('textbox', { name: /^Domanda/ })).toHaveValue('Come isolo l’host?');
+    expect(dialog.getByRole('textbox', { name: /^Question/ })).toHaveValue('Come isolo l’host?');
     expect(await dialog.findByText('Documento d1')).toBeInTheDocument();
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.caseBodies[0]?.method).toBe('POST'));
     expect(calls.caseBodies[0]?.body).toMatchObject({
       question: 'Come isolo l’host?',
@@ -383,57 +377,57 @@ describe('Riscontri', () => {
   });
 
   it('does not offer "Crea un caso" without evaluation.manage, and opens by Shift+F10', async () => {
-    const { user } = open('/stato/riscontri', REVIEWER);
-    const table = await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    const { user } = open('/status/feedback', REVIEWER);
+    const table = await screen.findByRole('table', { name: 'Feedback on answers' });
     const row = within(table).getByText('Bruno Verdi').closest('tr')!;
     row.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul riscontro' });
-    expect(labelsOf(menu)).toEqual(['Apri la sessione', 'Copia la nota']);
+    const menu = await screen.findByRole('menu', { name: 'Feedback actions' });
+    expect(labelsOf(menu)).toEqual(['Open session', 'Copy note']);
   });
 
   it('copies the note', async () => {
-    const { user } = open('/stato/riscontri', REVIEWER);
-    const table = await screen.findByRole('table', { name: 'Riscontri sulle risposte' });
+    const { user } = open('/status/feedback', REVIEWER);
+    const table = await screen.findByRole('table', { name: 'Feedback on answers' });
     await user.pointer({
       keys: '[MouseRight]',
       target: within(table).getByText('Bruno Verdi').closest('tr')!,
     });
-    await user.click(await screen.findByRole('menuitem', { name: 'Copia la nota' }));
-    expect(await screen.findByText('Nota copiata')).toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: 'Copy note' }));
+    expect(await screen.findByText('Note copied')).toBeInTheDocument();
     expect(await navigator.clipboard.readText()).toBe('Citata la procedura sbagliata');
   });
 });
 
 describe('Valutazione: casi', () => {
   it('lists the cases with kind, expected documents and state', async () => {
-    open('/stato/valutazione', REVIEWER);
-    const table = await screen.findByRole('table', { name: 'Casi di valutazione' });
+    open('/status/evaluation', REVIEWER);
+    const table = await screen.findByRole('table', { name: 'Evaluation cases' });
     const first = within(table).getByText('Come si isola un host infetto?').closest('tr')!;
-    expect(within(first).getByText('Semantico')).toBeInTheDocument();
+    expect(within(first).getByText('Semantic')).toBeInTheDocument();
     expect(within(first).getByText('2')).toBeInTheDocument();
-    expect(within(first).getByText('Attivo')).toBeInTheDocument();
-    expect(within(table).getByText('Disattivato')).toBeInTheDocument();
+    expect(within(first).getByText('Enabled')).toBeInTheDocument();
+    expect(within(table).getByText('Disabled')).toBeInTheDocument();
     // Read only: no way to create or import.
-    expect(screen.queryByRole('button', { name: 'Nuovo caso' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Importa YAML' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New case' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Import YAML' })).toBeNull();
   });
 
   it('creates a case choosing a shared document through the search', async () => {
-    const { user, calls } = open('/stato/valutazione', MANAGER);
-    await user.click(await screen.findByRole('button', { name: 'Nuovo caso' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Nuovo caso di valutazione' }));
-    expect(dialog.getByRole('button', { name: 'Salva' })).toHaveAttribute('aria-disabled', 'true');
-    await user.type(dialog.getByRole('textbox', { name: /^Domanda/ }), 'Chi usa la VPN?');
-    await chooseOption(user, dialog.getByRole('combobox', { name: 'Tipo di caso' }), 'entity');
+    const { user, calls } = open('/status/evaluation', MANAGER);
+    await user.click(await screen.findByRole('button', { name: 'New case' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New evaluation case' }));
+    expect(dialog.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    await user.type(dialog.getByRole('textbox', { name: /^Question/ }), 'Chi usa la VPN?');
+    await chooseOption(user, dialog.getByRole('combobox', { name: 'Case type' }), 'entity');
     await user.click(dialog.getByRole('checkbox', { name: 'Procedure' }));
-    await user.type(dialog.getByRole('searchbox', { name: 'Cerca un documento condiviso' }), 'vpn');
-    await user.click(await dialog.findByRole('button', { name: 'Aggiungi Guida VPN' }));
+    await user.type(dialog.getByRole('searchbox', { name: 'Search for a shared document' }), 'vpn');
+    await user.click(await dialog.findByRole('button', { name: 'Add Guida VPN' }));
     expect(calls.list.some((s) => s.startsWith('documents') && s.includes('scope=shared'))).toBe(
       true,
     );
-    await user.type(dialog.getByRole('textbox', { name: 'Nuova frase' }), 'accesso remoto{Enter}');
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    await user.type(dialog.getByRole('textbox', { name: 'New phrase' }), 'accesso remoto{Enter}');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.caseBodies).toHaveLength(1));
     expect(calls.caseBodies[0]?.body).toEqual({
       question: 'Chi usa la VPN?',
@@ -449,25 +443,19 @@ describe('Valutazione: casi', () => {
   });
 
   it('edits, duplicates, disables and deletes from the row menu', async () => {
-    const { user, calls } = open('/stato/valutazione', MANAGER);
+    const { user, calls } = open('/status/evaluation', MANAGER);
     const rowOf = async () =>
       (await screen.findByText('Come si isola un host infetto?')).closest('tr')!;
 
     await user.pointer({ keys: '[MouseRight]', target: await rowOf() });
-    let menu = await screen.findByRole('menu', { name: 'Azioni sul caso' });
-    expect(labelsOf(menu)).toEqual([
-      'Modifica',
-      'Duplica',
-      'Disattiva',
-      'Copia la domanda',
-      'Elimina',
-    ]);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Modifica' }));
-    let dialog = within(await screen.findByRole('dialog', { name: 'Modifica il caso' }));
-    const field = dialog.getByRole('textbox', { name: /^Domanda/ });
+    let menu = await screen.findByRole('menu', { name: 'Case actions' });
+    expect(labelsOf(menu)).toEqual(['Edit', 'Duplicate', 'Disable', 'Copy question', 'Delete']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Edit' }));
+    let dialog = within(await screen.findByRole('dialog', { name: 'Edit case' }));
+    const field = dialog.getByRole('textbox', { name: /^Question/ });
     await user.clear(field);
     await user.type(field, 'Nuova domanda');
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.caseBodies.at(-1)?.method).toBe('PATCH'));
     expect(calls.caseBodies.at(-1)).toMatchObject({
       id: 'c1',
@@ -475,52 +463,54 @@ describe('Valutazione: casi', () => {
     });
 
     await user.pointer({ keys: '[MouseRight]', target: await rowOf() });
-    menu = await screen.findByRole('menu', { name: 'Azioni sul caso' });
-    await user.click(within(menu).getByRole('menuitem', { name: 'Duplica' }));
-    dialog = within(await screen.findByRole('dialog', { name: 'Nuovo caso di valutazione' }));
-    expect(dialog.getByRole('textbox', { name: /^Domanda/ })).toHaveValue(
+    menu = await screen.findByRole('menu', { name: 'Case actions' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Duplicate' }));
+    dialog = within(await screen.findByRole('dialog', { name: 'New evaluation case' }));
+    expect(dialog.getByRole('textbox', { name: /^Question/ })).toHaveValue(
       'Come si isola un host infetto?',
     );
-    await user.click(dialog.getByRole('button', { name: 'Annulla' }));
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
 
     await user.pointer({ keys: '[MouseRight]', target: await rowOf() });
-    menu = await screen.findByRole('menu', { name: 'Azioni sul caso' });
-    await user.click(within(menu).getByRole('menuitem', { name: 'Disattiva' }));
+    menu = await screen.findByRole('menu', { name: 'Case actions' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Disable' }));
     await waitFor(() =>
       expect(calls.caseBodies.at(-1)).toMatchObject({ method: 'PATCH', body: { enabled: false } }),
     );
 
     (await rowOf()).focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    menu = await screen.findByRole('menu', { name: 'Azioni sul caso' });
-    await user.click(within(menu).getByRole('menuitem', { name: 'Elimina' }));
-    const confirm = within(await screen.findByRole('dialog', { name: 'Eliminare il caso?' }));
+    menu = await screen.findByRole('menu', { name: 'Case actions' });
+    await user.click(within(menu).getByRole('menuitem', { name: 'Delete' }));
+    const confirm = within(await screen.findByRole('dialog', { name: 'Delete the case?' }));
     expect(calls.caseBodies.some((c) => c.method === 'DELETE')).toBe(false);
-    await user.click(confirm.getByRole('button', { name: 'Elimina il caso' }));
+    await user.click(confirm.getByRole('button', { name: 'Delete case' }));
     await waitFor(() =>
       expect(calls.caseBodies.at(-1)).toMatchObject({ method: 'DELETE', id: 'c1' }),
     );
   });
 
   it('gives a reader of the evaluation only the copy action', async () => {
-    const { user } = open('/stato/valutazione', REVIEWER);
+    const { user } = open('/status/evaluation', REVIEWER);
     const row = (await screen.findByText('Come si isola un host infetto?')).closest('tr')!;
     await user.pointer({ keys: '[MouseRight]', target: row });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul caso' });
-    expect(labelsOf(menu)).toEqual(['Copia la domanda']);
+    const menu = await screen.findByRole('menu', { name: 'Case actions' });
+    expect(labelsOf(menu)).toEqual(['Copy question']);
   });
 
   it('asks for expected documents or phrases, and hides them for an off-topic case', async () => {
-    const { user, calls } = open('/stato/valutazione', MANAGER);
-    await user.click(await screen.findByRole('button', { name: 'Nuovo caso' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Nuovo caso di valutazione' }));
-    await user.type(dialog.getByRole('textbox', { name: /^Domanda/ }), 'Che tempo fa?');
-    expect(dialog.getByText(/almeno un documento atteso o una frase/)).toBeInTheDocument();
-    expect(dialog.getByRole('button', { name: 'Salva' })).toHaveAttribute('aria-disabled', 'true');
-    await chooseOption(user, dialog.getByRole('combobox', { name: 'Tipo di caso' }), 'off_topic');
-    expect(dialog.queryByRole('searchbox', { name: 'Cerca un documento condiviso' })).toBeNull();
-    expect(dialog.queryByRole('textbox', { name: 'Nuova frase' })).toBeNull();
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    const { user, calls } = open('/status/evaluation', MANAGER);
+    await user.click(await screen.findByRole('button', { name: 'New case' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New evaluation case' }));
+    await user.type(dialog.getByRole('textbox', { name: /^Question/ }), 'Che tempo fa?');
+    expect(
+      dialog.getByText(/at least one expected document or one expected phrase/),
+    ).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
+    await chooseOption(user, dialog.getByRole('combobox', { name: 'Case type' }), 'off_topic');
+    expect(dialog.queryByRole('searchbox', { name: 'Search for a shared document' })).toBeNull();
+    expect(dialog.queryByRole('textbox', { name: 'New phrase' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.caseBodies).toHaveLength(1));
     expect(calls.caseBodies[0]?.body).toMatchObject({
       kind: 'off_topic',
@@ -530,18 +520,18 @@ describe('Valutazione: casi', () => {
   });
 
   it('writes the server refusal of a document in Italian', async () => {
-    const { user } = open('/stato/valutazione', MANAGER);
+    const { user } = open('/status/evaluation', MANAGER);
     server.use(
       http.post('/api/v1/evaluation/cases', () =>
         HttpResponse.json(errorBody('expected_document_not_shared'), { status: 422 }),
       ),
     );
-    await user.click(await screen.findByRole('button', { name: 'Nuovo caso' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Nuovo caso di valutazione' }));
-    await user.type(dialog.getByRole('textbox', { name: /^Domanda/ }), 'Domanda');
-    await user.type(dialog.getByRole('textbox', { name: 'Nuova frase' }), 'frase{Enter}');
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
-    expect(await dialog.findByText(/non è condiviso o non esiste più/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'New case' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New evaluation case' }));
+    await user.type(dialog.getByRole('textbox', { name: /^Question/ }), 'Question');
+    await user.type(dialog.getByRole('textbox', { name: 'New phrase' }), 'frase{Enter}');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(await dialog.findByText(/is not shared or no longer exists/)).toBeInTheDocument();
   });
 
   describe('YAML', () => {
@@ -561,18 +551,18 @@ describe('Valutazione: casi', () => {
     });
 
     it('exports the cases as a file and imports a chosen file', async () => {
-      const { user, calls } = open('/stato/valutazione', MANAGER);
-      await user.click(await screen.findByRole('button', { name: 'Esporta YAML' }));
+      const { user, calls } = open('/status/evaluation', MANAGER);
+      await user.click(await screen.findByRole('button', { name: 'Export YAML' }));
       await waitFor(() => expect(calls.exports).toBe(1));
-      await waitFor(() => expect(downloads).toEqual(['casi-di-valutazione.yaml']));
+      await waitFor(() => expect(downloads).toEqual(['evaluation-cases.yaml']));
 
-      const input = screen.getByLabelText('File YAML dei casi');
+      const input = screen.getByLabelText('YAML file of cases');
       await user.upload(
         input,
         new File(['cases:\n  - question: ciao\n'], 'casi.yaml', { type: 'application/yaml' }),
       );
       await waitFor(() => expect(calls.imports).toEqual(['cases:\n  - question: ciao\n']));
-      expect(await screen.findByText('Importati 4 casi.')).toBeInTheDocument();
+      expect(await screen.findByText('Imported 4 cases.')).toBeInTheDocument();
     });
   });
 });
@@ -587,56 +577,54 @@ describe('Valutazione: esecuzioni', () => {
   });
 
   it('lists runs with their numbers and a written status', async () => {
-    open('/stato/valutazione/esecuzioni', REVIEWER);
-    const table = await screen.findByRole('table', { name: 'Esecuzioni della valutazione' });
+    open('/status/evaluation/runs', REVIEWER);
+    const table = await screen.findByRole('table', { name: 'Evaluation runs' });
     const row = within(table).getByText('Base').closest('tr')!;
-    expect(within(row).getByText('Completata')).toBeInTheDocument();
+    expect(within(row).getByText('Completed')).toBeInTheDocument();
     expect(within(row).getByText('80%')).toBeInTheDocument();
-    expect(within(row).getByText('0,55')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Nuova esecuzione' })).toBeNull();
+    expect(within(row).getByText('0.55')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New run' })).toBeNull();
   });
 
   it('starts a run with a label and a provider, then polls until it is done', async () => {
     let polls = 0;
-    const { user, calls, router } = open('/stato/valutazione/esecuzioni', MANAGER, {
+    const { user, calls, router } = open('/status/evaluation/runs', MANAGER, {
       runDetail: (id) => {
         if (id !== 'r9') return undefined;
         polls += 1;
         return polls < 3 ? running('r9', 'Nuova') : run({ id: 'r9', label: 'Nuova' });
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Nuova esecuzione' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Nuova esecuzione' }));
-    await user.type(dialog.getByRole('textbox', { name: /Etichetta/ }), 'Nuova');
+    await user.click(await screen.findByRole('button', { name: 'New run' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New run' }));
+    await user.type(dialog.getByRole('textbox', { name: /Label/ }), 'Nuova');
     await chooseOption(user, dialog.getByRole('combobox', { name: /Provider/ }), 'local');
-    await user.click(dialog.getByRole('button', { name: 'Avvia' }));
+    await user.click(dialog.getByRole('button', { name: 'Start' }));
     await waitFor(() =>
       expect(calls.runBodies).toEqual([{ label: 'Nuova', provider_id: 'local' }]),
     );
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/stato/valutazione/esecuzioni/r9'),
-    );
-    expect(await screen.findByText(/L’esecuzione è in corso/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByText(/L’esecuzione è in corso/)).toBeNull());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/evaluation/runs/r9'));
+    expect(await screen.findByText(/The run is in progress/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/The run is in progress/)).toBeNull());
     expect(polls).toBeGreaterThanOrEqual(3);
-    expect(await screen.findByRole('table', { name: 'Risultati per caso' })).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Results by case' })).toBeInTheDocument();
   });
 
   it('says a run is already going when the server answers 409', async () => {
-    const { user } = open('/stato/valutazione/esecuzioni', MANAGER);
+    const { user } = open('/status/evaluation/runs', MANAGER);
     server.use(
       http.post('/api/v1/evaluation/runs', () =>
         HttpResponse.json(errorBody('run_in_progress'), { status: 409 }),
       ),
     );
-    await user.click(await screen.findByRole('button', { name: 'Nuova esecuzione' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Nuova esecuzione' }));
-    await user.click(dialog.getByRole('button', { name: 'Avvia' }));
-    expect(await dialog.findByText('È già in corso un’esecuzione.')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'New run' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New run' }));
+    await user.click(dialog.getByRole('button', { name: 'Start' }));
+    expect(await dialog.findByText('A run is already in progress.')).toBeInTheDocument();
   });
 
   it('copes with missing metrics, a deleted case and a document that is gone', async () => {
-    open('/stato/valutazione/esecuzioni/r1', REVIEWER, {
+    open('/status/evaluation/runs/r1', REVIEWER, {
       runs: [
         run({
           metrics: { overall: { recall_at_5: null, mrr: 0.5 }, by_kind: {} },
@@ -653,26 +641,26 @@ describe('Valutazione: esecuzioni', () => {
         }),
       ],
     });
-    const summary = (await screen.findByRole('heading', { name: 'Riepilogo' })).closest('section')!;
+    const summary = (await screen.findByRole('heading', { name: 'Summary' })).closest('section')!;
     expect(within(summary).getByText('Recall@5').nextElementSibling).toHaveTextContent('—');
     expect(await screen.findByText('Caso cancellato')).toBeInTheDocument();
-    expect(screen.getByText(/Documento non più disponibile/)).toBeInTheDocument();
+    expect(screen.getByText(/Document no longer available/)).toBeInTheDocument();
   });
 
   it('shows the metrics by kind and each case with a written outcome', async () => {
-    open('/stato/valutazione/esecuzioni/r1', REVIEWER);
-    const summary = (await screen.findByRole('heading', { name: 'Riepilogo' })).closest('section')!;
+    open('/status/evaluation/runs/r1', REVIEWER);
+    const summary = (await screen.findByRole('heading', { name: 'Summary' })).closest('section')!;
     expect(within(summary).getByText('Recall@5').nextElementSibling).toHaveTextContent('80%');
-    expect(within(summary).getByText('MRR').nextElementSibling).toHaveTextContent('0,55');
-    expect(screen.getByRole('heading', { name: 'Per tipo di caso: Esatto' })).toBeInTheDocument();
-    const table = await screen.findByRole('table', { name: 'Risultati per caso' });
+    expect(within(summary).getByText('MRR').nextElementSibling).toHaveTextContent('0.55');
+    expect(screen.getByRole('heading', { name: 'By case type: Exact' })).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Results by case' });
     const passed = within(table).getByText('Come si isola un host infetto?').closest('tr')!;
-    expect(within(passed).getByText('Superato')).toBeInTheDocument();
+    expect(within(passed).getByText('Passed')).toBeInTheDocument();
     expect(within(passed).getByText(/Runbook ransomware/)).toBeInTheDocument();
-    expect(within(passed).getByText(/punteggio 0.83 · semantic/)).toBeInTheDocument();
+    expect(within(passed).getByText(/score 0\.83 · semantic/)).toBeInTheDocument();
     const failed = within(table).getByText('CVE-2024-1234').closest('tr')!;
-    expect(within(failed).getByText('Non superato')).toBeInTheDocument();
-    expect(within(failed).getByText('Nessun documento trovato')).toBeInTheDocument();
+    expect(within(failed).getByText('Not passed')).toBeInTheDocument();
+    expect(within(failed).getByText('No document found')).toBeInTheDocument();
   });
 
   it('compares with another run: deltas and the cases that changed', async () => {
@@ -701,36 +689,34 @@ describe('Valutazione: esecuzioni', () => {
         },
       ],
     });
-    const { user, router } = open('/stato/valutazione/esecuzioni/r1', REVIEWER, {
+    const { user, router } = open('/status/evaluation/runs/r1', REVIEWER, {
       runs: [run(), other],
     });
-    await screen.findByRole('table', { name: 'Risultati per caso' });
-    await chooseOption(user, screen.getByRole('combobox', { name: 'Confronta con…' }), 'r0');
-    await waitFor(() => expect(router.state.location.search).toBe('?con=r0'));
-    const metrics = await screen.findByRole('table', { name: 'Confronto con «Prima»' });
+    await screen.findByRole('table', { name: 'Results by case' });
+    await chooseOption(user, screen.getByRole('combobox', { name: 'Compare with…' }), 'r0');
+    await waitFor(() => expect(router.state.location.search).toBe('?compare=r0'));
+    const metrics = await screen.findByRole('table', { name: 'Comparison with “Prima”' });
     const rowOf = (name: string) => within(metrics).getByText(name).closest('tr')!;
     expect(within(rowOf('Recall@5')).getByText('+20 pt')).toBeInTheDocument();
     expect(within(rowOf('Recall@10')).getByText('±0 pt')).toBeInTheDocument();
-    expect(within(rowOf('MRR')).getByText('+0,05')).toBeInTheDocument();
+    expect(within(rowOf('MRR')).getByText('+0.05')).toBeInTheDocument();
     const changed = await screen.findByRole('table', {
-      name: 'Casi il cui esito o la cui posizione sono cambiati',
+      name: 'Cases whose outcome or rank changed',
     });
     const rank = within(changed).getByText('Come si isola un host infetto?').closest('tr')!;
-    expect(within(rank).getByText('Posizione cambiata: 4 → 2')).toBeInTheDocument();
+    expect(within(rank).getByText('Rank changed: 4 → 2')).toBeInTheDocument();
     const worse = within(changed).getByText('CVE-2024-1234').closest('tr')!;
-    expect(within(worse).getByText('Non più superato')).toBeInTheDocument();
+    expect(within(worse).getByText('No longer passed')).toBeInTheDocument();
   });
 
   it('opens a run from the row menu with Shift+F10 and offers the comparison', async () => {
-    const { user, router } = open('/stato/valutazione/esecuzioni', REVIEWER);
+    const { user, router } = open('/status/evaluation/runs', REVIEWER);
     const row = (await screen.findByText('Base')).closest('tr')!;
     row.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    const menu = await screen.findByRole('menu', { name: 'Azioni sull’esecuzione' });
-    expect(labelsOf(menu)).toEqual(['Apri l’esecuzione', 'Seleziona per il confronto']);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Apri l’esecuzione' }));
-    await waitFor(() =>
-      expect(router.state.location.pathname).toBe('/stato/valutazione/esecuzioni/r1'),
-    );
+    const menu = await screen.findByRole('menu', { name: 'Run actions' });
+    expect(labelsOf(menu)).toEqual(['Open run', 'Select for comparison']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Open run' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/evaluation/runs/r1'));
   });
 });

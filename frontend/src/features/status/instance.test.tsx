@@ -28,12 +28,12 @@ describe('the API processes', () => {
         HttpResponse.json({ ...makeStatus({ detailed: true }), ...fields }),
       ),
     );
-    renderApp('/stato');
-    const card = (await screen.findByRole('heading', { name: 'Processi' })).closest(
+    renderApp('/status');
+    const card = (await screen.findByRole('heading', { name: 'Processes' })).closest(
       'section, div',
     )!.parentElement!;
-    expect(card).toHaveTextContent('Processi API3');
-    expect(card).toHaveTextContent('Connessioni dal vivo17');
+    expect(card).toHaveTextContent('API processes3');
+    expect(card).toHaveTextContent('Live connections17');
     expect(card).toHaveTextContent('abcdef12');
   });
 
@@ -52,14 +52,14 @@ describe('the sign-in page', () => {
     mockAuthServer('anonymous');
     server.use(http.get('/health', () => HttpResponse.json({ status: 'ok', version: '1.2.3' })));
     renderApp('/login');
-    expect(await screen.findByText('Versione 1.2.3')).toBeInTheDocument();
+    expect(await screen.findByText('Version 1.2.3')).toBeInTheDocument();
   });
 
   it('shows no line when the check does not answer', async () => {
     mockAuthServer('anonymous');
     server.use(http.get('/health', () => new HttpResponse(null, { status: 503 })));
     renderApp('/login');
-    await screen.findByRole('heading', { name: 'Accedi', level: 1 });
-    expect(screen.queryByText(/^Versione /)).not.toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Sign in', level: 1 });
+    expect(screen.queryByText(/^Version /)).not.toBeInTheDocument();
   });
 });

@@ -9,7 +9,7 @@ import { EntitiesCommands } from '../entities/EntitiesCommands';
 import { ResourcesCommands } from '../resources/ResourcesCommands';
 import { SessionCommands } from '../sessions/useSessionCommands';
 
-export const NEW_SESSION_PATH = `${paths.sessions}/nuova`;
+export const NEW_SESSION_PATH = `${paths.sessions}/new`;
 
 /** Navigation chord for each section: `g` then the letter. */
 const CHORDS: Readonly<Record<string, string>> = {

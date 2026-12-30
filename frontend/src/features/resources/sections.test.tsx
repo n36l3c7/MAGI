@@ -19,7 +19,7 @@ const withSections = (
 };
 
 const open = (hash = '') =>
-  renderResources(`/risorse/documenti/${D_RUNBOOK}${hash}`, undefined, withSections);
+  renderResources(`/resources/documents/${D_RUNBOOK}${hash}`, undefined, withSections);
 
 describe('document sections', () => {
   it('gives the rendered headings the ids of the server', async () => {
@@ -43,14 +43,12 @@ describe('document sections', () => {
   it('outlines the document and copies the link to a section from the right click', async () => {
     const { user, router } = open();
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
-    const outline = within(await screen.findByRole('navigation', { name: 'Indice' }));
+    const outline = within(await screen.findByRole('navigation', { name: 'Contents' }));
     const link = outline.getByRole('link', { name: 'Contenimento' });
     await user.pointer({ keys: '[MouseRight]', target: link });
-    await user.click(
-      await screen.findByRole('menuitem', { name: 'Copia il collegamento alla sezione' }),
-    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Copy link to section' }));
     expect(write).toHaveBeenCalledWith(
-      `${window.location.origin}/risorse/documenti/${D_RUNBOOK}#${SUB}`,
+      `${window.location.origin}/resources/documents/${D_RUNBOOK}#${SUB}`,
     );
     await user.click(link);
     expect(router.state.location.hash).toBe(`#${SUB}`);
@@ -58,20 +56,20 @@ describe('document sections', () => {
 
   it('opens the outline menu from the keyboard', async () => {
     const { user } = open();
-    const outline = within(await screen.findByRole('navigation', { name: 'Indice' }));
+    const outline = within(await screen.findByRole('navigation', { name: 'Contents' }));
     outline.getByRole('link', { name: 'Ransomware' }).focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(await screen.findByRole('menuitem', { name: 'Vai alla sezione' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Go to section' })).toBeInTheDocument();
   });
 
   it('opens a search result at its section, by the id of the hit', async () => {
-    const { user, router } = renderResources('/risorse', undefined, ({ state }) => {
+    const { user, router } = renderResources('/resources', undefined, ({ state }) => {
       state.hits = [makeHit({ heading_id: SUB })];
     });
-    await user.type(await screen.findByLabelText('Cerca nei documenti'), 'host{Enter}');
+    await user.type(await screen.findByLabelText('Search in documents'), 'host{Enter}');
     const hit = await screen.findByRole('article', { name: 'Runbook ransomware' });
     await user.pointer({ keys: '[MouseRight]', target: hit });
-    await user.click(await screen.findByRole('menuitem', { name: 'Apri alla sezione' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Open at section' }));
     await waitFor(() => expect(router.state.location.hash).toBe(`#${SUB}`));
   });
 });
