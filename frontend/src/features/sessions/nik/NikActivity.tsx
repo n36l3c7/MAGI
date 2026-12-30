@@ -99,6 +99,68 @@ function commandOf(args: Record<string, unknown>): string | null {
   return null;
 }
 
+type Pair = [name: string, value: string];
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const written = (value: unknown) => (typeof value === 'string' ? value : JSON.stringify(value));
+
+/** The line of a playground query, and the other arguments beside it. */
+function lineOf(args: Record<string, unknown>): { line: string; others: Pair[] } | null {
+  const body = args['body'];
+  if (!isObject(body) || typeof body['line'] !== 'string') return null;
+  const others = [
+    ...Object.entries(body).filter(([key]) => key !== 'line'),
+    ...Object.entries(args).filter(([key]) => key !== 'body'),
+  ];
+  return { line: body['line'], others: others.map(([key, value]) => [key, written(value)]) };
+}
+
+/** The arguments as names and values, when none of them holds others. */
+function flatOf(args: Record<string, unknown>): Pair[] | null {
+  const entries = Object.entries(args);
+  if (!entries.length || entries.some(([, v]) => typeof v === 'object' && v !== null)) return null;
+  return entries.map(([key, value]) => [key, written(value)]);
+}
+
+function Pairs({ pairs, label }: { pairs: Pair[]; label?: string }) {
+  return (
+    <p className={styles.pairs} aria-label={label}>
+      {pairs.map(([key, value], index) => (
+        <span key={index}>
+          {key}: {value}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+function Arguments({ args }: { args: Record<string, unknown> }) {
+  const query = lineOf(args);
+  if (query) {
+    return (
+      <>
+        <pre className={styles.pre} aria-label={t('tools.nik.command')}>
+          {query.line}
+        </pre>
+        {query.others.length ? <Pairs pairs={query.others} /> : null}
+      </>
+    );
+  }
+  const flat = flatOf(args);
+  if (flat) return <Pairs pairs={flat} />;
+  const command = commandOf(args);
+  return (
+    <pre
+      className={styles.pre}
+      aria-label={command !== null ? t('tools.nik.command') : t('tools.steps.arguments')}
+    >
+      {command ?? JSON.stringify(args)}
+    </pre>
+  );
+}
+
 function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
   const copy = useCopy();
   const menu = useContextMenu<NikCall>();
@@ -106,8 +168,10 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
   const name = toolLabel(call.tool, call.title);
   const nikLink = useNikLink(call.withheld ? null : call.web_url);
   const view = call.withheld ? null : call.result_view;
-  const command = call.withheld ? null : commandOf(call.arguments);
-  const args = JSON.stringify(call.arguments);
+  const line = call.withheld ? undefined : lineOf(call.arguments)?.line;
+  // A query with a line is copied whole: the line has a button of its own.
+  const args =
+    (line === undefined ? commandOf(call.arguments) : null) ?? JSON.stringify(call.arguments);
   const decision = decisionLine(call);
 
   useEffect(() => {
@@ -126,8 +190,11 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
       id: 'arguments',
       label: t('tools.steps.copyArguments'),
       disabled: call.withheld,
-      onSelect: () => copy(command ?? args),
+      onSelect: () => copy(args),
     },
+    ...(line !== undefined
+      ? [{ id: 'command', label: t('tools.nik.copyCommand'), onSelect: () => copy(line) }]
+      : []),
     ...(copyCsv ? [{ id: 'csv', label: t('tools.nik.copyCsv'), onSelect: copyCsv }] : []),
     ...(nikLink
       ? [
@@ -163,14 +230,8 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
         </p>
         {call.withheld ? (
           <p className={styles.muted}>{t('tools.steps.withheld')}</p>
-        ) : command !== null ? (
-          <pre className={styles.pre} aria-label={t('tools.nik.command')}>
-            {command}
-          </pre>
         ) : (
-          <pre className={styles.pre} aria-label={t('tools.steps.arguments')}>
-            {args}
-          </pre>
+          <Arguments args={call.arguments} />
         )}
         {call.summary ? <p className={styles.muted}>{call.summary}</p> : null}
         {call.error ? <p className={styles.muted}>{callErrorLabel(call.error)}</p> : null}
@@ -192,11 +253,21 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
               size="sm"
               variant="ghost"
               aria-label={t('tools.nik.copyArgumentsFor', { name })}
-              onClick={() => copy(command ?? args)}
+              onClick={() => copy(args)}
             >
               {t('tools.steps.copyArguments')}
             </Button>
           )}
+          {line !== undefined ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label={t('tools.nik.copyCommandFor', { name })}
+              onClick={() => copy(line)}
+            >
+              {t('tools.nik.copyCommand')}
+            </Button>
+          ) : null}
           {copyCsv ? (
             <Button size="sm" aria-label={t('tools.nik.copyCsvFor', { name })} onClick={copyCsv}>
               {t('tools.nik.copyCsv')}
@@ -217,17 +288,20 @@ function Result({ view, name }: { view: ResultView & Meta; name: string }) {
   return (
     <>
       {view.meta?.length ? (
-        <p className={styles.pairs}>
-          {view.meta.map((pair, index) => (
-            <span key={index}>
-              {pair.name}: {pair.value}
-            </span>
-          ))}
-        </p>
+        <Pairs pairs={view.meta.map((pair) => [pair.name, pair.value])} />
       ) : null}
       <Answer view={view} name={name} />
     </>
   );
+}
+
+const TIME_COLUMN = /^time(stamp)?$|(_time|Time)$/;
+
+/** The UTC date and time of a cell of epoch milliseconds, else null. */
+function timeOf(column: string, cell: string): string | null {
+  // Thirteen digits before the point: from 10^12 up to 10^13.
+  if (!TIME_COLUMN.test(column) || !/^[1-9]\d{12}(\.\d+)?$/.test(cell)) return null;
+  return `${new Date(Math.floor(Number(cell))).toISOString().slice(0, 19).replace('T', ' ')}Z`;
 }
 
 function Answer({ view, name }: { view: ResultView; name: string }) {
@@ -270,9 +344,14 @@ function Answer({ view, name }: { view: ResultView; name: string }) {
           <tbody>
             {view.rows.map((row, index) => (
               <tr key={index}>
-                {row.map((cell, at) => (
-                  <td key={at}>{cell}</td>
-                ))}
+                {row.map((cell, at) => {
+                  const time = timeOf(view.columns[at] ?? '', cell);
+                  return (
+                    <td key={at} title={time === null ? undefined : cell}>
+                      {time ?? cell}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

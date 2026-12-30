@@ -122,6 +122,8 @@ export const toolsStrings: Translation<typeof en> = {
     openRows: 'Apri nella scheda Nik',
     openRowsFor: 'Apri le righe di «{name}» nella scheda Nik',
     command: 'Comando',
+    copyCommand: 'Copia comando',
+    copyCommandFor: 'Copia il comando di «{name}»',
     table: 'Risultato di «{name}»',
     shown: '{shown} di {total} righe mostrate',
     copyCsv: 'Copia come CSV',
