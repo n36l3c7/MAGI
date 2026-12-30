@@ -79,7 +79,7 @@ services:
     environment:
       MAGI_API_UPSTREAM: http://api:8000
       MAGI_MAX_UPLOAD_MB: ${MAGI_MAX_UPLOAD_MB:-50}
-      # Empty: direct access. Set to your reverse proxy's address (see README).
+      # Empty: direct access. Set to your reverse proxy's address (see docs/admin/network.md).
       MAGI_WEB_TRUSTED_PROXIES: ${MAGI_WEB_TRUSTED_PROXIES:-}
     networks:
       magi:
