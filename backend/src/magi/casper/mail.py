@@ -197,7 +197,8 @@ def _tls_error(exc: BaseException) -> bool:
         if isinstance(seen, ssl.SSLError):
             return True
         seen = seen.__cause__ or seen.__context__
-    return "SSL" in str(exc)
+    # Not the text of a reply: that is whatever the other side chose to say.
+    return not isinstance(exc, aiosmtplib.SMTPResponseException) and "SSL" in str(exc)
 
 
 def _failure(stage: Stage, exc: Exception) -> Check:
@@ -205,12 +206,19 @@ def _failure(stage: Stage, exc: Exception) -> Check:
     refused: Exception = exc
     if isinstance(exc, aiosmtplib.SMTPRecipientsRefused) and exc.recipients:
         refused = exc.recipients[0]
-    if isinstance(refused, aiosmtplib.SMTPResponseException):
+    # Only a real SMTP reply is shown: nothing of what some other service says.
+    smtp_reply = isinstance(refused, aiosmtplib.SMTPResponseException) and (
+        100 <= refused.code <= 599
+    )
+    if isinstance(refused, aiosmtplib.SMTPResponseException) and smtp_reply:
         reply = clean_text(f"{refused.code} {refused.message}", MAX_REPLY_CHARS)
     if _certificate_error(exc):
         return Check("tls", False, "tls_certificate")
     if isinstance(exc, TimeoutError):
-        return Check(stage, False, "timeout")
+        # Refused or silent: the same answer, so that a test does not map open ports.
+        return Check(stage, False, "connect_failed" if stage == "connect" else "timeout")
+    if stage == "connect" and not smtp_reply and not _tls_error(exc):
+        return Check(stage, False, "connect_failed")
     if isinstance(exc, aiosmtplib.SMTPAuthenticationError):
         code = "auth_failed"
     elif isinstance(exc, aiosmtplib.SMTPSenderRefused):

@@ -315,3 +315,8 @@
 .spacerFill {
   flex: 1;
 }
+
+.reply {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}

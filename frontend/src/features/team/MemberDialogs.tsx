@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { usePermissions } from '../../api/auth';
+import { isApiError } from '../../api/errors';
 import { usersApi } from '../../api/resources';
 import type { Role, RoleBrief, User } from '../../api/types';
 import {
@@ -143,6 +144,67 @@ export function CreateMemberDialog({ roles, onClose, onCreated }: CreateMemberDi
           onChange={(e) => setRoleId(e.target.value)}
         />
         <FormError>{create.error ? teamErrorMessage(create.error) : null}</FormError>
+      </form>
+    </Dialog>
+  );
+}
+
+// --- change e-mail ----------------------------------------------------------------------
+
+export function ChangeEmailDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const client = useQueryClient();
+  const toast = useToast();
+  const [email, setEmail] = useState(user.email ?? '');
+  const [invalid, setInvalid] = useState(false);
+  const value = email.trim();
+
+  const save = useSubmit(async () => {
+    await usersApi.update(user.id, { email: value || null });
+    await client.invalidateQueries({ queryKey: ['users'] });
+    toast.show(t('team.members.email.toast'));
+    onClose();
+  });
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const bad = value !== '' && !EMAIL.test(value);
+    setInvalid(bad);
+    if (!bad) void save.run();
+  };
+
+  const refused = isApiError(save.error) && save.error.fields?.['email'] !== undefined;
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={t('team.members.email.title', { name: user.display_name })}
+      footer={
+        <>
+          <Button onClick={onClose}>{t('common.cancel')}</Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form="member-email"
+            loading={save.pending}
+            disabled={value === (user.email ?? '')}
+          >
+            {t('team.members.email.submit')}
+          </Button>
+        </>
+      }
+    >
+      <form id="member-email" className="stack" onSubmit={onSubmit} noValidate>
+        <TextField
+          label={t('team.members.email.label')}
+          hint={t('team.members.email.hint')}
+          type="email"
+          value={email}
+          error={invalid || refused ? t('team.members.create.emailInvalid') : undefined}
+          autoComplete="off"
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <FormError>{save.error && !refused ? teamErrorMessage(save.error) : null}</FormError>
       </form>
     </Dialog>
   );

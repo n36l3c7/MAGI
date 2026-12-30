@@ -20,6 +20,7 @@ from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.mail_models import PasswordRecovery
 from magi.casper.models import User
+from magi.casper.shared_limits import SlidingWindow
 from magi.db import get_sessionmaker
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,7 @@ TOKEN_TTL = timedelta(minutes=30)
 # Requests worked on at once in this process; more are dropped.
 MAX_PENDING = 100
 CODE_INVALID = "recovery_invalid"
+MAILS_BY_USER = SlidingWindow("recovery_mail_user", 10, timedelta(days=1))
 
 _tasks: set[asyncio.Task[None]] = set()
 
@@ -59,11 +61,16 @@ async def _queue(db: AsyncSession, username: str, ip: str | None, now: datetime)
     settings = await mail.load(db)
     if user is None or not mail.recovery_available(settings):
         return False
+    if not _can_recover(user) or user.email is None:
+        return False
+    # Commits, so before any change and any lock.
+    if await MAILS_BY_USER.take(db, str(user.id), now) is not None:
+        return False
     await auth_service.lock_user_row(db, user)
     address = user.email
     if not _can_recover(user) or address is None or not mail.valid_address(address):
         return False
-    await auth_service.invalidate_recovery(db, user.id, now)
+    # Earlier links stay: asking again for somebody must not break the one they hold.
     token = security.new_token()
     db.add(
         PasswordRecovery(
@@ -108,7 +115,8 @@ async def process_request(username: str, ip: str | None, now: datetime, *, limit
                 AuditTarget.USER,
                 None,
                 {
-                    "username": mail.clean_text(username, 150),
+                    # Not the name: it may be a password typed in the wrong field.
+                    "username_fingerprint": auth_service.username_fingerprint(username),
                     "outcome": "rate_limited" if limited else "not_sent",
                     "ip": ip,
                 },

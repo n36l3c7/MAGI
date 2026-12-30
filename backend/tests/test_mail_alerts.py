@@ -7,7 +7,7 @@ from httpx import AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import mail_outbox, notify
+from magi.casper import mail_outbox, notify, recovery
 from magi.casper.mail_models import MailOutbox
 from magi.casper.models import SessionMember, User
 from magi.casper.notification_models import Notification
@@ -66,6 +66,7 @@ async def test_off_unless_switched_on_and_only_the_listed_kinds(
 ) -> None:
     user, c = await reader(db_session, make_user, client_for, on=False)
     switches = (await c.get(PREFS)).json()
+    assert switches.pop("mail_enabled") is False  # no server set up
     assert set(switches) == set(notify.KINDS)
     assert not any(s["email"] for s in switches.values())
     assert {k for k, s in switches.items() if s["email_available"]} == {
@@ -87,6 +88,21 @@ async def test_off_unless_switched_on_and_only_the_listed_kinds(
     assert r.json()["session.invited"] == {"email": True, "email_available": True}
     # The in-app switch is a separate one.
     assert (await c.get("/api/v1/notifications/preferences")).json()["session.invited"] is True
+
+
+@pytest.mark.parametrize(("url", "expected"), [(PUBLIC_URL, True), ("", False)])
+async def test_the_switches_say_whether_mail_can_go_out(
+    db_session: AsyncSession,
+    make_user: MakeUser,
+    client_for: ClientFor,
+    inbox: Inbox,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str,
+    expected: bool,
+) -> None:
+    monkeypatch.setattr(get_settings(), "public_url", url)
+    _, c = await reader(db_session, make_user, client_for, on=False)
+    assert (await c.get(PREFS)).json()["mail_enabled"] is expected
 
 
 async def test_a_mail_holds_the_kind_a_link_and_the_time_and_nothing_else(
@@ -182,3 +198,31 @@ async def test_one_of_a_kind_in_ten_minutes_and_a_daily_cap(
     monkeypatch.setattr(mail_outbox, "COALESCE_WINDOW", mail_outbox.COALESCE_WINDOW * 0)
     await invite(owner, user)
     assert await mail_outbox.deliver() == 0
+
+
+async def test_capped_alerts_do_not_hold_back_a_recovery_mail(
+    api_client: AsyncClient,
+    db_session: AsyncSession,
+    make_user: MakeUser,
+    client_for: ClientFor,
+    owner: AsyncClient,
+    inbox: Inbox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(get_settings(), "mail_max_per_hour", 1)
+    user, _ = await reader(db_session, make_user, client_for)
+    await invite(owner, user)
+    await notify.budget_warning(db_session, provider_id="claude", percent=90, month="2026-12")
+    admin = await make_user("boss", role="admin")
+    admin.email = "boss@example.org"
+    await db_session.commit()
+    await (await client_for(admin)).put(PREFS, json={"provider.down": True})
+    await notify.provider_down(db_session, provider_id="claude")
+    await db_session.commit()
+    assert await mail_outbox.deliver() == 1  # the other alert waits
+    r = await api_client.post("/api/v1/auth/recovery", json={"username": "reader-ada"})
+    assert r.status_code == 202
+    await recovery.drain()
+    assert await mail_outbox.deliver() == 1
+    assert inbox.mails[-1].subject == "MAGI: reset your password"
+    assert len(await queued(db_session)) == 3

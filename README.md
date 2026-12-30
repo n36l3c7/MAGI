@@ -1472,8 +1472,9 @@ answer, no tool argument, no name of another user or of a provider, nothing mark
 level. An alert says what kind of thing happened in words, gives a link into MAGI and the time.
 Following the link needs a login.
 
-**Setup.** Set `MAGI_PUBLIC_URL` (without it there is no recovery and no alert). Then, with
-`settings.manage`, set the SMTP server (`PUT /api/v1/settings/mail`): host, port, security
+**Setup.** Set `MAGI_PUBLIC_URL` (without it there is no recovery and no alert). Then, as an
+administrator holding every permission (who says where mail goes can read recovery links),
+confirming with your password or MFA code, set the SMTP server (`PUT /api/v1/settings/mail`): host, port, security
 (`starttls`, `tls`, or `none` for a server on the same machine unless `allow_insecure` is
 set), optional username and password, sender. TLS certificates are always verified. Send a
 test message (`POST /api/v1/settings/mail/test`), then enable. The password is stored
@@ -1482,7 +1483,8 @@ an e-mail address: an administrator sets it, or the user changes their own with 
 (both the old and the new address are told).
 
 **Recovery.** The user asks with their username. If the account is active, has a password and
-an address, a link goes to it: it works once, for 30 minutes, and a later request replaces it.
+an address, a link goes to it: it works once, for 30 minutes. Using one ends the others, and so
+do a change of password or address, a reset, deactivation and deletion.
 The answer on the page is the same for every username.
 
 Recovery sets a new password, signs out every session of the user and revokes their API keys,
@@ -1495,9 +1497,12 @@ MFA off, that is enough to sign in.
 preferences, for the kinds that can be mailed. They follow the in-app notification, and only
 if the user may still see the thing when the mail is sent.
 
-**Limits.** Recovery: 5 requests per 15 minutes and client address, 3 per hour and username.
+**Limits.** Recovery: 5 requests per 15 minutes and client address (IPv6: per /64); per
+username 3 per hour from one address and 10 per day in all; 10 recovery mails per day and
+account.
 Alerts: one per kind and user every 10 minutes (the others are not mailed; they stay in MAGI),
-20 per user and day. All mail: `mail_max_per_hour` (default 200); over it, mails wait. A mail
+20 per user and day, `mail_max_per_hour` (default 200) in all; over it, they wait. Recovery
+mails and security notices do not share that cap: they have their own, 30 per hour. A mail
 that fails is retried after 1, 5 and 30 minutes, then dropped; a recovery mail expires with
 its link, the others after a day.
 

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from magi.casper import audit, auth_service, bootstrap, instance_settings, live, recovery
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError, LoginOutcome
-from magi.casper.client_address import request_address
+from magi.casper.client_address import limit_subject, request_address
 from magi.casper.deps import (
     SESSION_COOKIE,
     AuthContext,
@@ -58,9 +58,11 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 _INVALID_LOGIN = (status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "Invalid credentials")
 
-# Password recovery: requests per address and per name, uses of a link per address.
+# Password recovery: requests per address, per name from one address and per name from
+# anywhere (so that one address cannot use up a name's), uses of a link per address.
 _REQUESTS_BY_ADDRESS = SlidingWindow("recovery_address", 5, timedelta(minutes=15))
-_REQUESTS_BY_NAME = SlidingWindow("recovery_name", 3, timedelta(hours=1))
+_REQUESTS_BY_PAIR = SlidingWindow("recovery_pair", 3, timedelta(hours=1))
+_REQUESTS_BY_NAME = SlidingWindow("recovery_name", 10, timedelta(days=1))
 _LINKS_BY_ADDRESS = SlidingWindow("recovery_link", 20, timedelta(minutes=15))
 
 
@@ -305,6 +307,7 @@ async def update_me(body: MeUpdate, ctx: CurrentUser, db: DbSession) -> UserOut:
             ctx.now,
             code="invalid_password",
             message="Current password is not correct",
+            login_session=ctx.login_session,
         )
     except AuthServiceError as exc:
         await _fail(db, exc)
@@ -324,7 +327,7 @@ async def update_me(body: MeUpdate, ctx: CurrentUser, db: DbSession) -> UserOut:
 async def _within(db: DbSession, window: SlidingWindow, request: Request, now: datetime) -> str:
     """429 when the client address asked too often. Returns the address."""
     ip = request_address(request) or "unknown"
-    wait = await window.take(db, ip, now)
+    wait = await window.take(db, limit_subject(ip), now)
     if wait is not None:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -341,8 +344,11 @@ async def request_recovery(
     """Public. The same answer for every name: the account is looked up after it."""
     now = clock.now()
     ip = await _within(db, _REQUESTS_BY_ADDRESS, request, now)
-    subject = body.username.strip().lower()[:150]
-    limited = await _REQUESTS_BY_NAME.take(db, subject, now) is not None
+    name = body.username.strip().lower()[:150]
+    limited = (
+        await _REQUESTS_BY_PAIR.take(db, f"{limit_subject(ip)} {name}", now) is not None
+        or await _REQUESTS_BY_NAME.take(db, name, now) is not None
+    )
     recovery.schedule(body.username, ip, now, limited=limited)
     return RecoveryAccepted()
 
@@ -383,7 +389,9 @@ async def mfa_enroll(
     body: MfaEnrollRequest, ctx: SelfService, db: DbSession, response: Response
 ) -> MfaEnrollResponse:
     try:
-        enrollment = await auth_service.start_mfa_enrollment(db, ctx.user, body.password, ctx.now)
+        enrollment = await auth_service.start_mfa_enrollment(
+            db, ctx.user, body.password, ctx.now, login_session=ctx.login_session
+        )
     except AuthServiceError as exc:
         await _fail(db, exc)
     await db.commit()
@@ -418,6 +426,7 @@ async def mfa_disable(
             ctx.now,
             code=body.code,
             recovery_code=body.recovery_code,
+            login_session=ctx.login_session,
         )
     except AuthServiceError as exc:
         await _fail(db, exc)
@@ -432,7 +441,7 @@ async def mfa_recovery_codes(
 ) -> RecoveryCodesResponse:
     try:
         codes = await auth_service.regenerate_recovery_codes(
-            db, ctx.user, body.password, body.code, ctx.now
+            db, ctx.user, body.password, body.code, ctx.now, login_session=ctx.login_session
         )
     except AuthServiceError as exc:
         await _fail(db, exc)

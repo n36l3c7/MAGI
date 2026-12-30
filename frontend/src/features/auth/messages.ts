@@ -9,6 +9,15 @@ export const AUTH_ERROR_CODES: Record<string, StringKey> = {
   mfa_not_pending: 'auth.errors.mfaNotPending',
 };
 
+/** "Wait" for a 429, with the time when the server gave one. */
+export function rateLimitMessage(error: unknown): string {
+  const seconds = isApiError(error) ? Number(error.details?.['retry_after']) : Number.NaN;
+  if (!(seconds > 0)) return t('common.tooManyRequests');
+  return seconds < 90
+    ? t('common.tooManyRequestsSeconds', { seconds: Math.ceil(seconds) })
+    : t('common.tooManyRequestsMinutes', { minutes: Math.ceil(seconds / 60) });
+}
+
 /** Message for a failure that has no screen-specific meaning. */
 export function genericErrorMessage(error: unknown): string {
   if (isApiError(error)) {

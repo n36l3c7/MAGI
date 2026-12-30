@@ -6,6 +6,8 @@ import { ForcedPasswordPage } from '../features/auth/ForcedPasswordPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { MfaPage } from '../features/auth/MfaPage';
 import { SetupPage } from '../features/auth/SetupPage';
+import { RecoverPage, RecoveryTokenGate } from '../features/auth/RecoverPage';
+import { RecoverRequestPage } from '../features/auth/RecoverRequestPage';
 import { AppShell } from '../features/shell/AppShell';
 import { RouteProgress } from '../components';
 import { t } from '../i18n';
@@ -69,6 +71,19 @@ const pageRoutes: RouteObject[] = [
   {
     element: <AreaGuard area="login" />,
     children: [{ path: paths.login, element: <LoginPage /> }],
+  },
+  {
+    element: <AreaGuard area="recovery" />,
+    children: [{ path: paths.recoverRequest, element: <RecoverRequestPage /> }],
+  },
+  {
+    // The token leaves the address bar before the guard has even asked who this is.
+    element: (
+      <RecoveryTokenGate>
+        <AreaGuard area="recovery" />
+      </RecoveryTokenGate>
+    ),
+    children: [{ path: paths.recover, element: <RecoverPage /> }],
   },
   {
     element: <AreaGuard area="mfa" />,

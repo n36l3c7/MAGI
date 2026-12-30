@@ -7,11 +7,13 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from httpx import AsyncClient
-from sqlalchemy import select
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import mail_outbox, recovery, security
+from magi import cli, db
+from magi.casper import auth_service, mail_outbox, recovery, security
+from magi.casper.client_address import limit_subject
 from magi.casper.clock import FakeClock
 from magi.casper.mail_models import MailOutbox, PasswordRecovery
 from magi.casper.models import ApiKey, LoginSession, User
@@ -165,7 +167,10 @@ async def test_the_answer_is_the_same_for_every_name(
     assert answers == [(202, {"accepted": True})] * 4
     assert [m.to for m in inbox.mails] == [["ada@example.org"]]
     missed = await audit_events(db_session, "recovery.not_sent")
-    assert sorted(e.details["username"] for e in missed) == ["mute", "nobody", "off"]
+    assert sorted(e.details["username_fingerprint"] for e in missed) == sorted(
+        auth_service.username_fingerprint(n) for n in ("mute", "nobody", "off")
+    )
+    assert "nobody" not in repr([e.details for e in missed])
     assert {e.details["outcome"] for e in missed} == {"not_sent"}
     assert all(e.actor_id is None for e in missed)
 
@@ -201,7 +206,7 @@ async def test_without_a_public_url_or_with_mail_off_nothing_is_queued(
     assert (await db_session.execute(select(PasswordRecovery))).all() == []
 
 
-async def test_earlier_links_and_old_links_do_not_work(
+async def test_links_work_until_one_is_used_or_they_expire(
     api_client: AsyncClient,
     make_user: MakeUser,
     db_session: AsyncSession,
@@ -211,17 +216,22 @@ async def test_earlier_links_and_old_links_do_not_work(
     user = await person(db_session, make_user)
     first = await token_for(api_client, clock, inbox, "ada")
     second = await token_for(api_client, clock, inbox, "ada")
-    assert invalid(await check(api_client, first))
-    assert (await check(api_client, second)).status_code == 200
-    assert invalid(await check(api_client, "unknown"))
-    clock.advance(timedelta(minutes=30))
+    # Somebody else asking does not break the link one holds.
+    assert (await check(api_client, first)).status_code == 200
+    assert (await complete(api_client, first)).status_code == 204
     assert invalid(await check(api_client, second))
-    assert invalid(await complete(api_client, second))
-    clock.advance(timedelta(minutes=31))
+    assert invalid(await check(api_client, "unknown"))
+    await mail_outbox.deliver(clock.now())  # the notice of the change
+    clock.advance(timedelta(hours=1))
     third = await token_for(api_client, clock, inbox, "ada")
+    clock.advance(timedelta(minutes=30))
+    assert invalid(await check(api_client, third))
+    assert invalid(await complete(api_client, third))
+    clock.advance(timedelta(minutes=31))
+    fourth = await token_for(api_client, clock, inbox, "ada")
     user.is_active = False
     await db_session.commit()
-    assert invalid(await complete(api_client, third))
+    assert invalid(await complete(api_client, fourth))
 
 
 async def test_of_two_completions_one_wins(
@@ -248,7 +258,7 @@ async def test_rate_limits(
     inbox: Inbox,
 ) -> None:
     await person(db_session, make_user)
-    # Three an hour for a name: the fourth answers the same and sends nothing.
+    # Three an hour for a name from one address: the fourth answers the same, sends nothing.
     answers = [await ask(api_client, clock, "ada") for _ in range(4)]
     assert [a.status_code for a in answers] == [202] * 4
     assert len(inbox.mails) == 3
@@ -261,6 +271,39 @@ async def test_rate_limits(
     for _ in range(20):
         assert invalid(await check(api_client, "unknown"))
     assert (await check(api_client, "unknown")).status_code == 429
+
+
+async def test_one_address_does_not_use_up_a_names_requests(
+    app: Any,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    inbox: Inbox,
+) -> None:
+    await person(db_session, make_user)
+
+    async def from_address(address: str, times: int) -> None:
+        transport = ASGITransport(app=app, client=(address, 1234))
+        async with AsyncClient(transport=transport, base_url="http://test") as c:
+            for _ in range(times):
+                assert (await ask(c, clock, "ada")).status_code == 202
+
+    await from_address("2001:db8:1::1", 4)
+    await from_address("2001:db8:1::2", 1)  # the same /64
+    assert len(inbox.mails) == 3
+    await from_address("192.0.2.1", 1)
+    assert len(inbox.mails) == 4
+    for n in range(2, 5):
+        await from_address(f"192.0.2.{n}", 3)
+    # Ten a day, from wherever.
+    assert len(inbox.mails) == 10
+
+
+def test_an_ipv6_address_counts_as_its_network() -> None:
+    assert limit_subject("2001:db8:1:2:aaaa::1") == "2001:db8:1:2::/64"
+    assert limit_subject("::ffff:192.0.2.1") == "::ffff:192.0.2.1"
+    assert limit_subject("192.0.2.1") == "192.0.2.1"
+    assert limit_subject(None) == "unknown"
 
 
 async def test_a_password_change_ends_the_pending_link(
@@ -314,3 +357,189 @@ async def test_changing_ones_address(
     assert r.status_code == 200
     await mail_outbox.deliver(clock.now())
     assert sorted(m.to[0] for m in inbox.mails[3:]) == ["new@example.org", "third@example.org"]
+
+
+async def test_mfa_is_demanded_at_the_next_login(
+    api_client: AsyncClient,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    inbox: Inbox,
+) -> None:
+    await person(db_session, make_user, mfa=True)
+    token = await token_for(api_client, clock, inbox, "ada")
+    assert (await complete(api_client, token)).status_code == 204
+    body = {"username": "ada", "password": NEW_PASSWORD}
+    r = await api_client.post(f"{AUTH}/login", json=body)
+    assert r.status_code == 200 and r.json()["state"] == "mfa_pending"
+    headers = {"Authorization": f"Bearer {r.json()['token']}"}
+    r = await api_client.get(f"{AUTH}/me", headers=headers)
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "mfa_verification_required"
+
+
+async def test_a_hostile_host_header_does_not_change_the_link(
+    api_client: AsyncClient,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    inbox: Inbox,
+) -> None:
+    await person(db_session, make_user)
+    hostile = {"Host": "evil.example", "X-Forwarded-Host": "evil.example"}
+    r = await api_client.post(f"{AUTH}/recovery", json={"username": "ada"}, headers=hostile)
+    assert r.status_code == 202
+    await recovery.drain()
+    await mail_outbox.deliver(clock.now())
+    assert LINK.search(inbox.mails[0].body) and "evil" not in inbox.mails[0].body
+
+
+async def pending_link(
+    c: AsyncClient, clock: FakeClock, inbox: Inbox, make_user: MakeUser, db: AsyncSession
+) -> tuple[User, str]:
+    user = await person(db, make_user)
+    return user, await token_for(c, clock, inbox, "ada")
+
+
+async def test_a_reset_on_the_command_line_ends_the_link(
+    api_client: AsyncClient,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    inbox: Inbox,
+) -> None:
+    _, token = await pending_link(api_client, clock, inbox, make_user, db_session)
+    await cli.reset_password(db_session, "ada", "a temporary passphrase")
+    assert invalid(await check(api_client, token))
+
+
+async def test_a_deactivated_account_keeps_no_link(
+    api_client: AsyncClient,
+    client_for: ClientFor,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    inbox: Inbox,
+) -> None:
+    user, token = await pending_link(api_client, clock, inbox, make_user, db_session)
+    admin = await client_for(await make_user("boss", role="admin"))
+    for active in (False, True):
+        r = await admin.patch(f"/api/v1/users/{user.id}", json={"is_active": active})
+        assert r.status_code == 200, r.text
+    assert invalid(await check(api_client, token))
+
+
+async def test_deletion_ends_links_and_queued_mail_and_restore_brings_none_back(
+    api_client: AsyncClient,
+    client_for: ClientFor,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    clock: FakeClock,
+    inbox: Inbox,
+) -> None:
+    user, token = await pending_link(api_client, clock, inbox, make_user, db_session)
+    mail_outbox.add_notice(
+        db_session,
+        kind=mail_outbox.EMAIL_CHANGED,
+        to="ada@example.org",
+        user_id=user.id,
+        now=clock.now(),
+    )
+    await db_session.commit()
+    admin = await client_for(await make_user("boss", role="admin"))
+    proof = {"current_password": DEFAULT_PASSWORD}
+    r = await admin.request("DELETE", f"/api/v1/users/{user.id}", json=proof)
+    assert r.status_code == 204, r.text
+    mine = select(MailOutbox).where(MailOutbox.user_id == user.id)
+    assert (await db_session.execute(mine)).all() == []
+    links = select(PasswordRecovery.used_at).where(PasswordRecovery.user_id == user.id)
+    assert all((await db_session.execute(links)).scalars())
+    r = await admin.post(
+        f"/api/v1/users/deletions/{user.id}/restore",
+        json=proof | {"password": "a temporary passphrase"},
+    )
+    assert r.status_code == 200, r.text
+    assert invalid(await check(api_client, token))
+
+
+async def test_nobody_resets_or_readdresses_themselves_as_an_admin(
+    client_for: ClientFor, make_user: MakeUser, db_session: AsyncSession
+) -> None:
+    boss = await make_user("boss", role="admin")
+    c = await client_for(boss)
+    for r in (
+        await c.patch(f"/api/v1/users/{boss.id}", json={"email": "evil@example.org"}),
+        await c.post(f"/api/v1/users/{boss.id}/reset-password", json={"password": NEW_PASSWORD}),
+    ):
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "use_your_profile"
+    await db_session.refresh(boss)
+    assert boss.email is None
+    assert security.verify_password(boss.password_hash, DEFAULT_PASSWORD)
+    r = await c.patch(f"/api/v1/users/{boss.id}", json={"display_name": "Boss", "email": None})
+    assert r.status_code == 200
+
+
+# --- a password changed, or a session revoked, while one was being checked ------------
+
+
+def meanwhile(monkeypatch: pytest.MonkeyPatch, *statements: str) -> None:
+    """Commit ``statements`` once, after the next password check and before the lock."""
+    original = security.verify_password_async
+    todo = list(statements)
+
+    async def verify(password_hash: str | None, password: str) -> bool:
+        ok = await original(password_hash, password)
+        if todo:
+            async with db.get_sessionmaker()() as session:
+                while todo:
+                    await session.execute(
+                        text(todo.pop(0)), {"h": security.hash_password(NEW_PASSWORD)}
+                    )
+                await session.commit()
+        return ok
+
+    monkeypatch.setattr(security, "verify_password_async", verify)
+
+
+CHANGE_HASH = "UPDATE users SET password_hash = :h"
+REVOKE = "UPDATE login_sessions SET revoked_at = now()"
+
+
+async def test_the_old_password_opens_nothing_once_it_is_replaced(
+    api_client: AsyncClient,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await make_user("ada")
+    meanwhile(monkeypatch, CHANGE_HASH)
+    assert await login(api_client, "ada", DEFAULT_PASSWORD) == 401
+    assert (await db_session.execute(select(LoginSession))).all() == []
+    assert await login(api_client, "ada", NEW_PASSWORD) == 200
+
+
+@pytest.mark.parametrize(
+    ("statement", "status"), [(CHANGE_HASH, 400), (REVOKE, 401)], ids=["hash", "session"]
+)
+@pytest.mark.parametrize("route", ["password", "me"])
+async def test_a_self_service_change_checks_again_under_the_lock(
+    client_for: ClientFor,
+    make_user: MakeUser,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    statement: str,
+    status: int,
+) -> None:
+    user = await make_user("ada")
+    c = await client_for(user)
+    meanwhile(monkeypatch, statement)
+    if route == "password":
+        body = {"current_password": DEFAULT_PASSWORD, "new_password": "attackers passphrase"}
+        r = await c.post(f"{AUTH}/password", json=body)
+    else:
+        body = {"current_password": DEFAULT_PASSWORD, "email": "evil@example.org"}
+        r = await c.patch(f"{AUTH}/me", json=body)
+    assert r.status_code == status, r.text
+    await db_session.refresh(user)
+    assert user.email is None and user.failed_logins == 0
+    assert not security.verify_password(user.password_hash, "attackers passphrase")

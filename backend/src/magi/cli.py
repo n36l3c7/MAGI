@@ -105,6 +105,7 @@ async def reset_password(db: AsyncSession, username: str, password: str) -> User
     now = datetime.now(UTC)
     user.failed_logins = 0
     user.locked_until = None
+    await auth_service.invalidate_recovery(db, user.id, now)
     await auth_service.revoke_user_sessions(db, user.id, now)
     await auth_service.revoke_user_keys(
         db, user.id, None, now, reason="password_reset", actor_username=CLI_ACTOR

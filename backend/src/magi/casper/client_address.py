@@ -79,3 +79,14 @@ def request_address(request: HTTPConnection) -> str | None:
         request.headers.getlist("X-Forwarded-For"),
         get_settings().trusted_proxies,
     )
+
+
+def limit_subject(address: str | None) -> str:
+    """What a per-address limit counts: the /64 of an IPv6 address, which one host has all
+    of, and the address itself otherwise."""
+    if not address:
+        return "unknown"
+    parsed = _parse(address)
+    if isinstance(parsed, ipaddress.IPv6Address):
+        return str(ipaddress.ip_network((int(parsed) >> 64 << 64, 64)))
+    return address
