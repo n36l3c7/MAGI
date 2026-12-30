@@ -78,14 +78,14 @@ const about = (url: string | null) =>
 
 describe('sessions started by a playbook', () => {
   it('links the badge in the header with severity and TLP, and says who started it', async () => {
-    renderSessions('/sessioni/s1', { ...ME, backend: { sessions: [about(LINK)] } });
-    const link = await screen.findByRole('link', { name: /Incidente INC-7/ });
+    renderSessions('/sessions/s1', { ...ME, backend: { sessions: [about(LINK)] } });
+    const link = await screen.findByRole('link', { name: /Incident INC-7/ });
     expect(link).toHaveAttribute('href', LINK);
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(link).toHaveTextContent('gravità alta');
+    expect(link).toHaveTextContent('severity high');
     expect(link).toHaveTextContent('TLP:AMBER');
-    expect(screen.getByText('Avviata da un playbook di Nik')).toBeInTheDocument();
+    expect(screen.getByText('Started by a Nik playbook')).toBeInTheDocument();
   });
 
   it('shows the number without a link for another origin, a hostile address or Nik off', async () => {
@@ -94,23 +94,23 @@ describe('sessions started by a playbook', () => {
       ['javascript:alert(1)', ME],
       [LINK, { me: { nik_origin: null } }],
     ] as const) {
-      const { unmount } = renderSessions('/sessioni/s1', {
+      const { unmount } = renderSessions('/sessions/s1', {
         ...options,
         backend: { sessions: [about(url)] },
       });
-      expect(await screen.findByText('Incidente INC-7')).toBeInTheDocument();
-      expect(screen.queryByRole('link', { name: /Incidente INC-7/ })).not.toBeInTheDocument();
+      expect(await screen.findByText('Incident INC-7')).toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Incident INC-7/ })).not.toBeInTheDocument();
       unmount();
     }
   });
 
   it('shows the badge in the session list, with its own context menu', async () => {
-    renderSessions('/sessioni', { ...ME, backend: { sessions: [about(LINK)] } });
+    renderSessions('/sessions', { ...ME, backend: { sessions: [about(LINK)] } });
     const table = await screen.findByRole('table');
-    expect(table).toHaveTextContent('gravità alta');
-    fireEvent.contextMenu(within(table).getByRole('link', { name: /Incidente INC-7/ }));
-    const menu = screen.getByRole('menu', { name: 'Azioni sull’incidente' });
-    for (const name of ['Apri in Nik', 'Copia il collegamento', 'Copia il numero']) {
+    expect(table).toHaveTextContent('severity high');
+    fireEvent.contextMenu(within(table).getByRole('link', { name: /Incident INC-7/ }));
+    const menu = screen.getByRole('menu', { name: 'Incident actions' });
+    for (const name of ['Open in Nik', 'Copy link', 'Copy number']) {
       expect(within(menu).getByRole('menuitem', { name })).toBeInTheDocument();
     }
   });
@@ -141,7 +141,7 @@ describe('sessions started by a playbook', () => {
         }),
       ),
     );
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       ...ME,
       backend: {
         messages: {
@@ -158,24 +158,24 @@ describe('sessions started by a playbook', () => {
         },
       },
     });
-    await user.click(await screen.findByRole('button', { name: /Passi/ }));
+    await user.click(await screen.findByRole('button', { name: /Steps/ }));
     const step = await screen.findByRole('article', { name: 'Nik · Add note' });
     expect(
-      within(step).getByRole('link', { name: 'Apri in Nik (nuova scheda): Nik · Add note' }),
+      within(step).getByRole('link', { name: 'Open in Nik (new tab): Nik · Add note' }),
     ).toHaveAttribute('href', LINK);
-    expect(step).toHaveTextContent('Richiesta a Nik: POST /api/incidents/abc/notes');
+    expect(step).toHaveTextContent('Request to Nik: POST /api/incidents/abc/notes');
     fireEvent.contextMenu(step);
-    expect(screen.getByRole('menuitem', { name: 'Apri in Nik' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Open in Nik' })).toBeInTheDocument();
   });
 
   it('has a sentence for each notification of a playbook session', () => {
-    expect(toolLabel('nik__call_operation')).toBe('Nik · Esegui un’operazione');
+    expect(toolLabel('nik__call_operation')).toBe('Nik · Run an operation');
     for (const kind of ['run.confirmation_wanted', 'run.answer_wanted', 'run.finished']) {
       const text = notificationText({
         kind,
         params: { session_title: 'INC-7', status: 'complete' },
       } as Parameters<typeof notificationText>[0]);
-      expect(text).toContain('«INC-7»');
+      expect(text).toContain('“INC-7”');
     }
   });
 });
@@ -207,8 +207,8 @@ describe('calls to Nik waiting or answered', () => {
         asker={null}
       />,
     );
-    const box = screen.getByRole('region', { name: /Conferma per «Nik · Add note»/ });
-    expect(box).toHaveTextContent('Richiesta a Nik: POST /api/incidents/abc/notes');
+    const box = screen.getByRole('region', { name: /Confirmation for “Nik · Add note”/ });
+    expect(box).toHaveTextContent('Request to Nik: POST /api/incidents/abc/notes');
   });
 
   it('marks an answer given by a playbook', () => {
@@ -221,13 +221,13 @@ describe('calls to Nik waiting or answered', () => {
           kind: 'interaction',
           http: null,
           web_url: null,
-          question: { question: 'Procedo?', options: ['Sì'] },
+          question: { question: 'Procedo?', options: ['Yes'] },
           decision: 'playbook',
           decided_at: '2026-12-23T10:05:00Z',
         }}
         blocked={null}
       />,
     );
-    expect(screen.getByText(/Risposta del playbook/)).toBeInTheDocument();
+    expect(screen.getByText(/Playbook answer/)).toBeInTheDocument();
   });
 });

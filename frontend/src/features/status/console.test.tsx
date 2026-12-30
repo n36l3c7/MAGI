@@ -46,33 +46,33 @@ afterEach(() => {
 describe('Console view: navigation', () => {
   it('opens from Stato, outside the sidebar shell, and goes back with the button', async () => {
     serve(makeStatus());
-    const { user, router } = renderApp('/stato');
-    await screen.findByRole('heading', { name: 'Sistema operativo' });
-    expect(screen.getByRole('region', { name: 'Stato del sistema' })).toBeInTheDocument();
+    const { user, router } = renderApp('/status');
+    await screen.findByRole('heading', { name: 'System operational' });
+    expect(screen.getByRole('region', { name: 'System status' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('link', { name: 'Vista console' }));
+    await user.click(screen.getByRole('link', { name: 'Console view' }));
     expect(
-      await screen.findByRole('heading', { name: 'Vista console', level: 1 }),
+      await screen.findByRole('heading', { name: 'Console view', level: 1 }),
     ).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/stato/console');
-    expect(screen.queryByRole('region', { name: 'Stato del sistema' })).toBeNull();
+    expect(router.state.location.pathname).toBe('/status/console');
+    expect(screen.queryByRole('region', { name: 'System status' })).toBeNull();
 
-    await user.click(screen.getByRole('link', { name: 'Torna a Stato' }));
-    expect(await screen.findByRole('heading', { name: 'Stato', level: 1 })).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe('/stato');
+    await user.click(screen.getByRole('link', { name: 'Back to Status' }));
+    expect(await screen.findByRole('heading', { name: 'Status', level: 1 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/status');
   });
 
   it('goes back with Esc', async () => {
     serve(makeStatus());
-    const { user, router } = renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
+    const { user, router } = renderApp('/status/console');
+    await screen.findByRole('heading', { name: 'Console view' });
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/stato'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status'));
   });
 
   it('stays behind the auth guard', async () => {
     mockAuthServer();
-    const { router } = renderApp('/stato/console');
+    const { router } = renderApp('/status/console');
     await waitFor(() => expect(router.state.location.pathname).toBe('/login'));
   });
 
@@ -85,8 +85,8 @@ describe('Console view: navigation', () => {
         return HttpResponse.json(makeStatus());
       }),
     );
-    const { user } = renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
+    const { user } = renderApp('/status/console');
+    await screen.findByRole('heading', { name: 'Console view' });
     await waitFor(() => expect(calls).toBe(1));
     await user.keyboard('r');
     await waitFor(() => expect(calls).toBe(2));
@@ -94,17 +94,17 @@ describe('Console view: navigation', () => {
 
   it('offers full screen only where the browser supports it', async () => {
     serve(makeStatus());
-    const { unmount } = renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
-    expect(screen.queryByRole('button', { name: 'Schermo intero' })).toBeNull();
+    const { unmount } = renderApp('/status/console');
+    await screen.findByRole('heading', { name: 'Console view' });
+    expect(screen.queryByRole('button', { name: 'Full screen' })).toBeNull();
     unmount();
 
     Object.defineProperty(document, 'fullscreenEnabled', { value: true, configurable: true });
     const request = vi.fn(() => Promise.resolve());
     Element.prototype.requestFullscreen = request;
     try {
-      const { user } = renderApp('/stato/console');
-      await user.click(await screen.findByRole('button', { name: 'Schermo intero' }));
+      const { user } = renderApp('/status/console');
+      await user.click(await screen.findByRole('button', { name: 'Full screen' }));
       expect(request).toHaveBeenCalled();
     } finally {
       Reflect.deleteProperty(document, 'fullscreenEnabled');
@@ -116,26 +116,26 @@ describe('Console view: navigation', () => {
 describe('Console view: layout and data', () => {
   it('lists one numbered check per real check, the triad and the provider cells', async () => {
     serve(detailedStatus({ critical: false }), [...MEMBER, 'providers.manage']);
-    renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
+    renderApp('/status/console');
+    await screen.findByRole('heading', { name: 'Console view' });
     await waitFor(() => expect(indicators()).toHaveLength(8));
     expect(inBoard().getByText('01')).toBeInTheDocument();
     expect(inBoard().getAllByText('Database').length).toBeGreaterThan(0);
-    expect(inBoard().getAllByText('Fermo').length).toBeGreaterThan(0);
-    for (const title of ['STATO', 'VERDETTO']) {
+    expect(inBoard().getAllByText('Down').length).toBeGreaterThan(0);
+    for (const title of ['STATUS', 'VERDICT']) {
       expect(inBoard().getByText(new RegExp(`^${title}$`, 'i'))).toBeInTheDocument();
     }
     // The text alternative lists the same checks.
-    expect(screen.getByRole('list', { name: 'Controlli' })).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Checks' })).toBeInTheDocument();
     expect(board().querySelectorAll('[data-module]')).toHaveLength(3);
     expect(providerCells()).toHaveLength(2);
-    expect(inBoard().getByText('versione 0.10.0')).toBeInTheDocument();
+    expect(inBoard().getByText('version 0.10.0')).toBeInTheDocument();
     // On one line, in its compact form where the full one does not fit.
     expect(screen.getByText(/^118( su |\/)120$/)).toBeInTheDocument();
-    expect(await screen.findByText('Politica TLP')).toBeInTheDocument();
+    expect(await screen.findByText('TLP policy')).toBeInTheDocument();
     // Neither permission: no usage block and no events block.
-    expect(screen.queryByText('Consumi del mese')).toBeNull();
-    expect(screen.queryByText('Ultimi eventi')).toBeNull();
+    expect(screen.queryByText('Usage this month')).toBeNull();
+    expect(screen.queryByText('Latest events')).toBeNull();
   });
 
   it('shows collections, month usage and the last events to whoever may read them', async () => {
@@ -177,17 +177,17 @@ describe('Console view: layout and data', () => {
         }),
       ),
     );
-    renderApp('/stato/console');
+    renderApp('/status/console');
     expect(await screen.findByText('Runbook')).toBeInTheDocument();
-    expect(screen.getByText('7 doc.')).toBeInTheDocument();
+    expect(screen.getByText('7 docs')).toBeInTheDocument();
     expect(await screen.findByText('42')).toBeInTheDocument();
     expect(await screen.findByText('document.update')).toBeInTheDocument();
   });
 
   it('draws the board in the pixels of its container, and follows a resize', async () => {
     serve(makeStatus());
-    renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
+    renderApp('/status/console');
+    await screen.findByRole('heading', { name: 'Console view' });
     expect(board()).toHaveAttribute('viewBox', '0 0 1920 952');
     viewport(3440, 1440);
     act(() => {
@@ -199,45 +199,43 @@ describe('Console view: layout and data', () => {
   it('turns into a plain list on a narrow screen, with the same menus', async () => {
     viewport(800, 900);
     serve(makeStatus());
-    renderApp('/stato/console');
-    expect(await screen.findByText('Nessun avviso attivo')).toBeInTheDocument();
+    renderApp('/status/console');
+    expect(await screen.findByText('No active alert')).toBeInTheDocument();
     expect(board()).toBeNull();
     fireEvent.contextMenu(document.querySelector('[data-module="melchior"] button') as Element);
-    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Open details' })).toBeInTheDocument();
   });
 
   it('shows the real failure reason, with the hazard stripes only when critical', async () => {
     const down = { status: 'down' as const, label: 'No model provider is usable' };
     serve(makeStatus({ balthasar: down }));
-    const first = renderApp('/stato/console');
+    const first = renderApp('/status/console');
     await waitFor(() => expect(document.querySelector('[data-alert]')).not.toBeNull());
-    expect(document.querySelector('[data-alert]')).toHaveTextContent(/Nessun provider di modelli/);
+    expect(document.querySelector('[data-alert]')).toHaveTextContent(/No model provider/);
     expect(board().querySelectorAll('rect[fill="url(#console-hazard)"]')).toHaveLength(0);
     expect(screen.queryByRole('alert')).toBeNull();
     first.unmount();
 
     serve(makeStatus({ critical: true, balthasar: down }));
-    renderApp('/stato/console');
+    renderApp('/status/console');
     expect(await screen.findByRole('alert')).toHaveTextContent('Balthasar');
     expect(board().querySelectorAll('rect[fill="url(#console-hazard)"]')).toHaveLength(2);
   });
 
   it('says there is no alert when everything works', async () => {
     serve(makeStatus());
-    renderApp('/stato/console');
-    expect(await screen.findByText('Nessun avviso attivo')).toBeInTheDocument();
+    renderApp('/status/console');
+    expect(await screen.findByText('No active alert')).toBeInTheDocument();
     expect(document.querySelector('[data-alert]')).toBeNull();
   });
 
   it('draws neutral shapes with a written message when the call fails', async () => {
     mockAuthServer(makeMe({ permissions: MEMBER }));
     server.use(http.get('/api/v1/status', () => HttpResponse.json({}, { status: 500 })));
-    renderApp('/stato/console');
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Impossibile leggere lo stato del sistema.',
-    );
-    expect(board()).toHaveAccessibleName('Quadro dello stato del sistema: stato non disponibile');
-    expect(inBoard().getAllByText('Sconosciuto').length).toBeGreaterThan(0);
+    renderApp('/status/console');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not read the system status.');
+    expect(board()).toHaveAccessibleName('System status board: status not available');
+    expect(inBoard().getAllByText('Unknown').length).toBeGreaterThan(0);
   });
 
   it('lists providers from GET /providers for members without details', async () => {
@@ -255,7 +253,7 @@ describe('Console view: layout and data', () => {
         ]),
       ),
     );
-    renderApp('/stato/console');
+    renderApp('/status/console');
     await waitFor(() => expect(providerCells()).toHaveLength(2));
     expect(provider('local')).toHaveTextContent('Locale');
   });
@@ -276,28 +274,28 @@ describe('Console view: auto-refresh', () => {
         return HttpResponse.json(makeStatus());
       }),
     );
-    renderApp('/stato/console');
-    await screen.findByText('Nessun avviso attivo');
+    renderApp('/status/console');
+    await screen.findByText('No active alert');
   }
 
   it('counts down and refetches every 30 seconds, showing the last update', async () => {
     await open();
     expect(calls).toBe(1);
-    expect(screen.getByText(/ultimo aggiornamento \d\d:\d\d:\d\d/)).toBeInTheDocument();
+    expect(screen.getByText(/last update \d\d:\d\d:\d\d/)).toBeInTheDocument();
     await advance(10_000);
-    expect(countdown()).toHaveTextContent(/tra (19|20) s/);
+    expect(countdown()).toHaveTextContent(/in (19|20) s/);
     await advance(21_000);
     await waitFor(() => expect(calls).toBe(2));
   });
 
   it('stops while paused, by button or `p`, and starts again', async () => {
     await open();
-    fireEvent.click(screen.getByRole('button', { name: 'Pausa' }));
-    expect(countdown()).toHaveTextContent('in pausa');
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    expect(countdown()).toHaveTextContent('paused');
     await advance(90_000);
     expect(calls).toBe(1);
     fireEvent.keyDown(document.body, { key: 'p' });
-    expect(screen.getByRole('button', { name: 'Pausa' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
     await advance(31_000);
     await waitFor(() => expect(calls).toBe(2));
   });
@@ -321,34 +319,34 @@ describe('Console view: auto-refresh', () => {
   it('refreshes at once from the button and starts the count again', async () => {
     await open();
     await advance(10_000);
-    fireEvent.click(screen.getByRole('button', { name: 'Aggiorna ora' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh now' }));
     await waitFor(() => expect(calls).toBe(2));
-    expect(countdown()).toHaveTextContent('tra 30 s');
+    expect(countdown()).toHaveTextContent('in 30 s');
   });
 });
 
 describe('Console view: context menu', () => {
   it('reaches the hexagons of the drawing by keyboard', async () => {
     serve(makeStatus());
-    const { user } = renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
-    const hexagon = await screen.findByRole('group', { name: /^Melchior: Operativo/ });
+    const { user } = renderApp('/status/console');
+    await screen.findByRole('heading', { name: 'Console view' });
+    const hexagon = await screen.findByRole('group', { name: /^Melchior: Operational/ });
     expect(hexagon).toHaveAttribute('tabindex', '0');
     (hexagon as HTMLElement).focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Open details' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(hexagon).toHaveFocus();
     fireEvent.keyDown(hexagon, { key: 'ContextMenu' });
-    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Open details' })).toBeInTheDocument();
   });
 
   it('opens on a module hexagon', async () => {
     serve(makeStatus());
-    renderApp('/stato/console');
-    await screen.findByRole('heading', { name: 'Vista console' });
+    renderApp('/status/console');
+    await screen.findByRole('heading', { name: 'Console view' });
     fireEvent.contextMenu(board().querySelector('[data-module="melchior"]') as Element);
-    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Open details' })).toBeInTheDocument();
   });
 
   it('offers the provider test only with providers.manage, and runs it', async () => {
@@ -361,20 +359,20 @@ describe('Console view: context menu', () => {
         return HttpResponse.json({ status: 'ok', detail: '', checked_at: null });
       }),
     );
-    const { user } = renderApp('/stato/console');
+    const { user } = renderApp('/status/console');
     await waitFor(() => expect(providerCells()).toHaveLength(2));
     fireEvent.contextMenu(provider('local'));
-    await user.click(await screen.findByRole('menuitem', { name: 'Prova il provider' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Test provider' }));
     await waitFor(() => expect(tested).toBe('local'));
-    expect(await screen.findByText('Prova di Locale: Operativo')).toBeInTheDocument();
+    expect(await screen.findByText('Test of Locale: Operational')).toBeInTheDocument();
   });
 
   it('offers only the link to Modelli to a member who cannot manage providers', async () => {
     serve(detailedStatus({ detailed: true }), [...MEMBER, 'settings.manage']);
-    renderApp('/stato/console');
+    renderApp('/status/console');
     await waitFor(() => expect(providerCells()).toHaveLength(2));
     fireEvent.contextMenu(provider('claude'));
-    expect(await screen.findByRole('menuitem', { name: 'Apri i dettagli' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Prova il provider' })).toBeNull();
+    expect(await screen.findByRole('menuitem', { name: 'Open details' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Test provider' })).toBeNull();
   });
 });

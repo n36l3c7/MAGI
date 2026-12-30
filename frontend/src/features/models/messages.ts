@@ -17,7 +17,7 @@ export const MODEL_ERROR_CODES: Record<string, StringKey> = {
   base_url_not_allowed: 'models.errors.baseUrlNotAllowed',
 };
 
-/** A message in Italian for any failure of this page. Never echoes what was submitted. */
+/** A localised message for any failure of this page. Never echoes what was submitted. */
 export function modelsErrorMessage(error: unknown): string {
   return apiErrorMessage(error, {
     codes: MODEL_ERROR_CODES,

@@ -28,7 +28,7 @@ import {
   useToast,
   type MenuItem,
 } from '../../components';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 import { formatDateTime } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { useSubmit } from '../auth/useSubmit';
@@ -37,7 +37,7 @@ import { useProviderModels, useUsableProviders } from '../sessions/queries';
 import { nikCodeText, nikErrorText } from './errors';
 import styles from './Integrations.module.css';
 
-const PERMISSION_LABELS: Readonly<Record<string, string>> = it.team.roles.permissions;
+const PERMISSION_LABELS: Readonly<Record<string, string>> = dictionary.team.roles.permissions;
 const permissionLabel = (name: string) => PERMISSION_LABELS[name] ?? name;
 const TLP_NAMES: Record<Tlp, string> = {
   clear: 'TLP:CLEAR',

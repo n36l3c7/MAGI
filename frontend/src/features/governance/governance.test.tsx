@@ -268,7 +268,7 @@ function newState() {
     policy: { ...POLICY },
     providers: [
       makeProvider({ id: 'claude', display_name: 'Claude', locality: 'external' }),
-      makeProvider({ id: 'local', display_name: 'Locale', kind: 'local', locality: 'local' }),
+      makeProvider({ id: 'local', display_name: 'Local', kind: 'local', locality: 'local' }),
       makeProvider({ id: 'openai', display_name: 'OpenAI', locality: 'external' }),
     ],
   };
@@ -324,63 +324,63 @@ beforeEach(() => {
 describe('Stato tabs', () => {
   it('shows Consumi and Impostazioni only with their permission', async () => {
     install(MEMBER);
-    const first = renderApp('/stato');
-    expect(await screen.findByRole('link', { name: 'Vista console' })).toBeInTheDocument();
-    expect(screen.queryByRole('tablist', { name: 'Sezioni dello stato' })).toBeNull();
+    const first = renderApp('/status');
+    expect(await screen.findByRole('link', { name: 'Console view' })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: 'Status sections' })).toBeNull();
     first.unmount();
 
     install(READER);
-    const second = renderApp('/stato');
-    expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
-      'Stato',
-      'Consumi',
+    const second = renderApp('/status');
+    expect(tabNames(await screen.findByRole('tablist', { name: 'Status sections' }))).toEqual([
+      'Status',
+      'Usage',
     ]);
     second.unmount();
 
     install(['sessions.use', 'settings.manage']);
-    const third = renderApp('/stato');
-    expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
-      'Stato',
-      'Impostazioni',
-      'Strumenti',
+    const third = renderApp('/status');
+    expect(tabNames(await screen.findByRole('tablist', { name: 'Status sections' }))).toEqual([
+      'Status',
+      'Settings',
+      'Tools',
     ]);
     third.unmount();
 
     install(ADMIN);
-    renderApp('/stato');
-    expect(tabNames(await screen.findByRole('tablist', { name: 'Sezioni dello stato' }))).toEqual([
-      'Stato',
-      'Consumi',
-      'Impostazioni',
-      'Strumenti',
+    renderApp('/status');
+    expect(tabNames(await screen.findByRole('tablist', { name: 'Status sections' }))).toEqual([
+      'Status',
+      'Usage',
+      'Settings',
+      'Tools',
     ]);
   });
 
   it('refuses the routes without the permission', async () => {
     install(MEMBER);
-    renderApp('/stato/consumi');
+    renderApp('/status/usage');
     expect(
-      (await screen.findAllByRole('heading', { name: 'Accesso non consentito' })).length,
+      (await screen.findAllByRole('heading', { name: 'Access not allowed' })).length,
     ).toBeGreaterThan(0);
     expect(callsTo('GET', '/usage')).toHaveLength(0);
   });
 
   it('moves between the new tabs through the routes', async () => {
     install(ADMIN);
-    const { user, router } = renderApp('/stato');
-    await user.click(await screen.findByRole('tab', { name: 'Consumi' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/stato/consumi'));
-    await user.click(screen.getByRole('tab', { name: 'Impostazioni' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/stato/impostazioni'));
+    const { user, router } = renderApp('/status');
+    await user.click(await screen.findByRole('tab', { name: 'Usage' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/usage'));
+    await user.click(screen.getByRole('tab', { name: 'Settings' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/settings'));
   });
 });
 
-describe('Consumi', () => {
+describe('Usage', () => {
   it('asks for the current month by day, then regroups and changes the dates', async () => {
     install(READER);
-    const { user } = renderApp('/stato/consumi');
+    const { user } = renderApp('/status/usage');
     const month = currentMonth();
-    const table = await screen.findByRole('table', { name: 'Consumi del periodo' });
+    const table = await screen.findByRole('table', { name: 'Usage in the period' });
     expect(callsTo('GET', '/usage')[0]!.query).toEqual({
       from: month.from,
       to: month.to,
@@ -388,13 +388,13 @@ describe('Consumi', () => {
     });
     expect(within(table).getByText('01/12/2026')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Modello' }));
+    await user.click(screen.getByRole('button', { name: 'Model' }));
     await waitFor(() => expect(callsTo('GET', '/usage').at(-1)!.query['group']).toBe('model'));
-    await user.click(screen.getByRole('button', { name: 'Utente' }));
+    await user.click(screen.getByRole('button', { name: 'User' }));
     await waitFor(() => expect(callsTo('GET', '/usage').at(-1)!.query['group']).toBe('user'));
-    expect(screen.getByRole('button', { name: 'Utente' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'User' })).toHaveAttribute('aria-pressed', 'true');
 
-    const from = screen.getByLabelText('Dal');
+    const from = screen.getByLabelText('From');
     await user.clear(from);
     await user.type(from, '2026-01-01');
     await waitFor(() =>
@@ -411,11 +411,11 @@ describe('Consumi', () => {
       report({
         totals: { answers: 4, calls: 4, input_tokens: 5000, output_tokens: 2500, cost: null },
       });
-    renderApp('/stato/consumi');
-    const totals = await screen.findByRole('list', { name: 'Totali del periodo' });
-    expect(within(totals).getByText('5000')).toBeInTheDocument();
+    renderApp('/status/usage');
+    const totals = await screen.findByRole('list', { name: 'Period totals' });
+    expect(within(totals).getByText('5,000')).toBeInTheDocument();
     expect(within(totals).getByText('—')).toBeInTheDocument();
-    expect(within(totals).getByText('Prezzo non impostato per alcuni modelli')).toBeInTheDocument();
+    expect(within(totals).getByText('Price not set for some models')).toBeInTheDocument();
   });
 
   it('shows the cost with its currency when every price is known', async () => {
@@ -436,48 +436,46 @@ describe('Consumi', () => {
         ],
         totals: { answers: 1, calls: 1, input_tokens: 1, output_tokens: 1, cost: '1.5' },
       });
-    renderApp('/stato/consumi');
-    const totals = await screen.findByRole('list', { name: 'Totali del periodo' });
-    expect(within(totals).getByText(/1,50/)).toBeInTheDocument();
-    expect(within(totals).queryByText('Prezzo non impostato per alcuni modelli')).toBeNull();
+    renderApp('/status/usage');
+    const totals = await screen.findByRole('list', { name: 'Period totals' });
+    expect(within(totals).getByText(/1\.50/)).toBeInTheDocument();
+    expect(within(totals).queryByText('Price not set for some models')).toBeNull();
   });
 
   it('draws one labelled bar per day, for the day grouping only', async () => {
     install(READER);
-    const { user } = renderApp('/stato/consumi');
-    const bars = await screen.findByRole('list', { name: 'Token per giorno' });
-    expect(within(bars).getByRole('img', { name: '01/12/2026: 1500 token' })).toBeInTheDocument();
-    expect(within(bars).getByRole('img', { name: '02/12/2026: 6000 token' })).toBeInTheDocument();
+    const { user } = renderApp('/status/usage');
+    const bars = await screen.findByRole('list', { name: 'Tokens per day' });
+    expect(within(bars).getByRole('img', { name: '01/12/2026: 1,500 tokens' })).toBeInTheDocument();
+    expect(within(bars).getByRole('img', { name: '02/12/2026: 6,000 tokens' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Provider' }));
-    await waitFor(() =>
-      expect(screen.queryByRole('list', { name: 'Token per giorno' })).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Tokens per day' })).toBeNull());
   });
 
   it('writes the state of each budget in words, from month_to_date', async () => {
     install(READER);
-    renderApp('/stato/consumi');
-    const table = await screen.findByRole('table', { name: 'Budget del mese in corso' });
+    renderApp('/status/usage');
+    const table = await screen.findByRole('table', { name: 'Budgets of the current month' });
     const row = (name: string) => within(table).getByRole('row', { name: new RegExp(name) });
     await waitFor(() =>
-      expect(within(row('Claude')).getByText('limite raggiunto')).toBeInTheDocument(),
+      expect(within(row('Claude')).getByText('limit reached')).toBeInTheDocument(),
     );
-    expect(within(row('OpenAI')).getByText('oltre la soglia di avviso')).toBeInTheDocument();
-    expect(within(row('Locale')).getByText('entro il limite')).toBeInTheDocument();
+    expect(within(row('OpenAI')).getByText('over the warning threshold')).toBeInTheDocument();
+    expect(within(row('Local')).getByText('within the limit')).toBeInTheDocument();
   });
 
   it('takes the month-to-date cost from the budgets list, not from a second usage call', async () => {
     install(READER);
-    renderApp('/stato/consumi');
-    await screen.findByRole('table', { name: 'Budget del mese in corso' });
+    renderApp('/status/usage');
+    await screen.findByRole('table', { name: 'Budgets of the current month' });
     expect(callsTo('GET', '/usage')).toHaveLength(1);
     expect(callsTo('GET', '/usage/budgets')).toHaveLength(1);
   });
 
   it('copies the values of a row from its context menu', async () => {
     install(READER);
-    const { user } = renderApp('/stato/consumi');
-    const table = await screen.findByRole('table', { name: 'Consumi del periodo' });
+    const { user } = renderApp('/status/usage');
+    const table = await screen.findByRole('table', { name: 'Usage in the period' });
     let copied = '';
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -490,10 +488,10 @@ describe('Consumi', () => {
     });
     await user.pointer({ keys: '[MouseRight]', target: within(table).getByText('01/12/2026') });
     const menu = await screen.findByRole('menu');
-    expect(itemLabels(menu)).toEqual(['Copia i valori']);
-    await user.click(within(menu).getByRole('menuitem', { name: /Copia i valori/ }));
+    expect(itemLabels(menu)).toEqual(['Copy values']);
+    await user.click(within(menu).getByRole('menuitem', { name: /Copy values/ }));
     await waitFor(() => expect(copied).toContain('01/12/2026'));
-    expect(copied).toContain('\t1000\t');
+    expect(copied).toContain('\t1,000\t');
   });
 
   it('shows an error with a retry when the report cannot be loaded', async () => {
@@ -503,68 +501,64 @@ describe('Consumi', () => {
         HttpResponse.json(errorBody('permission_denied'), { status: 403 }),
       ),
     );
-    renderApp('/stato/consumi');
-    expect(await screen.findByText('Non riesco a caricare i consumi.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Riprova' })).toBeInTheDocument();
+    renderApp('/status/usage');
+    expect(await screen.findByText('Could not load the usage.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });
 
 describe('own usage', () => {
   it('is reachable from the user menu and asks /usage/me by day and model only', async () => {
     install(MEMBER);
-    const { user, router } = renderApp('/sessioni');
-    await user.click(await screen.findByRole('button', { name: 'Menu utente' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'I miei consumi' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/profilo/consumi'));
-    expect(
-      await screen.findByRole('heading', { name: 'I miei consumi', level: 1 }),
-    ).toBeInTheDocument();
-    await screen.findByRole('table', { name: 'Consumi del periodo' });
+    const { user, router } = renderApp('/sessions');
+    await user.click(await screen.findByRole('button', { name: 'User menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'My usage' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/profile/usage'));
+    expect(await screen.findByRole('heading', { name: 'My usage', level: 1 })).toBeInTheDocument();
+    await screen.findByRole('table', { name: 'Usage in the period' });
     expect(callsTo('GET', '/usage/me')[0]!.query['group']).toBe('day');
-    expect(screen.queryByRole('button', { name: 'Utente' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'User' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Provider' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Modello' }));
+    await user.click(screen.getByRole('button', { name: 'Model' }));
     await waitFor(() => expect(callsTo('GET', '/usage/me').at(-1)!.query['group']).toBe('model'));
     expect(callsTo('GET', '/usage')).toHaveLength(0);
-    expect(screen.queryByRole('heading', { name: 'Budget mensili' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Monthly budgets' })).toBeNull();
   });
 });
 
-describe('Impostazioni', () => {
+describe('Settings', () => {
   const field = (name: string | RegExp) => screen.findByRole('spinbutton', { name });
   const saveContext = () =>
-    screen.getByRole('button', { name: 'Salva le modifiche del gruppo Contesto' });
+    screen.getByRole('button', { name: 'Save the changes of group Context' });
 
   it('groups the settings, shows defaults, and offers Ripristina only for database values', async () => {
     install(ADMIN);
-    renderApp('/stato/impostazioni');
-    expect(await screen.findByRole('heading', { name: 'Contesto' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Caricamenti e OCR' })).toBeInTheDocument();
-    expect(await field('Budget di token del contesto')).toHaveValue(12000);
-    expect(screen.getByText('predefinito: 8000')).toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^Ripristina il predefinito di/ })).toHaveLength(
-      1,
-    );
+    renderApp('/status/settings');
+    expect(await screen.findByRole('heading', { name: 'Context' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Uploads and OCR' })).toBeInTheDocument();
+    expect(await field('Context token budget')).toHaveValue(12000);
+    expect(screen.getByText('default: 8000')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Reset .* to default/ })).toHaveLength(1);
     // A key without an Italian label is shown as it is.
     expect(screen.getByText('mystery_knob')).toBeInTheDocument();
-    expect(screen.getByRole('switch', { name: /Riconoscimento del testo/ })).toBeChecked();
+    expect(screen.getByRole('switch', { name: /Text recognition/ })).toBeChecked();
   });
 
   it('sends only the changed keys of the group', async () => {
     install(ADMIN);
-    const { user } = renderApp('/stato/impostazioni');
-    const input = await field('Budget di token del contesto');
+    const { user } = renderApp('/status/settings');
+    const input = await field('Context token budget');
     expect(saveContext()).toHaveAttribute('aria-disabled', 'true');
     await user.clear(input);
     await user.type(input, '20000');
-    await user.click(screen.getByRole('switch', { name: /Riconoscimento del testo/ }));
+    await user.click(screen.getByRole('switch', { name: /Text recognition/ }));
     await user.click(saveContext());
-    await screen.findByText('Impostazioni salvate.');
+    await screen.findByText('Settings saved.');
     const put = callsTo('PUT', '/settings');
     expect(put).toHaveLength(1);
     expect(put[0]!.body).toEqual({ context_token_budget: 20000 });
     // The other group's draft is still unsaved.
-    expect(screen.getByRole('switch', { name: /Riconoscimento del testo/ })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: /Text recognition/ })).not.toBeChecked();
   });
 
   it('shows the server validation error under the key, in Italian', async () => {
@@ -576,13 +570,13 @@ describe('Impostazioni', () => {
         },
         { status: 422 },
       );
-    const { user } = renderApp('/stato/impostazioni');
-    const input = await field('Budget di token del contesto');
+    const { user } = renderApp('/status/settings');
+    const input = await field('Context token budget');
     await user.clear(input);
     await user.type(input, '90000');
     await user.click(saveContext());
     expect(
-      await screen.findByText('Valore non valido: deve essere tra 1000 e 100000.'),
+      await screen.findByText('Invalid value: it must be between 1000 and 100000.'),
     ).toBeInTheDocument();
     expect(screen.queryByText(/Input should be/)).toBeNull();
     expect(input).toHaveAttribute('aria-invalid', 'true');
@@ -590,82 +584,78 @@ describe('Impostazioni', () => {
 
   it('checks a number before sending it', async () => {
     install(ADMIN);
-    const { user } = renderApp('/stato/impostazioni');
-    const input = await field('Budget di token del contesto');
+    const { user } = renderApp('/status/settings');
+    const input = await field('Context token budget');
     await user.clear(input);
     await user.click(saveContext());
-    expect(await screen.findByText('Inserisci un numero.')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a number.')).toBeInTheDocument();
     expect(callsTo('PUT', '/settings')).toHaveLength(0);
   });
 
   it('puts a setting back to its default with DELETE', async () => {
     install(ADMIN);
-    const { user } = renderApp('/stato/impostazioni');
+    const { user } = renderApp('/status/settings');
     await user.click(
       await screen.findByRole('button', {
-        name: 'Ripristina il predefinito di Budget di token del contesto',
+        name: 'Reset Context token budget to default',
       }),
     );
-    await screen.findByText('Impostazione ripristinata.');
+    await screen.findByText('Setting reset.');
     expect(callsTo('DELETE', '/settings/context_token_budget')).toHaveLength(1);
-    await waitFor(async () =>
-      expect(await field('Budget di token del contesto')).toHaveValue(8000),
-    );
-    expect(screen.queryByRole('button', { name: /^Ripristina il predefinito di/ })).toBeNull();
+    await waitFor(async () => expect(await field('Context token budget')).toHaveValue(8000));
+    expect(screen.queryByRole('button', { name: /^Reset .* to default/ })).toBeNull();
   });
 
   it('lists read-only keys as set or not set and never shows a value', async () => {
     install(ADMIN);
-    renderApp('/stato/impostazioni');
-    const table = await screen.findByRole('table', { name: 'Impostazioni in sola lettura' });
+    renderApp('/status/settings');
+    const table = await screen.findByRole('table', { name: 'Read-only settings' });
     expect(
-      within(within(table).getByRole('row', { name: /MAGI_SECRET_KEY/ })).getByText('impostato'),
+      within(within(table).getByRole('row', { name: /MAGI_SECRET_KEY/ })).getByText('set'),
     ).toBeInTheDocument();
     expect(
-      within(within(table).getByRole('row', { name: /ANTHROPIC_API_KEY/ })).getByText(
-        'non impostato',
-      ),
+      within(within(table).getByRole('row', { name: /ANTHROPIC_API_KEY/ })).getByText('not set'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Si modifica nel file di ambiente e richiede un riavvio/),
+      screen.getByText(/edited in the environment file and need a restart/),
     ).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('TOP-SECRET-VALUE');
   });
 
   it('asks before leaving with unsaved changes', async () => {
     install(ADMIN);
-    const { user, router } = renderApp('/stato/impostazioni');
-    const input = await field('Budget di token del contesto');
+    const { user, router } = renderApp('/status/settings');
+    const input = await field('Context token budget');
     await user.clear(input);
     await user.type(input, '15000');
-    await user.click(screen.getByRole('tab', { name: 'Consumi' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Modifiche non salvate' });
-    expect(router.state.location.pathname).toBe('/stato/impostazioni');
-    await user.click(within(dialog).getByRole('button', { name: 'Resta qui' }));
-    expect(router.state.location.pathname).toBe('/stato/impostazioni');
-    await user.click(screen.getByRole('tab', { name: 'Consumi' }));
-    await user.click(await screen.findByRole('button', { name: 'Esci senza salvare' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/stato/consumi'));
+    await user.click(screen.getByRole('tab', { name: 'Usage' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Unsaved changes' });
+    expect(router.state.location.pathname).toBe('/status/settings');
+    await user.click(within(dialog).getByRole('button', { name: 'Stay here' }));
+    expect(router.state.location.pathname).toBe('/status/settings');
+    await user.click(screen.getByRole('tab', { name: 'Usage' }));
+    await user.click(await screen.findByRole('button', { name: 'Leave without saving' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status/usage'));
   });
 
   it('has a context menu on a row: reset only for database values, and copy the key', async () => {
     install(ADMIN);
-    const { user } = renderApp('/stato/impostazioni');
-    await field('Budget di token del contesto');
+    const { user } = renderApp('/status/settings');
+    await field('Context token budget');
     await user.pointer({
       keys: '[MouseRight]',
-      target: screen.getByRole('group', { name: 'Passaggi trovati nel contesto' }),
+      target: screen.getByRole('group', { name: 'Retrieved passages in the context' }),
     });
-    expect(itemLabels(await screen.findByRole('menu'))).toEqual(['Copia la chiave']);
+    expect(itemLabels(await screen.findByRole('menu'))).toEqual(['Copy key']);
     await user.keyboard('{Escape}');
 
     await user.pointer({
       keys: '[MouseRight]',
-      target: screen.getByRole('group', { name: 'Budget di token del contesto' }),
+      target: screen.getByRole('group', { name: 'Context token budget' }),
     });
     const menu = await screen.findByRole('menu');
-    expect(itemLabels(menu)).toEqual(['Ripristina il predefinito', 'Copia la chiave']);
-    await user.click(within(menu).getByRole('menuitem', { name: /Ripristina il predefinito/ }));
+    expect(itemLabels(menu)).toEqual(['Reset to default', 'Copy key']);
+    await user.click(within(menu).getByRole('menuitem', { name: /Reset to default/ }));
     await waitFor(() =>
       expect(callsTo('DELETE', '/settings/context_token_budget')).toHaveLength(1),
     );
@@ -675,48 +665,41 @@ describe('Impostazioni', () => {
 describe('Modelli: località, prezzi e budget', () => {
   async function openDrawer(user: ReturnType<typeof renderApp>['user'], name: string) {
     await screen.findByRole('heading', { name });
-    await user.click(screen.getByRole('button', { name: `Configura ${name}` }));
+    await user.click(screen.getByRole('button', { name: `Configure ${name}` }));
     return within(await screen.findByRole('dialog'));
   }
 
   it('shows the locality as a label to a member', async () => {
     install(MEMBER);
-    renderApp('/modelli');
-    const card = await screen.findByRole('article', { name: 'Locale' });
-    expect(within(card).getByText('Località')).toBeInTheDocument();
-    expect(within(card).getByText('Locale', { selector: 'dd' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Configura Claude' })).toBeNull();
+    renderApp('/models');
+    const card = await screen.findByRole('article', { name: 'Local' });
+    expect(within(card).getByText('Locality')).toBeInTheDocument();
+    expect(within(card).getByText('Local', { selector: 'dd' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Configure Claude' })).toBeNull();
   });
 
   it('changes the locality with a Select, for providers.manage', async () => {
     install(ADMIN);
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openDrawer(user, 'Claude');
-    const select = drawer.getByRole('combobox', { name: 'Località' });
-    expect(select).toHaveTextContent('Esterno');
-    expect(drawer.getByText(/La politica TLP usa la località/)).toBeInTheDocument();
+    const select = drawer.getByRole('combobox', { name: 'Locality' });
+    expect(select).toHaveTextContent('External');
+    expect(drawer.getByText(/The TLP policy uses the locality/)).toBeInTheDocument();
     await chooseOption(user, select, 'trusted');
-    await screen.findByText('Località aggiornata.');
+    await screen.findByText('Locality updated.');
     expect(callsTo('PATCH', '/providers/claude')[0]!.body).toEqual({ locality: 'trusted' });
   });
 
   it('saves prices for the provider and keeps those of the others', async () => {
     install(ADMIN);
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openDrawer(user, 'Claude');
-    const input = await drawer.findByLabelText(
-      'Prezzo in ingresso per milione di token di claude-mini',
-    );
-    expect(
-      drawer.getByLabelText('Prezzo in ingresso per milione di token di claude-test'),
-    ).toHaveValue(3);
+    const input = await drawer.findByLabelText('Input price per million tokens of claude-mini');
+    expect(drawer.getByLabelText('Input price per million tokens of claude-test')).toHaveValue(3);
     await user.type(input, '1.5');
-    await user.type(
-      drawer.getByLabelText('Prezzo in uscita per milione di token di claude-mini'),
-      '7',
-    );
-    await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
-    await screen.findByText('Prezzi salvati.');
+    await user.type(drawer.getByLabelText('Output price per million tokens of claude-mini'), '7');
+    await user.click(drawer.getByRole('button', { name: 'Save prices' }));
+    await screen.findByText('Prices saved.');
     const body = callsTo('PUT', '/usage/prices')[0]!.body as ModelPrice[];
     expect(body).toHaveLength(3);
     expect(body).toEqual(
@@ -740,39 +723,37 @@ describe('Modelli: località, prezzi e budget', () => {
 
   it('refuses a half-filled price row', async () => {
     install(ADMIN);
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openDrawer(user, 'Claude');
     await user.type(
-      await drawer.findByLabelText('Prezzo in ingresso per milione di token di claude-mini'),
+      await drawer.findByLabelText('Input price per million tokens of claude-mini'),
       '2',
     );
-    await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
-    expect(await drawer.findByText('Inserisci un prezzo valido (zero o più).')).toBeInTheDocument();
+    await user.click(drawer.getByRole('button', { name: 'Save prices' }));
+    expect(await drawer.findByText('Enter a valid price (zero or more).')).toBeInTheDocument();
     expect(callsTo('PUT', '/usage/prices')).toHaveLength(0);
   });
 
   it('edits and removes a price from the row context menu', async () => {
     install(ADMIN);
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openDrawer(user, 'Claude');
     const rowCell = await drawer.findByText('claude-test');
     await user.pointer({ keys: '[MouseRight]', target: rowCell });
     let menu = await screen.findByRole('menu');
-    expect(itemLabels(menu)).toEqual(['Modifica', 'Rimuovi']);
-    await user.click(within(menu).getByRole('menuitem', { name: /Modifica/ }));
+    expect(itemLabels(menu)).toEqual(['Edit', 'Remove']);
+    await user.click(within(menu).getByRole('menuitem', { name: /Edit/ }));
     await waitFor(() =>
-      expect(
-        drawer.getByLabelText('Prezzo in ingresso per milione di token di claude-test'),
-      ).toHaveFocus(),
+      expect(drawer.getByLabelText('Input price per million tokens of claude-test')).toHaveFocus(),
     );
     await user.pointer({ keys: '[MouseRight]', target: rowCell });
     menu = await screen.findByRole('menu');
-    await user.click(within(menu).getByRole('menuitem', { name: /Rimuovi/ }));
-    expect(
-      drawer.getByLabelText('Prezzo in ingresso per milione di token di claude-test'),
-    ).toHaveValue(null);
-    await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
-    await screen.findByText('Prezzi salvati.');
+    await user.click(within(menu).getByRole('menuitem', { name: /Remove/ }));
+    expect(drawer.getByLabelText('Input price per million tokens of claude-test')).toHaveValue(
+      null,
+    );
+    await user.click(drawer.getByRole('button', { name: 'Save prices' }));
+    await screen.findByText('Prices saved.');
     const body = callsTo('PUT', '/usage/prices')[0]!.body as ModelPrice[];
     expect(body.find((p) => p.model === 'claude-test')).toBeUndefined();
   });
@@ -780,69 +761,67 @@ describe('Modelli: località, prezzi e budget', () => {
   it('saves the monthly budget with the warning threshold and the hard stop', async () => {
     install(ADMIN);
     state.budgets = [];
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openDrawer(user, 'Claude');
-    const limit = await drawer.findByLabelText('Limite mensile');
-    await user.click(drawer.getByRole('button', { name: 'Salva il budget' }));
-    expect(await drawer.findByText('Inserisci un limite maggiore di zero.')).toBeInTheDocument();
+    const limit = await drawer.findByLabelText('Monthly limit');
+    await user.click(drawer.getByRole('button', { name: 'Save budget' }));
+    expect(await drawer.findByText('Enter a limit greater than zero.')).toBeInTheDocument();
     await user.type(limit, '250');
-    const warn = drawer.getByLabelText('Soglia di avviso (%)');
+    const warn = drawer.getByLabelText('Warning threshold (%)');
     await user.clear(warn);
     await user.type(warn, '90');
-    await user.click(drawer.getByRole('switch', { name: /Blocca le domande/ }));
-    await user.click(drawer.getByRole('button', { name: 'Salva il budget' }));
-    await screen.findByText('Budget salvato.');
+    await user.click(drawer.getByRole('switch', { name: /Block questions/ }));
+    await user.click(drawer.getByRole('button', { name: 'Save budget' }));
+    await screen.findByText('Budget saved.');
     expect(callsTo('PUT', '/usage/budgets')[0]!.body).toEqual([
       { provider_id: 'claude', monthly_limit: 250, warn_at_percent: 90, hard_stop: true },
     ]);
   });
 });
 
-describe('Politica TLP', () => {
+describe('TLP policy', () => {
   it('is a read-only table for everyone without collections.manage', async () => {
     install(MEMBER);
-    renderApp('/risorse/politica-tlp');
-    const table = await screen.findByRole('table', { name: 'Politica TLP' });
+    renderApp('/resources/tlp-policy');
+    const table = await screen.findByRole('table', { name: 'TLP policy' });
     const row = (name: RegExp) => within(table).getByRole('row', { name });
-    expect(within(row(/TLP:RED/)).getByText('solo locali')).toBeInTheDocument();
-    expect(within(row(/TLP:AMBER\+STRICT/)).getByText('locali e fidati')).toBeInTheDocument();
-    expect(within(row(/TLP:CLEAR/)).getByText('tutti')).toBeInTheDocument();
+    expect(within(row(/TLP:RED/)).getByText('local only')).toBeInTheDocument();
+    expect(within(row(/TLP:AMBER\+STRICT/)).getByText('local and trusted')).toBeInTheDocument();
+    expect(within(row(/TLP:CLEAR/)).getByText('all')).toBeInTheDocument();
     expect(screen.queryByRole('combobox')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Salva la politica' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save policy' })).toBeNull();
   });
 
   it('is editable with collections.manage and asks before saving', async () => {
     install(ADMIN);
-    const { user } = renderApp('/risorse/politica-tlp');
+    const { user } = renderApp('/resources/tlp-policy');
     const red = await screen.findByRole('combobox', { name: 'TLP:RED' });
-    expect(red).toHaveTextContent('solo locali');
-    const save = screen.getByRole('button', { name: 'Salva la politica' });
+    expect(red).toHaveTextContent('local only');
+    const save = screen.getByRole('button', { name: 'Save policy' });
     expect(save).toBeDisabled();
     await chooseOption(user, red, 'trusted');
     await user.click(save);
-    const dialog = await screen.findByRole('dialog', { name: 'Salvare la politica TLP?' });
-    expect(
-      within(dialog).getByText(/potrebbero non raggiungere più certi provider/),
-    ).toBeInTheDocument();
+    const dialog = await screen.findByRole('dialog', { name: 'Save the TLP policy?' });
+    expect(within(dialog).getByText(/may no longer reach certain providers/)).toBeInTheDocument();
     expect(callsTo('PUT', '/tlp-policy')).toHaveLength(0);
-    await user.click(within(dialog).getByRole('button', { name: 'Salva la politica' }));
-    await screen.findByText('Politica TLP salvata.');
+    await user.click(within(dialog).getByRole('button', { name: 'Save policy' }));
+    await screen.findByText('TLP policy saved.');
     expect(callsTo('PUT', '/tlp-policy')[0]!.body).toEqual({ ...POLICY, red: 'trusted' });
   });
 
   it('is linked from the collections of Risorse', async () => {
     install(MEMBER);
-    renderApp('/risorse');
-    expect(await screen.findByRole('link', { name: 'Politica TLP' })).toHaveAttribute(
+    renderApp('/resources');
+    expect(await screen.findByRole('link', { name: 'TLP policy' })).toHaveAttribute(
       'href',
-      '/risorse/politica-tlp',
+      '/resources/tlp-policy',
     );
   });
 });
 
 describe('AT FIELD exclusion reasons', () => {
   it('marks a provider left out by the TLP policy in the document rail', async () => {
-    renderResources(`/risorse/documenti/${D_RUNBOOK}`, undefined, () => {
+    renderResources(`/resources/documents/${D_RUNBOOK}`, undefined, () => {
       newState();
       server.use(
         ...governanceHandlers(),
@@ -851,12 +830,12 @@ describe('AT FIELD exclusion reasons', () => {
     });
     const atField = await screen.findByRole('region', { name: 'AT FIELD' });
     // The runbook is AMBER: trusted or local only, and Claude is external.
-    await waitFor(() => expect(within(atField).getByText('escluso · TLP')).toBeInTheDocument());
-    expect(within(atField).getAllByText('ammesso').length).toBeGreaterThan(0);
+    await waitFor(() => expect(within(atField).getByText('excluded · TLP')).toBeInTheDocument());
+    expect(within(atField).getAllByText('allowed').length).toBeGreaterThan(0);
   });
 
   it('keeps the plain wording when the TLP policy allows the provider', async () => {
-    renderResources(`/risorse/documenti/${D_RUNBOOK}`, undefined, () => {
+    renderResources(`/resources/documents/${D_RUNBOOK}`, undefined, () => {
       newState();
       state.policy.amber = 'any';
       server.use(
@@ -865,12 +844,12 @@ describe('AT FIELD exclusion reasons', () => {
       );
     });
     const atField = await screen.findByRole('region', { name: 'AT FIELD' });
-    await waitFor(() => expect(within(atField).getAllByText('ammesso').length).toBeGreaterThan(0));
-    expect(within(atField).queryByText('escluso · TLP')).toBeNull();
+    await waitFor(() => expect(within(atField).getAllByText('allowed').length).toBeGreaterThan(0));
+    expect(within(atField).queryByText('excluded · TLP')).toBeNull();
   });
 
   it('tells a TLP exclusion from a collection one in the chat', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: {
         sessions: [makeSession()],
         stream: {
@@ -887,24 +866,24 @@ describe('AT FIELD exclusion reasons', () => {
         },
       },
     });
-    await user.type(await screen.findByLabelText('La tua domanda'), 'Domanda');
+    await user.type(await screen.findByLabelText('Your question'), 'Question');
     await user.keyboard('{Enter}');
     expect(
-      await screen.findByText(/Collezioni escluse per questo provider: Incidenti riservati$/),
+      await screen.findByText(/Collections excluded for this provider: Incidenti riservati$/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText('TLP:RED · 3 documenti esclusi per classificazione'),
+      screen.getByText('TLP:RED · 3 documents excluded by classification'),
     ).toBeInTheDocument();
   });
 
   it('writes the reason in the context of an answer', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: {
         sessions: [makeSession()],
         messages: {
           s1: [
             makeMessage({ id: 'u1', seq: 1 }),
-            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta' }),
+            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Answer' }),
           ],
         },
         contexts: {
@@ -917,18 +896,18 @@ describe('AT FIELD exclusion reasons', () => {
         },
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Contesto' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Contesto della risposta' });
+    await user.click(await screen.findByRole('button', { name: 'Context' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Answer context' });
     expect(await within(dialog).findByText('Incidenti riservati')).toBeInTheDocument();
     expect(
-      within(dialog).getByText('TLP:RED · 3 documenti esclusi per classificazione'),
+      within(dialog).getByText('TLP:RED · 3 documents excluded by classification'),
     ).toBeInTheDocument();
   });
 });
 
 describe('budget refusal and notification', () => {
   it('explains a 409 budget_exceeded in the composer area and keeps the question', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: { sessions: [makeSession()], stream: null },
     });
     server.use(
@@ -936,12 +915,12 @@ describe('budget refusal and notification', () => {
         HttpResponse.json(errorBody('budget_exceeded'), { status: 409 }),
       ),
     );
-    await user.type(await screen.findByLabelText('La tua domanda'), 'La mia domanda');
+    await user.type(await screen.findByLabelText('Your question'), 'La mia domanda');
     await user.keyboard('{Enter}');
     expect(
-      await screen.findByText('Il budget mensile di questo provider è esaurito.'),
+      await screen.findByText('The monthly budget of this provider is used up.'),
     ).toBeInTheDocument();
-    expect(screen.getByLabelText('La tua domanda')).toHaveValue('La mia domanda');
+    expect(screen.getByLabelText('Your question')).toHaveValue('La mia domanda');
   });
 
   it('writes the budget.warning notification', () => {
@@ -954,10 +933,10 @@ describe('budget refusal and notification', () => {
       link: { type: 'provider', id: 'claude' },
     });
     expect(notificationText(item({ provider_name: 'Claude' }))).toBe(
-      'Il budget mensile di Claude ha superato la soglia di avviso.',
+      'The monthly budget of Claude has passed the warning threshold.',
     );
     expect(notificationText(item({ provider_name: 'Claude', percent: 80 }))).toBe(
-      'Il budget mensile di Claude ha raggiunto il 80%.',
+      'The monthly budget of Claude has reached 80%.',
     );
   });
 });
@@ -965,38 +944,38 @@ describe('budget refusal and notification', () => {
 describe('palette', () => {
   it('offers the new pages to those who may open them', async () => {
     install(ADMIN);
-    const { user } = renderApp('/sessioni');
-    await screen.findByRole('button', { name: 'Menu utente' });
+    const { user } = renderApp('/sessions');
+    await screen.findByRole('button', { name: 'User menu' });
     await user.keyboard('{Control>}k{/Control}');
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByRole('combobox'), 'consumi');
     const labels = (await within(dialog).findAllByRole('option')).map((o) => o.textContent ?? '');
-    expect(labels.some((l) => l.startsWith('Consumi'))).toBe(true);
-    expect(labels.some((l) => l.startsWith('I miei consumi'))).toBe(true);
+    expect(labels.some((l) => l.startsWith('Usage'))).toBe(true);
+    expect(labels.some((l) => l.startsWith('My usage'))).toBe(true);
   });
 
   it('does not offer Consumi or Impostazioni to a plain member', async () => {
     install(MEMBER);
-    const { user } = renderApp('/sessioni');
-    await screen.findByRole('button', { name: 'Menu utente' });
+    const { user } = renderApp('/sessions');
+    await screen.findByRole('button', { name: 'User menu' });
     await user.keyboard('{Control>}k{/Control}');
     const dialog = await screen.findByRole('dialog');
     await user.type(within(dialog).getByRole('combobox'), 'consumi');
     const labels = (await within(dialog).findAllByRole('option')).map((o) => o.textContent ?? '');
-    expect(labels.some((l) => l.startsWith('I miei consumi'))).toBe(true);
-    expect(labels.some((l) => /^Consumi/.test(l))).toBe(false);
+    expect(labels.some((l) => l.startsWith('My usage'))).toBe(true);
+    expect(labels.some((l) => /^Usage/.test(l))).toBe(false);
   });
 });
 
 describe('wave 13 server shapes', () => {
   it('uses a singular for one excluded document', async () => {
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: {
         sessions: [makeSession()],
         messages: {
           s1: [
             makeMessage({ id: 'u1', seq: 1 }),
-            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta' }),
+            makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Answer' }),
           ],
         },
         contexts: {
@@ -1008,15 +987,15 @@ describe('wave 13 server shapes', () => {
         },
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Contesto' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Contesto della risposta' });
+    await user.click(await screen.findByRole('button', { name: 'Context' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Answer context' });
     expect(
-      await within(dialog).findByText('TLP:AMBER · 1 documento escluso per classificazione'),
+      await within(dialog).findByText('TLP:AMBER · 1 document excluded by classification'),
     ).toBeInTheDocument();
   });
 
   it('prefers the providers of the document over its own computation', async () => {
-    renderResources(`/risorse/documenti/${D_RUNBOOK}`, undefined, (backend) => {
+    renderResources(`/resources/documents/${D_RUNBOOK}`, undefined, (backend) => {
       newState();
       // The policy would allow everyone, but the server says Claude is held back.
       state.policy.amber = 'any';
@@ -1033,8 +1012,8 @@ describe('wave 13 server shapes', () => {
       );
     });
     const atField = await screen.findByRole('region', { name: 'AT FIELD' });
-    await waitFor(() => expect(within(atField).getByText('escluso · TLP')).toBeInTheDocument());
-    expect(within(atField).getAllByText('ammesso')).toHaveLength(1);
+    await waitFor(() => expect(within(atField).getByText('excluded · TLP')).toBeInTheDocument());
+    expect(within(atField).getAllByText('allowed')).toHaveLength(1);
   });
 
   it('explains a refused locality change in Italian', async () => {
@@ -1044,72 +1023,66 @@ describe('wave 13 server shapes', () => {
         HttpResponse.json(errorBody('permission_denied'), { status: 403 }),
       ),
     );
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     await screen.findByRole('heading', { name: 'Claude' });
-    await user.click(screen.getByRole('button', { name: 'Configura Claude' }));
+    await user.click(screen.getByRole('button', { name: 'Configure Claude' }));
     const drawer = within(await screen.findByRole('dialog'));
-    await chooseOption(user, drawer.getByRole('combobox', { name: 'Località' }), 'local');
+    await chooseOption(user, drawer.getByRole('combobox', { name: 'Locality' }), 'local');
     expect(
       await drawer.findByText(
-        'Serve anche il permesso di gestire le collezioni per rendere questo provider più fidato.',
+        'The permission to manage collections is also required to make this provider more trusted.',
       ),
     ).toBeInTheDocument();
   });
 
   it('treats the lower bound of the OCR timeout as exclusive', async () => {
     install(ADMIN);
-    const { user } = renderApp('/stato/impostazioni');
+    const { user } = renderApp('/status/settings');
     const input = await screen.findByRole('spinbutton', {
-      name: 'Tempo massimo dell’OCR (secondi)',
+      name: 'Maximum OCR time (seconds)',
     });
     await user.clear(input);
     await user.type(input, '0');
-    await user.click(
-      screen.getByRole('button', { name: /Salva le modifiche del gruppo Caricamenti/ }),
-    );
+    await user.click(screen.getByRole('button', { name: /Save the changes of group Uploads/ }));
     expect(
-      await screen.findByText('Valore non valido: deve essere maggiore di 0.'),
+      await screen.findByText('Invalid value: it must be greater than 0.'),
     ).toBeInTheDocument();
     expect(callsTo('PUT', '/settings')).toHaveLength(0);
   });
 
   it('wants three capital letters for the currency', async () => {
     install(ADMIN);
-    const { user } = renderApp('/stato/impostazioni');
-    const input = await screen.findByRole('textbox', { name: 'Valuta dei costi' });
+    const { user } = renderApp('/status/settings');
+    const input = await screen.findByRole('textbox', { name: 'Cost currency' });
     await user.clear(input);
     await user.type(input, 'eur');
-    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Governo/ }));
+    await user.click(screen.getByRole('button', { name: /Save the changes of group Governance/ }));
     expect(
-      await screen.findByText('Usa tre lettere maiuscole, per esempio EUR.'),
+      await screen.findByText('Use three capital letters, for example EUR.'),
     ).toBeInTheDocument();
     await user.clear(input);
     await user.type(input, 'USD');
-    await user.click(screen.getByRole('button', { name: /Salva le modifiche del gruppo Governo/ }));
-    await screen.findByText('Impostazioni salvate.');
+    await user.click(screen.getByRole('button', { name: /Save the changes of group Governance/ }));
+    await screen.findByText('Settings saved.');
     expect(callsTo('PUT', '/settings')[0]!.body).toEqual({ currency: 'USD' });
   });
 
   it('refreshes from the PUT answer without asking again, and explains unknown_setting', async () => {
     install(ADMIN);
-    const { user } = renderApp('/stato/impostazioni');
-    const input = await screen.findByRole('spinbutton', { name: 'Budget di token del contesto' });
+    const { user } = renderApp('/status/settings');
+    const input = await screen.findByRole('spinbutton', { name: 'Context token budget' });
     await user.clear(input);
     await user.type(input, '20000');
-    await user.click(
-      screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }),
-    );
-    await screen.findByText('Impostazioni salvate.');
+    await user.click(screen.getByRole('button', { name: /Save the changes of group Context/ }));
+    await screen.findByText('Settings saved.');
     expect(callsTo('GET', '/settings')).toHaveLength(1);
 
     state.putSettings = () => HttpResponse.json(errorBody('unknown_setting'), { status: 422 });
     await user.clear(input);
     await user.type(input, '21000');
-    await user.click(
-      screen.getByRole('button', { name: /Salva le modifiche del gruppo Contesto/ }),
-    );
+    await user.click(screen.getByRole('button', { name: /Save the changes of group Context/ }));
     expect(
-      await screen.findByText('Impostazione sconosciuta o non modificabile qui.'),
+      await screen.findByText('Unknown setting, or one that cannot be changed here.'),
     ).toBeInTheDocument();
   });
 
@@ -1120,15 +1093,13 @@ describe('wave 13 server shapes', () => {
         HttpResponse.json(errorBody('duplicate_entry'), { status: 422 }),
       ),
     );
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     await screen.findByRole('heading', { name: 'Claude' });
-    await user.click(screen.getByRole('button', { name: 'Configura Claude' }));
+    await user.click(screen.getByRole('button', { name: 'Configure Claude' }));
     const drawer = within(await screen.findByRole('dialog'));
-    await drawer.findByLabelText('Prezzo in ingresso per milione di token di claude-test');
-    await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
-    expect(
-      await drawer.findByText('Un modello compare due volte nella lista.'),
-    ).toBeInTheDocument();
+    await drawer.findByLabelText('Input price per million tokens of claude-test');
+    await user.click(drawer.getByRole('button', { name: 'Save prices' }));
+    expect(await drawer.findByText('A model appears twice in the list.')).toBeInTheDocument();
   });
 });
 
@@ -1152,12 +1123,12 @@ describe('security review follow-ups', () => {
         month_to_date: '85.50',
       },
     ];
-    renderApp('/stato/consumi');
-    const table = await screen.findByRole('table', { name: 'Budget del mese in corso' });
+    renderApp('/status/usage');
+    const table = await screen.findByRole('table', { name: 'Budgets of the current month' });
     await waitFor(() =>
-      expect(within(table).getByText('oltre la soglia di avviso')).toBeInTheDocument(),
+      expect(within(table).getByText('over the warning threshold')).toBeInTheDocument(),
     );
-    expect(within(table).getByText(/85,50/)).toBeInTheDocument();
+    expect(within(table).getByText(/85\.50/)).toBeInTheDocument();
   });
 
   it('shows string prices in the price table and sends numbers back', async () => {
@@ -1170,13 +1141,13 @@ describe('security review follow-ups', () => {
         output_per_million: '15.5000',
       },
     ];
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openProvider(user);
     expect(
-      await drawer.findByLabelText('Prezzo in ingresso per milione di token di claude-test'),
+      await drawer.findByLabelText('Input price per million tokens of claude-test'),
     ).toHaveValue(3);
-    await user.click(drawer.getByRole('button', { name: 'Salva i prezzi' }));
-    await screen.findByText('Prezzi salvati.');
+    await user.click(drawer.getByRole('button', { name: 'Save prices' }));
+    await screen.findByText('Prices saved.');
     expect(callsTo('PUT', '/usage/prices')[0]!.body).toEqual([
       {
         provider_id: 'claude',
@@ -1214,11 +1185,11 @@ describe('security review follow-ups', () => {
           },
         ],
       });
-    const { user } = renderApp('/stato/consumi');
-    await screen.findByRole('table', { name: 'Consumi del periodo' });
-    await user.click(screen.getByRole('button', { name: 'Utente' }));
-    const table = await screen.findByRole('table', { name: 'Consumi del periodo' });
-    await waitFor(() => expect(within(table).getByText('Utente eliminato')).toBeInTheDocument());
+    const { user } = renderApp('/status/usage');
+    await screen.findByRole('table', { name: 'Usage in the period' });
+    await user.click(screen.getByRole('button', { name: 'User' }));
+    const table = await screen.findByRole('table', { name: 'Usage in the period' });
+    await waitFor(() => expect(within(table).getByText('Deleted user')).toBeInTheDocument());
     expect(within(table).getByText('Bruno Verdi')).toBeInTheDocument();
   });
 
@@ -1229,15 +1200,13 @@ describe('security review follow-ups', () => {
         HttpResponse.json(errorBody('invalid_date'), { status: 422 }),
       ),
     );
-    renderApp('/stato/consumi');
-    expect(
-      await screen.findByText('Intervallo di date non valido (massimo cinque anni).'),
-    ).toBeInTheDocument();
+    renderApp('/status/usage');
+    expect(await screen.findByText('Invalid date range (five years at most).')).toBeInTheDocument();
   });
 
   async function openProvider(user: ReturnType<typeof renderApp>['user']) {
     await screen.findByRole('heading', { name: 'Claude' });
-    await user.click(screen.getByRole('button', { name: 'Configura Claude' }));
+    await user.click(screen.getByRole('button', { name: 'Configure Claude' }));
     return within(await screen.findByRole('dialog'));
   }
 
@@ -1248,12 +1217,12 @@ describe('security review follow-ups', () => {
         HttpResponse.json(errorBody('locality_not_local'), { status: 422 }),
       ),
     );
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openProvider(user);
-    await chooseOption(user, drawer.getByRole('combobox', { name: 'Località' }), 'local');
+    await chooseOption(user, drawer.getByRole('combobox', { name: 'Locality' }), 'local');
     expect(
       await drawer.findByText(
-        'Questo provider non ha un indirizzo locale: può essere solo fidato o esterno.',
+        'This provider has no local address: it can only be trusted or external.',
       ),
     ).toBeInTheDocument();
   });
@@ -1274,16 +1243,16 @@ describe('security review follow-ups', () => {
         return HttpResponse.json(state.providers[0]);
       }),
     );
-    const { user } = renderApp('/modelli');
+    const { user } = renderApp('/models');
     const drawer = await openProvider(user);
-    expect(drawer.getByRole('combobox', { name: 'Località' })).toHaveTextContent('Fidato');
-    await user.type(drawer.getByLabelText('Indirizzo base'), 'https://example.test/v1');
-    await user.click(drawer.getByRole('button', { name: 'Salva l’indirizzo' }));
+    expect(drawer.getByRole('combobox', { name: 'Locality' })).toHaveTextContent('Trusted');
+    await user.type(drawer.getByLabelText('Base URL'), 'https://example.test/v1');
+    await user.click(drawer.getByRole('button', { name: 'Save address' }));
     expect(
       await screen.findByText(
-        'La località è stata riportata a «esterno» perché l’indirizzo è cambiato.',
+        'The locality was set back to “external” because the address changed.',
       ),
     ).toBeInTheDocument();
-    expect(drawer.getByRole('combobox', { name: 'Località' })).toHaveTextContent('Esterno');
+    expect(drawer.getByRole('combobox', { name: 'Locality' })).toHaveTextContent('External');
   });
 });

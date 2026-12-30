@@ -6,7 +6,7 @@ import { ALL_PERMISSIONS, errorBody, makeMe, makeRole, makeUser, page } from '..
 import { renderApp } from '../../test/render';
 import { server } from '../../test/server';
 
-const TAB = 'Utenti eliminati';
+const TAB = 'Deleted users';
 const BASE = '*/api/v1';
 const ROLE = '66666666-6666-4666-8666-666666666666';
 
@@ -73,24 +73,22 @@ const openTab = async (app: ReturnType<typeof open>) => {
 describe('Team: deleted users', () => {
   it('has no tab without users.manage', async () => {
     open(['audit.read', 'users.delete']);
-    await screen.findByRole('tab', { name: 'Registro attività' });
+    await screen.findByRole('tab', { name: 'Audit log' });
     expect(screen.queryByRole('tab', { name: TAB })).not.toBeInTheDocument();
   });
 
   it('lists the kept items as metadata only, asked once', async () => {
     const app = open();
     const row = await openTab(app);
-    expect(within(row).getByText('da Alice Rossi')).toBeInTheDocument();
+    expect(within(row).getByText('by Alice Rossi')).toBeInTheDocument();
     // The size is there before anything is expanded.
     expect(within(row).getByRole('cell', { name: '2' })).toBeInTheDocument();
     expect(within(row).getByText(/KB|kB|KiB/)).toBeInTheDocument();
     expect(app.calls).toHaveLength(0);
-    await app.user.click(
-      within(row).getByRole('button', { name: 'Mostra elementi di Dario Verdi' }),
-    );
-    const kept = await screen.findByRole('table', { name: 'Elementi conservati di Dario Verdi' });
+    await app.user.click(within(row).getByRole('button', { name: 'Show items of Dario Verdi' }));
+    const kept = await screen.findByRole('table', { name: 'Retained items of Dario Verdi' });
     expect(within(kept).getByText('Note private')).toBeInTheDocument();
-    expect(within(kept).getByText('Modello')).toBeInTheDocument();
+    expect(within(kept).getByText('Template')).toBeInTheDocument();
     expect(within(kept).queryByRole('link')).not.toBeInTheDocument();
     expect(app.calls).toHaveLength(1);
   });
@@ -103,21 +101,21 @@ describe('Team: deleted users', () => {
       within(screen.getByRole('menu'))
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['Mostra elementi', 'Ripristina account', 'Elimina subito']);
-    await app.user.click(screen.getByRole('menuitem', { name: 'Ripristina account' }));
+    ).toEqual(['Show items', 'Restore account', 'Delete now']);
+    await app.user.click(screen.getByRole('menuitem', { name: 'Restore account' }));
     const dialog = within(await screen.findByRole('dialog'));
-    expect(dialog.getByText(/Non tornano: secondo fattore/)).toBeInTheDocument();
-    const password = dialog.getByLabelText<HTMLInputElement>('Password temporanea').value;
-    const confirm = dialog.getByRole('button', { name: 'Ripristina account' });
+    expect(dialog.getByText(/Not restored: second factor/)).toBeInTheDocument();
+    const password = dialog.getByLabelText<HTMLInputElement>('Temporary password').value;
+    const confirm = dialog.getByRole('button', { name: 'Restore account' });
     expect(confirm).toBeDisabled();
-    const mine = () => dialog.getByLabelText(/La tua password attuale/, { selector: 'input' });
+    const mine = () => dialog.getByLabelText(/Your current password/, { selector: 'input' });
     await app.user.type(mine(), 'mine');
     await app.user.click(confirm);
     await dialog.findByRole('alert');
     expect(app.calls.at(-1)?.body).toEqual({ password, current_password: 'mine' });
     await app.user.type(mine(), 'mine');
-    await app.user.type(dialog.getByLabelText('Nome utente'), '2');
-    await app.user.click(dialog.getByRole('button', { name: 'Ripristina account' }));
+    await app.user.type(dialog.getByLabelText('Username'), '2');
+    await app.user.click(dialog.getByRole('button', { name: 'Restore account' }));
     await waitFor(() =>
       expect(app.calls.at(-1)?.body).toEqual({
         password,
@@ -131,15 +129,15 @@ describe('Team: deleted users', () => {
     const app = open();
     const row = await openTab(app);
     await app.user.click(
-      within(row).getByRole('button', { name: 'Elimina subito il materiale di Dario Verdi' }),
+      within(row).getByRole('button', { name: 'Delete the material of Dario Verdi now' }),
     );
     const dialog = await screen.findByRole('dialog');
     expect(dialog.querySelector('[data-hazard]')).not.toBeNull();
-    const confirm = within(dialog).getByRole('button', { name: 'Elimina subito' });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete now' });
     expect(confirm).toBeDisabled();
     await app.user.type(within(dialog).getByLabelText(/password/i, { selector: 'input' }), 'mine');
     await app.user.click(confirm);
-    await screen.findByText('Nessun utente eliminato ha materiale conservato.');
+    await screen.findByText('No deleted user has retained material.');
     expect(app.calls.at(-1)?.body).toEqual({ current_password: 'mine' });
   });
 

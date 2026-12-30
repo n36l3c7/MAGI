@@ -1,9 +1,9 @@
-import { it, t } from '../../i18n';
+import { locale, dictionary, t } from '../../i18n';
 import type { ModuleLevel } from '../../api/types';
 
-const reasons: Readonly<Record<string, string>> = it.status.reasons;
+const reasons: Readonly<Record<string, string>> = dictionary.status.reasons;
 
-/** The backend's written reason in Italian; a generic sentence for a reason not in the table. */
+/** The backend's written reason, localised; a generic sentence for a reason not in the table. */
 export function reasonText(label: string, status: ModuleLevel): string {
   return reasons[label] ?? t(`status.reasonFallback.${status}`);
 }
@@ -43,5 +43,5 @@ export function uptimeParts(
 export function uptimeText(percent: number | null): string {
   return percent === null
     ? t('status.uptime.unknown')
-    : `${new Intl.NumberFormat('it-IT', { maximumFractionDigits: 3 }).format(percent)}%`;
+    : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 3 }).format(percent)}%`;
 }

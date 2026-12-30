@@ -46,66 +46,64 @@ const labels = (menu: HTMLElement) =>
     .getAllByRole('menuitem')
     .map((i) => i.firstElementChild?.textContent);
 
-const answer = async () => await screen.findByRole('article', { name: 'Risposta' });
+const answer = async () => await screen.findByRole('article', { name: 'Answer' });
 
 describe('context menu on a message', () => {
   it('opens by right click on an answer and shows its context', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend() });
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
     await user.pointer({ keys: '[MouseRight]', target: await answer() });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul messaggio' });
+    const menu = await screen.findByRole('menu', { name: 'Message actions' });
     // Nothing to stop: the answer is complete.
     expect(labels(menu)).toEqual([
-      'Copia il testo',
-      'Mostra il contesto',
-      'Esporta risposta…',
-      'Segna come utile',
-      'Segna come non utile…',
-      'Rigenera',
-      'Confronta con…',
+      'Copy text',
+      'Show context',
+      'Export answer…',
+      'Mark as helpful',
+      'Mark as not helpful…',
+      'Regenerate',
+      'Compare with…',
     ]);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Mostra il contesto' }));
-    expect(
-      await screen.findByRole('dialog', { name: 'Contesto della risposta' }),
-    ).toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: 'Show context' }));
+    expect(await screen.findByRole('dialog', { name: 'Answer context' })).toBeInTheDocument();
   });
 
   it('opens with Shift+F10 on a question, which offers to copy and to edit the last one', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend() });
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
     const question = (await screen.findByText('Come isolo l’host?')).closest('article')!;
     question.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul messaggio' });
-    expect(labels(menu)).toEqual(['Copia il testo', 'Modifica']);
+    const menu = await screen.findByRole('menu', { name: 'Message actions' });
+    expect(labels(menu)).toEqual(['Copy text', 'Edit']);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     expect(question).toHaveFocus();
   });
 
   it('copies the text and says so', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend() });
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
     await user.pointer({ keys: '[MouseRight]', target: await answer() });
-    await user.click(await screen.findByRole('menuitem', { name: 'Copia il testo' }));
-    expect(await screen.findByText('Copiato')).toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: 'Copy text' }));
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
   });
 
   it('offers no stop on a session that is only read', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend(sharedWithMe()) });
+    const { user } = renderSessions('/sessions/s1', { backend: backend(sharedWithMe()) });
     await user.pointer({ keys: '[MouseRight]', target: await answer() });
     const menu = await screen.findByRole('menu');
-    expect(labels(menu)).not.toContain('Interrompi');
+    expect(labels(menu)).not.toContain('Stop');
   });
 });
 
 describe('context menu on a source', () => {
   it('on a source card: read, open the document, pin and exclude, and runs pin', async () => {
-    const { user, backend: fake } = renderSessions('/sessioni/s1', { backend: backend() });
+    const { user, backend: fake } = renderSessions('/sessions/s1', { backend: backend() });
     await user.pointer({
       keys: '[MouseRight]',
       target: await screen.findByRole('button', { name: /S1\s*Runbook ransomware/ }),
     });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla fonte' });
-    expect(labels(menu)).toEqual(['Apri la versione 3', 'Apri il documento', 'Fissa', 'Escludi']);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Fissa' }));
+    const menu = await screen.findByRole('menu', { name: 'Source actions' });
+    expect(labels(menu)).toEqual(['Open version 3', 'Open document', 'Pin', 'Exclude']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Pin' }));
     await waitFor(() =>
       expect(
         fake.calls.find((c) => c.method === 'PUT' && c.path.endsWith('/sources/d1'))?.body,
@@ -114,61 +112,59 @@ describe('context menu on a source', () => {
   });
 
   it('on a citation chip: opens the cited version in the sources panel', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend() });
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
     await user.pointer({
       keys: '[MouseRight]',
-      target: await screen.findByRole('button', { name: 'Fonte S1: Runbook ransomware' }),
+      target: await screen.findByRole('button', { name: 'Source S1: Runbook ransomware' }),
     });
-    await user.click(await screen.findByRole('menuitem', { name: 'Apri la versione 3' }));
-    const panel = await screen.findByRole('dialog', { name: 'Fonti della sessione' });
+    await user.click(await screen.findByRole('menuitem', { name: 'Open version 3' }));
+    const panel = await screen.findByRole('dialog', { name: 'Session sources' });
     expect(
-      await within(panel).findByRole('article', { name: 'Documento citato' }),
+      await within(panel).findByRole('article', { name: 'Cited document' }),
     ).toBeInTheDocument();
   });
 
   it('hides pin and exclude for someone who does not own the session', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend(sharedWithMe()) });
+    const { user } = renderSessions('/sessions/s1', { backend: backend(sharedWithMe()) });
     await user.pointer({
       keys: '[MouseRight]',
-      target: await screen.findByRole('button', { name: 'Fonte S1: Runbook ransomware' }),
+      target: await screen.findByRole('button', { name: 'Source S1: Runbook ransomware' }),
     });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla fonte' });
-    expect(labels(menu)).toEqual(['Apri la versione 3', 'Apri il documento']);
+    const menu = await screen.findByRole('menu', { name: 'Source actions' });
+    expect(labels(menu)).toEqual(['Open version 3', 'Open document']);
   });
 
   it('on a row of the sources panel', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend() });
-    await user.click(await screen.findByRole('button', { name: 'Fonti' }));
-    const panel = await screen.findByRole('dialog', { name: 'Fonti della sessione' });
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
+    await user.click(await screen.findByRole('button', { name: 'Sources' }));
+    const panel = await screen.findByRole('dialog', { name: 'Session sources' });
     const card = (await within(panel).findByRole('heading', { name: 'Guida VPN' })).closest(
       'section',
     )!;
     await user.pointer({ keys: '[MouseRight]', target: card });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla fonte' });
+    const menu = await screen.findByRole('menu', { name: 'Source actions' });
     // Already pinned: the row offers to unpin. Never cited: nothing to read.
-    expect(labels(menu)).toEqual(['Apri il documento', 'Rimuovi fissaggio', 'Escludi']);
+    expect(labels(menu)).toEqual(['Open document', 'Unpin', 'Exclude']);
   });
 });
 
 describe('shortcuts', () => {
   it('f opens the sources, Esc closes the panel', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend() });
-    await screen.findByRole('article', { name: 'Risposta' });
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
+    await screen.findByRole('article', { name: 'Answer' });
     await user.keyboard('f');
-    expect(await screen.findByRole('dialog', { name: 'Fonti della sessione' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Session sources' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await waitFor(() =>
-      expect(
-        screen.queryByRole('dialog', { name: 'Fonti della sessione' }),
-      ).not.toBeInTheDocument(),
+      expect(screen.queryByRole('dialog', { name: 'Session sources' })).not.toBeInTheDocument(),
     );
   });
 
   it('c copies the last answer', async () => {
-    const { user } = renderSessions('/sessioni/s1', { backend: backend() });
-    await screen.findByRole('article', { name: 'Risposta' });
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
+    await screen.findByRole('article', { name: 'Answer' });
     await user.keyboard('c');
-    expect(await screen.findByText('Copiato')).toBeInTheDocument();
+    expect(await screen.findByText('Copied')).toBeInTheDocument();
   });
 });
 
@@ -190,15 +186,15 @@ describe('context menu on a person in the share dialog', () => {
   });
 
   it('changes the level and removes the person', async () => {
-    const { user, backend: fake } = renderSessions('/sessioni/s1', { backend: withMember() });
-    await user.click(await screen.findByRole('button', { name: 'Condividi' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Condividi la sessione' });
+    const { user, backend: fake } = renderSessions('/sessions/s1', { backend: withMember() });
+    await user.click(await screen.findByRole('button', { name: 'Share' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Share session' });
     const row = (await within(dialog).findByText('Bruno Verdi')).closest('li')!;
 
     await user.pointer({ keys: '[MouseRight]', target: row });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sulla persona' });
-    expect(labels(menu)).toEqual(['Imposta «Scrittura»', 'Rimuovi']);
-    await user.click(within(menu).getByRole('menuitem', { name: 'Imposta «Scrittura»' }));
+    const menu = await screen.findByRole('menu', { name: 'Person actions' });
+    expect(labels(menu)).toEqual(['Set “Write”', 'Remove']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Set “Write”' }));
     await waitFor(() =>
       expect(
         fake.calls.find((c) => c.method === 'PUT' && c.path.endsWith('/members/' + OTHER_USER))
@@ -210,7 +206,7 @@ describe('context menu on a person in the share dialog', () => {
 
     row.focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    await user.click(await screen.findByRole('menuitem', { name: 'Rimuovi' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'DELETE')).toBe(true));
   });
 });

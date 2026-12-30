@@ -1,5 +1,8 @@
+import type { governanceStrings as en } from '../en/governance';
+import type { Translation } from '../types';
+
 /** Italian strings of wave 13: usage and costs, instance settings, locality, prices, TLP policy. */
-export const governanceStrings = {
+export const governanceStrings: Translation<typeof en> = {
   tabs: { usage: 'Consumi', settings: 'Impostazioni' },
   palette: {
     usage: 'Consumi',
@@ -355,4 +358,4 @@ export const governanceStrings = {
     localityNotLocal:
       'Questo provider non ha un indirizzo locale: può essere solo fidato o esterno.',
   },
-} as const;
+};

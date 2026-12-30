@@ -11,6 +11,8 @@ import { RouteProgress } from '../components';
 import { t } from '../i18n';
 import { RouteErrorPage } from './RouteErrorPage';
 import { AreaGuard, HomeRedirect, RequireRoute } from './guards';
+import { LegacyRedirect } from './LegacyRedirect';
+import { legacyRootSegments } from './legacyPaths';
 import { NotFoundPage } from './pages';
 import { paths } from './paths';
 
@@ -56,7 +58,7 @@ function Lazy({ children, section }: { children: ReactNode; section?: string }) 
 }
 
 /**
- * Feature routes use a trailing splat (`sessioni/*`) so a feature can add nested routes
+ * Feature routes use a trailing splat (`sessions/*`) so a feature can add nested routes
  * without touching this file.
  */
 const pageRoutes: RouteObject[] = [
@@ -94,9 +96,9 @@ const pageRoutes: RouteObject[] = [
           </RequireRoute>
         ),
       },
-      // Print pages: no sidebar, light sheet. The more specific path wins over `sessioni/*`.
+      // Print pages: no sidebar, light sheet. The more specific path wins over `sessions/*`.
       {
-        path: `${paths.sessions.slice(1)}/:id/stampa`,
+        path: `${paths.sessions.slice(1)}/:id/print`,
         element: (
           <RequireRoute path={paths.sessions}>
             <Lazy>
@@ -106,7 +108,7 @@ const pageRoutes: RouteObject[] = [
         ),
       },
       {
-        path: `${paths.resources.slice(1)}/documenti/:id/stampa`,
+        path: `${paths.resources.slice(1)}/documents/:id/print`,
         element: (
           <RequireRoute path={paths.resources}>
             <Lazy>
@@ -115,6 +117,11 @@ const pageRoutes: RouteObject[] = [
           </RequireRoute>
         ),
       },
+      // Addresses of the first release (Italian segments) redirect to the new ones.
+      ...legacyRootSegments.map((segment) => ({
+        path: `${segment}/*`,
+        element: <LegacyRedirect />,
+      })),
       {
         element: <AppShell />,
         children: [

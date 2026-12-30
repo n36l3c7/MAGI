@@ -34,20 +34,20 @@ function open(current: EvalRun) {
     http.get('/api/v1/evaluation/runs', () => HttpResponse.json([current])),
     http.get('/api/v1/evaluation/runs/:id', () => HttpResponse.json(current)),
   );
-  return renderApp('/stato/valutazione/esecuzioni/r1');
+  return renderApp('/status/evaluation/runs/r1');
 }
 
-const strip = () => screen.findByRole('list', { name: 'Avanzamento dell’esecuzione' });
+const strip = () => screen.findByRole('list', { name: 'Run progress' });
 
 describe('the progress of a run', () => {
   it('has one segment per step, with its name, state and count', async () => {
     open(run());
     const items = within(await strip()).getAllByRole('listitem');
     expect(items.map((li) => li.textContent)).toEqual([
-      'Ricerca10/10completata',
-      'Risposta3/10in corso',
-      'Giudizio0/10in attesa',
-      'Salvataggio0/1in attesa',
+      'Search10/10completed',
+      'Answer3/10in progress',
+      'Judging0/10pending',
+      'Saving0/1pending',
     ]);
     expect(items[1]).toHaveAttribute('aria-current', 'step');
   });
@@ -59,15 +59,13 @@ describe('the progress of a run', () => {
         steps: [{ key: 'search', status: 'stopped', done: 2, total: 10 }],
       }),
     );
-    expect(within(await strip()).getByRole('listitem')).toHaveTextContent('2/10fermata');
+    expect(within(await strip()).getByRole('listitem')).toHaveTextContent('2/10stopped');
   });
 
   it('shows nothing for a run made before steps were counted', async () => {
     open(run({ steps: [] }));
     await screen.findByRole('heading', { name: /Notturna/ });
-    expect(
-      screen.queryByRole('list', { name: 'Avanzamento dell’esecuzione' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Run progress' })).not.toBeInTheDocument();
   });
 
   it('reads the run again on an evaluation.progress event', async () => {
@@ -101,7 +99,7 @@ describe('the progress of a run', () => {
         return new HttpResponse(body, { headers: { 'Content-Type': 'text/event-stream' } });
       }),
     );
-    const { client } = renderApp('/stato/valutazione/esecuzioni/r1');
+    const { client } = renderApp('/status/evaluation/runs/r1');
     const counted = () =>
       client.getQueryData<EvalRun>(['evaluation', 'runs', 'r1'])?.steps?.[0]?.done;
     await waitFor(() => expect(counted()).toBe(3));
@@ -123,8 +121,8 @@ describe('the notification of a finished run', () => {
     );
 
   it('says how it ended', () => {
-    expect(text('done')).toContain('è terminata');
-    expect(text('failed')).toContain('non è riuscita');
-    expect(text('stopped_budget')).toContain('budget è esaurito');
+    expect(text('done')).toContain('has finished');
+    expect(text('failed')).toContain('failed');
+    expect(text('stopped_budget')).toContain('budget is used up');
   });
 });

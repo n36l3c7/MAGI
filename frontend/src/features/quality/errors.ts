@@ -24,7 +24,7 @@ export const QUALITY_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.network]: 'sessions.errors.network',
 };
 
-/** Italian text for a failure of the feedback and evaluation routes. */
+/** Interface text for a failure of the feedback and evaluation routes. */
 export function qualityErrorText(error: unknown): string {
   if (
     isApiError(error) &&

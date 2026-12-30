@@ -25,8 +25,8 @@ describe('a setting that can be switched off', () => {
   });
 
   it('says so', () => {
-    expect(offHint(memory)).toBe('0 = nessun limite.');
-    expect(boundsMessage(memory)).toContain('tra 256 e 65536. 0 = nessun limite.');
+    expect(offHint(memory)).toBe('0 = no limit.');
+    expect(boundsMessage(memory)).toContain('between 256 and 65536. 0 = no limit.');
     expect(offHint({ ...memory, off_value: null })).toBeUndefined();
     expect(parseDraft({ ...memory, off_value: null }, '0')).toMatchObject({ ok: false });
   });
@@ -44,7 +44,7 @@ describe('judge refusals', () => {
   ])('%s is told in Italian', (code) => {
     const text = governanceErrorText(new ApiError(422, code, 'English'));
     expect(text).not.toBe('English');
-    expect(text).not.toBe('Si è verificato un errore imprevisto.');
+    expect(text).not.toBe('Something went wrong.');
     expect(text).not.toMatch(/^[a-z]+\./);
   });
 });

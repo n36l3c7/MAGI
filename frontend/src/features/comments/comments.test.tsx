@@ -61,7 +61,7 @@ function serve(threads: CommentThread[]) {
   return posted;
 }
 
-const route = (id: string) => `/risorse/documenti/${id}?tab=comments`;
+const route = (id: string) => `/resources/documents/${id}?tab=comments`;
 
 describe('document comments', () => {
   it('lists threads with replies, keeps HTML as text and hides deleted bodies', async () => {
@@ -74,10 +74,10 @@ describe('document comments', () => {
     ]);
     renderResources(route(D_RUNBOOK), PERMISSIONS);
     expect(await screen.findByText('Fatto')).toBeInTheDocument();
-    expect(screen.getByRole('article', { name: 'Commento eliminato' })).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Comment deleted' })).toBeInTheDocument();
     expect(screen.getByText(/<img src=x/)).toBeInTheDocument();
     expect(document.querySelector('img')).toBeNull();
-    expect(screen.queryByText('Note private: le vedi solo tu')).not.toBeInTheDocument();
+    expect(screen.queryByText('Private notes: only you see them')).not.toBeInTheDocument();
   });
 
   it('says when a quoted passage is gone and offers the actions by right click', async () => {
@@ -88,25 +88,25 @@ describe('document comments', () => {
       },
     ]);
     const { user } = renderResources(route(D_RUNBOOK), PERMISSIONS);
-    expect(await screen.findByText(/Passaggio non più presente.*versione 1/)).toBeInTheDocument();
+    expect(await screen.findByText(/Passage no longer present.*version 1/)).toBeInTheDocument();
     await user.pointer({
       keys: '[MouseRight]',
-      target: screen.getByRole('article', { name: 'Commento di Bruno' }),
+      target: screen.getByRole('article', { name: 'Comment by Bruno' }),
     });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul commento' });
-    expect(within(menu).getByRole('menuitem', { name: 'Rispondi' })).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'Segna come risolta' })).toBeInTheDocument();
-    expect(within(menu).queryByRole('menuitem', { name: 'Elimina' })).not.toBeInTheDocument();
+    const menu = await screen.findByRole('menu', { name: 'Comment actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Reply' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Mark as resolved' })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument();
   });
 
   it('treats a typed mention as text when the server has no suggestions', async () => {
     const posted = serve([]);
     const { user } = renderResources(route(D_PERSONAL), PERMISSIONS);
-    expect(await screen.findByText('Note private: le vedi solo tu')).toBeInTheDocument();
-    const field = screen.getByRole('textbox', { name: 'Nuovo commento' });
+    expect(await screen.findByText('Private notes: only you see them')).toBeInTheDocument();
+    const field = screen.getByRole('textbox', { name: 'New comment' });
     await user.type(field, 'ciao @bru');
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Pubblica il commento' }));
+    await user.click(screen.getByRole('button', { name: 'Post comment' }));
     await waitFor(() => expect(posted).toEqual([{ body: 'ciao @bru' }]));
   });
 
@@ -120,12 +120,12 @@ describe('document comments', () => {
       ),
     );
     const { user } = renderResources(route(D_RUNBOOK), PERMISSIONS);
-    const field = await screen.findByRole('textbox', { name: 'Nuovo commento' });
+    const field = await screen.findByRole('textbox', { name: 'New comment' });
     await user.type(field, '@br');
     await screen.findByRole('option', { name: /Bruno Neri/ });
     await user.keyboard('{Enter}');
     expect(field).toHaveValue('@Bruno Neri ');
-    await user.click(screen.getByRole('button', { name: 'Pubblica il commento' }));
+    await user.click(screen.getByRole('button', { name: 'Post comment' }));
     await waitFor(() =>
       expect(posted).toEqual([{ body: '@Bruno Neri', mention_user_ids: [BRUNO] }]),
     );
@@ -133,8 +133,8 @@ describe('document comments', () => {
 
   it('comments the selected passage of the text', async () => {
     const posted = serve([]);
-    const { user } = renderResources(`/risorse/documenti/${D_RUNBOOK}`, PERMISSIONS);
-    const button = await screen.findByRole('button', { name: 'Commenta la selezione' });
+    const { user } = renderResources(`/resources/documents/${D_RUNBOOK}`, PERMISSIONS);
+    const button = await screen.findByRole('button', { name: 'Comment on selection' });
     const text = button.parentElement!.nextElementSibling!;
     const node = document.createTreeWalker(text, NodeFilter.SHOW_TEXT).nextNode()!;
     const range = document.createRange();
@@ -143,9 +143,9 @@ describe('document comments', () => {
     window.getSelection()!.removeAllRanges();
     window.getSelection()!.addRange(range);
     fireEvent.contextMenu(text);
-    await user.click(await screen.findByRole('menuitem', { name: 'Commenta la selezione' }));
-    await user.type(await screen.findByRole('textbox', { name: 'Nuovo commento' }), 'qui');
-    await user.click(screen.getByRole('button', { name: 'Pubblica il commento' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Comment on selection' }));
+    await user.type(await screen.findByRole('textbox', { name: 'New comment' }), 'qui');
+    await user.click(screen.getByRole('button', { name: 'Post comment' }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({
       body: 'qui',
@@ -174,10 +174,10 @@ describe('document comments', () => {
       }),
     );
     const { user } = renderResources(route(D_RUNBOOK), PERMISSIONS);
-    const article = await screen.findByRole('article', { name: 'Commento di Bruno' });
-    expect(within(article).getByText('Nota privata')).toBeInTheDocument();
-    await user.click(within(article).getByRole('button', { name: 'Modifica' }));
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
+    const article = await screen.findByRole('article', { name: 'Comment by Bruno' });
+    expect(within(article).getByText('Private note')).toBeInTheDocument();
+    await user.click(within(article).getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(patched).toEqual([{ body: 'ciao @Vecchio Nome', mention_user_ids: [BRUNO] }]),
     );
@@ -203,12 +203,12 @@ describe('document comments', () => {
       }),
     );
     const { user } = renderResources(route(D_RUNBOOK), PERMISSIONS);
-    const article = await screen.findByRole('article', { name: 'Commento di Bruno' });
-    await user.click(within(article).getByRole('button', { name: 'Modifica' }));
-    const field = screen.getByRole('textbox', { name: 'Modifica il commento' });
+    const article = await screen.findByRole('article', { name: 'Comment by Bruno' });
+    await user.click(within(article).getByRole('button', { name: 'Edit' }));
+    const field = screen.getByRole('textbox', { name: 'Edit comment' });
     await user.clear(field);
     await user.type(field, 'guarda');
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(patched).toEqual([{ body: 'guarda', mention_user_ids: [] }]));
   });
 
@@ -235,8 +235,8 @@ describe('comments of deleted accounts', () => {
       },
     ]);
     renderResources(route(D_RUNBOOK), PERMISSIONS);
-    const article = await screen.findByRole('article', { name: 'Commento di Utente eliminato' });
-    expect(within(article).getByText('Utente eliminato')).toBeInTheDocument();
-    expect(within(article).getByText('Risolta da Utente eliminato')).toBeInTheDocument();
+    const article = await screen.findByRole('article', { name: 'Comment by Deleted user' });
+    expect(within(article).getByText('Deleted user')).toBeInTheDocument();
+    expect(within(article).getByText('Resolved by Deleted user')).toBeInTheDocument();
   });
 });

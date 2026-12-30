@@ -1,5 +1,8 @@
+import type { sessionsStrings as en } from '../en/sessions';
+import type { Translation } from '../types';
+
 /** Italian strings of the Sessions section. Owned by the Sessions feature. */
-export const sessionsStrings = {
+export const sessionsStrings: Translation<typeof en> = {
   emptyTitle: 'Sessioni',
   emptyBody: 'Qui compariranno le conversazioni con i modelli e le fonti usate per ogni risposta.',
   panelFailed: 'Impossibile mostrare il pannello «{name}».',
@@ -654,4 +657,4 @@ export const sessionsStrings = {
     active: 'Attiva',
     tokens: '{input} in · {output} out',
   },
-} as const;
+};

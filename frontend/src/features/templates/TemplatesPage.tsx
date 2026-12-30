@@ -40,7 +40,7 @@ export function useTemplates(scope: TemplateScope, offset = 0) {
 }
 
 export const templateNewSessionPath = (id: string) =>
-  `${paths.sessions}/nuova?modello=${encodeURIComponent(id)}`;
+  `${paths.sessions}/new?model=${encodeURIComponent(id)}`;
 
 function TemplateList({ scope }: { scope: 'mine' | 'shared' }) {
   const navigate = useNavigate();

@@ -14,7 +14,7 @@ function open(
   reasoning: boolean | null = true,
   messages = [makeMessage({ id: 'm1' })],
 ) {
-  return renderSessions('/sessioni/s1', {
+  return renderSessions('/sessions/s1', {
     backend: {
       sessions: [session],
       messages: { s1: messages },
@@ -25,40 +25,36 @@ function open(
 }
 
 async function openSettings(user: ReturnType<typeof open>['user']) {
-  await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-  await user.click(screen.getByRole('menuitem', { name: 'Impostazioni sessione' }));
-  return within(await screen.findByRole('dialog', { name: 'Impostazioni sessione' }));
+  await user.click(await screen.findByRole('button', { name: 'More actions' }));
+  await user.click(screen.getByRole('menuitem', { name: 'Session settings' }));
+  return within(await screen.findByRole('dialog', { name: 'Session settings' }));
 }
 
 describe('session settings', () => {
   it('sends only what changed: language and reasoning', async () => {
     const { user, backend } = open();
     const dialog = await openSettings(user);
-    const toggle = dialog.getByRole('switch', { name: /Ragionamento esteso/ });
+    const toggle = dialog.getByRole('switch', { name: /Extended reasoning/ });
     await waitFor(() => expect(toggle).toBeEnabled());
     await user.click(toggle);
-    await chooseOption(
-      user,
-      dialog.getByRole('combobox', { name: 'Lingua delle risposte' }),
-      'English',
-    );
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    await chooseOption(user, dialog.getByRole('combobox', { name: 'Answer language' }), 'English');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(backend.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
         answer_language: 'en',
         reasoning: 'on',
       }),
     );
-    expect(await screen.findByRole('button', { name: 'Ragionamento esteso: sì' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Lingua: English' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Extended reasoning: yes' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Language: English' })).toBeInTheDocument();
   });
 
   it('keeps the switch off for a model that cannot reason, and says which', async () => {
     const { user } = open(undefined, null);
     const dialog = await openSettings(user);
-    expect(dialog.getByRole('switch', { name: /Ragionamento esteso/ })).toBeDisabled();
+    expect(dialog.getByRole('switch', { name: /Extended reasoning/ })).toBeDisabled();
     expect(
-      await dialog.findByText('claude · claude-test non supporta il ragionamento esteso.'),
+      await dialog.findByText('claude · claude-test does not support extended reasoning.'),
     ).toBeInTheDocument();
   });
 
@@ -70,12 +66,12 @@ describe('session settings', () => {
       ),
     );
     const dialog = await openSettings(user);
-    const toggle = dialog.getByRole('switch', { name: /Ragionamento esteso/ });
+    const toggle = dialog.getByRole('switch', { name: /Extended reasoning/ });
     await waitFor(() => expect(toggle).toBeEnabled());
     await user.click(toggle);
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(
-      'Il modello scelto non supporta il ragionamento esteso.',
+      'The chosen model does not support extended reasoning.',
     );
   });
 
@@ -83,8 +79,8 @@ describe('session settings', () => {
     const { user } = open(
       makeSession({ id: 's1', owned: false, owner_id: OTHER_USER, visibility: 'shared' }),
     );
-    await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-    expect(screen.queryByRole('menuitem', { name: 'Impostazioni sessione' })).toBeNull();
+    await user.click(await screen.findByRole('button', { name: 'More actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Session settings' })).toBeNull();
   });
 
   it('shows reasoning tokens under the answer and the personal instructions in the context', async () => {
@@ -94,19 +90,19 @@ describe('session settings', () => {
         id: 'm2',
         seq: 2,
         role: 'assistant',
-        content: 'Risposta',
+        content: 'Answer',
         input_tokens: 2840,
         output_tokens: 512,
         reasoning_tokens: 3076,
         grounding: 'attachments',
       }),
     ]);
-    expect(await screen.findByText(/3\.?076 di ragionamento/)).toBeInTheDocument();
-    expect(screen.getByText('DAGLI ALLEGATI')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Contesto' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Contesto della risposta' });
+    expect(await screen.findByText(/3,?076 reasoning/)).toBeInTheDocument();
+    expect(screen.getByText('FROM ATTACHMENTS')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Context' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Answer context' });
     expect(
-      await within(dialog).findByText(/istruzioni personali di chi l’ha posta/),
+      await within(dialog).findByText(/personal instructions of whoever asked it/),
     ).toBeInTheDocument();
   });
 });
@@ -132,13 +128,13 @@ describe('profile: answers', () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const field = await screen.findByRole('textbox', { name: 'Istruzioni personali' });
+    const field = await screen.findByRole('textbox', { name: 'Personal instructions' });
     expect(field).toHaveAttribute('maxlength', '4000');
-    const select = screen.getByRole('combobox', { name: 'Lingua delle risposte' });
-    expect(select).toHaveTextContent('Predefinita dell’istanza (Italiano)');
+    const select = screen.getByRole('combobox', { name: 'Answer language' });
+    expect(select).toHaveTextContent('Instance default (Italiano)');
     await chooseOption(user, select, 'English');
     await user.clear(field);
-    await user.click(screen.getByRole('button', { name: 'Salva' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(bodies).toEqual([{ answer_language: 'en' }, { instructions: '' }]));
   });
 });

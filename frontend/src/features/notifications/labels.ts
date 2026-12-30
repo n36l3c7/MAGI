@@ -1,14 +1,14 @@
 import type { NotificationItem, NotificationLink } from '../../api/notifications';
 import { paths } from '../../app/paths';
-import { t } from '../../i18n';
+import { locale, t } from '../../i18n';
 import { formatDate, formatDateTime } from '../../lib/format';
 import { evalPaths, formatMetric, METRIC_KEYS } from '../quality/labels';
 import { resourcePaths } from '../resources/paths';
 
-export const NOTIFICATIONS_PATH = '/notifiche';
+export const NOTIFICATIONS_PATH = '/notifications';
 
 /**
- * One Italian sentence per kind, from the parameters the server computed at read time. No
+ * One localised sentence per kind, from the parameters the server computed at read time. No
  * parameters means the target cannot be read any more: a neutral line says so.
  */
 export function notificationText(item: NotificationItem): string {
@@ -191,7 +191,7 @@ export function notificationPath(link: NotificationLink | null): string | null {
   }
 }
 
-const RELATIVE = new Intl.RelativeTimeFormat('it-IT', { numeric: 'auto' });
+const RELATIVE = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
 
 /** "3 minuti fa", "ieri"; older than a week it is the date. */
 export function relativeTime(iso: string, now: number = Date.now()): string {

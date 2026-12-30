@@ -19,66 +19,66 @@ describe('sidebar', () => {
   it('has the new-session button with its N hint, a palette button and the module plates', async () => {
     mockAuthServer(makeMe());
     statusOk();
-    renderApp('/risorse');
-    const create = await screen.findByRole('link', { name: /Nuova sessione/ });
-    expect(create).toHaveAttribute('href', '/sessioni/nuova');
+    renderApp('/resources');
+    const create = await screen.findByRole('link', { name: /New session/ });
+    expect(create).toHaveAttribute('href', '/sessions/new');
     expect(create).toHaveAttribute('aria-keyshortcuts', 'N');
-    expect(screen.getByRole('button', { name: /Comandi/ })).toBeInTheDocument();
-    const plates = within(screen.getByRole('region', { name: 'Stato del sistema' }));
+    expect(screen.getByRole('button', { name: /Commands/ })).toBeInTheDocument();
+    const plates = within(screen.getByRole('region', { name: 'System status' }));
     await waitFor(() =>
-      expect(plates.getByRole('link', { name: /Melchior Operativo/ })).toBeInTheDocument(),
+      expect(plates.getByRole('link', { name: /Melchior Operational/ })).toBeInTheDocument(),
     );
   });
 
   it('hides "Nuova sessione" from a role that cannot use sessions', async () => {
     mockAuthServer(makeMe({ permissions: ['documents.read_shared'] }));
-    renderApp('/risorse');
-    await screen.findByRole('navigation', { name: 'Navigazione principale' });
-    expect(screen.queryByRole('link', { name: /Nuova sessione/ })).toBeNull();
+    renderApp('/resources');
+    await screen.findByRole('navigation', { name: 'Main navigation' });
+    expect(screen.queryByRole('link', { name: /New session/ })).toBeNull();
   });
 
   it('keeps the user menu with the shortcut help entry', async () => {
     mockAuthServer(makeMe());
-    const { user } = renderApp('/risorse');
-    await user.click(await screen.findByRole('button', { name: 'Menu utente' }));
-    await user.click(screen.getByRole('menuitem', { name: /Scorciatoie da tastiera/ }));
-    expect(screen.getByRole('dialog', { name: 'Scorciatoie da tastiera' })).toBeInTheDocument();
+    const { user } = renderApp('/resources');
+    await user.click(await screen.findByRole('button', { name: 'User menu' }));
+    await user.click(screen.getByRole('menuitem', { name: /Keyboard shortcuts/ }));
+    expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument();
   });
 });
 
 describe('shell shortcuts', () => {
   it('g then a letter goes to the section, filtered by permission', async () => {
     mockAuthServer(makeMe({ permissions: ['sessions.use', 'documents.read_shared'] }));
-    const { user, router } = renderApp('/sessioni');
-    await screen.findByRole('navigation', { name: 'Navigazione principale' });
+    const { user, router } = renderApp('/sessions');
+    await screen.findByRole('navigation', { name: 'Main navigation' });
     await user.keyboard('gr');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/risorse'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/resources'));
     await user.keyboard('gx');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/stato'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/status'));
     // No users.manage: "g t" does nothing.
     await user.keyboard('gt');
-    expect(router.state.location.pathname).toBe('/stato');
+    expect(router.state.location.pathname).toBe('/status');
   });
 
   it('n opens a new session, but not while typing', async () => {
     mockAuthServer(makeMe());
-    const { user, router } = renderApp('/stato');
-    await screen.findByRole('navigation', { name: 'Navigazione principale' });
+    const { user, router } = renderApp('/status');
+    await screen.findByRole('navigation', { name: 'Main navigation' });
     await user.keyboard('n');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/sessioni/nuova'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/sessions/new'));
   });
 
   it('? lists the shortcuts of the shell, grouped', async () => {
     mockAuthServer(makeMe());
-    const { user } = renderApp('/stato');
-    await screen.findByRole('navigation', { name: 'Navigazione principale' });
+    const { user } = renderApp('/status');
+    await screen.findByRole('navigation', { name: 'Main navigation' });
     await user.keyboard('?');
-    const dialog = screen.getByRole('dialog', { name: 'Scorciatoie da tastiera' });
-    expect(within(dialog).getByRole('region', { name: 'Navigazione' })).toHaveTextContent(
-      'Vai a Sessioni',
+    const dialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    expect(within(dialog).getByRole('region', { name: 'Navigation' })).toHaveTextContent(
+      'Go to Sessions',
     );
-    expect(within(dialog).getByRole('region', { name: 'Generale' })).toHaveTextContent(
-      'Nuova sessione',
+    expect(within(dialog).getByRole('region', { name: 'General' })).toHaveTextContent(
+      'New session',
     );
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -88,21 +88,21 @@ describe('shell shortcuts', () => {
 describe('command palette in the shell', () => {
   it('opens with Ctrl+K and from the sidebar button, with navigation and "Nuova sessione"', async () => {
     mockAuthServer(makeMe({ permissions: ['sessions.use', 'documents.read_shared'] }));
-    const { user, router } = renderApp('/stato');
-    await user.click(await screen.findByRole('button', { name: /Comandi/ }));
-    const dialog = screen.getByRole('dialog', { name: 'Comandi' });
+    const { user, router } = renderApp('/status');
+    await user.click(await screen.findByRole('button', { name: /Commands/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Commands' });
     const names = within(dialog)
       .getAllByRole('option')
       .map((o) => o.textContent);
-    expect(names.some((n) => n?.startsWith('Nuova sessione'))).toBe(true);
-    expect(names.some((n) => n?.startsWith('Risorse'))).toBe(true);
+    expect(names.some((n) => n?.startsWith('New session'))).toBe(true);
+    expect(names.some((n) => n?.startsWith('Resources'))).toBe(true);
     // Team is not allowed for this role.
     expect(names.some((n) => n?.startsWith('Team'))).toBe(false);
     await user.keyboard('{Escape}');
     await user.keyboard('{Control>}k{/Control}');
-    await user.type(screen.getByRole('combobox', { name: /Cerca un comando/ }), 'risorse');
+    await user.type(screen.getByRole('combobox', { name: /Search for a command/ }), 'resources');
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(router.state.location.pathname).toBe('/risorse'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/resources'));
   });
 });
 
@@ -111,7 +111,7 @@ describe('sidebar slot', () => {
     return (
       <>
         <h1>Pagina</h1>
-        <SidebarSlot label="Sessioni recenti">
+        <SidebarSlot label="Recent sessions">
           <SidebarSlotList>
             <li>
               <SidebarSlotLink to="/x">Triage beacon</SidebarSlotLink>
@@ -142,7 +142,7 @@ describe('sidebar slot', () => {
         <RouterProvider router={router} />
       </AppProviders>,
     );
-    const section = await screen.findByRole('region', { name: 'Sessioni recenti' });
+    const section = await screen.findByRole('region', { name: 'Recent sessions' });
     expect(within(section).getByRole('link', { name: 'Triage beacon' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -150,7 +150,7 @@ describe('sidebar slot', () => {
     expect(section.closest('aside')).not.toBeNull();
     await router.navigate('/y');
     await waitFor(() =>
-      expect(screen.queryByRole('region', { name: 'Sessioni recenti' })).toBeNull(),
+      expect(screen.queryByRole('region', { name: 'Recent sessions' })).toBeNull(),
     );
   });
 
@@ -188,8 +188,8 @@ describe('drawer under 900 px', () => {
     mockAuthServer(makeMe());
     statusOk();
     const user = userEvent.setup();
-    renderApp('/stato');
-    const open = await screen.findByRole('button', { name: 'Apri il menu' });
+    renderApp('/status');
+    const open = await screen.findByRole('button', { name: 'Open menu' });
     expect(open).toHaveAttribute('aria-expanded', 'false');
     // Closed drawer: its links cannot be reached.
     expect(document.querySelector('aside')).toHaveAttribute('inert');
@@ -197,7 +197,7 @@ describe('drawer under 900 px', () => {
     expect(open).toHaveAttribute('aria-expanded', 'true');
     expect(document.querySelector('aside')).not.toHaveAttribute('inert');
     // In the drawer the labels are always visible: no collapse button, a close button instead.
-    expect(screen.queryByRole('button', { name: 'Comprimi la barra laterale' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Collapse sidebar' })).toBeNull();
     await user.keyboard('{Escape}');
     expect(document.querySelector('aside')).toHaveAttribute('inert');
     expect(open).toHaveFocus();
@@ -208,10 +208,10 @@ describe('drawer under 900 px', () => {
     mockAuthServer(makeMe());
     statusOk();
     const user = userEvent.setup();
-    const { router } = renderApp('/stato');
-    await user.click(await screen.findByRole('button', { name: 'Apri il menu' }));
-    await user.click(screen.getByRole('link', { name: 'Risorse' }));
-    await waitFor(() => expect(router.state.location.pathname).toBe('/risorse'));
+    const { router } = renderApp('/status');
+    await user.click(await screen.findByRole('button', { name: 'Open menu' }));
+    await user.click(screen.getByRole('link', { name: 'Resources' }));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/resources'));
     expect(document.querySelector('aside')).toHaveAttribute('inert');
   });
 });

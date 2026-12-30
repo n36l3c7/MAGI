@@ -18,10 +18,10 @@ import { detailedStatus } from './testing';
 
 describe('status words and colours', () => {
   it('maps every level to a written word and one colour class', () => {
-    expect(levelWord('operational')).toBe('Operativo');
-    expect(levelWord('degraded')).toBe('Degradato');
-    expect(levelWord('down')).toBe('Fermo');
-    expect(levelWord('unknown')).toBe('Sconosciuto');
+    expect(levelWord('operational')).toBe('Operational');
+    expect(levelWord('degraded')).toBe('Degraded');
+    expect(levelWord('down')).toBe('Down');
+    expect(levelWord('unknown')).toBe('Unknown');
     expect(LEVEL_CLASS).toEqual({
       operational: 'ok',
       degraded: 'degraded',
@@ -51,19 +51,19 @@ describe('computeVerdict', () => {
   it('counts operational modules and writes the verdict', () => {
     const v = computeVerdict(makeStatus({ melchior: { status: 'degraded' } }));
     expect(v).toMatchObject({ level: 'degraded', operational: 2, total: 3 });
-    expect(v.title).toBe('Sistema degradato');
-    expect(v.count).toBe('2 su 3 operativi');
+    expect(v.title).toBe('System degraded');
+    expect(v.count).toBe('2 of 3 operational');
   });
 
   it('has no count without an answer', () => {
     const v = computeVerdict(undefined);
     expect(v.level).toBe('unknown');
     expect(v.count).toBeNull();
-    expect(v.title).toBe('Stato non disponibile');
+    expect(v.title).toBe('Status not available');
   });
 
   it('is down when a module is down', () => {
-    expect(computeVerdict(makeStatus({ casper: { status: 'down' } })).title).toBe('Sistema fermo');
+    expect(computeVerdict(makeStatus({ casper: { status: 'down' } })).title).toBe('System down');
   });
 });
 
@@ -81,14 +81,14 @@ describe('modules', () => {
     expect(buildModules(makeStatus()).every((m) => m.facts.length === 0)).toBe(true);
     const detailed = buildModules(detailedStatus());
     for (const m of detailed) expect(m.facts.length).toBeLessThanOrEqual(2);
-    expect(detailed[0]!.facts).toEqual(['Database raggiungibile', 'Migrazioni aggiornate']);
-    expect(detailed[1]!.facts).toEqual(['Embedding caricato', 'Coda 0 · errori 2']);
-    expect(detailed[2]!.facts).toEqual(['Provider 1/2 operativi', 'Locale: Fermo']);
+    expect(detailed[0]!.facts).toEqual(['Database reachable', 'Migrations up to date']);
+    expect(detailed[1]!.facts).toEqual(['Embedding loaded', 'Queue 0 · errors 2']);
+    expect(detailed[2]!.facts).toEqual(['Providers 1/2 operational', 'Locale: Down']);
   });
 
   it('is unknown, with no reason, while there is no answer', () => {
     const [casper] = buildModules(undefined);
-    expect(casper).toMatchObject({ level: 'unknown', word: 'Sconosciuto', reason: null });
+    expect(casper).toMatchObject({ level: 'unknown', word: 'Unknown', reason: null });
   });
 });
 
@@ -108,18 +108,18 @@ describe('indicators', () => {
     const labels = board.indicators.map((i) => i.label);
     expect(labels).toEqual([
       'Database',
-      'Migrazioni',
+      'Migrations',
       'Embedding',
-      'Indicizzatore',
-      'Coda',
-      'Errori',
+      'Indexer',
+      'Queue',
+      'Errors',
       'Claude',
       'Locale',
     ]);
     const byId = Object.fromEntries(board.indicators.map((i) => [i.id, i]));
     expect(byId['database']).toMatchObject({ level: 'operational', fill: 1 });
     expect(byId['errors']).toMatchObject({ level: 'degraded' });
-    expect(byId['provider-local']).toMatchObject({ level: 'down', word: 'Fermo' });
+    expect(byId['provider-local']).toMatchObject({ level: 'down', word: 'Down' });
     expect(byId['provider-local']!.fill).toBeLessThan(0.5);
   });
 
@@ -150,7 +150,7 @@ describe('board model', () => {
       query: 'success',
     });
     expect(board.failures).toEqual([
-      { id: 'balthasar', name: 'Balthasar', reason: 'Nessun provider di modelli è utilizzabile.' },
+      { id: 'balthasar', name: 'Balthasar', reason: 'No model provider is usable.' },
     ]);
   });
 

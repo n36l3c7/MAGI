@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
-import { it as strings } from '../../i18n';
+import { dictionary as strings } from '../../i18n';
 import { mockAuthServer } from '../../test/authServer';
 import { ALL_PERMISSIONS, errorBody, makeMe, page } from '../../test/fixtures';
 import { renderApp } from '../../test/render';
@@ -37,12 +37,12 @@ function open(permissions: string[], failure = false) {
 }
 
 const WITH_DELETE = [...ALL_PERMISSIONS, 'users.delete'];
-const TAB = 'Sessioni senza proprietario';
+const TAB = 'Sessions without owner';
 
 describe('ownerless sessions', () => {
   it('has no tab without users.delete', async () => {
     open(ALL_PERMISSIONS);
-    await screen.findByRole('tab', { name: 'Membri' });
+    await screen.findByRole('tab', { name: 'Members' });
     expect(screen.queryByRole('tab', { name: TAB })).toBeNull();
   });
 
@@ -51,19 +51,19 @@ describe('ownerless sessions', () => {
     await user.click(await screen.findByRole('tab', { name: TAB }));
     const cell = await screen.findByText('s-old');
     await user.pointer({ keys: '[MouseRight]', target: cell.closest('tr')! });
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Eliminare la sessione?' }));
-    await user.click(dialog.getByRole('button', { name: 'Elimina' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delete the session?' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(deleted).toEqual(['s-old']));
-    expect(await screen.findByText('Nessuna sessione senza proprietario.')).toBeInTheDocument();
+    expect(await screen.findByText('No session without an owner.')).toBeInTheDocument();
   });
 
   it('keeps the dialog of the button open on a refusal', async () => {
     const { user } = open(WITH_DELETE, true);
     await user.click(await screen.findByRole('tab', { name: TAB }));
-    await user.click(await screen.findByRole('button', { name: 'Elimina la sessione s-old' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Eliminare la sessione?' }));
-    await user.click(dialog.getByRole('button', { name: 'Elimina' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete session s-old' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delete the session?' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
     expect(await dialog.findByRole('alert')).toBeInTheDocument();
   });
 });
@@ -90,12 +90,12 @@ describe('labels of the new values', () => {
   });
 
   it.each([
-    ['expired', 'tempo di conservazione scaduto'],
-    ['access_lost', 'accesso alla sessione chiuso'],
+    ['expired', 'retention time expired'],
+    ['access_lost', 'session access closed'],
   ])('names the reason %s of removed unsent files', (reason, label) => {
     expect(detailLines({ count: 2, reason }, 'attachment.unsent_removed')).toEqual([
       { key: 'count', value: '2' },
-      { key: 'motivo', value: label },
+      { key: 'reason', value: label },
     ]);
   });
 

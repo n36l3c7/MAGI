@@ -10,7 +10,7 @@ const citations = [
 ];
 
 const open = () =>
-  renderSessions('/sessioni/s1', {
+  renderSessions('/sessions/s1', {
     backend: {
       sessions: [makeSession()],
       messages: {
@@ -40,19 +40,19 @@ describe('entities of an answer', () => {
     );
     open();
     const link = await screen.findByRole('link', { name: '10[.]0[.]0[.]1' });
-    expect(link).toHaveAttribute('href', '/entita/ip?v=10.0.0.1');
+    expect(link).toHaveAttribute('href', '/entities/ip?v=10.0.0.1');
     fireEvent.contextMenu(link);
     const menu = screen.getByRole('menu');
-    expect(within(menu).getByRole('menuitem', { name: /Apri/ })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Open/ })).toBeInTheDocument();
     expect(within(menu).getAllByRole('menuitem').length).toBeGreaterThan(2);
     expect(screen.getAllByRole('menu')).toHaveLength(1);
   });
 
   it('shows the figure of the search on the Melchior node', async () => {
-    const { backend } = renderSessions('/sessioni/s1', {
+    const { backend } = renderSessions('/sessions/s1', {
       backend: { sessions: [makeSession()] },
     });
-    await screen.findByLabelText('La tua domanda');
+    await screen.findByLabelText('Your question');
     await waitFor(() => {
       backend.emit('s1', 'answer.started', { message_id: 'a9', asker_id: 'x' });
       backend.emit('s1', 'answer.phase', {
@@ -60,7 +60,7 @@ describe('entities of an answer', () => {
         phase: 'balthasar',
         retrieved_count: 12,
       });
-      expect(screen.getByText('12 passaggi')).toBeInTheDocument();
+      expect(screen.getByText('12 passages')).toBeInTheDocument();
     });
   });
 });

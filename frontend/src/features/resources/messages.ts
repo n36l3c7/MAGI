@@ -2,7 +2,7 @@ import { ApiError, ErrorCode, isApiError } from '../../api/errors';
 import { type StringKey } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
 
-/** Backend error codes of this section and the Italian message that explains each one. */
+/** Backend error codes of this section and the interface message that explains each one. */
 export const RESOURCE_ERROR_CODES: Record<string, StringKey> = {
   document_not_found: 'resources.errors.notFound',
   folder_not_found: 'resources.errors.folderNotFound',
@@ -61,7 +61,7 @@ export const RESOURCE_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.network]: 'common.networkError',
 };
 
-/** A message in Italian for any failure; never shows the backend's English text. */
+/** A localised message for any failure; never shows the backend's English text. */
 export function resourceErrorMessage(error: unknown): string {
   return apiErrorMessage(error, {
     codes: RESOURCE_ERROR_CODES,

@@ -1,10 +1,10 @@
-import { it } from '../../i18n';
+import { dictionary } from '../../i18n';
 
-/** Actions whose `reason` detail is a code with an Italian name. */
+/** Actions whose `reason` detail is a code with a localised name. */
 const REASONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  'api_key.revoked': it.team.audit.revocationReasons,
-  'attachment.unsent_removed': it.team.audit.unsentRemovalReasons,
-  'tool_approval.revoked': it.team.audit.approvalRevocationReasons,
+  'api_key.revoked': dictionary.team.audit.revocationReasons,
+  'attachment.unsent_removed': dictionary.team.audit.unsentRemovalReasons,
+  'tool_approval.revoked': dictionary.team.audit.approvalRevocationReasons,
 };
 
 /** One line of an audit event's details: `key: value` as plain text. */
@@ -35,7 +35,7 @@ export function detailLines(
     const reasons = action !== undefined && key === 'reason' ? REASONS[action] : undefined;
     if (reasons) {
       const text = show(value);
-      return { key: it.team.audit.reasonLabel, value: reasons[text] ?? text };
+      return { key: dictionary.team.audit.reasonLabel, value: reasons[text] ?? text };
     }
     return { key, value: show(value) };
   });

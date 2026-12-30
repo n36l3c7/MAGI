@@ -70,20 +70,20 @@ function open(permissions: string[], failure?: { status: number; code: string })
     http.patch('/api/v1/providers/:id/models/:model', ({ request }) => answer(request, 200)),
     http.delete('/api/v1/providers/:id/models/:model', ({ request }) => answer(request, 204)),
   );
-  return { ...renderApp('/modelli'), calls };
+  return { ...renderApp('/models'), calls };
 }
 
 async function showModels(user: ReturnType<typeof open>['user']) {
-  await user.click(await screen.findByRole('button', { name: 'Mostra i modelli' }));
-  return within(await screen.findByRole('list', { name: 'Modelli di Claude' }));
+  await user.click(await screen.findByRole('button', { name: 'Show models' }));
+  return within(await screen.findByRole('list', { name: 'Models of Claude' }));
 }
 
 describe('manual models', () => {
   it('marks them and hides every change without providers.manage', async () => {
     const { user } = open(MEMBER);
     const list = await showModels(user);
-    expect(list.getByText('manuale')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Aggiungi modello manuale' })).toBeNull();
+    expect(list.getByText('manual')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add model manually' })).toBeNull();
     expect(list.queryByRole('button')).toBeNull();
     await user.pointer({
       keys: '[MouseRight]',
@@ -95,11 +95,11 @@ describe('manual models', () => {
   it('adds a model with its capabilities', async () => {
     const { user, calls } = open(MANAGER);
     await showModels(user);
-    await user.click(screen.getByRole('button', { name: 'Aggiungi modello manuale' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Aggiungi modello manuale' }));
-    await user.type(dialog.getByRole('textbox', { name: 'ID del modello' }), 'claude-new');
-    await chooseOption(user, dialog.getByRole('combobox', { name: /Legge le immagini/ }), 'Sì');
-    await user.click(dialog.getByRole('button', { name: 'Prova e aggiungi' }));
+    await user.click(screen.getByRole('button', { name: 'Add model manually' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add model manually' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Model ID' }), 'claude-new');
+    await chooseOption(user, dialog.getByRole('combobox', { name: /Reads images/ }), 'Yes');
+    await user.click(dialog.getByRole('button', { name: 'Test and add' }));
     await waitFor(() =>
       expect(calls).toEqual([
         {
@@ -112,33 +112,33 @@ describe('manual models', () => {
   });
 
   it.each([
-    ['invalid_model', 422, /non è accettabile/],
-    ['model_check_failed', 422, /non ha risposto alla prova/],
-    ['model_exists', 409, /già nell’elenco/],
-    ['budget_exceeded', 409, /budget mensile del provider è esaurito/],
-    ['provider_unavailable', 502, /non è raggiungibile/],
+    ['invalid_model', 422, /is not accepted/],
+    ['model_check_failed', 422, /did not answer the test/],
+    ['model_exists', 409, /already in the list/],
+    ['budget_exceeded', 409, /monthly budget of the provider is used up/],
+    ['provider_unavailable', 502, /is not reachable/],
   ])('says %s and keeps the dialog', async (code, status, text) => {
     const { user } = open(MANAGER, { code, status });
     await showModels(user);
-    await user.click(screen.getByRole('button', { name: 'Aggiungi modello manuale' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Aggiungi modello manuale' }));
-    await user.type(dialog.getByRole('textbox', { name: 'ID del modello' }), 'x');
-    await user.click(dialog.getByRole('button', { name: 'Prova e aggiungi' }));
+    await user.click(screen.getByRole('button', { name: 'Add model manually' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add model manually' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Model ID' }), 'x');
+    await user.click(dialog.getByRole('button', { name: 'Test and add' }));
     expect(await dialog.findByRole('alert')).toHaveTextContent(text);
   });
 
   it('clears an override with null from the row menu', async () => {
     const { user, calls } = open(MANAGER);
     const list = await showModels(user);
-    await user.click(list.getByRole('button', { name: 'Azioni sul modello claude-manual' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Modifica' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Modifica modello' }));
+    await user.click(list.getByRole('button', { name: 'Actions for model claude-manual' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Edit model' }));
     await chooseOption(
       user,
-      dialog.getByRole('combobox', { name: 'Ragionamento esteso' }),
-      'Automatico',
+      dialog.getByRole('combobox', { name: 'Extended reasoning' }),
+      'Automatic',
     );
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(calls).toEqual([
         {
@@ -157,25 +157,25 @@ describe('manual models', () => {
       keys: '[MouseRight]',
       target: list.getByText('claude-a').closest('li')!,
     });
-    expect(screen.queryByRole('menuitem', { name: 'Elimina' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull();
     await user.keyboard('{Escape}');
     await user.pointer({
       keys: '[MouseRight]',
       target: list.getByText('claude-manual').closest('li')!,
     });
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Eliminare il modello?' }));
-    await user.click(dialog.getByRole('button', { name: 'Elimina' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delete the model?' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(calls[0]?.method).toBe('DELETE'));
   });
 
   it('says that a model to delete is already gone', async () => {
     const { user } = open(MANAGER, { code: 'model_not_found', status: 404 });
     const list = await showModels(user);
-    await user.click(list.getByRole('button', { name: 'Azioni sul modello claude-manual' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Eliminare il modello?' }));
-    await user.click(dialog.getByRole('button', { name: 'Elimina' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent('Il modello non esiste più.');
+    await user.click(list.getByRole('button', { name: 'Actions for model claude-manual' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delete the model?' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('The model no longer exists.');
   });
 });

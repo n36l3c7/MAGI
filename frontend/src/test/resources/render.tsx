@@ -11,7 +11,7 @@ type Backend = ReturnType<typeof mockResourcesServer>;
  * API. `setup` changes the backend state before the first request.
  */
 export function renderResources(
-  route = '/risorse',
+  route = '/resources',
   permissions: string[] = EDITOR_PERMISSIONS,
   setup?: (backend: Backend) => void,
 ) {

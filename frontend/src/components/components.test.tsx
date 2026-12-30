@@ -73,7 +73,7 @@ describe('Dialog', () => {
 
     const input = screen.getByRole('textbox', { name: 'Nome' });
     expect(input).toHaveFocus(); // first field, not the close button
-    const close = screen.getByRole('button', { name: 'Chiudi' });
+    const close = screen.getByRole('button', { name: 'Close' });
     const done = screen.getByRole('button', { name: 'Fine' });
 
     await user.tab();
@@ -245,21 +245,21 @@ describe('Toast region', () => {
         <Trigger />
       </ToastProvider>,
     );
-    const region = screen.getByRole('status', { name: 'Notifiche' });
+    const region = screen.getByRole('status', { name: 'Notifications' });
     expect(region).toHaveAttribute('aria-live', 'polite');
     await user.click(screen.getByRole('button', { name: 'Salva' }));
     expect(within(region).getByText('Salvato')).toBeInTheDocument();
-    await user.click(within(region).getByRole('button', { name: 'Chiudi la notifica' }));
+    await user.click(within(region).getByRole('button', { name: 'Dismiss notification' }));
     expect(within(region).queryByText('Salvato')).toBeNull();
   });
 });
 
 describe('status components always carry a written label', () => {
   const levels: [StatusLevel, string][] = [
-    ['operational', 'Operativo'],
-    ['degraded', 'Degradato'],
-    ['down', 'Fermo'],
-    ['unknown', 'Sconosciuto'],
+    ['operational', 'Operational'],
+    ['degraded', 'Degraded'],
+    ['down', 'Down'],
+    ['unknown', 'Unknown'],
   ];
 
   it.each(levels)('StatusLabel %s says "%s"', (status, word) => {
@@ -276,7 +276,7 @@ describe('status components always carry a written label', () => {
 
   it('keeps the status word for assistive technology when it is visually hidden', () => {
     render(<Hexagon status="down" label="Balthasar" statusWord="hidden" />);
-    expect(screen.getByText('Fermo')).toHaveClass('sr-only');
+    expect(screen.getByText('Down')).toHaveClass('sr-only');
   });
 
   it('draws a different inner shape for each state', () => {
@@ -294,13 +294,13 @@ describe('status components always carry a written label', () => {
 describe('PhaseIndicator', () => {
   it('lists the three phases in order with a written state each', () => {
     render(<PhaseIndicator states={phaseStates('at_field')} />);
-    const items = within(screen.getByRole('list', { name: 'Fasi della risposta' })).getAllByRole(
+    const items = within(screen.getByRole('list', { name: 'Answer phases' })).getAllByRole(
       'listitem',
     );
     expect(items.map((li) => li.textContent)).toEqual([
-      'Melchiorcompletata',
-      'AT Fieldin corso',
-      'Balthasarin attesa',
+      'Melchiorcompleted',
+      'AT Fieldin progress',
+      'Balthasarpending',
     ]);
   });
 
@@ -339,13 +339,13 @@ describe('small components', () => {
   it('LinkButton is a link that looks like a button', () => {
     render(
       <MemoryRouter>
-        <LinkButton to="/risorse" variant="primary">
+        <LinkButton to="/resources" variant="primary">
           Vai
         </LinkButton>
       </MemoryRouter>,
     );
     const link = screen.getByRole('link', { name: 'Vai' });
-    expect(link).toHaveAttribute('href', '/risorse');
+    expect(link).toHaveAttribute('href', '/resources');
     expect(link.className).toContain('button');
     expect(link.className).toContain('primary');
   });
@@ -394,9 +394,9 @@ describe('form controls', () => {
     render(<PasswordField label="Password" defaultValue="segreto" />);
     const input = screen.getByLabelText('Password');
     expect(input).toHaveAttribute('type', 'password');
-    await user.click(screen.getByRole('button', { name: 'Mostra la password' }));
+    await user.click(screen.getByRole('button', { name: 'Show password' }));
     expect(input).toHaveAttribute('type', 'text');
-    expect(screen.getByRole('button', { name: 'Nascondi la password' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Hide password' })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -447,7 +447,7 @@ describe('DataTable and Pagination', () => {
       'ascending',
     );
     expect(screen.getByRole('columnheader', { name: 'Id' })).not.toHaveAttribute('aria-sort');
-    await user.click(screen.getByRole('button', { name: /Ordina per Nome/ }));
+    await user.click(screen.getByRole('button', { name: /Sort by Nome/ }));
     expect(onSort).toHaveBeenCalledWith({ key: 'name', direction: 'desc' });
   });
 
@@ -468,16 +468,16 @@ describe('DataTable and Pagination', () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Pagination total={120} limit={50} offset={50} onChange={onChange} />);
-    expect(screen.getByText('51–100 di 120')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Pagina successiva' }));
+    expect(screen.getByText('51–100 of 120')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
     expect(onChange).toHaveBeenLastCalledWith(100);
-    await user.click(screen.getByRole('button', { name: 'Pagina precedente' }));
+    await user.click(screen.getByRole('button', { name: 'Previous page' }));
     expect(onChange).toHaveBeenLastCalledWith(0);
   });
 
   it('disables the edges', () => {
     render(<Pagination total={10} limit={50} offset={0} onChange={() => undefined} />);
-    expect(screen.getByRole('button', { name: 'Pagina precedente' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Pagina successiva' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Previous page' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
   });
 });

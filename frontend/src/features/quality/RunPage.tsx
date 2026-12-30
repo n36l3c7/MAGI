@@ -130,7 +130,7 @@ function Verdict({ result }: { result: EvalResult }) {
 export function RunPage() {
   const { id = '' } = useParams();
   const [params, setParams] = useSearchParams();
-  const otherId = params.get('con');
+  const otherId = params.get('compare');
   const toast = useToast();
   const run = useRun(id);
   const all = useRuns();
@@ -366,8 +366,8 @@ export function RunPage() {
             setParams(
               (current) => {
                 const next = new URLSearchParams(current);
-                if (event.target.value) next.set('con', event.target.value);
-                else next.delete('con');
+                if (event.target.value) next.set('compare', event.target.value);
+                else next.delete('compare');
                 return next;
               },
               { replace: true },

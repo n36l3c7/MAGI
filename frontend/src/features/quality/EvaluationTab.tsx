@@ -14,8 +14,8 @@ export function EvaluationTab() {
   const content = (
     <Routes>
       <Route index element={<CasesTab />} />
-      <Route path="esecuzioni" element={<RunsTab />} />
-      <Route path="esecuzioni/:id" element={<RunPage />} />
+      <Route path="runs" element={<RunsTab />} />
+      <Route path="runs/:id" element={<RunPage />} />
       <Route path="*" element={<Navigate to={evalPaths.cases} replace />} />
     </Routes>
   );

@@ -1,5 +1,8 @@
+import type { teamStrings as en } from '../en/team';
+import type { Translation } from '../types';
+
 /** Italian strings of the Team page. */
-export const teamStrings = {
+export const teamStrings: Translation<typeof en> = {
   title: 'Team',
   tabsLabel: 'Sezioni del team',
   description: 'Membri, ruoli, accesso e registro delle attività di questa istanza',
@@ -493,4 +496,4 @@ export const teamStrings = {
       'Per eliminare gli utenti il ruolo deve anche poterli gestire: aggiungi «Gestire i membri».',
     passwordPolicy: 'La password non rispetta le regole. Riprova.',
   },
-} as const;
+};

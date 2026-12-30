@@ -44,7 +44,7 @@ async function open(
   messages: Message[] = [question, answer('a1', 'Seconda risposta')],
   options: Parameters<typeof mockTurnEndpoints>[1] = {},
 ) {
-  const utils = renderSessions('/sessioni/s1', { backend: { messages: { s1: messages } } });
+  const utils = renderSessions('/sessions/s1', { backend: { messages: { s1: messages } } });
   mockTurnEndpoints(utils.backend, options);
   await screen.findByText('Seconda risposta');
   return utils;
@@ -56,7 +56,7 @@ const posted = (backend: { calls: { method: string; path: string; body: unknown 
 describe('asking the last turn again', () => {
   it('regenerates the answer', async () => {
     const { user, backend } = await open();
-    await user.click(await screen.findByRole('button', { name: 'Rigenera' }));
+    await user.click(await screen.findByRole('button', { name: 'Regenerate' }));
     await waitFor(() =>
       expect(posted(backend)[0]?.path).toBe('/sessions/s1/messages/a1/regenerate'),
     );
@@ -64,37 +64,35 @@ describe('asking the last turn again', () => {
 
   it('edits the question in place; Escape cancels', async () => {
     const { user, backend } = await open();
-    await user.click(await screen.findByRole('button', { name: 'Modifica' }));
-    const box = screen.getByRole('textbox', { name: 'Modifica la domanda' });
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const box = screen.getByRole('textbox', { name: 'Edit question' });
     expect(box).toHaveValue('Come isolo l’host?');
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('textbox', { name: 'Modifica la domanda' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Edit question' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Modifica' }));
-    const again = screen.getByRole('textbox', { name: 'Modifica la domanda' });
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const again = screen.getByRole('textbox', { name: 'Edit question' });
     await user.clear(again);
     await user.type(again, 'E il server?');
-    await user.click(screen.getByRole('button', { name: 'Invia modifica' }));
+    await user.click(screen.getByRole('button', { name: 'Send edit' }));
     await waitFor(() => expect(posted(backend)).toHaveLength(1));
     expect(posted(backend)[0]).toMatchObject({
       path: '/sessions/s1/messages/u1/edit',
       body: { content: 'E il server?' },
     });
     await waitFor(() =>
-      expect(
-        screen.queryByRole('textbox', { name: 'Modifica la domanda' }),
-      ).not.toBeInTheDocument(),
+      expect(screen.queryByRole('textbox', { name: 'Edit question' })).not.toBeInTheDocument(),
     );
   });
 
   it.each([
-    ['not_last_turn', /ultim/i],
-    ['stream_in_progress', /risposta/i],
-    ['floor_taken', /ha la parola/],
-    ['session_archived', /archiviata/i],
+    ['not_last_turn', /latest|last/i],
+    ['stream_in_progress', /answer/i],
+    ['floor_taken', /has the floor/],
+    ['session_archived', /archived/i],
   ])('explains %s', async (code, text) => {
     const { user } = await open(undefined, { refuse: { code, status: 409 } });
-    await user.click(await screen.findByRole('button', { name: 'Rigenera' }));
+    await user.click(await screen.findByRole('button', { name: 'Regenerate' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(text);
   });
 
@@ -102,12 +100,12 @@ describe('asking the last turn again', () => {
     const all = turn();
     const { user, backend } = await open([question, all[3]!], { variants: all });
     expect(await screen.findByText('2 / 2')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Risposta precedente' }));
+    await user.click(screen.getByRole('button', { name: 'Previous answer' }));
     expect(await screen.findByText('Prima risposta')).toBeInTheDocument();
     expect(screen.queryByText('Seconda risposta')).not.toBeInTheDocument();
-    expect(screen.getByText('Versione non attiva: sola lettura.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Rigenera' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Rendi attiva' }));
+    expect(screen.getByText('Inactive version: read only.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Regenerate' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Make active' }));
     await waitFor(() => expect(posted(backend)[0]?.path).toBe('/sessions/s1/messages/a0/activate'));
   });
 
@@ -116,13 +114,13 @@ describe('asking the last turn again', () => {
     const { user } = await open([question, all[3]!], { variants: all });
     await user.pointer({
       keys: '[MouseRight]',
-      target: screen.getByRole('article', { name: 'Risposta' }),
+      target: screen.getByRole('article', { name: 'Answer' }),
     });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul messaggio' });
-    for (const name of ['Versione precedente', 'Rigenera', 'Confronta con…']) {
+    const menu = await screen.findByRole('menu', { name: 'Message actions' });
+    for (const name of ['Previous version', 'Regenerate', 'Compare with…']) {
       expect(within(menu).getByRole('menuitem', { name })).toBeInTheDocument();
     }
-    await user.click(within(menu).getByRole('menuitem', { name: 'Versione precedente' }));
+    await user.click(within(menu).getByRole('menuitem', { name: 'Previous version' }));
     expect(await screen.findByText('Prima risposta')).toBeInTheDocument();
   });
 
@@ -157,24 +155,24 @@ describe('comparing two models', () => {
     const utils = await open([question, answer('a1', 'Seconda risposta')], {
       variants: [question, active, question, other],
     });
-    await utils.user.click(await screen.findByRole('button', { name: 'Confronta con…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Confronta con un altro modello' });
+    await utils.user.click(await screen.findByRole('button', { name: 'Compare with…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Compare with another model' });
     await chooseOption(
       utils.user,
-      await within(dialog).findByRole('combobox', { name: 'Modello' }),
+      await within(dialog).findByRole('combobox', { name: 'Model' }),
       'claude-test',
     );
     // The answer is told on the live channel: it has to be connected.
     await waitFor(() => expect(utils.backend.eventConnections('s1')).toBe(1));
     utils.backend.messages['s1'] = [question, active];
-    await utils.user.click(within(dialog).getByRole('button', { name: 'Confronta' }));
+    await utils.user.click(within(dialog).getByRole('button', { name: 'Compare' }));
     await screen.findByText('Risposta del secondo modello');
     return utils;
   }
 
   it('shows both side by side and keeps the chosen one', async () => {
     const { user, backend } = await compare(900);
-    const group = screen.getByRole('group', { name: 'Confronto tra risposte' });
+    const group = screen.getByRole('group', { name: 'Answer comparison' });
     expect(within(group).getByText('Seconda risposta')).toBeInTheDocument();
     expect(within(group).queryByRole('tablist')).not.toBeInTheDocument();
     expect(within(group).getAllByText('10 in · 20 out')).toHaveLength(2);
@@ -182,7 +180,7 @@ describe('comparing two models', () => {
       path: '/sessions/s1/messages/a1/compare',
       body: { provider: 'claude', model: 'claude-test' },
     });
-    await user.click(within(group).getAllByRole('button', { name: 'Tieni questa' })[1]!);
+    await user.click(within(group).getAllByRole('button', { name: 'Keep this one' })[1]!);
     await waitFor(() =>
       expect(posted(backend)[1]?.path).toBe('/sessions/s1/messages/new/activate'),
     );
@@ -190,6 +188,6 @@ describe('comparing two models', () => {
 
   it('uses tabs where the column is narrow', async () => {
     await compare(400);
-    expect(screen.getByRole('tablist', { name: 'Confronto tra risposte' })).toBeInTheDocument();
+    expect(screen.getByRole('tablist', { name: 'Answer comparison' })).toBeInTheDocument();
   });
 });

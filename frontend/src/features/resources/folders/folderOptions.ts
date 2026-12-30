@@ -1,3 +1,4 @@
+import { locale } from '../../../i18n';
 import type { Folder } from '../../../api/types';
 import { pathTo } from './folderModel';
 
@@ -10,5 +11,5 @@ export function folderOptions(all: readonly Folder[], shown: readonly Folder[] =
         .map((p) => p.name)
         .join(' / '),
     }))
-    .sort((a, b) => a.label.localeCompare(b.label, 'it'));
+    .sort((a, b) => a.label.localeCompare(b.label, locale));
 }

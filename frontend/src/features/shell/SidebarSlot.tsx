@@ -33,7 +33,7 @@ export function useSidebarSlotTarget(): (node: HTMLElement | null) => void {
 }
 
 interface SidebarSlotProps {
-  /** Heading of the list, for example "Sessioni recenti" or "Collezioni". */
+  /** Heading of the list, for example "Recent sessions" or "Collections". */
   label: string;
   /** The list itself: links with the `slotLink` look are plain `<a>`/`<Link>` in a `<ul>`. */
   children: ReactNode;
@@ -46,7 +46,7 @@ interface SidebarSlotProps {
  * mounts it while it is on screen; leaving the page removes the list. Outside the shell
  * (unit tests of a page) it renders nothing.
  *
- *   <SidebarSlot label="Sessioni recenti"><ul>{recent.map(...)}</ul></SidebarSlot>
+ *   <SidebarSlot label="Recent sessions"><ul>{recent.map(...)}</ul></SidebarSlot>
  */
 export function SidebarSlot({ label, children, hidden }: SidebarSlotProps) {
   const slot = useContext(SidebarSlotContext);

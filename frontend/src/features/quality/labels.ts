@@ -1,5 +1,5 @@
 import type { EvalRun, FeedbackReason, Grounding } from '../../api/types';
-import { t, type StringKey } from '../../i18n';
+import { locale, t, type StringKey } from '../../i18n';
 import { PERMISSIONS } from '../../api/types';
 import { paths } from '../../app/paths';
 
@@ -11,7 +11,7 @@ export const FEEDBACK_REASONS: readonly FeedbackReason[] = [
   'other',
 ];
 
-/** Written in Italian when known, as received otherwise (a newer server may add values). */
+/** Localised when known, as received otherwise (a newer server may add values). */
 function known(prefix: string, value: string, keys: readonly string[]): string {
   return keys.includes(value) ? t(`${prefix}.${value}` as StringKey) : value;
 }
@@ -38,8 +38,8 @@ export function runPhase(run: Pick<EvalRun, 'status'>): RunPhase {
 
 export const runPhaseLabel = (phase: RunPhase) => t(`quality.runs.status.${phase}`);
 
-const PERCENT = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 1 });
-const DECIMAL = new Intl.NumberFormat('it-IT', {
+const PERCENT = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
+const DECIMAL = new Intl.NumberFormat(locale, {
   minimumFractionDigits: 2,
   maximumFractionDigits: 3,
 });
@@ -65,11 +65,11 @@ export function formatDelta(key: MetricKey, delta: number): string {
   const text =
     key === 'mrr'
       ? DECIMAL.format(size)
-      : `${new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 }).format(size * 100)} pt`;
+      : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(size * 100)} pt`;
   return `${sign}${text}`;
 }
 
-const SHARE = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 1 });
+const SHARE = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 });
 
 /** A faithfulness or coverage score (0 to 1). */
 export function formatShare(value: number | null | undefined): string {
@@ -114,10 +114,10 @@ export function rerankOf(
 export const evalPaths = {
   feedback: paths.statusFeedback,
   cases: paths.statusEvaluation,
-  runs: `${paths.statusEvaluation}/esecuzioni`,
+  runs: `${paths.statusEvaluation}/runs`,
   run: (id: string, compareWith?: string) =>
-    `${paths.statusEvaluation}/esecuzioni/${encodeURIComponent(id)}${
-      compareWith ? `?con=${encodeURIComponent(compareWith)}` : ''
+    `${paths.statusEvaluation}/runs/${encodeURIComponent(id)}${
+      compareWith ? `?compare=${encodeURIComponent(compareWith)}` : ''
     }`,
 } as const;
 

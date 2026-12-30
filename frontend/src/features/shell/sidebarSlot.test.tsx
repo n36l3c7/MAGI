@@ -6,11 +6,11 @@ import { SidebarSlotLink } from './SidebarSlot';
 function current(address: string, anyQuery = false): string[] {
   const view = render(
     <MemoryRouter initialEntries={[address]}>
-      <SidebarSlotLink to="/risorse" anyQuery={anyQuery}>
+      <SidebarSlotLink to="/resources" anyQuery={anyQuery}>
         Tutti
       </SidebarSlotLink>
-      <SidebarSlotLink to="/risorse?review=overdue">Da rivedere</SidebarSlotLink>
-      <SidebarSlotLink to="/risorse?review=due">In scadenza</SidebarSlotLink>
+      <SidebarSlotLink to="/resources?review=overdue">Da rivedere</SidebarSlotLink>
+      <SidebarSlotLink to="/resources?review=due">In scadenza</SidebarSlotLink>
     </MemoryRouter>,
   );
   const names = screen
@@ -23,13 +23,13 @@ function current(address: string, anyQuery = false): string[] {
 
 describe('SidebarSlotLink: the current page', () => {
   it('follows the query string', () => {
-    expect(current('/risorse')).toEqual(['Tutti']);
-    expect(current('/risorse?review=overdue&sort=review_by')).toEqual(['Da rivedere']);
-    expect(current('/risorse?review=due')).toEqual(['In scadenza']);
-    expect(current('/risorse?c=c1')).toEqual([]);
+    expect(current('/resources')).toEqual(['Tutti']);
+    expect(current('/resources?review=overdue&sort=review_by')).toEqual(['Da rivedere']);
+    expect(current('/resources?review=due')).toEqual(['In scadenza']);
+    expect(current('/resources?c=c1')).toEqual([]);
   });
 
   it('can stand for the whole page', () => {
-    expect(current('/risorse?c=c1', true)).toEqual(['Tutti']);
+    expect(current('/resources?c=c1', true)).toEqual(['Tutti']);
   });
 });

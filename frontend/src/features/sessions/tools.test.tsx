@@ -80,7 +80,7 @@ const questionCall = (overrides: Partial<ToolCall> = {}) =>
     tlp: null,
     summary: '',
     result: null,
-    question: { question: 'È un server di prova?', options: ['Sì', 'No'] },
+    question: { question: 'È un server di prova?', options: ['Yes', 'No'] },
     ...overrides,
   });
 
@@ -136,7 +136,7 @@ const live = (): Partial<Backend> => ({ messages: { s1: [question] } });
 
 /** Starts a live answer on the open session, once the channel is connected. */
 async function startLive(backend: Backend) {
-  await screen.findByRole('region', { name: 'Messaggi' }).catch(() => undefined);
+  await screen.findByRole('region', { name: 'Messages' }).catch(() => undefined);
   await waitFor(() => expect(backend.eventConnections('s1')).toBeGreaterThan(0));
   backend.emit('s1', 'answer.started', { message_id: 'm2', asker_id: ME.id });
 }
@@ -147,50 +147,45 @@ const emit = (backend: Backend, name: string, data: Record<string, unknown>) =>
 describe('steps of a saved answer', () => {
   it('are closed once done and show arguments, TLP, summary, result and duration', async () => {
     serveSteps([makeStep([makeCall()]), makeStep([], { step: 2, text: 'Risposta finale' })]);
-    const { user } = renderSessions('/sessioni/s1', { backend: saved() });
+    const { user } = renderSessions('/sessions/s1', { backend: saved() });
 
-    const toggle = await screen.findByRole('button', { name: /Passi/ });
+    const toggle = await screen.findByRole('button', { name: /Steps/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await user.click(toggle);
 
-    const call = await screen.findByRole('article', { name: 'Cerca nella conoscenza' });
+    const call = await screen.findByRole('article', { name: 'Search the knowledge base' });
     expect(call).toHaveTextContent('"query": "phishing"');
-    expect(call).toHaveTextContent('fatto');
+    expect(call).toHaveTextContent('done');
     expect(call).toHaveTextContent('TLP:AMBER');
     expect(call).toHaveTextContent('3 passaggi trovati');
     expect(call).toHaveTextContent('2 s');
     expect(screen.getByText('Controllo la documentazione.')).toBeInTheDocument();
     // The last step without calls is the answer itself.
-    expect(screen.queryByText('Passo 2')).not.toBeInTheDocument();
+    expect(screen.queryByText('Step 2')).not.toBeInTheDocument();
 
-    await user.click(within(call).getByRole('button', { name: 'Mostra il risultato' }));
+    await user.click(within(call).getByRole('button', { name: 'Show result' }));
     expect(within(call).getByText('Testo del risultato')).toBeInTheDocument();
     expect(within(call).getByRole('button', { name: 'Runbook ransomware' })).toBeInTheDocument();
   });
 
   it('offers the same actions by right click and by button', async () => {
     serveSteps([makeStep([makeCall()])]);
-    const { user } = renderSessions('/sessioni/s1', { backend: saved() });
-    await user.click(await screen.findByRole('button', { name: /Passi/ }));
-    const call = await screen.findByRole('article', { name: 'Cerca nella conoscenza' });
+    const { user } = renderSessions('/sessions/s1', { backend: saved() });
+    await user.click(await screen.findByRole('button', { name: /Steps/ }));
+    const call = await screen.findByRole('article', { name: 'Search the knowledge base' });
 
     fireEvent.contextMenu(call);
-    const menu = screen.getByRole('menu', { name: 'Azioni sulla chiamata' });
-    for (const name of [
-      'Copia argomenti',
-      'Copia risultato',
-      'Apri documento',
-      'Mostra contesto del passo',
-    ]) {
+    const menu = screen.getByRole('menu', { name: 'Call actions' });
+    for (const name of ['Copy arguments', 'Copy result', 'Open document', 'Show step context']) {
       expect(within(menu).getByRole('menuitem', { name })).toBeInTheDocument();
     }
     await user.keyboard('{Escape}');
     await user.click(
       within(call).getByRole('button', {
-        name: 'Azioni per la chiamata «Cerca nella conoscenza»',
+        name: 'Actions for call “Search the knowledge base”',
       }),
     );
-    expect(screen.getByRole('menuitem', { name: 'Copia argomenti' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Copy arguments' })).toBeInTheDocument();
   });
 
   it('shows the context of a step', async () => {
@@ -206,12 +201,14 @@ describe('steps of a saved answer', () => {
         }),
       ),
     );
-    const { user } = renderSessions('/sessioni/s1', { backend: saved() });
-    await user.click(await screen.findByRole('button', { name: /Passi/ }));
-    fireEvent.contextMenu(await screen.findByRole('article', { name: 'Cerca nella conoscenza' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Mostra contesto del passo' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Contesto del passo 1' });
-    expect(await within(dialog).findByText('Strumenti dichiarati')).toBeInTheDocument();
+    const { user } = renderSessions('/sessions/s1', { backend: saved() });
+    await user.click(await screen.findByRole('button', { name: /Steps/ }));
+    fireEvent.contextMenu(
+      await screen.findByRole('article', { name: 'Search the knowledge base' }),
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Show step context' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Context of step 1' });
+    expect(await within(dialog).findByText('Declared tools')).toBeInTheDocument();
   });
 
   it('hides a call whose document the reader may not read', async () => {
@@ -227,16 +224,14 @@ describe('steps of a saved answer', () => {
         }),
       ]),
     ]);
-    const { user } = renderSessions('/sessioni/s1', { backend: saved() });
-    await user.click(await screen.findByRole('button', { name: /Passi/ }));
-    const call = await screen.findByRole('article', { name: 'Cerca nella conoscenza' });
-    expect(call).toHaveTextContent('Contenuto non visibile');
-    expect(
-      within(call).queryByRole('button', { name: 'Mostra il risultato' }),
-    ).not.toBeInTheDocument();
+    const { user } = renderSessions('/sessions/s1', { backend: saved() });
+    await user.click(await screen.findByRole('button', { name: /Steps/ }));
+    const call = await screen.findByRole('article', { name: 'Search the knowledge base' });
+    expect(call).toHaveTextContent('Content not visible');
+    expect(within(call).queryByRole('button', { name: 'Show result' })).not.toBeInTheDocument();
     fireEvent.contextMenu(call);
-    expect(screen.getByRole('menuitem', { name: 'Copia argomenti' })).toBeDisabled();
-    expect(screen.getByRole('menuitem', { name: 'Copia risultato' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Copy arguments' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Copy result' })).toBeDisabled();
   });
 });
 
@@ -277,20 +272,20 @@ describe('the live run', () => {
   });
 
   it('opens the steps and names the tool in use in the phase indicator', async () => {
-    const { backend } = renderSessions('/sessioni/s1', { backend: live() });
+    const { backend } = renderSessions('/sessions/s1', { backend: live() });
     await startLive(backend);
     emit(backend, 'tool_call', { call: makeCall({ status: 'running' }) });
     emit(backend, 'phase', { phase: 'tools', step: 1 });
 
-    const phases = await screen.findByRole('list', { name: 'Fasi della risposta' });
-    await waitFor(() => expect(phases).toHaveTextContent('Strumenti'));
-    expect(phases).toHaveTextContent('Cerca nella conoscenza');
-    expect(screen.getByRole('button', { name: /Passi/ })).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('article', { name: 'Cerca nella conoscenza' })).toHaveTextContent(
-      'in corso',
+    const phases = await screen.findByRole('list', { name: 'Answer phases' });
+    await waitFor(() => expect(phases).toHaveTextContent('Tools'));
+    expect(phases).toHaveTextContent('Search the knowledge base');
+    expect(screen.getByRole('button', { name: /Steps/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('article', { name: 'Search the knowledge base' })).toHaveTextContent(
+      'running',
     );
     // The stop button stays during the tool phase.
-    expect(screen.getByRole('button', { name: /Ferma|Interrompi/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Stop/ })).toBeInTheDocument();
   });
 });
 
@@ -311,14 +306,14 @@ describe('confirmation box', () => {
         );
       }),
     );
-    const view = renderSessions('/sessioni/s1', {
+    const view = renderSessions('/sessions/s1', {
       permissions: EDITOR,
       ...options,
       backend: { ...live(), ...options.backend },
     });
     await startLive(view.backend);
     emit(view.backend, 'confirmation_wanted', { call: writeCall() });
-    const box = await screen.findByRole('region', { name: 'Conferma per «Close a ticket»' });
+    const box = await screen.findByRole('region', { name: 'Confirmation for “Close a ticket”' });
     return { ...view, box, bodies };
   }
 
@@ -327,41 +322,41 @@ describe('confirmation box', () => {
     emit(view.backend, 'confirmation_wanted', {
       call: writeCall({ id: 'w2', title: 'Wipe host', tool: 'wipe', destructive: true }),
     });
-    const box = await screen.findByRole('region', { name: 'Conferma per «Wipe host»' });
-    expect(within(box).getByRole('alert')).toHaveTextContent('Azione distruttiva');
-    expect(within(box).getByRole('button', { name: /Approva una volta/ })).toBeInTheDocument();
-    expect(within(box).getByRole('button', { name: /Nega/ })).toBeInTheDocument();
-    expect(within(box).queryByRole('button', { name: /per questa sessione/ })).toBeNull();
+    const box = await screen.findByRole('region', { name: 'Confirmation for “Wipe host”' });
+    expect(within(box).getByRole('alert')).toHaveTextContent('Destructive action');
+    expect(within(box).getByRole('button', { name: /Approve once/ })).toBeInTheDocument();
+    expect(within(box).getByRole('button', { name: /Deny/ })).toBeInTheDocument();
+    expect(within(box).queryByRole('button', { name: /for this session/ })).toBeNull();
   });
 
   it('asks again, and says why, when the tool changed after the approval', async () => {
     const view = await waiting();
-    await view.user.click(within(view.box).getByRole('button', { name: /Approva una volta/ }));
+    await view.user.click(within(view.box).getByRole('button', { name: /Approve once/ }));
     await waitFor(() => expect(within(view.box).getByRole('status')).toBeInTheDocument());
     emit(view.backend, 'confirmation_decided', {
       call: writeCall({ status: 'approved', decision: 'once' }),
     });
     emit(view.backend, 'confirmation_wanted', { call: writeCall({ destructive: true }) });
-    await waitFor(() => expect(screen.getByText(/è cambiato dopo/)).toBeInTheDocument());
-    const box = screen.getByRole('region', { name: 'Conferma per «Close a ticket»' });
-    expect(within(box).getByRole('button', { name: /Approva una volta/ })).toBeEnabled();
+    await waitFor(() => expect(screen.getByText(/changed after/)).toBeInTheDocument());
+    const box = screen.getByRole('region', { name: 'Confirmation for “Close a ticket”' });
+    expect(within(box).getByRole('button', { name: /Approve once/ })).toBeEnabled();
   });
 
   it('takes the focus and shows the exact arguments', async () => {
     const { box } = await waiting();
     await waitFor(() => expect(box).toHaveFocus());
     expect(box).toHaveTextContent('"ticket": "T-1"');
-    expect(box).toHaveTextContent('durante la tua domanda');
+    expect(box).toHaveTextContent('during your question');
   });
 
   it.each([
-    ['Approva una volta', 'once', 'Approvato una volta'],
-    ['Approva per questa sessione', 'session', 'Approvato per questa sessione'],
-    ['Nega', 'deny', 'Negato'],
+    ['Approve once', 'once', 'Approved once'],
+    ['Approve for this session', 'session', 'Approved for this session'],
+    ['Deny', 'deny', 'Denied'],
   ])('sends %s and shows who decided', async (label, decision, shown) => {
     const { box, bodies, user } = await waiting();
     await user.click(within(box).getByRole('button', { name: label }));
-    expect(await within(box).findByRole('status')).toHaveTextContent(`${shown} · da Alice Rossi`);
+    expect(await within(box).findByRole('status')).toHaveTextContent(`${shown} · by Alice Rossi`);
     expect(bodies).toEqual([{ decision, arguments_hash: HASH }]);
   });
 
@@ -379,15 +374,15 @@ describe('confirmation box', () => {
   it('offers the decisions on right click', async () => {
     const { box } = await waiting();
     fireEvent.contextMenu(box);
-    const menu = screen.getByRole('menu', { name: 'Azioni sulla conferma' });
-    expect(within(menu).getByRole('menuitem', { name: 'Approva una volta' })).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: 'Copia argomenti' })).toBeInTheDocument();
+    const menu = screen.getByRole('menu', { name: 'Confirmation actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Approve once' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Copy arguments' })).toBeInTheDocument();
   });
 
   it('is disabled with an explanation without the permission', async () => {
     const { box, user, bodies } = await waiting({ permissions: READER_PERMISSIONS });
-    expect(within(box).getByRole('button', { name: 'Approva una volta' })).toBeDisabled();
-    expect(box).toHaveTextContent('Il tuo ruolo non può confermare');
+    expect(within(box).getByRole('button', { name: 'Approve once' })).toBeDisabled();
+    expect(box).toHaveTextContent('Your role cannot confirm');
     await user.click(box);
     await user.keyboard('1');
     expect(bodies).toEqual([]);
@@ -407,8 +402,8 @@ describe('confirmation box', () => {
         ],
       },
     });
-    expect(within(box).getByRole('button', { name: 'Nega' })).toBeDisabled();
-    expect(box).toHaveTextContent('Serve il livello di scrittura');
+    expect(within(box).getByRole('button', { name: 'Deny' })).toBeDisabled();
+    expect(box).toHaveTextContent('needs write level');
   });
 });
 
@@ -429,17 +424,17 @@ describe('question box', () => {
         );
       }),
     );
-    const view = renderSessions('/sessioni/s1', { backend: live() });
+    const view = renderSessions('/sessions/s1', { backend: live() });
     await startLive(view.backend);
     emit(view.backend, 'question', { call: questionCall() });
-    const box = await screen.findByRole('region', { name: 'Domanda del modello' });
+    const box = await screen.findByRole('region', { name: 'Question from the model' });
     return { ...view, box, bodies };
   }
 
   it('sends an option and shows who answered what', async () => {
     const { box, bodies, user } = await asked();
     await user.click(within(box).getByRole('button', { name: 'No' }));
-    expect(await within(box).findByRole('status')).toHaveTextContent('Risposto da Alice Rossi');
+    expect(await within(box).findByRole('status')).toHaveTextContent('Answered by Alice Rossi');
     expect(within(box).getByRole('status')).toHaveTextContent('No');
     expect(bodies).toEqual([{ option: 1 }]);
   });
@@ -447,7 +442,7 @@ describe('question box', () => {
   it('sends a free text, or an option by number', async () => {
     const { box, bodies, user } = await asked();
     await user.type(within(box).getByRole('textbox'), 'È di collaudo');
-    await user.click(within(box).getByRole('button', { name: 'Invia risposta' }));
+    await user.click(within(box).getByRole('button', { name: 'Send answer' }));
     await waitFor(() => expect(bodies).toEqual([{ text: 'È di collaudo' }]));
   });
 
@@ -455,7 +450,7 @@ describe('question box', () => {
     const { box, bodies, user } = await asked();
     await waitFor(() => expect(box).toHaveFocus());
     fireEvent.contextMenu(box);
-    expect(screen.getByRole('menuitem', { name: 'Copia domanda' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Copy question' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     box.focus();
     await user.keyboard('1');
@@ -482,17 +477,17 @@ describe('verdict, limits and tool support', () => {
         HttpResponse.json({ current: verdict, history: [verdict], withheld: false }),
       ),
     );
-    const { user } = renderSessions('/sessioni/s1', { backend: saved() });
-    const stamp = await screen.findByRole('button', { name: /Verdetto: Vero positivo/ });
-    expect(stamp).toHaveTextContent('confidenza 80% · gravità alta');
+    const { user } = renderSessions('/sessions/s1', { backend: saved() });
+    const stamp = await screen.findByRole('button', { name: /Verdict: True positive/ });
+    expect(stamp).toHaveTextContent('confidence 80% · severity high');
     fireEvent.contextMenu(stamp);
-    expect(screen.getByRole('menuitem', { name: 'Copia verdetto' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Copy verdict' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await user.click(stamp);
-    expect(
-      await screen.findByRole('dialog', { name: 'Cronologia dei verdetti' }),
-    ).toHaveTextContent('Passo 2');
-    expect(stamp).toHaveTextContent('dal modello');
+    expect(await screen.findByRole('dialog', { name: 'Verdict history' })).toHaveTextContent(
+      'Step 2',
+    );
+    expect(stamp).toHaveTextContent('by the model');
   });
 
   it('lets a writer set the verdict from the stamp', async () => {
@@ -514,31 +509,31 @@ describe('verdict, limits and tool support', () => {
         return HttpResponse.json(stands);
       }),
     );
-    const { user } = renderSessions('/sessioni/s1', { backend: saved() });
-    const stamp = await screen.findByRole('button', { name: /Verdetto: Vero positivo/ });
+    const { user } = renderSessions('/sessions/s1', { backend: saved() });
+    const stamp = await screen.findByRole('button', { name: /Verdict: True positive/ });
     fireEvent.contextMenu(stamp);
-    await user.click(screen.getByRole('menuitem', { name: 'Imposta verdetto' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Imposta verdetto' });
-    const confidence = await within(dialog).findByRole('spinbutton', { name: /Confidenza/ });
+    await user.click(screen.getByRole('menuitem', { name: 'Set verdict' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Set verdict' });
+    const confidence = await within(dialog).findByRole('spinbutton', { name: /Confidence/ });
     await user.clear(confidence);
     await user.type(confidence, '101');
-    expect(within(dialog).getByRole('button', { name: 'Salva verdetto' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Save verdict' })).toBeDisabled();
     await user.clear(confidence);
     await user.type(confidence, '90');
-    await user.click(within(dialog).getByRole('button', { name: 'Salva verdetto' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save verdict' }));
     await waitFor(() =>
       expect(bodies).toEqual([{ verdict: 'true_positive', severity: 'high', confidence: 90 }]),
     );
     expect(
-      await screen.findByRole('button', { name: /Falso positivo.*da una persona/ }),
+      await screen.findByRole('button', { name: /False positive.*by a person/ }),
     ).toBeInTheDocument();
   });
 
   it('sets a first verdict from the session menu, not for a reader', async () => {
-    const writer = renderSessions('/sessioni/s1', { backend: saved() });
-    await writer.user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-    await writer.user.click(screen.getByRole('menuitem', { name: 'Imposta verdetto' }));
-    expect(await screen.findByRole('dialog', { name: 'Imposta verdetto' })).toBeInTheDocument();
+    const writer = renderSessions('/sessions/s1', { backend: saved() });
+    await writer.user.click(await screen.findByRole('button', { name: 'More actions' }));
+    await writer.user.click(screen.getByRole('menuitem', { name: 'Set verdict' }));
+    expect(await screen.findByRole('dialog', { name: 'Set verdict' })).toBeInTheDocument();
     writer.unmount();
 
     server.use(
@@ -546,7 +541,7 @@ describe('verdict, limits and tool support', () => {
         HttpResponse.json({ current: verdict, history: [verdict], withheld: false }),
       ),
     );
-    const reader = renderSessions('/sessioni/s1', {
+    const reader = renderSessions('/sessions/s1', {
       permissions: EDITOR,
       backend: {
         ...saved(),
@@ -560,13 +555,13 @@ describe('verdict, limits and tool support', () => {
         ],
       },
     });
-    const stamp = await screen.findByRole('button', { name: /Verdetto: Vero positivo/ });
+    const stamp = await screen.findByRole('button', { name: /Verdict: True positive/ });
     fireEvent.contextMenu(stamp);
-    expect(screen.queryByRole('menuitem', { name: 'Imposta verdetto' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Set verdict' })).not.toBeInTheDocument();
     await reader.user.keyboard('{Escape}');
-    await reader.user.click(screen.getByRole('button', { name: 'Altre azioni' }));
-    expect(screen.queryByRole('menuitem', { name: 'Imposta verdetto' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Strumenti approvati' })).not.toBeInTheDocument();
+    await reader.user.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Set verdict' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Approved tools' })).not.toBeInTheDocument();
   });
 
   it('warns that a write of unknown outcome must be checked', async () => {
@@ -577,21 +572,21 @@ describe('verdict, limits and tool support', () => {
       documents: [{ id: 'd1', title: 'Runbook', tlp: 'amber', version: { id: 'ver3', number: 3 } }],
     });
     serveSteps([makeStep([call])]);
-    const { user } = renderSessions('/sessioni/s1', { backend: saved() });
-    await user.click(await screen.findByRole('button', { name: /Passi/ }));
+    const { user } = renderSessions('/sessions/s1', { backend: saved() });
+    await user.click(await screen.findByRole('button', { name: /Steps/ }));
     const article = await screen.findByRole('article', { name: 'Close a ticket' });
-    expect(article).toHaveTextContent('esito sconosciuto');
-    expect(within(article).getByRole('alert')).toHaveTextContent(/persona deve controllare/);
+    expect(article).toHaveTextContent('unknown outcome');
+    expect(within(article).getByRole('alert')).toHaveTextContent(/person must check/);
     expect(within(article).getByRole('button', { name: /Runbook · v/ })).toHaveTextContent('3');
   });
 
   it.each([
-    ['tokens', /token della risposta/],
-    ['waiting', /in attesa di una persona/],
+    ['tokens', /answer tokens/],
+    ['waiting', /waiting for a person/],
   ] as const)('explains the %s limit and offers to continue', async (limit, text) => {
-    renderSessions('/sessioni/s1', { backend: saved({ ...answer, limit_reached: limit }) });
+    renderSessions('/sessions/s1', { backend: saved({ ...answer, limit_reached: limit }) });
     expect(await screen.findByText(text)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continua' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
   });
 
   it('says which limit ended the run and continues from it', async () => {
@@ -602,17 +597,17 @@ describe('verdict, limits and tool support', () => {
         return HttpResponse.json(errorBody('nothing_to_continue'), { status: 409 });
       }),
     );
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       backend: saved({ ...answer, limit_reached: 'steps' }),
     });
-    expect(await screen.findByText('Limite raggiunto: numero di passi.')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Continua' }));
-    expect(await screen.findByText('Non c’è niente da continuare.')).toBeInTheDocument();
+    expect(await screen.findByText('Limit reached: number of steps.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByText('There is nothing to continue.')).toBeInTheDocument();
     expect(paths).toEqual(['/api/v1/sessions/s1/messages/m2/continue']);
   });
 
   it('offers no continue to a reader', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: {
         ...saved({ ...answer, limit_reached: 'time' }),
         sessions: [
@@ -625,15 +620,15 @@ describe('verdict, limits and tool support', () => {
         ],
       },
     });
-    expect(await screen.findByText('Limite raggiunto: tempo.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Continua' })).not.toBeInTheDocument();
+    expect(await screen.findByText('Limit reached: time.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
   });
 
   it('says that the model used no tools', async () => {
-    renderSessions('/sessioni/s1', {
+    renderSessions('/sessions/s1', {
       backend: saved({ ...answer, tools: 'unsupported', tool_call_count: 0 }),
     });
-    expect(await screen.findByText(/non usa strumenti/)).toBeInTheDocument();
+    expect(await screen.findByText(/does not use tools/)).toBeInTheDocument();
   });
 
   it('badges the sessions where something waits', async () => {
@@ -644,24 +639,24 @@ describe('verdict, limits and tool support', () => {
         }),
       ),
     );
-    renderSessions('/sessioni');
-    expect((await screen.findAllByText('Da confermare')).length).toBeGreaterThan(0);
+    renderSessions('/sessions');
+    expect((await screen.findAllByText('To confirm')).length).toBeGreaterThan(0);
   });
 });
 
 describe('session settings', () => {
   async function openSettings(permissions: string[], backend: Partial<Backend> = {}) {
-    const view = renderSessions('/sessioni/s1', { permissions, backend });
-    await view.user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-    await view.user.click(screen.getByRole('menuitem', { name: /Impostazioni/ }));
-    const dialog = await screen.findByRole('dialog', { name: /Impostazioni/ });
+    const view = renderSessions('/sessions/s1', { permissions, backend });
+    await view.user.click(await screen.findByRole('button', { name: 'More actions' }));
+    await view.user.click(screen.getByRole('menuitem', { name: /settings/i }));
+    const dialog = await screen.findByRole('dialog', { name: /settings/i });
     return { ...view, dialog };
   }
 
   it('switches autonomy on with the permission', async () => {
     const { dialog, user, backend } = await openSettings(EDITOR);
-    await user.click(within(dialog).getByRole('switch', { name: /^Autonomia/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Salva' }));
+    await user.click(within(dialog).getByRole('switch', { name: /^Autonomy/ }));
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(backend.calls.filter((c) => c.method === 'PATCH').map((c) => c.body)).toEqual([
         { autonomy: true },
@@ -670,7 +665,7 @@ describe('session settings', () => {
   });
 
   it('shows everyone the limits and cannot be switched on without the permission', async () => {
-    const view = renderSessions('/sessioni/s1', {
+    const view = renderSessions('/sessions/s1', {
       permissions: READER_PERMISSIONS,
       me: {
         tool_steps_manual: 3,
@@ -679,13 +674,13 @@ describe('session settings', () => {
         verdict_confidence_floor: 70,
       },
     });
-    await view.user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-    await view.user.click(screen.getByRole('menuitem', { name: /Impostazioni/ }));
-    const dialog = await screen.findByRole('dialog', { name: /Impostazioni/ });
-    const toggle = within(dialog).getByRole('switch', { name: /^Autonomia/ });
+    await view.user.click(await screen.findByRole('button', { name: 'More actions' }));
+    await view.user.click(screen.getByRole('menuitem', { name: /settings/i }));
+    const dialog = await screen.findByRole('dialog', { name: /settings/i });
+    const toggle = within(dialog).getByRole('switch', { name: /^Autonomy/ });
     expect(toggle).toBeDisabled();
-    expect(dialog).toHaveTextContent('3 senza autonomia, 8 con autonomia, 20');
-    expect(dialog).toHaveTextContent('almeno 70%');
+    expect(dialog).toHaveTextContent('3 without autonomy, 8 with autonomy, 20');
+    expect(dialog).toHaveTextContent('at least 70%');
   });
 
   it('lets a writer who may approve revoke approvals, also when not the owner', async () => {
@@ -707,7 +702,7 @@ describe('session settings', () => {
         return new HttpResponse(null, { status: 204 });
       }),
     );
-    const { user } = renderSessions('/sessioni/s1', {
+    const { user } = renderSessions('/sessions/s1', {
       permissions: EDITOR,
       backend: {
         sessions: [
@@ -720,12 +715,12 @@ describe('session settings', () => {
         ],
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Altre azioni' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Strumenti approvati' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Strumenti approvati' });
-    const revoke = await within(dialog).findByRole('button', { name: 'Revoca «Close a ticket»' });
+    await user.click(await screen.findByRole('button', { name: 'More actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Approved tools' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Approved tools' });
+    const revoke = await within(dialog).findByRole('button', { name: 'Revoke “Close a ticket”' });
     fireEvent.contextMenu(revoke.closest('li')!);
-    expect(screen.getByRole('menuitem', { name: 'Revoca' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Revoke' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     await user.click(revoke);
     await waitFor(() => expect(revoked).toBe('close_ticket'));

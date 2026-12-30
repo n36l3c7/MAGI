@@ -1,10 +1,10 @@
 import { PERMISSIONS, type PermissionOut } from '../../api/types';
 import { Checkbox } from '../../components';
-import { it, t } from '../../i18n';
+import { dictionary, t } from '../../i18n';
 import styles from './Team.module.css';
 
-const AREAS: Readonly<Record<string, string>> = it.team.roles.areas;
-const DESCRIPTIONS: Readonly<Record<string, string>> = it.team.roles.permissions;
+const AREAS: Readonly<Record<string, string>> = dictionary.team.roles.areas;
+const DESCRIPTIONS: Readonly<Record<string, string>> = dictionary.team.roles.permissions;
 
 export interface PermissionGroup {
   area: string;

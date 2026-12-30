@@ -9,7 +9,7 @@ import { sessionPath } from './links';
 /** How many sessions the palette shows. */
 const SHOWN = 8;
 
-/** Palette group "Sessioni": the server's search over the sessions list. */
+/** Palette group "Sessions": the server's search over the sessions list. */
 export function useSessionCommands() {
   const navigate = useNavigate();
   useCommandItems({

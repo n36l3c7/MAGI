@@ -45,7 +45,7 @@ export function NewSessionPage() {
   const toast = useToast();
   const collections = useCollections();
   const providers = useUsableProviders();
-  // `?q=` pre-fills the field (used by "Nuova sessione su questa entità"); nothing is sent.
+  // `?q=` pre-fills the field (used by "New session on this entity"); nothing is sent.
   const [params] = useSearchParams();
   const [text, setText] = useState(() => params.get('q') ?? '');
   const [providerId, setProviderId] = useState('');
@@ -297,7 +297,7 @@ export function NewSessionPage() {
           ) : null}
           <TemplateChooser
             selected={template?.id ?? null}
-            preselect={params.get('modello')}
+            preselect={params.get('model')}
             onSelect={chooseTemplate}
           />
 

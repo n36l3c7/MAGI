@@ -36,7 +36,7 @@ function open(permissions: string[], refused = false) {
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  return { ...renderApp('/stato/valutazione/esecuzioni'), deleted };
+  return { ...renderApp('/status/evaluation/runs'), deleted };
 }
 
 describe('deleting an evaluation run', () => {
@@ -45,16 +45,16 @@ describe('deleting an evaluation run', () => {
   it('is not offered without evaluation.manage', async () => {
     const { user } = open(READER);
     const link = await screen.findByRole('link', { name: 'Base' });
-    expect(screen.queryByRole('button', { name: 'Elimina Base' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete Base' })).toBeNull();
     await user.pointer({ keys: '[MouseRight]', target: link.closest('tr')! });
-    expect(screen.queryByRole('menuitem', { name: 'Elimina' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull();
   });
 
   it('deletes from the button after a confirmation', async () => {
     const { user, deleted } = open(MANAGER);
-    await user.click(await screen.findByRole('button', { name: 'Elimina Base' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Eliminare l’esecuzione?' }));
-    await user.click(dialog.getByRole('button', { name: 'Elimina' }));
+    await user.click(await screen.findByRole('button', { name: 'Delete Base' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delete the run?' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(deleted).toEqual(['r1']));
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Base' })).toBeNull());
   });
@@ -63,9 +63,9 @@ describe('deleting an evaluation run', () => {
     const { user } = open(MANAGER, true);
     const link = await screen.findByRole('link', { name: 'Base' });
     await user.pointer({ keys: '[MouseRight]', target: link.closest('tr')! });
-    await user.click(screen.getByRole('menuitem', { name: 'Elimina' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Eliminare l’esecuzione?' }));
-    await user.click(dialog.getByRole('button', { name: 'Elimina' }));
-    expect(await dialog.findByRole('alert')).toHaveTextContent('L’esecuzione è in corso');
+    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delete the run?' }));
+    await user.click(dialog.getByRole('button', { name: 'Delete' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('The run is in progress');
   });
 });

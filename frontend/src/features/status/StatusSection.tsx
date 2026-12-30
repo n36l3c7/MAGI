@@ -15,7 +15,7 @@ export function StatusPage() {
     <Routes>
       <Route index element={<StatusBoard />} />
       <Route
-        path="riscontri"
+        path="feedback"
         element={
           <RequireRoute path={paths.statusFeedback}>
             <StatusFrame active="feedback" intro={t('quality.feedback.description')}>
@@ -25,7 +25,7 @@ export function StatusPage() {
         }
       />
       <Route
-        path="valutazione/*"
+        path="evaluation/*"
         element={
           <RequireRoute path={paths.statusEvaluation}>
             <StatusFrame active="evaluation" intro={t('quality.evaluation.description')}>
@@ -35,7 +35,7 @@ export function StatusPage() {
         }
       />
       <Route
-        path="consumi"
+        path="usage"
         element={
           <RequireRoute path={paths.statusUsage}>
             <StatusFrame active="usage" intro={t('governance.usage.description')}>
@@ -45,7 +45,7 @@ export function StatusPage() {
         }
       />
       <Route
-        path="impostazioni"
+        path="settings"
         element={
           <RequireRoute path={paths.statusSettings}>
             <StatusFrame active="settings" intro={t('governance.settings.description')}>
@@ -55,7 +55,7 @@ export function StatusPage() {
         }
       />
       <Route
-        path="strumenti"
+        path="tools"
         element={
           <RequireRoute path={paths.statusTools}>
             <StatusFrame active="tools" intro={t('tools.admin.intro')}>
@@ -65,7 +65,7 @@ export function StatusPage() {
         }
       />
       <Route
-        path="integrazioni"
+        path="integrations"
         element={
           <RequireRoute path={paths.statusIntegrations}>
             <StatusFrame active="integrations" intro={t('integrations.intro')}>

@@ -65,7 +65,7 @@ const defaults = (): NotificationPreferences => ({
   [TEAM_SHARED_PREFERENCE]: true,
 });
 
-/** `/notifiche`: every notification, with filters, pagination and one switch per kind. */
+/** `/notifications`: every notification, with filters, pagination and one switch per kind. */
 export function NotificationsPage() {
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');

@@ -50,31 +50,31 @@ function open(
     },
     ...options.backend,
   });
-  return { ...renderApp('/sessioni/s1'), backend };
+  return { ...renderApp('/sessions/s1'), backend };
 }
 
-const chips = () => screen.queryByRole('list', { name: 'Domande suggerite' });
+const chips = () => screen.queryByRole('list', { name: 'Suggested questions' });
 
 describe('summary of older turns', () => {
   it('is not shown when there is none', async () => {
     open();
     expect(await screen.findByText('Risposta.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Riassunto dei turni/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Summary of earlier turns/ })).toBeNull();
   });
 
   it('folds where the summarized turns end, as plain text with its sources', async () => {
     const { user } = open({ backend: { summaries: { s1: summary } } });
     const toggle = await screen.findByRole('button', {
-      name: 'Riassunto dei turni precedenti · 3 turni',
+      name: 'Summary of earlier turns · 3 turns',
     });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await user.pointer({ keys: '[MouseRight]', target: toggle });
-    await user.click(await screen.findByRole('menuitem', { name: 'Mostra il riassunto' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show summary' }));
     expect(screen.getByText('Si parlava di <i>phishing</i>.')).toBeVisible();
-    expect(screen.getByText(/Scritto dal modello claude-test/)).toBeInTheDocument();
+    expect(screen.getByText(/Written by model claude-test/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Runbook ransomware/ })).toHaveAttribute(
       'href',
-      '/risorse/documenti/d1',
+      '/resources/documents/d1',
     );
   });
 
@@ -98,8 +98,8 @@ describe('summary of older turns', () => {
         },
       },
     });
-    await user.click(await screen.findByRole('button', { name: 'Contesto' }));
-    const dialog = within(await screen.findByRole('dialog', { name: 'Contesto della risposta' }));
+    await user.click(await screen.findByRole('button', { name: 'Context' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Answer context' }));
     expect(await dialog.findByText('77')).toBeInTheDocument();
     expect(dialog.getByText('Si parlava di <i>phishing</i>.')).toBeInTheDocument();
   });
@@ -114,9 +114,7 @@ describe('suggested questions', () => {
       keys: '[MouseRight]',
       target: screen.getByRole('button', { name: 'Chi avvisare?' }),
     });
-    await user.click(
-      await screen.findByRole('menuitem', { name: 'Metti nel campo della domanda' }),
-    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Put in the question field' }));
     expect(screen.getByRole('textbox')).toHaveValue('E poi?\nChi avvisare?');
     expect(backend.calls.some((c) => c.method === 'POST' && c.path.endsWith('/messages'))).toBe(
       false,
@@ -145,10 +143,8 @@ describe('suggested questions', () => {
   it('can be switched off for the session from its options', async () => {
     const { user, backend } = open();
     await screen.findByRole('button', { name: 'E poi?' });
-    await user.click(screen.getByRole('button', { name: 'Altre azioni' }));
-    await user.click(
-      await screen.findByRole('menuitem', { name: 'Disattiva le domande suggerite' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Turn off suggested questions' }));
     await waitFor(() => expect(chips()).toBeNull());
     expect(backend.calls.find((c) => c.method === 'PATCH')?.body).toEqual({
       suggestions_enabled: false,

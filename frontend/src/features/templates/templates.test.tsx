@@ -49,15 +49,15 @@ function serveTemplates() {
 describe('session templates', () => {
   it('lists templates with the same actions on buttons and context menu', async () => {
     serveTemplates();
-    const { user } = renderSessions('/sessioni/modelli', { backend: backend() });
+    const { user } = renderSessions('/sessions/templates', { backend: backend() });
     const heading = await screen.findByRole('heading', { name: 'Triage' });
     await user.pointer({ keys: '[MouseRight]', target: heading });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul modello' });
+    const menu = await screen.findByRole('menu', { name: 'Template actions' });
     expect(
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['Usa', 'Modifica', 'Archivia']);
+    ).toEqual(['Use', 'Edit', 'Archive']);
   });
 
   it('shows the text the server stored, not what was typed', async () => {
@@ -72,25 +72,25 @@ describe('session templates', () => {
         return HttpResponse.json(stored);
       }),
     );
-    const { user } = renderSessions('/sessioni/modelli', { backend: backend() });
-    await user.click(await screen.findByRole('button', { name: 'Modifica' }));
+    const { user } = renderSessions('/sessions/templates', { backend: backend() });
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = within(await screen.findByRole('dialog'));
-    await user.type(dialog.getByRole('textbox', { name: 'Nome' }), '\u200Bpulito');
-    await user.click(dialog.getByRole('button', { name: 'Salva' }));
+    await user.type(dialog.getByRole('textbox', { name: 'Name' }), '\u200Bpulito');
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('heading', { name: 'Triage pulito' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Modifica' }));
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect(
-      within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Nome' }),
+      within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Name' }),
     ).toHaveValue('Triage pulito');
   });
 
   it('offers the same actions by right click on a card of a new session', async () => {
     serveTemplates();
-    const { user } = renderSessions('/sessioni/nuova', { backend: backend() });
+    const { user } = renderSessions('/sessions/new', { backend: backend() });
     const card = await screen.findByRole('button', { name: /Primo esame/ });
     await user.pointer({ keys: '[MouseRight]', target: card });
-    const menu = await screen.findByRole('menu', { name: 'Azioni sul modello' });
-    expect(within(menu).getByRole('menuitem', { name: 'Usa' })).toBeInTheDocument();
+    const menu = await screen.findByRole('menu', { name: 'Template actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Use' })).toBeInTheDocument();
   });
 
   it('creates from a template, says what was dropped and does not send the question', async () => {
@@ -101,7 +101,7 @@ describe('session templates', () => {
       title: 'Triage',
       instructions: 'Rispondi per punti',
     });
-    const { user } = renderSessions('/sessioni/nuova?modello=t1', { backend: backend() });
+    const { user } = renderSessions('/sessions/new?model=t1', { backend: backend() });
     server.use(
       http.post('/api/v1/sessions', async ({ request }) => {
         sent.push(await request.json());
@@ -129,13 +129,13 @@ describe('session templates', () => {
         return new HttpResponse(null, { status: 500 });
       }),
     );
-    const create = await screen.findByRole('button', { name: 'Crea la sessione dal modello' });
+    const create = await screen.findByRole('button', { name: 'Create session from template' });
     await waitFor(() => expect(create).toBeEnabled());
     await user.click(create);
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(await screen.findByText('Collezioni non più disponibili: 2.')).toBeInTheDocument();
+    expect(await screen.findByText('Collections no longer available: 2.')).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByRole('textbox', { name: /domanda|messaggio/i })).toHaveValue(
+      expect(screen.getByRole('textbox', { name: /question|message/i })).toHaveValue(
         'Che cosa è successo?',
       ),
     );
@@ -143,7 +143,7 @@ describe('session templates', () => {
       { title: 'Triage', provider: 'claude', model: 'claude-test', template_id: 't1' },
     ]);
     await user.click(
-      screen.getByRole('button', { name: 'Mostra le istruzioni del modello di sessione' }),
+      screen.getByRole('button', { name: 'Show the session template instructions' }),
     );
     expect(
       within(await screen.findByRole('dialog')).getByText('Rispondi per punti'),

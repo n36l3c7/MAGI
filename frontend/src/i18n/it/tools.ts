@@ -1,5 +1,8 @@
+import type { toolsStrings as en } from '../en/tools';
+import type { Translation } from '../types';
+
 /** Italian strings of wave 21: tool calls, confirmations, questions, verdicts, tools admin. */
-export const toolsStrings = {
+export const toolsStrings: Translation<typeof en> = {
   names: {
     search_knowledge: 'Cerca nella conoscenza',
     read_document: 'Leggi un documento',
@@ -258,4 +261,4 @@ export const toolsStrings = {
     declaredDestructive: 'La sorgente lo dichiara distruttivo: il segno non si toglie.',
     sourceNotFound: 'La sorgente non esiste più.',
   },
-} as const;
+};
