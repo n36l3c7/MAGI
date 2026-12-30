@@ -23,6 +23,7 @@ from magi.casper.models import Message, MessageStatus, Role, User
 from magi.casper.routes import runs
 from magi.casper.routes.chat_sessions import validate_selection
 from magi.casper.schemas import Page, StrictModel, no_nul
+from magi.config import get_settings
 from magi.integrations import client, nik
 from magi.integrations.client import Certificate, ClientError
 from magi.integrations.models import (
@@ -99,9 +100,9 @@ class CatalogueStateOut(BaseModel):
 
 
 class CheckOut(BaseModel):
-    name: Literal["tls", "health", "account", "openapi"]
+    name: Literal["tls", "health", "account", "openapi", "public_url"]
     ok: bool
-    # A code when it failed.
+    # A code when it failed; with ``ok``, a warning about something to set.
     error: str | None = None
 
 
@@ -582,6 +583,9 @@ async def test_connection(ctx: Admin, db: DbSession) -> TestOut:
             checks.append(_bad("openapi", exc))
     except ClientError as exc:
         checks = [_bad("tls", exc)]
+    if not get_settings().public_url:
+        # Not a failure: all works, but playbooks get no link to their sessions.
+        checks.append(CheckOut(name="public_url", ok=True, error="public_url_not_set"))
     outcome = TestOut(
         ok=all(c.ok for c in checks),
         checks=checks,

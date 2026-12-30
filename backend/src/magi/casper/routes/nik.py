@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -169,6 +169,8 @@ class PingOut(BaseModel):
     user: PingUser
     # The account of that user in Nik, as MAGI finds it.
     nik_account: PingAccount
+    # False: ``MAGI_PUBLIC_URL`` is not set, and no link to a session is given.
+    public_url_set: bool
 
 
 @router.get("/ping")
@@ -199,6 +201,7 @@ async def ping(caller: ServiceUser, db: DbSession) -> PingOut:
             id=ctx.user.id, username=ctx.user.username, display_name=ctx.user.display_name
         ),
         nik_account=PingAccount(username=match.username, state=match.state),
+        public_url_set=bool(get_settings().public_url),
     )
 
 
@@ -267,16 +270,19 @@ class StartBody(_Request):
 class RunStartedOut(BaseModel):
     session_id: uuid.UUID
     run_id: uuid.UUID
-    session_url: str
+    # None: ``MAGI_PUBLIC_URL`` is not set.
+    session_url: str | None
     # False: a retry, which returns what the first request started.
     created: bool
     # Whether the answer goes on by itself: asked for, and allowed by the integration.
     autonomy: bool
 
 
-def _session_url(request: Request, session_id: uuid.UUID) -> str:
-    base = get_settings().public_url or str(request.base_url).rstrip("/")
-    return f"{base}{SESSION_PATH}{session_id}"
+def _session_url(session_id: uuid.UUID) -> str | None:
+    """The page of the session in the web application. None without ``MAGI_PUBLIC_URL``: the
+    address of the request is that of the API, where the web application may not be."""
+    base = get_settings().public_url
+    return f"{base}{SESSION_PATH}{session_id}" if base else None
 
 
 def _same(run: IntegrationRun, request_hash: str) -> None:
@@ -391,7 +397,7 @@ async def _checked_provider(
 
 @router.post("/sessions", status_code=status.HTTP_201_CREATED)
 async def start_session(
-    body: StartBody, caller: Playbook, request: Request, db: DbSession, clock: ClockDep
+    body: StartBody, caller: Playbook, db: DbSession, clock: ClockDep
 ) -> RunStartedOut:
     """A session of the service user about an incident, with its first question. Answers at once;
     the answer is followed with ``runs/{run_id}``."""
@@ -418,7 +424,7 @@ async def start_session(
     return RunStartedOut(
         session_id=session_id,
         run_id=answer,
-        session_url=_session_url(request, session_id),
+        session_url=_session_url(session_id),
         created=created,
         autonomy=autonomy,
     )
@@ -580,7 +586,6 @@ async def ask_question(
     session_id: uuid.UUID,
     body: QuestionBody,
     caller: Playbook,
-    request: Request,
     db: DbSession,
     clock: ClockDep,
 ) -> RunStartedOut:
@@ -634,7 +639,7 @@ async def ask_question(
     return RunStartedOut(
         session_id=session_id,
         run_id=answer,
-        session_url=_session_url(request, session_id),
+        session_url=_session_url(session_id),
         created=created,
         autonomy=autonomy,
     )
@@ -656,7 +661,7 @@ class PendingOut(BaseModel):
 class RunOut(BaseModel):
     run_id: uuid.UUID
     session_id: uuid.UUID
-    session_url: str
+    session_url: str | None
     # ``waiting``: for one of ``pending``; it goes on by itself after that.
     status: Literal["running", "waiting", "done", "failed", "stopped"]
     # Markdown, once the run is done. None also when the service user may not read it.
@@ -709,17 +714,17 @@ async def _own_run(
     return row[0], row[1]
 
 
-async def _run_out(db: AsyncSession, caller: Caller, request: Request, run_id: uuid.UUID) -> RunOut:
+async def _run_out(db: AsyncSession, caller: Caller, run_id: uuid.UUID) -> RunOut:
     """What the service user may read of a run a playbook started, with the TLP the incident has
     now: Nik is asked with no transaction open, and the run is read after it."""
     _, chat = await _own_run(db, caller, run_id)
     await db.commit()
     of_incident = await nik.tlp_of_session(chat.id) or results.STRICTEST
-    return await _run_state(db, caller, request, run_id, of_incident)
+    return await _run_state(db, caller, run_id, of_incident)
 
 
 async def _run_state(
-    db: AsyncSession, caller: Caller, request: Request, run_id: uuid.UUID, of_incident: str
+    db: AsyncSession, caller: Caller, run_id: uuid.UUID, of_incident: str
 ) -> RunOut:
     ctx = caller.ctx
     message, chat = await _own_run(db, caller, run_id)
@@ -734,7 +739,7 @@ async def _run_state(
     out = RunOut(
         run_id=message.id,
         session_id=chat.id,
-        session_url=_session_url(request, chat.id),
+        session_url=_session_url(chat.id),
         status=_ENDED.get(message.status, "running"),
         started_at=message.created_at,
         completed_at=message.completed_at,
@@ -785,18 +790,18 @@ async def _run_state(
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: uuid.UUID, caller: Playbook, request: Request, db: DbSession) -> RunOut:
+async def get_run(run_id: uuid.UUID, caller: Playbook, db: DbSession) -> RunOut:
     """How a run goes, to be asked again until ``status`` is ``done``, ``failed`` or
     ``stopped``."""
-    return await _run_out(db, caller, request, run_id)
+    return await _run_out(db, caller, run_id)
 
 
 @router.post("/runs/{run_id}/stop")
-async def stop_run(run_id: uuid.UUID, caller: Playbook, request: Request, db: DbSession) -> RunOut:
+async def stop_run(run_id: uuid.UUID, caller: Playbook, db: DbSession) -> RunOut:
     """Stop a run. One that ended stays as it is."""
     message, chat = await _own_run(db, caller, run_id)
     if message.status != MessageStatus.STREAMING.value:
-        return await _run_out(db, caller, request, run_id)
+        return await _run_out(db, caller, run_id)
     await hold_account(db, caller.ctx)
     audit.record(
         db,
@@ -810,7 +815,7 @@ async def stop_run(run_id: uuid.UUID, caller: Playbook, request: Request, db: Db
     )
     await db.commit()
     await live.stop_answer(run_id)
-    return await _run_out(db, caller, request, run_id)
+    return await _run_out(db, caller, run_id)
 
 
 class AnswerBody(runs.ReplyBody):
@@ -822,12 +827,12 @@ class AnswerBody(runs.ReplyBody):
 
 @router.post("/runs/{run_id}/answer")
 async def answer_run(
-    run_id: uuid.UUID, body: AnswerBody, caller: Playbook, request: Request, db: DbSession
+    run_id: uuid.UUID, body: AnswerBody, caller: Playbook, db: DbSession
 ) -> RunOut:
     """Reply to a question of the model: recorded as the reply of a playbook, not of a person, and
     untrusted but for the choice of an option. A confirmation is never given here."""
     # Only to find the question: nothing of it is told, so Nik is not asked for the TLP.
-    out = await _run_state(db, caller, request, run_id, results.STRICTEST)
+    out = await _run_state(db, caller, run_id, results.STRICTEST)
     asked = [p.call_id for p in out.pending if p.kind == "answer"]
     if body.call_id is not None:
         asked = [c for c in asked if c == body.call_id]
@@ -837,4 +842,4 @@ async def answer_run(
         )
     reply = runs.ReplyBody(option=body.option, text=body.text)
     await runs.record_reply(db, caller.ctx, out.session_id, asked[0], reply, by_playbook=True)
-    return await _run_out(db, caller, request, run_id)
+    return await _run_out(db, caller, run_id)

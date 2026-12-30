@@ -1016,7 +1016,10 @@ administrator) and an API key for it.
    certificate, look at it first (probe), compare its SHA-256 fingerprint with the one on the
    server of Nik, and accept it: from then on only that certificate is trusted, and a renewed one
    has to be accepted again. There is no way to connect without a check.
-2. Choose the TLP of the data of Nik (default AMBER), test, and refresh the operations.
+2. Choose the TLP of the data of Nik (default AMBER), test, and refresh the operations. The
+   model is offered the tools of Nik only when that TLP admits the provider of the session: an
+   integration at AMBER with a cloud provider offers none, if the TLP policy keeps AMBER off the
+   cloud.
 3. Switch on the operations the model may use: all are off at first. All the ones that read can
    be switched on together; those that write are switched on one by one. Sign-in, keys, tokens,
    users, roles, policies, settings, backups, webhooks, metrics and the connector instances of the
@@ -1028,14 +1031,41 @@ administrator) and an API key for it.
    confirmation, and once switched on the model sees them from the start: asked about an alert
    that is not an incident of Nik, it looks for it in those systems. What they return is data of
    the TLP of the integration, like everything else read from Nik.
-4. For playbooks: choose a service user, a MAGI account made for this. It needs `sessions.use`,
-   `documents.read_shared`, `api_keys.use`, `integrations.nik.use`, `integrations.nik.write` and
-   `integrations.nik.sessions`; MAGI warns about anything more, and the runs of playbooks never
-   use it. Whether these runs may go on by themselves is a setting of the integration (on by
-   default), not a permission of that user.
-   Create an API key of that user with the single scope `integrations.nik.sessions` and give it
-   to the connector of Nik. Set `MAGI_PUBLIC_URL`, and raise `MAGI_CHAT_MAX_STREAMS_PER_USER`
-   (default 3) if more playbooks than that run at once: a run that waits for a person counts.
+4. For playbooks: a service user, a MAGI account made for this. No built-in role fits it
+   (`reader` and `editor` lack permissions it needs, `admin` holds far too much), so make one:
+
+   1. With `roles.manage`, create a role (in the web application, or `POST /api/v1/roles`) with:
+
+      | Permission | What for |
+      |---|---|
+      | `integrations.nik.sessions` | The playbook routes. |
+      | `sessions.use` | The sessions they start. |
+      | `api_keys.use` | Creating its API key; the key stops working without it. |
+      | `integrations.nik.use` | The tools of Nik. |
+      | `integrations.nik.write` | Only if its answers may propose changes in Nik, each confirmed by a person. |
+      | `documents.read_shared` | Only if its answers may use the shared documents. |
+
+      MAGI lists any of these that are missing, the optional ones too, and warns about anything
+      more, which the runs of playbooks never use. `sessions.autonomy` is not needed, also to
+      work unattended: whether these runs go on by themselves is a setting of the integration
+      (on by default).
+   2. With `users.manage`, create the user with that role. Its password is temporary, and no
+      API key can be created before it is changed (`403 password_change_required`). Nobody can
+      create the key in its place, and no command or route makes a user without that step:
+      sign in once as that user, change the password (and set up MFA, if it is required).
+   3. Still signed in as that user, create an API key with the single scope
+      `integrations.nik.sessions` and give it to the connector of Nik. The key expires (see
+      "Personal API keys"), and a later password change or reset revokes it.
+   4. Set it as the service user of the integration (`service_user_id` in
+      `PATCH /api/v1/integrations/nik`), and set the default provider and model there
+      (`default_provider`, `default_model`): without them each start has to name them, or gets
+      `422 model_required`.
+
+   A start about an incident whose TLP does not admit the provider is refused with
+   `409 provider_not_allowed`, as it should be. Set `MAGI_PUBLIC_URL`: without it no link to a
+   session is given (`session_url` is null, and the test of the integration warns). Raise
+   `MAGI_CHAT_MAX_STREAMS_PER_USER` (default 3) if more playbooks than that run at once: a run
+   that waits for a person counts.
 
 What to know:
 
@@ -1744,7 +1774,8 @@ it up nothing changes and nothing is sent anywhere. See "Nik integration".
   `integrations.nik.sessions` and `integrations.nik.sessions.follow` are new. Every role that
   holds `users.manage` gets all five, the default `editor` gets `integrations.nik.use`, the
   default `reader` none. Other custom roles do not get them: add them where needed.
-- **Setting.** `MAGI_PUBLIC_URL` is the address in the links given to Nik.
+- **Setting.** `MAGI_PUBLIC_URL` is the address in the links given to Nik; without it none is
+  given.
 - **Notifications.** Members of a session a playbook started are told when it waits for a
   confirmation or an answer, and when it ends.
 - **Secret key.** `rotate-secret-key` encrypts the API key of Nik again too.

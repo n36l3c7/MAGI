@@ -140,9 +140,11 @@ async def test_a_playbook_starts_a_session_and_reads_its_answer(scene: Scene) ->
     ]
     started = await scene.start()
     assert started["created"] is True and started["autonomy"] is True
-    assert started["session_url"] == f"http://test/sessions/{started['session_id']}"
+    # No ``MAGI_PUBLIC_URL``: no link rather than one to the address of the API.
+    assert started["session_url"] is None
     done = await scene.until(started["run_id"], "done", "failed")
     assert done["status"] == "done", done
+    assert done["session_url"] is None
     assert done["answer"] == "It is **real**."
     assert (done["verdict"], done["verdict_confidence"], done["severity"]) == (
         *("true_positive", 90),
@@ -244,6 +246,20 @@ async def test_a_start_that_failed_half_way_goes_on_with_the_retry(
     assert started["created"] is True
     count = await scene.db.execute(text("SELECT count(*) FROM sessions"))
     assert count.scalar_one() == 1
+
+
+async def test_links_to_sessions_need_the_public_address(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene.fake.script = lambda _: "ok"
+    assert (await ok(await scene.key.get(f"{NIK}/ping")))["public_url_set"] is False
+    monkeypatch.setattr(get_settings(), "public_url", "https://magi.example.org")
+    assert (await ok(await scene.key.get(f"{NIK}/ping")))["public_url_set"] is True
+    started = await scene.start()
+    url = f"https://magi.example.org/sessions/{started['session_id']}"
+    assert started["session_url"] == url
+    done = await scene.until(started["run_id"], "done", "failed")
+    assert done["session_url"] == url
 
 
 # --- who is let in ---------------------------------------------------------------------

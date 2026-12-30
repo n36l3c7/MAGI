@@ -568,7 +568,13 @@ function TestResult({ result }: { result: ConnectionTest }) {
         {result.checks.map((check) => (
           <li key={check.name}>
             {t(`integrations.test.checks.${check.name}`)}:{' '}
-            {t(check.ok ? 'integrations.test.passed' : 'integrations.test.failedCheck')}
+            {t(
+              !check.ok
+                ? 'integrations.test.failedCheck'
+                : check.error
+                  ? 'integrations.test.warning'
+                  : 'integrations.test.passed',
+            )}
             {check.error ? ` · ${nikCodeText(check.error)}` : ''}
           </li>
         ))}
