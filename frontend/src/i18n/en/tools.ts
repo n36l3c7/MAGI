@@ -118,6 +118,8 @@ export const toolsStrings = {
     openRows: 'Open in the Nik tab',
     openRowsFor: 'Open the rows of “{name}” in the Nik tab',
     command: 'Command',
+    copyCommand: 'Copy command',
+    copyCommandFor: 'Copy the command of “{name}”',
     table: 'Result of “{name}”',
     shown: 'Showing {shown} of {total} rows',
     copyCsv: 'Copy as CSV',

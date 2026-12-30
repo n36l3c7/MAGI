@@ -117,6 +117,64 @@ describe('the Nik tab', () => {
     expect(pair.parentElement!.querySelector('a, strong')).toBeNull();
   });
 
+  it('shows the line of a query unescaped, the other arguments under it', async () => {
+    const line = '!sentinelone-sdl-run-query query="name=\'Example\' <b>x</b>"';
+    const args = { body: { line, wait: 100 } };
+    const { user } = await openPanel(() => [makeNikCall({ arguments: args })]);
+    await openTab(user);
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+
+    const shown = await screen.findByLabelText('Command');
+    expect(shown.textContent).toBe(line);
+    expect(shown.querySelector('b')).toBeNull();
+    expect(screen.getByText('wait: 100')).toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: 'Copy the command of “Nik · Run command”' }),
+    );
+    expect(write).toHaveBeenLastCalledWith(line);
+    await user.click(
+      screen.getByRole('button', { name: 'Copy the arguments of “Nik · Run command”' }),
+    );
+    expect(write).toHaveBeenLastCalledWith(JSON.stringify(args));
+  });
+
+  it('shows flat arguments as names and values, nested ones as JSON', async () => {
+    const nested = { body: { ids: ['a'] } };
+    const { user } = await openPanel(() => [
+      makeNikCall({ arguments: { incident_id: 'inc-1', limit: 5 } }),
+      { ...NOTE, arguments: nested },
+    ]);
+    await openTab(user);
+
+    expect(await screen.findByText('incident_id: inc-1')).toBeInTheDocument();
+    expect(screen.getByText('limit: 5')).toBeInTheDocument();
+    expect(screen.getByLabelText('Arguments').textContent).toBe(JSON.stringify(nested));
+    expect(screen.queryByRole('button', { name: /Copy the command/ })).not.toBeInTheDocument();
+  });
+
+  it('shows epoch milliseconds of a time column as UTC and copies the number', async () => {
+    const view = {
+      ...TABLE,
+      columns: ['time', 'last_time', 'createTime', 'count', 'timestamp'],
+      rows: [['1798514809000', '1798514809000.5', 'soon', '1798514809000', '1798514809']],
+    };
+    const { user } = await openPanel(() => [makeNikCall({ result_view: view })]);
+    await openTab(user);
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+
+    const cells = within(await screen.findByRole('table')).getAllByRole('cell');
+    const utc = `${new Date(1798514809000).toISOString().slice(0, 19).replace('T', ' ')}Z`;
+    expect(cells.map((cell) => cell.textContent)).toEqual([
+      ...[utc, utc, 'soon', '1798514809000', '1798514809'],
+    ]);
+    expect(cells[0]).toHaveAttribute('title', '1798514809000');
+    expect(cells[3]).not.toHaveAttribute('title');
+    await user.click(
+      screen.getByRole('button', { name: 'Copy the rows of “Nik · Run command” as CSV' }),
+    );
+    expect(write).toHaveBeenCalledWith(toCsv(view.columns, view.rows));
+  });
+
   it('is there for a reader of the session of another', async () => {
     await openPanel(() => [makeNikCall()], {
       ...saved,

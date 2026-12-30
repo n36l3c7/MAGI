@@ -1,5 +1,7 @@
 .section {
   display: grid;
+  /* A wide table scrolls in its own box instead of widening the drawer. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   min-width: 0;
 }
@@ -29,6 +31,7 @@
 
 .list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
   margin: 0;
   padding: 0;
@@ -100,6 +103,17 @@
   max-height: 20rem;
   overflow: auto;
   border: 1px solid var(--color-line);
+  scrollbar-color: var(--color-control) transparent;
+  /* A shadow on each side that has more to scroll to: the covers move with the content. */
+  background:
+    linear-gradient(to right, var(--color-surface) 40%, transparent) left / 3rem 100% no-repeat
+      local,
+    linear-gradient(to left, var(--color-surface) 40%, transparent) right / 3rem 100% no-repeat
+      local,
+    linear-gradient(to right, var(--color-control), transparent) left / 0.75rem 100% no-repeat
+      scroll,
+    linear-gradient(to left, var(--color-control), transparent) right / 0.75rem 100% no-repeat
+      scroll;
 }
 
 .table {
