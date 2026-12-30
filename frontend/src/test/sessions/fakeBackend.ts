@@ -307,6 +307,9 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       return HttpResponse.json(created, { status: 201 });
     }),
     http.get(`${BASE}/session-labels`, () => HttpResponse.json([])),
+    http.get(`${BASE}/sessions/:id/nik-activity`, () =>
+      HttpResponse.json({ items: [], total: 0, limit: 200, offset: 0 }),
+    ),
     http.get(`${BASE}/sessions/:id`, ({ params }) => {
       const session = find(params['id']);
       return session ? HttpResponse.json(session) : notFound();

@@ -87,6 +87,9 @@ export function useSessionEvents(sessionId: Uuid) {
         case 'answer.question_answered':
           void queryClient.invalidateQueries({ queryKey: queryKeys.pendingCalls });
           break;
+        case 'answer.tool_result':
+          void queryClient.invalidateQueries({ queryKey: queryKeys.nikActivity(sessionId) });
+          break;
         case 'answer.verdict':
           void queryClient.invalidateQueries({ queryKey: queryKeys.verdict(sessionId) });
           break;

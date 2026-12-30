@@ -21,6 +21,7 @@ import { openInNewTab, useNikLink } from '../../integrations/links';
 import { NikCallLink, NikRequest } from '../../integrations/NikCallLink';
 import { AnswerMarkdown } from '../AnswerMarkdown';
 import { apiErrorText } from '../errors';
+import { useNikFocus } from '../nik/focus';
 import { resourceDocumentPath } from '../links';
 import { useCopy } from '../useCopy';
 import {
@@ -53,11 +54,17 @@ interface Props {
 /** Results come only from `GET .../steps`: the live steps take them from there. */
 function withResults(live: Step[], fetched: Step[] | undefined): Step[] {
   if (!fetched) return live;
-  const results = new Map(fetched.flatMap((s) => s.calls.map((c) => [c.id, c.result] as const)));
+  const results = new Map(fetched.flatMap((s) => s.calls.map((c) => [c.id, c] as const)));
   return live.map((step) => ({
     ...step,
     calls: step.calls.map((call) =>
-      call.withheld ? call : { ...call, result: results.get(call.id) ?? null },
+      call.withheld
+        ? call
+        : {
+            ...call,
+            result: results.get(call.id)?.result ?? null,
+            result_view: results.get(call.id)?.result_view ?? null,
+          },
     ),
   }));
 }
@@ -72,11 +79,15 @@ export function StepsPanel({ sessionId, messageId, callCount, live }: Props) {
   const calls = live ? live.steps.flatMap((s) => s.calls) : [];
   const count = live ? calls.length : (callCount ?? 0);
   const over = calls.filter((c) => isOver(c.status)).length;
+  // The rows of a finished call to Nik are counted in its line, so they are asked for.
+  const hasNikResult = calls.some(
+    (c) => c.tool.startsWith('nik__') && c.status === 'done' && !c.withheld,
+  );
 
   const query = useQuery({
     queryKey: queryKeys.steps(sessionId, messageId, live ? `live-${over}` : 'saved'),
     queryFn: ({ signal }) => toolsApi.steps(sessionId, messageId, { signal }),
-    enabled: live ? wantsResults : open,
+    enabled: live ? wantsResults || (open && hasNikResult) : open,
     placeholderData: (previous) => previous,
     retry: false,
   });
@@ -182,6 +193,8 @@ function CallItem({
   const decision = decisionLine(call);
   const hasResult = !call.withheld && isOver(call.status);
   const nikLink = useNikLink(call.withheld ? null : call.web_url);
+  const openNik = useNikFocus();
+  const table = !call.withheld && call.result_view?.kind === 'table' ? call.result_view : null;
 
   const copyResult = async () => {
     const result =
@@ -213,6 +226,9 @@ function CallItem({
           : t('tools.steps.openNamed', { title: document.title }),
       onSelect: () => void navigate(documentPath(document)),
     })),
+    ...(table && openNik
+      ? [{ id: 'rows', label: t('tools.nik.openRows'), onSelect: () => openNik(call.id) }]
+      : []),
     ...(nikLink
       ? [
           {
@@ -268,6 +284,23 @@ function CallItem({
             {call.summary ? <p className={styles.summary}>{call.summary}</p> : null}
           </>
         )}
+        {table ? (
+          <p className={styles.summary}>
+            {table.total === 1
+              ? t('tools.nik.rowsOne')
+              : t('tools.nik.rows', { count: table.total })}
+            {openNik ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={t('tools.nik.openRowsFor', { name })}
+                onClick={() => openNik(call.id)}
+              >
+                {t('tools.nik.openRows')}
+              </Button>
+            ) : null}
+          </p>
+        ) : null}
         {!call.withheld && call.http ? <NikRequest http={call.http} /> : null}
         {nikLink ? <NikCallLink href={nikLink} what={name} /> : null}
         {call.at_field_blocked ? (

@@ -41,6 +41,41 @@ export interface CallDocument {
   version?: { id: Uuid; number: number } | null;
 }
 
+/** A result of Nik, structured for people. Its content is untrusted: shown as text only. */
+export type ResultView =
+  | { kind: 'table'; columns: string[]; rows: string[][]; total: number; shown: number }
+  | { kind: 'record'; fields: { name: string; value: string }[] }
+  | { kind: 'text'; text: string };
+
+export type NikCategory = 'query' | 'incident' | 'search' | 'action' | 'other';
+
+/** A call to Nik, as `GET .../nik-activity` lists it. */
+export interface NikCall {
+  call_id: Uuid;
+  message_id: Uuid;
+  step: number;
+  ordinal: number;
+  time: string;
+  tool: string;
+  title: string;
+  category: NikCategory;
+  status: ToolCallStatus;
+  withheld: boolean;
+  arguments: Record<string, unknown>;
+  summary: string;
+  decision: ToolDecision | null;
+  decision_note: string | null;
+  decided_by: Person | null;
+  decided_at: string | null;
+  error: string | null;
+  at_field_blocked: boolean;
+  tlp: Tlp | null;
+  web_url: string | null;
+  operation: { method: string; path: string } | null;
+  truncated: boolean;
+  result_view: ResultView | null;
+}
+
 export interface ToolCall {
   id: Uuid;
   step: number;
@@ -60,6 +95,8 @@ export interface ToolCall {
   summary: string;
   /** Only from `GET .../steps`; live events leave it out. */
   result?: string | null;
+  /** Like `result`: only from `GET .../steps`, and only for some calls of Nik. */
+  result_view?: ResultView | null;
   truncated: boolean;
   error: string | null;
   /** The screen of the other system behind the call, on its configured address. */
@@ -216,6 +253,12 @@ export const toolsApi = {
     api.get<AnswerSteps>(
       `${session(sessionId)}/messages/${messageId}/steps`,
       undefined,
+      withSignal(o),
+    ),
+  nikActivity: (sessionId: Uuid, params: { limit: number; offset: number }, o?: Signal) =>
+    api.get<{ items: NikCall[]; total: number }>(
+      `${session(sessionId)}/nik-activity`,
+      params,
       withSignal(o),
     ),
   stepContext: (sessionId: Uuid, messageId: Uuid, step: number, o?: Signal) =>

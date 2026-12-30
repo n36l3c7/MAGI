@@ -1099,7 +1099,7 @@ async def _empty_documents(db: AsyncSession, ids: set[uuid.UUID], now: datetime)
     await db.execute(
         update(ToolCallRecord)
         .where(ToolCallRecord.id.in_(behind))
-        .values(result_text="", summary="")
+        .values(result_text="", summary="", result_view=None)
     )
 
 
