@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { titleMayTakeFocus } from './pageFocus';
 import styles from './PageHeader.module.css';
 
 interface PageHeaderProps {
@@ -18,7 +19,8 @@ export function PageHeader({ title, description, actions, mono }: PageHeaderProp
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     // A page that finishes loading under an open dialog must not pull focus out of it.
-    if (!document.activeElement?.closest('[role="dialog"]')) {
+    // Nor a page that appears after the person has started using what is on screen.
+    if (titleMayTakeFocus() && !document.activeElement?.closest('[role="dialog"]')) {
       ref.current?.focus({ preventScroll: true });
     }
     document.title = `${title} · MAGI`;
