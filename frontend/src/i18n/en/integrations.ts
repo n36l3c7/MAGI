@@ -125,6 +125,7 @@ export const integrationsStrings = {
     refreshed: 'Catalogue updated: {operations} operations.',
     added: 'Added ({count})',
     removed: 'Removed ({count})',
+    renamed: '{count} renamed, settings kept',
     changed: 'Changed ({count}): approvals and “safe” marks must be given again',
     reviewList: 'Off, to recheck ({count})',
     noDifference: 'No difference.',

@@ -629,6 +629,17 @@ class NamesOut(BaseModel):
     names: list[str]
 
 
+class RenameOut(BaseModel):
+    before: str = Field(alias="from")
+    after: str = Field(alias="to")
+
+
+class RenamesOut(BaseModel):
+    count: int
+    # The first 50.
+    names: list[RenameOut]
+
+
 class RefreshOut(BaseModel):
     operations: int
     added: NamesOut
@@ -637,6 +648,8 @@ class RefreshOut(BaseModel):
     changed: NamesOut
     # Of those, the ones that were on: they are off until somebody switches them on again.
     needs_review: NamesOut
+    # Another name, the same method and path: the settings followed. Not in added nor removed.
+    renamed: RenamesOut
 
 
 @router.post("/refresh")

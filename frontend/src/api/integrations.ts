@@ -91,6 +91,8 @@ export interface RefreshResult {
   changed: NameList;
   /** Of those changed, the ones that were on: switched off until looked at. */
   needs_review: NameList;
+  /** Another name, same method and path: the settings followed. */
+  renamed: { count: number; names: { from: string; to: string }[] };
 }
 
 export type OperationKind = 'read' | 'write';

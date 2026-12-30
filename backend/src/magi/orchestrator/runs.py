@@ -341,17 +341,28 @@ async def drop_lost_approvals(
 
 
 async def effect_unknown(
-    db: AsyncSession, session_id: uuid.UUID, tool: str, arguments: dict[str, Any]
+    db: AsyncSession, session_id: uuid.UUID, tool: Tool, arguments: dict[str, Any]
 ) -> bool:
     """Whether this very call was made before in the session and nobody knows how it ended: it
     is not made again unless a person says so."""
+    same = ToolCallRecord.tool == tool.name
+    if tool.http is not None:
+        # The history keeps the name of then; the request is the same under another one.
+        method, template = tool.http
+        same = or_(
+            same,
+            and_(
+                ToolCallRecord.http_method == method,
+                ToolCallRecord.http_template == template,
+            ),
+        )
     found = await db.execute(
         # access: internal — whether such a call exists; nothing of it is returned
         select(ToolCallRecord.id)
         .join(Message, Message.id == ToolCallRecord.message_id)
         .where(
             Message.session_id == session_id,
-            ToolCallRecord.tool == tool,
+            same,
             ToolCallRecord.status == CallStatus.EFFECT_UNKNOWN.value,
             ToolCallRecord.arguments == arguments,
         )
