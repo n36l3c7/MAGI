@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import type { NikCall, Step, ToolCall } from '../../api/tools';
+import type { Me } from '../../api/types';
 import { makeMessage, makeSession, ME, type Backend } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
 import { server } from '../../test/server';
@@ -76,8 +77,12 @@ const answer = makeMessage({
 const saved: Partial<Backend> = { messages: { s1: [question, answer] } };
 
 // The handlers of a test go on top of those of the sessions backend: after rendering.
-async function openPanel(items: () => NikCall[], options: Partial<Backend> = saved) {
-  const rendered = renderSessions('/sessions/s1', { backend: options });
+async function openPanel(
+  items: () => NikCall[],
+  options: Partial<Backend> = saved,
+  me: Partial<Me> = {},
+) {
+  const rendered = renderSessions('/sessions/s1', { backend: options, me });
   serveActivity(items);
   await rendered.user.click(await screen.findByRole('button', { name: 'Sources' }));
   return rendered;
@@ -155,7 +160,31 @@ describe('the Nik tab', () => {
           ['-5', '@cmd'],
         ],
       ),
-    ).toBe('"a","b"\r\n"x,""y""\nz","\'=1+1"\r\n"-5","\'@cmd"');
+    ).toBe('"a","b"\r\n"x,""y"" z","\'=1+1"\r\n"-5","\'@cmd"');
+  });
+
+  it('lets no line break, tab or leading space hide a formula', () => {
+    expect(toCsv(['h\n=x'], [['a\n=1+1'], ['a\t\r\n@b'], ['\n=cmd'], ['  =1'], ['\t-2+3']])).toBe(
+      '"h =x"\r\n"a =1+1"\r\n"a @b"\r\n"\' =cmd"\r\n"\'  =1"\r\n"\' -2+3"',
+    );
+  });
+
+  it.each([
+    ['javascript:alert(1)'],
+    ['https://evil.test/incidents/1'],
+    ['https://nik.test.evil.test/incidents/1'],
+  ])('renders no link for the address %s', async (web_url) => {
+    const { user } = await openPanel(
+      () => [makeNikCall({ web_url }), { ...NOTE, web_url: 'https://nik.test/incidents/1' }],
+      saved,
+      { nik_origin: 'https://nik.test' },
+    );
+    await openTab(user);
+    const bad = await screen.findByRole('article', { name: 'Nik · Run command' });
+    expect(within(bad).queryByRole('link')).not.toBeInTheDocument();
+    // The control: an address of Nik is a link.
+    const good = screen.getByRole('article', { name: 'Nik · Add note' });
+    expect(within(good).getByRole('link')).toHaveAttribute('href', 'https://nik.test/incidents/1');
   });
 
   it('shows the mark of a withheld call and no data', async () => {

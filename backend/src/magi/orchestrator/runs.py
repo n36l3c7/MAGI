@@ -16,7 +16,7 @@ from typing import Any
 from sqlalchemy import and_, exists, func, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, undefer
 
 from magi.casper import audit, permissions
 from magi.casper.audit import AuditAction, AuditTarget
@@ -527,8 +527,15 @@ class RunState:
     steps: list[StepState] = field(default_factory=list)
 
 
-async def load(db: AsyncSession, message_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, RunState]:
-    """The steps and calls of each answer, unfiltered: every caller decides who sees them."""
+async def load(
+    db: AsyncSession,
+    message_ids: Sequence[uuid.UUID],
+    *,
+    only: Collection[uuid.UUID] | None = None,
+    views: bool = False,
+) -> dict[uuid.UUID, RunState]:
+    """The steps and calls of each answer, unfiltered: every caller decides who sees them.
+    ``only``: of the calls, these. ``views``: with ``result_view``, for who shows results."""
     ids = list(message_ids)
     if not ids:
         return {}
@@ -552,13 +559,17 @@ async def load(db: AsyncSession, message_ids: Sequence[uuid.UUID]) -> dict[uuid.
         state = by_step[(step.message_id, step.step)] = StepState(step)
         result[step.message_id].steps.append(state)
     # access: internal — results are filtered by ``withheld_calls`` before they are shown
+    wanted = select(ToolCallRecord).where(ToolCallRecord.message_id.in_(ids))
+    if only is not None:
+        wanted = wanted.where(ToolCallRecord.id.in_(only))
+    if views:
+        wanted = wanted.options(undefer(ToolCallRecord.result_view))
     calls = list(
         (
             await db.execute(
-                select(ToolCallRecord)
-                .where(ToolCallRecord.message_id.in_(ids))
-                .order_by(ToolCallRecord.step, ToolCallRecord.ordinal)
-                .execution_options(**fresh)
+                wanted.order_by(ToolCallRecord.step, ToolCallRecord.ordinal).execution_options(
+                    **fresh
+                )
             )
         ).scalars()
     )
