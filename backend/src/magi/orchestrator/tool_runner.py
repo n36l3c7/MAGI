@@ -642,7 +642,7 @@ class ToolRunner:
     ) -> dict[str, Any] | None:
         """What allows the call without asking anybody; None: a person has to."""
         async with get_sessionmaker()() as db:
-            if await runs.effect_unknown(db, self.inp.session_id, tool.name, arguments):
+            if await runs.effect_unknown(db, self.inp.session_id, tool, arguments):
                 return None
             now = self.clock.now()
             if runs.is_safe(tool, (await runs.tool_settings(db)).get(tool.name)):
@@ -673,11 +673,14 @@ class ToolRunner:
                 call_id, _ = await self._record(step, ordinal, tool, arguments, status, **values)
             elif not await self._ask_again(call_id, tool, status, values):
                 break
+            called = tool.name
             if allowed is None:
                 row, name = await self._wait(call_id, tool, CallStatus.AWAITING_CONFIRMATION)
                 if row.status != CallStatus.APPROVED.value:
                     return await self._denied(row, tool, name)
-            now_inp, current = await self._current(tool.name)
+                # A refresh may have given the operation another name meanwhile.
+                called = row.tool
+            now_inp, current = await self._current(called)
             if current is None:
                 break
             if current.fingerprint == tool.fingerprint:
