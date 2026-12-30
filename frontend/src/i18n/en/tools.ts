@@ -185,6 +185,10 @@ export const toolsStrings = {
       'Steps per question: {manual} without autonomy, {standard} with autonomy, {investigation} for a serious true positive with confidence of at least {floor}%.',
     noPermission: 'Your role cannot turn on autonomy.',
   },
+  stepLimit: {
+    label: 'Step limit for this session',
+    hint: 'Empty: the default, {steps}. At most {max}.',
+  },
   approvals: {
     title: 'Approved for this session',
     empty: 'No tool approved for this session.',

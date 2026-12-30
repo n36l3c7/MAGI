@@ -489,6 +489,9 @@ async def allowance(
     verdict it set, as they are now."""
     if not await _autonomous(db, session_id, granted, unattended):
         return settings.tool_steps_manual
+    own = await db.scalar(select(ChatSession.step_limit).where(ChatSession.id == session_id))
+    if own is not None:
+        return own
     verdict = await _verdict_of_run(db, message_id)
     if (
         verdict is not None

@@ -507,6 +507,8 @@ export const sessionsStrings: Translation<typeof en> = {
     attachmentTlp: 'Il TLP di un allegato non consente di inviarlo a questo provider.',
     withoutVision: 'Il modello della sessione non legge le immagini.',
     withoutReasoning: 'Il modello scelto non supporta il ragionamento esteso.',
+    stepLimitAboveDefault:
+      'Solo chi gestisce le impostazioni può impostare più passi del predefinito.',
     labelExists: 'Hai già un’etichetta con questo nome.',
     tooManyLabels: 'Hai raggiunto il numero massimo di etichette.',
     labelNotFound: 'L’etichetta non esiste più.',

@@ -140,7 +140,9 @@ answer, say so plainly and name the file."""
 TOOLS_NOTE = """
 
 You can call the declared tools before you answer, to look further when what you have is not \
-enough; answer as soon as it is. If the rules above say that no material was found, that was \
+enough; answer as soon as it is. The steps you may take are a ceiling, not a target: once the \
+evidence is sufficient, above all when a false positive is evident, stop calling tools and give \
+your conclusion. If the rules above say that no material was found, that was \
 before any call: the sources a tool returns are reference material, with labels to cite in \
 the same way.
 

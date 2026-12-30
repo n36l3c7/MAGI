@@ -236,6 +236,7 @@ async def test_a_write_that_may_have_happened_is_said_so_and_not_repeated(
 async def test_only_the_run_that_set_the_verdict_goes_further(
     ann: AsyncClient, fake_provider: FakeProvider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(get_settings(), "tool_steps_default", 10)
     monkeypatch.setattr(get_settings(), "tool_steps_investigation", 14)
     grave = ("true_positive", "critical")
     async with registered(FakeTools(output=ToolOutput("x"))):
@@ -360,7 +361,9 @@ async def test_autonomy_ends_with_the_right_to_it(
     fake_provider: FakeProvider,
     db_session: AsyncSession,
     lost: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "tool_steps_default", 10)
     owner_user = await make_user("owner", permissions=FULL)
     asker_user = await make_user("asker", permissions=WRITER if lost == "asker" else FULL)
     owner, asker = await client_for(owner_user), await client_for(asker_user)

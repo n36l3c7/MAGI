@@ -817,6 +817,10 @@ export interface ChatSession {
   reasoning?: ReasoningMode;
   /** Answers may go on by themselves for more steps. */
   autonomy?: boolean;
+  /** The session's own limit of steps with autonomy; null: the instance's. */
+  step_limit?: number | null;
+  /** Steps the next autonomous answer may take. */
+  step_allowance?: number;
   /** Latest verdict in the session list; the header reads `/verdict`. */
   verdict?: SessionVerdictSummary | null;
   /** The incident the session is about: a Nik playbook started it. */
@@ -906,6 +910,8 @@ export interface ChatSessionUpdate {
   answer_language?: AnswerLanguage | null;
   reasoning?: ReasoningMode;
   autonomy?: boolean;
+  /** Null: back to the instance's values. */
+  step_limit?: number | null;
   /** Needed to share a session whose answers used documents that are still personal. */
   acknowledge_personal_sources?: boolean;
 }

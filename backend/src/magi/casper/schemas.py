@@ -441,12 +441,15 @@ class ChatSessionUpdate(StrictModel):
     reasoning: ReasoningMode | None = None
     # Answers may go on by themselves for more steps. Needs ``sessions.autonomy``.
     autonomy: bool | None = None
+    # The steps of an autonomous answer here. Null: the instance's values. Needs
+    # ``sessions.autonomy``; above the instance's default also ``settings.manage``.
+    step_limit: int | None = Field(default=None, ge=2, le=500)
     # Needed to share a session whose answers used documents that are still personal.
     acknowledge_personal_sources: bool = False
 
     @model_validator(mode="after")
     def _no_null_fields(self) -> Self:
-        for name in self.model_fields_set - {"answer_language"}:
+        for name in self.model_fields_set - {"answer_language", "step_limit"}:
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
         if {"visibility", "team_access"} <= self.model_fields_set:
@@ -509,6 +512,11 @@ class ChatSessionOut(BaseModel):
     reasoning: ReasoningMode
     # Answers may go on by themselves for more steps.
     autonomy: bool
+    # The session's own limit of steps; null: none.
+    step_limit: int | None
+    # The steps the next autonomous answer may take: ``step_limit``, else the instance's
+    # default (without a limit a grave verdict may allow more while it answers).
+    step_allowance: int
     # The one that stands. Null: none, or set by an answer withheld from the caller.
     verdict: SessionVerdictBrief | None
     # Null: a person started it.
