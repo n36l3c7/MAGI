@@ -33,9 +33,11 @@ from magi.casper import (
     instance_settings,
     live,
     permissions,
+    run_recovery,
     session_access,
 )
 from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.bus import bus
 from magi.casper.clock import Clock
 from magi.casper.deps import AuthContext, ClockDep, DbSession, api_error, hold_account, require
 from magi.casper.models import (
@@ -61,10 +63,11 @@ from magi.casper.schemas import (
     Page,
     VariantOut,
 )
+from magi.casper.session_access import Level
 from magi.casper.sse import Emit, EventStreamResponse
 from magi.integrations.models import IntegrationSession
 from magi.orchestrator import attachments as sending
-from magi.orchestrator import feedback, runs, store
+from magi.orchestrator import checkpoint, feedback, runs, store
 from magi.orchestrator.pipeline import PastMessage, TurnInput, reads_images
 from magi.orchestrator.queries import (
     NOT_REVIEWED,
@@ -249,6 +252,7 @@ async def _rendered(
                     "tools": None,
                     "limit_reached": None,
                     "continues_id": None,
+                    "resumed_at": None,
                     "my_feedback": None,
                     "feedback_summary": None,
                 }
@@ -439,8 +443,13 @@ async def continue_answer(
     db: DbSession,
     clock: ClockDep,
 ) -> Response:
-    """Go on from the last answer of the session, ended by a limit, with a new allowance of
-    steps: a new question and answer, asked by the caller like any other."""
+    """Go on from the last answer of the session. One that a limit ended gets a new allowance
+    of steps: a new question and answer, asked by the caller like any other. One that a restart
+    of the server interrupted is resumed from its steps, with what is left of its limits, for who
+    asked it; for anybody else its question is asked again."""
+    mine = await _resume(session_id, message_id, mark, ctx, db, clock)
+    if mine is not None:
+        return _listen(mine)
     ask = _Ask(continues=message_id, action=AuditAction.ANSWER_CONTINUED)
     return await _ask(session_id, ask, mark, ctx, db, clock)
 
@@ -580,7 +589,7 @@ async def _continuation(
         raise api_error(
             status.HTTP_403_FORBIDDEN, "answer_withheld", "You may not read this answer"
         )
-    if answer.limit_reached is None:
+    if answer.limit_reached is None and answer.error_kind != store.ERROR_INTERRUPTED:
         raise api_error(
             status.HTTP_409_CONFLICT, "nothing_to_continue", "No limit ended this answer"
         )
@@ -604,7 +613,10 @@ async def _ask(
 ) -> Response:
     _, mine = await _begin(session_id, ask, mark, ctx, db, clock)
     assert mine is not None  # noqa: S101 - there is a mark
+    return _listen(mine)
 
+
+def _listen(mine: live.Subscriber) -> Response:
     async def stream(emit: Emit) -> None:
         await live.pump(mine, emit)
 
@@ -612,6 +624,104 @@ async def _ask(
         live.hub.detach(mine)
 
     return EventStreamResponse(stream, on_abort=gone)
+
+
+async def _resume(
+    session_id: uuid.UUID,
+    message_id: uuid.UUID,
+    mark: live.Mark,
+    ctx: AuthContext,
+    db: AsyncSession,
+    clock: Clock,
+) -> live.Subscriber | None:
+    """Go on with an interrupted answer of the caller, under the rules of a new question. None
+    when the answer is not one (nothing was changed): it is continued like any other."""
+    settings = instance_settings.effective()
+    lease: ProviderLease | None = None
+    try:
+        await hold_account(db, ctx, alone=True)
+        found = await session_access.load(db, ctx, session_id, lock=True)
+        session_access.require_write(found)
+        chat = found.chat
+        key_id = None if ctx.api_key is None else ctx.api_key.id
+        now = clock.now()
+        await store.expire_stale(
+            db,
+            now=now,
+            cutoff=now - timedelta(seconds=settings.chat_stream_stale_seconds),
+            session_id=chat.id,
+        )
+        answer = await db.get(Message, message_id, populate_existing=True)
+        if (
+            answer is None
+            or answer.session_id != chat.id
+            or answer.error_kind != store.ERROR_INTERRUPTED
+            or not await run_recovery.of_caller(db, message_id, ctx.user.id, key_id)
+        ):
+            await db.commit()
+            return None
+        if chat.archived_at is not None:
+            raise api_error(status.HTTP_409_CONFLICT, "session_archived", "The session is archived")
+        # The active answer of the last turn, which the caller may read.
+        await _continuation(db, chat, ctx, message_id)
+        if await store.has_streaming(db, chat.id):
+            raise _stream_in_progress()
+        provider = answer.provider or chat.provider
+        try:
+            lease = await registry.acquire(await registry.load(db, provider))
+        except ProviderUnavailable as exc:
+            raise api_error(status.HTTP_409_CONFLICT, exc.code, exc.message) from None
+        try:
+            await budget.enforce(provider, now)
+        except budget.BudgetExceeded:
+            raise api_error(
+                status.HTTP_409_CONFLICT,
+                budget.CODE_BUDGET_EXCEEDED,
+                "The monthly budget of this provider is exhausted",
+            ) from None
+        if await store.count_user_streaming(db, ctx.user.id) >= settings.chat_max_streams_per_user:
+            raise api_error(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "too_many_streams",
+                "Too many answers are streaming at the moment; wait for one to finish",
+            )
+        try:
+            await floor.claim(db, chat, ctx.user.id, now, until=None)
+        except floor.FloorTaken as exc:
+            raise exc.http() from None
+        claim = await store.take_over(db, message_id, now, automatic=False)
+        await store.audit_run(
+            db, AuditAction.ANSWER_RESUMED, message_id, now, actor=ctx.user, automatic=False
+        )
+        await db.commit()
+    except BaseException:
+        if lease is not None:
+            await lease.release()
+        raise
+    finally:
+        await db.close()
+    mine = _listener(session_id, mark, ctx, found.level, clock)
+    await run_recovery.start(message_id, claim, clock, lease=lease, listener=mine)
+    return mine
+
+
+def _listener(
+    session_id: uuid.UUID, mark: live.Mark, ctx: AuthContext, level: Level, clock: Clock
+) -> live.Subscriber:
+    """The stream of the request that asks."""
+    return live.Subscriber(
+        session_id=session_id,
+        user_id=ctx.user.id,
+        display_name=ctx.user.display_name,
+        login_session_id=None if ctx.login is None else ctx.login.id,
+        api_key_id=None if ctx.api_key is None else ctx.api_key.id,
+        clock=clock,
+        kind=live.Kind.DIRECT,
+        level=level,
+        include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED),
+        granted=ctx.permissions,
+        mark=mark,
+    )
 
 
 async def ask_unattended(
@@ -785,6 +895,22 @@ async def _begin(
             owner_id=chat.owner_id,
             api_key_id=None if ctx.api_key is None else ctx.api_key.id,
         )
+        claim = uuid.uuid4()
+        checkpoint.open_run(
+            db,
+            opened.assistant_message_id,
+            claim,
+            bus.id,
+            checkpoint.asked_with(
+                asker_id=ctx.user.id,
+                include_shared=ctx.has(permissions.DOCUMENTS_READ_SHARED),
+                session_shared=chat.visibility == SessionVisibility.SHARED.value,
+                api_key=ctx.key_ref,
+                max_tokens=settings.chat_max_tokens,
+                max_steps=ask.max_steps,
+                vision=vision.of(provider, model),
+            ),
+        )
         if ask.on_opened is not None:
             await ask.on_opened(db, opened.assistant_message_id)
         of_playbook = await db.get(IntegrationSession, chat.id) is not None
@@ -847,6 +973,7 @@ async def _begin(
         input=turn_input,
         clock=clock,
         heartbeat_seconds=settings.chat_heartbeat_seconds,
+        claim=claim,
     )
     answer = live.LiveTurn(
         hub=live.hub,
@@ -860,23 +987,7 @@ async def _begin(
         api_key_id=None if ctx.api_key is None else ctx.api_key.id,
         acting=ctx.acting,
     )
-    mine = (
-        None
-        if mark is None
-        else live.Subscriber(
-            session_id=session_id,
-            user_id=ctx.user.id,
-            display_name=ctx.user.display_name,
-            login_session_id=None if ctx.login is None else ctx.login.id,
-            api_key_id=None if ctx.api_key is None else ctx.api_key.id,
-            clock=clock,
-            kind=live.Kind.DIRECT,
-            level=found.level,
-            include_shared=turn_input.include_shared,
-            granted=ctx.permissions,
-            mark=mark,
-        )
-    )
+    mine = None if mark is None else _listener(session_id, mark, ctx, found.level, clock)
     if mine is not None:
         answer.direct.append(mine)
     try:

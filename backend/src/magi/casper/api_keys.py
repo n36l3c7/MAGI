@@ -24,7 +24,6 @@ import re
 import secrets
 import string
 import uuid
-from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -36,6 +35,7 @@ from magi.casper import audit, auth_service, instance_settings, permissions, sec
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError
 from magi.casper.models import ApiKey, LoginSession, LoginState, Role, User
+from magi.casper.shared_limits import SlidingWindow
 from magi.integrations.models import Integration
 
 KEY_PREFIX = "magi_"
@@ -89,43 +89,8 @@ def is_excluded(method: str, path: str) -> bool:
 # --- failed attempts -----------------------------------------------------------------
 
 
-class FailureLimiter:
-    """Failed attempts per client address in a sliding window. Bounded memory."""
-
-    def __init__(self, limit: int, window: timedelta, max_addresses: int = 10_000) -> None:
-        self.limit = limit
-        self.window = window
-        self.max_addresses = max_addresses
-        self._failures: dict[str, deque[datetime]] = {}
-
-    def reset(self) -> None:
-        self._failures.clear()
-
-    def retry_after(self, address: str | None, now: datetime) -> int | None:
-        """Seconds to wait when the address is over the limit, else None."""
-        found = self._failures.get(address or "")
-        if found is None:
-            return None
-        while found and now - found[0] >= self.window:
-            found.popleft()
-        if not found:
-            del self._failures[address or ""]
-            return None
-        if len(found) < self.limit:
-            return None
-        return max(1, int((found[0] + self.window - now).total_seconds()))
-
-    def record(self, address: str | None, now: datetime) -> None:
-        key = address or ""
-        # Re-inserted last: the first entry is the one that failed least recently.
-        found = self._failures.pop(key, None) or deque(maxlen=self.limit)
-        found.append(now)
-        self._failures[key] = found
-        if len(self._failures) > self.max_addresses:
-            del self._failures[next(iter(self._failures))]
-
-
-failures = FailureLimiter(limit=20, window=timedelta(minutes=1))
+# Failed attempts per client address. Without the database nothing is let through: 429.
+failures = SlidingWindow("api_key_failures", limit=20, window=timedelta(minutes=1))
 
 
 # --- authentication ------------------------------------------------------------------

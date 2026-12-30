@@ -233,6 +233,34 @@ class UserCreate(StrictModel):
     password: Password
 
 
+class MeUpdate(StrictModel):
+    """One's own e-mail address; ``null`` removes it."""
+
+    email: Email | None
+    current_password: Password
+
+
+class RecoveryRequest(StrictModel):
+    username: Annotated[str, StringConstraints(min_length=1, max_length=320)]
+
+
+class RecoveryAccepted(BaseModel):
+    accepted: Literal[True] = True
+
+
+class RecoveryCheck(StrictModel):
+    token: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+class RecoveryCheckResponse(BaseModel):
+    valid: Literal[True] = True
+
+
+class RecoveryCompleteRequest(StrictModel):
+    token: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    new_password: Password
+
+
 class BootstrapStatus(BaseModel):
     needed: bool
 
@@ -762,6 +790,8 @@ class MessageOut(BaseModel):
         Literal["steps", "time", "context", "loop", "budget", "tokens", "waiting"] | None
     ) = None
     continues_id: uuid.UUID | None = None
+    # Answers: when it was last resumed after a restart of the server. None when withheld.
+    resumed_at: datetime | None = None
     # Answers: how many steps they took (0: not recorded), and the calls the caller may see
     # with ``.../steps``. 0 when withheld.
     step_count: int = 0

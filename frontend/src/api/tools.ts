@@ -121,6 +121,8 @@ export interface ToolCall {
 export interface Step {
   step: number;
   status: 'running' | 'complete' | 'error' | 'cancelled';
+  /** Cut off by a restart of the server: the next step is the same one, made again. */
+  interrupted?: boolean;
   text: string;
   /** The model was told to conclude by a limit. */
   closing: boolean;

@@ -94,7 +94,8 @@ class ChatRequest:
     max_tokens: int
     temperature: float | None = None
     # Ask the model to reason before it answers. Only for models said to be able to.
-    # Reasoning text is never passed on, stored or returned.
+    # Reasoning text is never passed on or returned, and is stored only inside
+    # ``ProviderPayload``, while the answer runs.
     reasoning: bool = False
     tools: Sequence[ToolSpec] = ()
     # "none": the tools stay declared but the model is not to call them.

@@ -79,5 +79,4 @@ async def put_tlp_policy(body: TlpPolicyBody, ctx: Manager, db: DbSession) -> Tl
             at=ctx.now,
         )
     await db.commit()
-    tlp_policy.invalidate()
     return TlpPolicyBody.model_validate(wanted)

@@ -1,9 +1,8 @@
 """Model providers: listing and models for any session user, configuration for admins."""
 
 import ipaddress
-import time
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
@@ -30,18 +29,30 @@ from magi.balthasar.registry import ProviderUnavailable, registry
 from magi.balthasar.types import ChatMessage, ChatRequest, ContextItem, ModelInfo, ProviderError
 from magi.casper import audit, budget, permissions
 from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.bus import bus
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.schemas import StrictModel, no_nul
+from magi.casper.shared_limits import SlidingWindow
 from magi.melchior import access
 from magi.melchior.models import Collection, Document
 from magi.orchestrator import calls
 
 router = APIRouter(prefix="/providers", tags=["providers"])
 
+
+async def _provider_changed_there(_: str, data: dict[str, Any]) -> None:
+    """Another process changed a provider: drop the adapter (it may hold the old key) and the
+    model list kept here. Whether the provider may be used is read from its row every time."""
+    await registry.invalidate(data["p"])
+
+
+bus.handlers["provider"] = _provider_changed_there
+bus.resync_hooks.append(registry.invalidate)
+
 Member = Annotated[AuthContext, Depends(require(permissions.SESSIONS_USE))]
 # Minimum time between two manual tests of the same provider.
+# Between two tests of one provider, in every process together. Without the database: 429.
 TEST_COOLDOWN_SECONDS = 5.0
-_last_test: dict[str, float] = {}
 
 Manager = Annotated[AuthContext, Depends(require(permissions.PROVIDERS_MANAGE))]
 
@@ -617,6 +628,7 @@ async def update_provider(
     await db.commit()
     await db.refresh(row)
     await registry.invalidate(provider_id)
+    bus.send("provider", p=provider_id)
     if changed:
         # What was recorded described the old configuration: check the new one now.
         await _check_and_record(db, resolve(row), actor_id=ctx.user.id)
@@ -697,9 +709,8 @@ async def test_provider(provider_id: str, ctx: Manager, db: DbSession) -> TestRe
     """Check the provider now (a model-list call) and record the result."""
     config = await _load(db, provider_id)
     await db.commit()
-    now = time.monotonic()
-    last = _last_test.get(provider_id)
-    if last is not None and now - last < TEST_COOLDOWN_SECONDS:
+    cooldown = SlidingWindow("provider_test", 1, timedelta(seconds=TEST_COOLDOWN_SECONDS))
+    if await cooldown.take(db, provider_id, datetime.now(UTC)) is not None:
         previous = recorded_health(config)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -714,7 +725,6 @@ async def test_provider(provider_id: str, ctx: Manager, db: DbSession) -> TestRe
             },
             headers={"Retry-After": str(int(TEST_COOLDOWN_SECONDS))},
         )
-    _last_test[provider_id] = now
     await _check_and_record(db, config, actor_id=ctx.user.id)
     await hold_account(db, ctx)
     stmt = (

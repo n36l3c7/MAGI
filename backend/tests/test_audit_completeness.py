@@ -22,13 +22,15 @@ from fastapi import Depends, FastAPI
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from magi.casper import deps
+from magi.casper import deps, mail, recovery
 from magi.casper.clock import FakeClock
+from magi.casper.mail_models import MailOutbox
 from magi.casper.models import AuditEvent, Message, MessageStatus, User
+from magi.config import get_settings
 from magi.integrations import client
 from magi.integrations.client import Certificate
 from magi.main import create_app
-from magi.orchestrator.models import MessageStep, SessionToolApproval, ToolCallRecord
+from magi.orchestrator.models import MessageRun, MessageStep, SessionToolApproval, ToolCallRecord
 from magi.orchestrator.tools import fingerprint
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
@@ -62,6 +64,10 @@ NOT_AUDITED: dict[str, str] = {
     "POST /api/v1/notifications/{notification_id}/read": "the caller's own notification state",
     "DELETE /api/v1/notifications/{notification_id}": "the caller's own notification state",
     "PUT /api/v1/notifications/preferences": "the caller's own notification switches",
+    "PUT /api/v1/notifications/preferences/email": "the caller's own notification switches",
+    "POST /api/v1/auth/recovery/check": (
+        "a read with a body; a link that does not work is audited (test_recovery)"
+    ),
     "PUT /api/v1/auth/me/instructions": "the caller's own preference; never written to the log",
     "PUT /api/v1/auth/me/preferences": "the caller's own preference",
     "POST /api/v1/session-labels": "the caller's own labels and pins",
@@ -153,6 +159,52 @@ async def _put_budgets(e: Env) -> httpx.Response:
 async def _password(e: Env) -> httpx.Response:
     body = {"current_password": DEFAULT_PASSWORD, "new_password": "a different long passphrase"}
     return await e.c.post(f"{API}/auth/password", json=body)
+
+
+async def _own_email(e: Env) -> httpx.Response:
+    body = {"email": "boss@example.org", "current_password": DEFAULT_PASSWORD}
+    return await e.c.patch(f"{API}/auth/me", json=body)
+
+
+# A port nothing listens on: the test message fails at once, and is recorded.
+_MAIL = {"host": "127.0.0.1", "port": 1, "security": "none", "from_address": "magi@example.org"}
+
+
+async def _mail_settings(e: Env) -> httpx.Response:
+    return await e.c.put(f"{API}/settings/mail", json=_MAIL)
+
+
+async def _mail_password(e: Env) -> httpx.Response:
+    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | {"password": "a passphrase"}))
+    return await e.c.delete(f"{API}/settings/mail/password")
+
+
+async def _mail_test(e: Env) -> httpx.Response:
+    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL))
+    return await e.c.post(f"{API}/settings/mail/test", json={"to": "a@example.org"})
+
+
+async def _recoverable(e: Env) -> None:
+    e.admin.email = "boss@example.org"
+    await e.db.merge(e.admin)
+    await e.db.commit()
+    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | {"enabled": True}))
+
+
+async def _recovery_request(e: Env) -> httpx.Response:
+    await _recoverable(e)
+    response = await e.c.post(f"{API}/auth/recovery", json={"username": e.admin.username})
+    await recovery.drain()
+    return response
+
+
+async def _recovery_complete(e: Env) -> httpx.Response:
+    await _recovery_request(e)
+    queued = (await e.db.execute(select(MailOutbox.body))).scalar_one()
+    await e.db.commit()
+    token = mail.decrypt_body(queued).split("#token=")[1].split()[0]
+    body = {"token": token, "new_password": "a different long passphrase"}
+    return await e.c.post(f"{API}/auth/recovery/complete", json=body)
 
 
 async def _mfa_confirm(e: Env) -> httpx.Response:
@@ -806,6 +858,11 @@ def _playbook_recipe(path: str) -> Recipe:
                 question = {"question": "Which?", "options": []}
                 await _waiting_in(e, run, "interaction", "awaiting_answer", question)
                 body = {"text": "SECRET"} if path.endswith("answer") else None
+                # Another process writes it, as each answer that runs has it recorded.
+                e.db.add(
+                    MessageRun(message_id=run, claim_id=uuid.uuid4(), input={"max_steps": None})
+                )
+                await e.db.commit()
             url = NIK + path.format(session_id=started["session_id"], run_id=run)
             return await e.c.post(url, json=body, headers=by_key)
 
@@ -887,6 +944,12 @@ RECIPES: dict[str, Recipe] = {
     "PATCH /api/v1/providers/{provider_id}/models/{model_id}": _update_model,
     "DELETE /api/v1/providers/{provider_id}/models/{model_id}": _delete_model,
     "POST /api/v1/auth/password": _password,
+    "PATCH /api/v1/auth/me": _own_email,
+    "POST /api/v1/auth/recovery": _recovery_request,
+    "POST /api/v1/auth/recovery/complete": _recovery_complete,
+    "PUT /api/v1/settings/mail": _mail_settings,
+    "DELETE /api/v1/settings/mail/password": _mail_password,
+    "POST /api/v1/settings/mail/test": _mail_test,
     "POST /api/v1/auth/mfa/confirm": _mfa_confirm,
     "POST /api/v1/auth/mfa/disable": _mfa_disable,
     "POST /api/v1/auth/mfa/recovery-codes": _recovery_codes,
@@ -936,6 +999,17 @@ RECIPES: dict[str, Recipe] = {
 }
 
 
+# No login: there is no caller whose account could be closed meanwhile (test_recovery
+# covers a disabled account).
+PUBLIC_RECIPES = {"POST /api/v1/auth/recovery", "POST /api/v1/auth/recovery/complete"}
+
+
+@pytest.fixture(autouse=True)
+def public_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Recovery needs the address of the instance."""
+    monkeypatch.setattr(get_settings(), "public_url", "https://magi.example.org")
+
+
 def mutating_routes() -> set[str]:
     schema = create_app().openapi()
     return {
@@ -961,7 +1035,7 @@ class _Answered(Exception):
     pass
 
 
-@pytest.mark.parametrize("route", sorted(RECIPES))
+@pytest.mark.parametrize("route", sorted(set(RECIPES) - PUBLIC_RECIPES))
 async def test_an_account_closed_meanwhile_changes_nothing(
     route: str,
     app: FastAPI,

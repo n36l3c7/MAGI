@@ -273,6 +273,37 @@ class MessageStep(Base):
     reasoning_tokens: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # While the answer runs: the tool calls of the step as the model made them, and the turn as
+    # the provider wrote it (``orchestrator.checkpoint``). Never shown.
+    model_turn: Mapped[str | None] = mapped_column(Text, deferred=True)
+
+
+class MessageRun(Base):
+    """An answer that runs, or was interrupted and can go on: which process writes it, and what
+    is needed to carry on from its steps (``orchestrator.checkpoint``). Deleted when the answer
+    ends. Nothing of it is ever returned."""
+
+    __tablename__ = "message_runs"
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Changes each time a process takes the run over: whoever holds an older one writes nothing.
+    claim_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # ``ApiInstance.id`` of the process that writes the answer. None: it stopped cleanly.
+    instance_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Since when it is interrupted and waits for somebody to continue it.
+    parked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When somebody stopped it: it is closed by whoever looks at it next.
+    stop_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How many times it was resumed without anybody asking.
+    auto_resumes: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    # Its row of the usage ledger.
+    usage_event_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # What the question was asked with that cannot be read again: whose rights, at most which.
+    input: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # The context its first step was sent, exactly (JSON). Erased with anything it quotes.
+    checkpoint: Mapped[str | None] = mapped_column(Text, deferred=True)
 
 
 class ToolKind(enum.StrEnum):
@@ -369,6 +400,9 @@ class ToolCallRecord(Base):
     result_view: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True), deferred=True
     )
+    # While the answer runs: the sources the result added to its context (JSON). Erased like
+    # ``result_text``. Never shown.
+    found: Mapped[str | None] = mapped_column(Text, deferred=True)
     truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     error: Mapped[str | None] = mapped_column(String(32))
     # Restrictions of the result itself; those of the documents behind it are read from them.

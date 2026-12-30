@@ -68,6 +68,9 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    # A clean stop: 10 s for open requests (--timeout-graceful-shutdown in the Dockerfile),
+    # then 10 s for running answers to be left resumable (STOP_WAIT_SECONDS), and a margin.
+    stop_grace_period: 30s
     restart: unless-stopped
 
   web:

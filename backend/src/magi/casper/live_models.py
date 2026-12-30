@@ -1,5 +1,6 @@
 """Short-lived state shared by the API processes: running processes, who is listening,
-running answers, drafts.
+running answers, drafts, and the
+counters of the limits they share (``magi.casper.shared_limits``).
 
 Processes tell each other *what* changed with ids only (``magi.casper.bus``) and read the
 rest here. The tables are ``UNLOGGED``: emptied by a database crash, never replicated, left
@@ -10,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -105,3 +106,30 @@ class LiveDraft(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
     text: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class SharedWindow(Base):
+    """The events of one limit and subject within its window."""
+
+    __tablename__ = "shared_windows"
+    __table_args__ = (Index("ix_shared_windows_expires_at", "expires_at"), _UNLOGGED)
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    subject: Mapped[str] = mapped_column(Text, primary_key=True)
+    hits: Mapped[list[datetime]] = mapped_column(ARRAY(DateTime(timezone=True)), nullable=False)
+    # Whether the last event asked for was counted.
+    admitted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SharedLease(Base):
+    """A holder of a place of a gate (``active``), or one waiting for it."""
+
+    __tablename__ = "shared_leases"
+    __table_args__ = (Index("ix_shared_leases_name_subject", "name", "subject"), _UNLOGGED)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

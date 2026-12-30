@@ -7,9 +7,9 @@ only whether it is set, never its value.
 
 ``effective()`` is the accessor consumers use: the environment settings with the
 database overrides applied. It is synchronous and reads a process-wide cache of the
-overrides. The cache is loaded at start-up, renewed by ``InstanceSettingsMiddleware``
-when it is older than ``CACHE_SECONDS`` (so another worker's change reaches this one
-within that time) and reloaded at once after a change made here. ``get_settings()``
+overrides. The cache is loaded at start-up, reloaded at once after a change made here or,
+told by ``magi.casper.bus``, by another process, and renewed by ``InstanceSettingsMiddleware``
+when it is older than ``CACHE_SECONDS`` (should a message be lost). ``get_settings()``
 remains the environment-only view used by everything that is not editable.
 """
 
@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from magi.casper.bus import bus
 from magi.casper.models import InstanceSetting
 from magi.config import OCR_MEMORY_MIN_MB, Settings, get_settings
 from magi.db import get_sessionmaker
@@ -82,6 +83,7 @@ _GROUPS: dict[str, str] = {
     "provider_health_interval_seconds": "system",
     "status_cache_seconds": "system",
     "status_history_days": "system",
+    "mail_max_per_hour": "system",
     "model_knowledge_default": "chat",
     "chat_max_tokens": "chat",
     "suggestions_enabled": "chat",
@@ -99,6 +101,8 @@ _GROUPS: dict[str, str] = {
     "tool_timeout_seconds": "chat",
     "tool_confirmation_hours": "chat",
     "run_max_wait_hours": "chat",
+    "run_auto_resume_max": "chat",
+    "run_parked_days": "chat",
     "eval_judge_provider": "evaluation",
     "eval_judge_model": "evaluation",
     "currency": "governance",
@@ -292,6 +296,21 @@ async def refresh_if_stale() -> None:
             await load(db)
     except Exception:
         _loaded_at = time.monotonic()
+
+
+async def reload_now() -> None:
+    """Another process changed a setting. If it cannot be read now, the next request does."""
+    global _loaded_at
+    _loaded_at = None
+    await refresh_if_stale()
+
+
+async def _changed_there(_: str, __: dict[str, Any]) -> None:
+    await reload_now()
+
+
+bus.handlers["settings"] = _changed_there
+bus.resync_hooks.append(reload_now)
 
 
 class InstanceSettingsMiddleware:

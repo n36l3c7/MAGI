@@ -111,7 +111,7 @@ class Notification(Base):
 
 
 class NotificationPreference(Base):
-    """A user's switch for one kind. No row: it is enabled."""
+    """A user's switches for one kind. No row: enabled in the app, no e-mail."""
 
     __tablename__ = "notification_preferences"
     __table_args__ = (_kind_check("notification_preferences", *EXTRA_PREFERENCES),)
@@ -121,3 +121,5 @@ class NotificationPreference(Base):
     )
     kind: Mapped[str] = mapped_column(String(32), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # Also by e-mail. Off unless switched on.
+    email: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))

@@ -182,13 +182,10 @@ def test_database() -> Iterator[URL]:
 
 @pytest.fixture
 async def clean_db(test_database: URL) -> AsyncIterator[None]:
-    from magi.balthasar import tlp_policy
-    from magi.casper import api_keys, instance_settings
+    from magi.casper import instance_settings
 
     await reset_database()
-    tlp_policy.invalidate()  # the seeded policy is back: no cached copy of a test's own
     instance_settings.reset()  # no overrides of a previous test
-    api_keys.failures.reset()
     yield
     await db.dispose_engine()
 
@@ -351,7 +348,6 @@ def no_test_cooldown(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     from magi.casper.routes import providers as provider_routes
 
     monkeypatch.setattr(provider_routes, "TEST_COOLDOWN_SECONDS", 0.0)
-    provider_routes._last_test.clear()
     yield
 
 

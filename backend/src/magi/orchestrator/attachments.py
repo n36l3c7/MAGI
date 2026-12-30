@@ -19,6 +19,7 @@ from typing import Any
 
 import anyio.to_thread
 from sqlalchemy import and_, case, exists, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -113,14 +114,17 @@ async def provenance_of(
     return found
 
 
-def add_provenance(
+async def add_provenance(
     db: AsyncSession, message_id: uuid.UUID, attachment_ids: Iterable[uuid.UUID]
 ) -> None:
-    """Record the closure of an answer (the caller's transaction)."""
-    db.add_all(
-        MessageAttachmentProvenance(message_id=message_id, attachment_id=attachment_id)
-        for attachment_id in sorted(set(attachment_ids), key=str)
-    )
+    """Record the closure of an answer (the caller's transaction), beside what is recorded
+    already."""
+    if ids := sorted(set(attachment_ids), key=str):
+        await db.execute(
+            insert(MessageAttachmentProvenance)
+            .values([{"message_id": message_id, "attachment_id": a} for a in ids])
+            .on_conflict_do_nothing()
+        )
 
 
 async def allowed(

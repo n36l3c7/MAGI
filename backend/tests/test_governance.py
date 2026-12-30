@@ -105,17 +105,13 @@ async def test_policy_change_needs_collections_manage_and_is_audited(
     assert (row[0], row[1], row[2]) == ("trusted", "trusted", manager_user.id)
 
 
-async def test_cached_policy_follows_a_change_made_elsewhere_once_invalidated(
+async def test_the_policy_follows_a_change_made_elsewhere_at_once(
     db_session: AsyncSession,
 ) -> None:
     async with get_sessionmaker()() as db:
         assert (await tlp_policy.get_policy(db)).as_dict() == DEFAULT
     await db_session.execute(text("UPDATE tlp_policy SET clear = 'local'"))
     await db_session.commit()
-    async with get_sessionmaker()() as db:
-        assert (await tlp_policy.get_policy(db)).clear == "any"  # cached
-        assert (await tlp_policy.get_policy(db, fresh=True)).clear == "local"
-    tlp_policy.invalidate()
     async with get_sessionmaker()() as db:
         assert (await tlp_policy.get_policy(db)).clear == "local"
 
@@ -692,7 +688,9 @@ async def test_hard_stop_counts_every_kind_of_call_in_flight(
     now = T0 + timedelta(minutes=1)
     config = await registry.load(db_session, "claude")
     await db_session.commit()
-    purposes = [p for p in UsagePurpose if p is not UsagePurpose.ANSWER]
+    # A step that was cut off is only accounted for: it is no call that runs.
+    other = (UsagePurpose.ANSWER, UsagePurpose.INTERRUPTED)
+    purposes = [p for p in UsagePurpose if p not in other]
     assert len(purposes) == 5
 
     async def nothing() -> list[Any]:

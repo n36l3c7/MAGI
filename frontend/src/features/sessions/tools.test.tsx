@@ -606,6 +606,31 @@ describe('verdict, limits and tool support', () => {
     expect(paths).toEqual(['/api/v1/sessions/s1/messages/m2/continue']);
   });
 
+  it('says that a restart interrupted the answer and goes on from it', async () => {
+    const step = makeStep([writeCall({ status: 'done' })], { status: 'error', interrupted: true });
+    serveSteps([step]);
+    const { user } = renderSessions('/sessions/s1', {
+      backend: saved({ ...answer, status: 'error', error_kind: 'interrupted' }),
+    });
+    expect(await screen.findByText('Interrupted by a restart of the server.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Steps/ }));
+    expect(await screen.findByText('interrupted by a restart')).toBeInTheDocument();
+  });
+
+  it('notes that an answer was resumed, and offers no continue for another error', async () => {
+    renderSessions('/sessions/s1', {
+      backend: saved({
+        ...answer,
+        status: 'error',
+        error_kind: 'unavailable',
+        resumed_at: '2026-08-01T10:00:00Z',
+      }),
+    });
+    expect(await screen.findByText('Resumed after a restart.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue' })).not.toBeInTheDocument();
+  });
+
   it('offers no continue to a reader', async () => {
     renderSessions('/sessions/s1', {
       backend: {
@@ -820,6 +845,8 @@ describe('labels of the new values', () => {
     'verdict_confidence_floor',
     'run_token_budget',
     'run_max_wait_hours',
+    'run_auto_resume_max',
+    'run_parked_days',
     'tool_calls_per_step',
     'tool_result_max_chars',
     'tool_timeout_seconds',

@@ -1,6 +1,7 @@
 """Nik as administrators set it up, and as a model uses it in a session: the rules of section 7
 with a system whose content is hostile and whose key may do more than the person asking."""
 
+import asyncio
 import datetime as dt
 import json
 import uuid
@@ -478,6 +479,17 @@ async def test_the_description_is_refreshed_once_a_day(
         await ok(await boss.patch(NIK, json={"enabled": False}))
         assert await nik.refresh_due(now + dt.timedelta(hours=90)) == 0
         assert mock.requests == []
+
+
+async def test_two_processes_refresh_the_description_once(
+    boss: AsyncClient, clock: FakeClock, db_session: AsyncSession
+) -> None:
+    with served(MockNik()) as mock:
+        await set_up(boss)
+        mock.requests.clear()
+        later = clock.now() + dt.timedelta(hours=25)
+        done = await asyncio.gather(nik.refresh_due(later), nik.refresh_due(later))
+        assert sorted(done) == [0, 1] and len(mock.requests) == 1
 
 
 # --- what the model gets ---------------------------------------------------------------

@@ -1,11 +1,12 @@
-"""Authentication endpoints: login, MFA, logout, password, current user."""
+"""Authentication endpoints: login, MFA, logout, password, recovery, current user."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import NoReturn
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
-from magi.casper import auth_service, bootstrap, instance_settings, live
+from magi.casper import audit, auth_service, bootstrap, instance_settings, live, recovery
+from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.auth_service import AuthServiceError, LoginOutcome
 from magi.casper.client_address import request_address
 from magi.casper.deps import (
@@ -28,6 +29,7 @@ from magi.casper.schemas import (
     LoginRequest,
     LoginResponse,
     MeResponse,
+    MeUpdate,
     MfaConfirmRequest,
     MfaDisableRequest,
     MfaEnrollRequest,
@@ -36,19 +38,30 @@ from magi.casper.schemas import (
     PasswordChangeRequest,
     PersonalInstructionsBody,
     PreferencesBody,
+    RecoveryAccepted,
+    RecoveryCheck,
+    RecoveryCheckResponse,
     RecoveryCodesRequest,
     RecoveryCodesResponse,
+    RecoveryCompleteRequest,
+    RecoveryRequest,
     RoleRef,
     SessionInfo,
     SessionStateResponse,
     UserOut,
 )
+from magi.casper.shared_limits import SlidingWindow
 from magi.config import get_settings
 from magi.integrations import nik
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 _INVALID_LOGIN = (status.HTTP_401_UNAUTHORIZED, "invalid_credentials", "Invalid credentials")
+
+# Password recovery: requests per address and per name, uses of a link per address.
+_REQUESTS_BY_ADDRESS = SlidingWindow("recovery_address", 5, timedelta(minutes=15))
+_REQUESTS_BY_NAME = SlidingWindow("recovery_name", 3, timedelta(hours=1))
+_LINKS_BY_ADDRESS = SlidingWindow("recovery_link", 20, timedelta(minutes=15))
 
 
 def _client_info(request: Request) -> tuple[str | None, str | None]:
@@ -278,6 +291,91 @@ async def change_password(
     # Other login sessions were revoked: their live streams end now.
     live.hub.recheck_user(ctx.user.id)
     return _state_response(ctx)
+
+
+@router.patch("/me")
+async def update_me(body: MeUpdate, ctx: CurrentUser, db: DbSession) -> UserOut:
+    """The caller's own e-mail address, with their password. Both addresses are told."""
+    try:
+        # Leaves the account row locked.
+        await auth_service.verify_current_password(
+            db,
+            ctx.user,
+            body.current_password,
+            ctx.now,
+            code="invalid_password",
+            message="Current password is not correct",
+        )
+    except AuthServiceError as exc:
+        await _fail(db, exc)
+    old = ctx.user.email
+    if body.email != old:
+        ctx.user.email = body.email
+        await recovery.email_changed(db, ctx.user, old, body.email, ctx.now)
+        audit.record(
+            db, ctx.user, AuditAction.USER_UPDATED, AuditTarget.USER, ctx.user.id,
+            {"changed": ["email"]}, at=ctx.now,
+        )  # fmt: skip
+    await db.commit()
+    await db.refresh(ctx.user)
+    return UserOut.model_validate(ctx.user)
+
+
+async def _within(db: DbSession, window: SlidingWindow, request: Request, now: datetime) -> str:
+    """429 when the client address asked too often. Returns the address."""
+    ip = request_address(request) or "unknown"
+    wait = await window.take(db, ip, now)
+    if wait is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "too_many_requests", "message": "Too many attempts, try later"},
+            headers={"Retry-After": str(wait)},
+        )
+    return ip
+
+
+@router.post("/recovery", status_code=status.HTTP_202_ACCEPTED)
+async def request_recovery(
+    body: RecoveryRequest, request: Request, db: DbSession, clock: ClockDep
+) -> RecoveryAccepted:
+    """Public. The same answer for every name: the account is looked up after it."""
+    now = clock.now()
+    ip = await _within(db, _REQUESTS_BY_ADDRESS, request, now)
+    subject = body.username.strip().lower()[:150]
+    limited = await _REQUESTS_BY_NAME.take(db, subject, now) is not None
+    recovery.schedule(body.username, ip, now, limited=limited)
+    return RecoveryAccepted()
+
+
+@router.post("/recovery/check")
+async def check_recovery(
+    body: RecoveryCheck, request: Request, db: DbSession, clock: ClockDep
+) -> RecoveryCheckResponse:
+    """Public. Whether a link still works."""
+    now = clock.now()
+    ip = await _within(db, _LINKS_BY_ADDRESS, request, now)
+    try:
+        await recovery.lookup(db, body.token, ip, now)
+    except AuthServiceError as exc:
+        await _fail(db, exc)
+    return RecoveryCheckResponse()
+
+
+@router.post("/recovery/complete", status_code=status.HTTP_204_NO_CONTENT)
+async def complete_recovery(
+    body: RecoveryCompleteRequest, request: Request, db: DbSession, clock: ClockDep
+) -> Response:
+    """Public. Sets the password and signs nobody in."""
+    now = clock.now()
+    ip = await _within(db, _LINKS_BY_ADDRESS, request, now)
+    try:
+        user_id = await recovery.complete(db, body.token, body.new_password, ip, now)
+    except AuthServiceError as exc:
+        # A refused password changed nothing: the link stays usable.
+        await _fail(db, exc)
+    await db.commit()
+    live.hub.recheck_user(user_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/mfa/enroll")

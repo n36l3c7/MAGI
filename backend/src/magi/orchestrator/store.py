@@ -2,24 +2,41 @@
 
 At most one answer per session is ``streaming``: the partial unique index
 ``uq_messages_one_streaming`` enforces it across workers. A stream that crashed
-leaves its row ``streaming``; rows not touched for longer than the stale timeout
-are closed as ``error`` / ``interrupted``.
+leaves its row ``streaming``: once its process is gone for longer than the stale timeout, it
+is resumed (``casper.run_recovery``) or closed as ``error`` / ``interrupted``. ``message_runs``
+says which process writes an answer; each write of a run checks that it still does (``hold``).
 """
 
+import json
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, case, func, insert, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    and_,
+    case,
+    delete,
+    exists,
+    func,
+    insert,
+    not_,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from magi.balthasar.models import UsageEvent
-from magi.casper import audit
+from magi.balthasar.models import UsageEvent, UsagePurpose
+from magi.casper import audit, instance_settings
 from magi.casper.audit import AuditAction, AuditTarget
+from magi.casper.bus import bus
+from magi.casper.live_models import ApiInstance
 from magi.casper.models import (
     ChatSession,
     Message,
@@ -28,10 +45,12 @@ from magi.casper.models import (
     SessionVisibility,
     User,
 )
+from magi.orchestrator import prompt
 from magi.orchestrator.history import estimate_tokens
 from magi.orchestrator.models import (
     OPEN,
     CallStatus,
+    MessageRun,
     MessageStep,
     StepStatus,
     ToolCallRecord,
@@ -52,6 +71,99 @@ class OpenedTurn:
     assistant_message_id: uuid.UUID
 
 
+# Answers being written by this process now (``casper.live.TurnManager``).
+running_here: set[uuid.UUID] = set()
+
+
+class Superseded(Exception):
+    """Another process took the answer over, or somebody closed it: this one writes nothing
+    more of it."""
+
+
+class StopRequested(Exception):
+    """Somebody stopped the answer: nothing more of it begins, and it ends as cancelled."""
+
+
+@dataclass(frozen=True, slots=True)
+class Lost:
+    """A ``streaming`` answer nobody writes any more. Its row is locked."""
+
+    message_id: uuid.UUID
+    # There is a row in ``message_runs`` (not for answers of before it existed).
+    recorded: bool
+    # Its process signed off: the interruption is in the activity log already.
+    released: bool
+    auto_resumes: int
+    # Its steps can be gone on from.
+    resumable: bool
+    # Somebody asked to stop it: it is closed, never resumed.
+    stopped: bool
+
+
+def _unattended_rows(stale: timedelta, cutoff: datetime) -> ColumnElement[bool]:
+    """The answers (``Message`` with its ``MessageRun``) whose process is gone: it said so, or
+    neither it nor the answer gave a sign of life since ``cutoff``. A process that lives keeps
+    its answers, however long a model or a tool is silent."""
+    alive = exists().where(
+        ApiInstance.id == MessageRun.instance_id,
+        ApiInstance.id != bus.id,
+        ApiInstance.seen_at > func.now() - stale,
+    )
+    return and_(
+        Message.status == MessageStatus.STREAMING.value,
+        Message.id.not_in(list(running_here)),
+        or_(
+            and_(MessageRun.message_id.is_not(None), MessageRun.instance_id.is_(None)),
+            and_(Message.updated_at < cutoff, not_(alive)),
+        ),
+    )
+
+
+async def lost_answers(
+    db: AsyncSession, *conditions: Any, now: datetime, cutoff: datetime, limit: int | None = None
+) -> list[Lost]:
+    """The answers nobody writes any more, locked until the caller commits. One that another
+    process is taking care of is left out."""
+    gone = _unattended_rows(now - cutoff, cutoff)
+    joined = MessageRun.message_id == Message.id
+    locked = await db.execute(
+        select(Message.id)
+        .outerjoin(MessageRun, joined)
+        .where(gone, *conditions)
+        .order_by(Message.updated_at)
+        .limit(limit)
+        .with_for_update(of=Message, key_share=True, skip_locked=True)
+    )
+    ids = list(locked.scalars())
+    if not ids:
+        return []
+    # Read again under the lock: another process may have taken it over just before.
+    rows = await db.execute(
+        select(
+            Message.id,
+            MessageRun.message_id.is_not(None),
+            MessageRun.instance_id.is_(None),
+            func.coalesce(MessageRun.auto_resumes, 0),
+            _can_go_on(),
+            MessageRun.stop_requested_at.is_not(None),
+        )
+        .outerjoin(MessageRun, joined)
+        .where(Message.id.in_(ids), gone)
+        .order_by(Message.updated_at)
+    )
+    return [
+        Lost(
+            message_id,
+            recorded,
+            recorded and released,
+            resumes,
+            recorded and resumable,
+            recorded and stopped,
+        )
+        for message_id, recorded, released, resumes, resumable, stopped in rows.all()
+    ]
+
+
 async def expire_stale(
     db: AsyncSession,
     *,
@@ -59,10 +171,127 @@ async def expire_stale(
     cutoff: datetime,
     session_id: uuid.UUID | None = None,
 ) -> int:
-    """Close ``streaming`` rows not touched since ``cutoff``. The caller commits."""
-    stmt = (
+    """``close_gone``. Returns how many."""
+    return len(await close_gone(db, now=now, cutoff=cutoff, session_id=session_id))
+
+
+async def close_gone(
+    db: AsyncSession,
+    *,
+    now: datetime,
+    cutoff: datetime,
+    session_id: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
+    """Close the ``streaming`` answers whose process is gone (no sign of life since ``cutoff``):
+    as cancelled those somebody stopped, as ``interrupted`` the others, but for those that go on
+    by themselves (``casper.run_recovery``). Returns them. The caller commits."""
+    most = instance_settings.effective().run_auto_resume_max
+    conditions = [] if session_id is None else [Message.session_id == session_id]
+    lost = [
+        found
+        for found in await lost_answers(db, *conditions, now=now, cutoff=cutoff)
+        if found.stopped or not found.resumable or found.auto_resumes >= most
+    ]
+    for found in lost:
+        if found.recorded and not found.released:
+            await audit_run(db, AuditAction.ANSWER_INTERRUPTED, found.message_id, now)
+        if found.stopped:
+            await _cancel(db, found.message_id, now)
+        else:
+            await park(db, found.message_id, now, resumable=found.resumable)
+    return [found.message_id for found in lost]
+
+
+async def _lock(db: AsyncSession, message_ids: Sequence[uuid.UUID]) -> None:
+    """Lock answers and then their runs until the commit. Always in this order, after any
+    document: whoever writes a run, takes it over or closes it waits instead of deadlocking."""
+    ids = list(message_ids)
+    await db.execute(
+        select(Message.id)
+        .where(Message.id.in_(ids))
+        .order_by(Message.id)
+        .with_for_update(key_share=True)
+    )
+    await db.execute(
+        select(MessageRun.message_id)
+        .where(MessageRun.message_id.in_(ids))
+        .order_by(MessageRun.message_id)
+        .with_for_update()
+    )
+
+
+async def _seize(db: AsyncSession, message_id: uuid.UUID, **values: Any) -> uuid.UUID:
+    """Take the run from whoever holds it, before anything of it is looked at: what they
+    committed is seen from here on, and they commit nothing more. Returns the new claim."""
+    await _lock(db, [message_id])
+    claim = uuid.uuid4()
+    await db.execute(
+        update(MessageRun)
+        .where(MessageRun.message_id == message_id)
+        .values(claim_id=claim, **values)
+    )
+    return claim
+
+
+async def _cancel(db: AsyncSession, message_id: uuid.UUID, now: datetime) -> None:
+    """End as cancelled an answer nobody writes any more."""
+    await _seize(db, message_id, instance_id=None)
+    await interrupt(db, message_id, now)
+    await finalize_as_is(db, message_id, MessageStatus.CANCELLED, now)
+    await close_run(db, [message_id], StepStatus.CANCELLED, now)
+
+
+async def request_stop(db: AsyncSession, message_id: uuid.UUID, now: datetime) -> bool:
+    """Record that somebody stopped an answer, for whoever writes it or would resume it. False
+    when it is not being written. The caller commits."""
+    await _lock(db, [message_id])
+    stored = await db.execute(
+        update(MessageRun)
+        .where(
+            MessageRun.message_id == message_id,
+            MessageRun.message_id == Message.id,
+            Message.status == MessageStatus.STREAMING.value,
+        )
+        .values(stop_requested_at=func.coalesce(MessageRun.stop_requested_at, now))
+        .returning(MessageRun.message_id)
+        .execution_options(synchronize_session=False)
+    )
+    return stored.first() is not None
+
+
+async def drop_parked(db: AsyncSession, now: datetime, before: datetime) -> list[uuid.UUID]:
+    """Close for good the interrupted answers nobody continued since ``before``: what was kept
+    to resume them is erased. The caller commits."""
+    rows = await db.execute(
+        select(Message.id)
+        .join(MessageRun, MessageRun.message_id == Message.id)
+        .where(MessageRun.parked_at < before, Message.status != MessageStatus.STREAMING.value)
+        .order_by(Message.id)
+        .with_for_update(of=Message, key_share=True, skip_locked=True)
+    )
+    if not (found := list(rows.scalars())):
+        return []
+    # Read again under the lock: one of them may have been taken up just before.
+    still = await db.execute(
+        select(MessageRun.message_id).where(
+            MessageRun.message_id.in_(found), MessageRun.parked_at < before
+        )
+    )
+    if ids := list(still.scalars()):
+        await close_run(db, ids, StepStatus.ERROR, now, error=ERROR_INTERRUPTED)
+    return ids
+
+
+async def park(
+    db: AsyncSession, message_id: uuid.UUID, now: datetime, *, resumable: bool = True
+) -> None:
+    """Close an answer as ``interrupted``. One that is ``resumable`` keeps its steps as they
+    are, with the calls that wait for people, for whoever continues it."""
+    await _seize(db, message_id, instance_id=None, parked_at=now)
+    await interrupt(db, message_id, now)
+    await db.execute(
         update(Message)
-        .where(Message.status == MessageStatus.STREAMING.value, Message.updated_at < cutoff)
+        .where(Message.id == message_id, Message.status == MessageStatus.STREAMING.value)
         .values(
             status=MessageStatus.ERROR.value,
             error_kind=ERROR_INTERRUPTED,
@@ -70,12 +299,297 @@ async def expire_stale(
             updated_at=now,
         )
     )
-    if session_id is not None:
-        stmt = stmt.where(Message.session_id == session_id)
-    closed = list((await db.execute(stmt.returning(Message.id))).scalars())
-    if closed:
-        await close_run(db, closed, StepStatus.ERROR, now, error=ERROR_INTERRUPTED)
-    return len(closed)
+    if not resumable:
+        await close_run(db, [message_id], StepStatus.ERROR, now, error=ERROR_INTERRUPTED)
+        return
+    await db.execute(
+        # access: internal — closes the calls of an interrupted answer; nothing is read
+        update(ToolCallRecord)
+        .where(
+            ToolCallRecord.message_id == message_id,
+            ToolCallRecord.status == CallStatus.RUNNING.value,
+        )
+        .values(status=CallStatus.CANCELLED.value, error=ERROR_INTERRUPTED, completed_at=now)
+    )
+
+
+async def take_over(
+    db: AsyncSession, message_id: uuid.UUID, now: datetime, *, automatic: bool
+) -> uuid.UUID:
+    """This process goes on with an interrupted answer. Returns the claim. The caller commits
+    before it starts."""
+    claim = await _seize(
+        db,
+        message_id,
+        instance_id=bus.id,
+        auto_resumes=MessageRun.auto_resumes + (1 if automatic else 0),
+        parked_at=None,
+        stop_requested_at=None,
+    )
+    await interrupt(db, message_id, now)
+    await db.execute(
+        update(Message)
+        .where(Message.id == message_id)
+        .values(
+            status=MessageStatus.STREAMING.value,
+            error_kind=None,
+            completed_at=None,
+            resumed_at=now,
+            updated_at=now,
+        )
+    )
+    return claim
+
+
+def _can_go_on() -> ColumnElement[bool]:
+    """Without a finished step an answer starts again; from one on, the context is needed."""
+    done = exists().where(
+        MessageStep.message_id == MessageRun.message_id,
+        MessageStep.status == StepStatus.COMPLETE.value,
+    )
+    return or_(MessageRun.checkpoint.is_not(None), not_(done))
+
+
+async def resumable(db: AsyncSession, message_id: uuid.UUID) -> bool:
+    found = await db.execute(
+        select(MessageRun.message_id).where(MessageRun.message_id == message_id, _can_go_on())
+    )
+    return found.first() is not None
+
+
+async def close_lost(
+    db: AsyncSession,
+    message_ids: Sequence[uuid.UUID],
+    *,
+    now: datetime,
+    cutoff: datetime,
+) -> list[uuid.UUID]:
+    """Somebody stopped answers nobody writes any more: they end as cancelled, and are not
+    resumed. Returns them. The caller commits."""
+    lost = await lost_answers(db, Message.id.in_(list(message_ids)), now=now, cutoff=cutoff)
+    ids = [found.message_id for found in lost]
+    for message_id in ids:
+        await _cancel(db, message_id, now)
+    return ids
+
+
+async def finalize_as_is(
+    db: AsyncSession,
+    message_id: uuid.UUID,
+    status: MessageStatus,
+    now: datetime,
+    error_kind: str | None = None,
+) -> None:
+    await db.execute(
+        update(Message)
+        .where(Message.id == message_id, Message.status == MessageStatus.STREAMING.value)
+        .values(status=status.value, error_kind=error_kind, completed_at=now, updated_at=now)
+    )
+
+
+async def interrupt(db: AsyncSession, message_id: uuid.UUID, now: datetime) -> None:
+    """The process that wrote the answer is gone: the step being written ends as interrupted,
+    with the text saved so far, and a write that was running is ``effect_unknown``. Reads that
+    ran are left as they are: they are made again. Calls that wait keep waiting. Only once
+    nobody else holds the run (``_seize``, ``hold``)."""
+    await _account_cut(db, message_id)
+    seen = select(Message.updated_at).where(Message.id == message_id).scalar_subquery()
+    text = select(Message.content).where(Message.id == message_id).scalar_subquery()
+    await db.execute(
+        update(MessageStep)
+        .where(
+            MessageStep.message_id == message_id,
+            MessageStep.status == StepStatus.RUNNING.value,
+        )
+        .values(
+            status=StepStatus.ERROR.value,
+            error_kind=ERROR_INTERRUPTED,
+            text=case((MessageStep.text == "", text), else_=MessageStep.text),
+            completed_at=func.greatest(MessageStep.started_at, seen),
+        )
+    )
+    # access: internal — the writes of an interrupted answer; nothing of a result is read
+    rows = await db.execute(
+        select(ToolCallRecord.id, ToolCallRecord.tool).where(
+            ToolCallRecord.message_id == message_id,
+            ToolCallRecord.status == CallStatus.RUNNING.value,
+            ToolCallRecord.kind == ToolKind.WRITE.value,
+        )
+    )
+    for call_id, tool in rows.all():
+        await effect_unknown(db, message_id, call_id, tool, now)
+
+
+async def effect_unknown(
+    db: AsyncSession, message_id: uuid.UUID, call_id: uuid.UUID, tool: str, now: datetime
+) -> str:
+    """Record that nobody knows whether a write that was running had its effect. Returns what
+    the model is told."""
+    body = "The server stopped while the tool ran.\n" + prompt.UNKNOWN_EFFECT
+    text = prompt.tool_result(tool, body, error="true")
+    await db.execute(
+        # access: internal — what the model is told of its own call; nothing is read
+        update(ToolCallRecord)
+        .where(ToolCallRecord.id == call_id)
+        .values(
+            status=CallStatus.EFFECT_UNKNOWN.value,
+            error=ERROR_INTERRUPTED,
+            result_text=text,
+            completed_at=now,
+        )
+    )
+    await _audit_unknown(db, message_id, call_id, tool, now)
+    return text
+
+
+async def _account_cut(db: AsyncSession, message_id: uuid.UUID) -> None:
+    """What the step that was cut off used is not known: an estimate, kept with the step and
+    in the ledger under its own purpose, counts for the budgets and for the limit of the run."""
+    cut = (
+        await db.execute(
+            select(
+                MessageStep.step,
+                MessageStep.text,
+                Message.content,
+                Message.provider,
+                Message.model,
+                Message.created_at,
+                MessageRun.checkpoint,
+            )
+            .join(Message, Message.id == MessageStep.message_id)
+            .join(MessageRun, MessageRun.message_id == Message.id)
+            .where(
+                MessageStep.message_id == message_id,
+                MessageStep.status == StepStatus.RUNNING.value,
+            )
+        )
+    ).one_or_none()
+    if cut is None:
+        return
+    sent = 0
+    if cut.checkpoint is not None:
+        base = json.loads(cut.checkpoint)
+        texts = [base["system"], base["user_turn"], *(content for _, content in base["history"])]
+        sent = sum(estimate_tokens(text) for text in texts)
+    before = await db.execute(
+        select(MessageStep.text, MessageStep.model_turn, MessageStep.input_tokens).where(
+            MessageStep.message_id == message_id,
+            MessageStep.status == StepStatus.COMPLETE.value,
+        )
+    )
+    least = 0
+    for text, turn, used in before.all():
+        calls = json.loads(turn)["calls"] if turn else []
+        sent += estimate_tokens(text) + sum(estimate_tokens(str(c["arguments"])) for c in calls)
+        least = max(least, used or 0)
+    # access: internal — the sizes of the results this very run was sent; nothing is shown
+    results = await db.execute(
+        select(ToolCallRecord.result_text).where(
+            ToolCallRecord.message_id == message_id, ToolCallRecord.step < cut.step
+        )
+    )
+    sent += sum(estimate_tokens(text or "") for text in results.scalars())
+    sent, written = max(sent, least), estimate_tokens(cut.text or cut.content)
+    await db.execute(
+        update(MessageStep)
+        .where(MessageStep.message_id == message_id, MessageStep.step == cut.step)
+        .values(input_tokens=sent, output_tokens=written)
+    )
+    if cut.provider is None:
+        return
+    db.add(
+        UsageEvent(
+            provider_id=cut.provider,
+            model=cut.model or "",
+            user_id=(await answer_askers(db, [message_id])).get(message_id),
+            input_tokens=sent,
+            output_tokens=written,
+            purpose=UsagePurpose.INTERRUPTED.value,
+            created_at=cut.created_at,
+        )
+    )
+
+
+async def hold(
+    db: AsyncSession, message_id: uuid.UUID, claim: uuid.UUID | None, *, begins: bool = False
+) -> None:
+    """Lock the answer and its run until the commit, if ``claim`` still holds it;
+    ``Superseded`` otherwise. In every transaction that writes something of a run, before
+    anything else but a lock on documents. ``begins``: something new is about to start (a step,
+    a call, a request); ``StopRequested`` when somebody stopped the answer."""
+    if claim is None:
+        return
+    await _lock(db, [message_id])
+    held = (
+        await db.execute(
+            select(MessageRun.claim_id, MessageRun.stop_requested_at).where(
+                MessageRun.message_id == message_id
+            )
+        )
+    ).one_or_none()
+    if held is None or held.claim_id != claim:
+        raise Superseded
+    if begins and held.stop_requested_at is not None:
+        raise StopRequested
+
+
+async def audit_run(
+    db: AsyncSession,
+    action: AuditAction,
+    message_id: uuid.UUID,
+    now: datetime,
+    *,
+    actor: User | None = None,
+    **details: object,
+) -> None:
+    """An answer was interrupted or resumed; ``actor`` None: by the server itself."""
+    chat = (
+        await db.execute(
+            select(ChatSession.id, ChatSession.visibility)
+            .join(Message, Message.session_id == ChatSession.id)
+            .where(Message.id == message_id)
+        )
+    ).one()
+    audit.record(
+        db,
+        actor,
+        action,
+        AuditTarget.MESSAGE,
+        message_id,
+        {"session_id": str(chat.id), "run_id": str(message_id), **details},
+        actor_username="system" if actor is None else None,
+        at=now,
+        personal=chat.visibility == SessionVisibility.PRIVATE.value,
+    )
+
+
+async def _audit_unknown(
+    db: AsyncSession, message_id: uuid.UUID, call_id: uuid.UUID, tool: str, now: datetime
+) -> None:
+    chat = (
+        await db.execute(
+            select(ChatSession.id, ChatSession.visibility)
+            .join(Message, Message.session_id == ChatSession.id)
+            .where(Message.id == message_id)
+        )
+    ).one()
+    asker = (await answer_askers(db, [message_id])).get(message_id)
+    audit.record(
+        db,
+        None if asker is None else await db.get(User, asker),
+        AuditAction.TOOL_CALL_FINISHED,
+        AuditTarget.TOOL_CALL,
+        call_id,
+        {
+            "session_id": str(chat.id),
+            "message_id": str(message_id),
+            "tool": tool,
+            "status": CallStatus.EFFECT_UNKNOWN.value,
+            "error": ERROR_INTERRUPTED,
+        },
+        at=now,
+        personal=chat.visibility == SessionVisibility.PRIVATE.value,
+    )
 
 
 async def close_run(
@@ -90,6 +604,8 @@ async def close_run(
     that waits or runs. In the transaction that closes the answers. Whether a write that was
     running had its effect is not known: ``effect_unknown``."""
     ids = list(message_ids)
+    # Whoever wrote them commits nothing more: what they did is seen here.
+    await _lock(db, ids)
     await db.execute(
         update(MessageStep)
         .where(MessageStep.message_id.in_(ids), MessageStep.status == StepStatus.RUNNING.value)
@@ -122,30 +638,32 @@ async def close_run(
     for call_id, message_id, tool, kind, was_running in rows.all():
         if kind != ToolKind.WRITE.value or was_running is None:
             continue
-        chat = (
-            await db.execute(
-                select(ChatSession.id, ChatSession.visibility)
-                .join(Message, Message.session_id == ChatSession.id)
-                .where(Message.id == message_id)
-            )
-        ).one()
-        asker = (await answer_askers(db, [message_id])).get(message_id)
-        audit.record(
-            db,
-            None if asker is None else await db.get(User, asker),
-            AuditAction.TOOL_CALL_FINISHED,
-            AuditTarget.TOOL_CALL,
-            call_id,
-            {
-                "session_id": str(chat.id),
-                "message_id": str(message_id),
-                "tool": tool,
-                "status": CallStatus.EFFECT_UNKNOWN.value,
-                "error": ERROR_INTERRUPTED,
-            },
-            at=now,
-            personal=chat.visibility == SessionVisibility.PRIVATE.value,
-        )
+        await _audit_unknown(db, message_id, call_id, tool, now)
+    # What only a next step would need.
+    await db.execute(delete(MessageRun).where(MessageRun.message_id.in_(ids)))
+    await db.execute(
+        update(MessageStep)
+        .where(MessageStep.message_id.in_(ids), MessageStep.model_turn.is_not(None))
+        .values(model_turn=None)
+    )
+    # access: internal — erases copies of sources, nothing is read
+    await db.execute(
+        update(ToolCallRecord)
+        .where(ToolCallRecord.message_id.in_(ids), ToolCallRecord.found.is_not(None))
+        .values(found=None)
+    )
+
+
+async def _close_interrupted(db: AsyncSession, session_id: uuid.UUID, now: datetime) -> None:
+    """The session goes on with something else: its interrupted answers are not resumed any
+    more, and nothing of them waits for people."""
+    left = await db.execute(
+        select(MessageRun.message_id)
+        .join(Message, Message.id == MessageRun.message_id)
+        .where(Message.session_id == session_id, Message.status != MessageStatus.STREAMING.value)
+    )
+    if ids := list(left.scalars()):
+        await close_run(db, ids, StepStatus.ERROR, now, error=ERROR_INTERRUPTED)
 
 
 async def session_messages(db: AsyncSession, session_id: uuid.UUID) -> list[Message]:
@@ -407,6 +925,7 @@ async def open_turn(
     """
     if await has_streaming(db, chat.id):
         raise StreamInProgress
+    await _close_interrupted(db, chat.id, now)
     if variant_of is not None and active:
         await activate(db, variant_of, None)
     last = (
@@ -462,7 +981,10 @@ async def open_turn(
 
 
 async def save_partial(
-    db: AsyncSession, message_id: uuid.UUID, content: str, now: datetime
+    db: AsyncSession,
+    message_id: uuid.UUID,
+    content: str,
+    now: datetime,
 ) -> None:
     await db.execute(
         update(Message)

@@ -356,7 +356,13 @@ async def get_step_context(
     current = next((s for s in state.steps if s.row.step == step), None)
     if current is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "step_not_found", "Step not found")
-    notices = {s.row.step: s.row.notice for s in state.steps}
+    # A step that was interrupted left nothing to the ones after it.
+    sent = [
+        (earlier, shown)
+        for earlier, shown in zip(state.steps, steps, strict=True)
+        if earlier.row.step < step and not shown.interrupted
+    ]
+    following = [*(earlier for earlier, _ in sent[1:]), current]
     return StepContextOut(
         step=step,
         tool_choice="none" if current.row.tool_choice == "none" else "auto",
@@ -376,10 +382,9 @@ async def get_step_context(
                     )
                     for c in earlier.calls
                 ],
-                notice=notices.get(earlier.row.step + 1, ""),
+                notice=after.row.notice,
             )
-            for earlier, shown in zip(state.steps, steps, strict=True)
-            if earlier.row.step < step
+            for (earlier, shown), after in zip(sent, following, strict=False)
         ],
     )
 

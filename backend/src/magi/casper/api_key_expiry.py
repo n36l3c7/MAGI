@@ -58,11 +58,16 @@ async def notify_expiring(now: datetime | None = None) -> int:
 
 
 class ExpirySweep:
-    """Background task: a job every hour (first run at start), ``notify_expiring`` unless
-    another one is given."""
+    """Background task: a job every ``interval`` seconds, an hour unless said otherwise (first
+    run at start), ``notify_expiring`` unless another one is given."""
 
-    def __init__(self, job: Callable[[], Awaitable[int]] | None = None) -> None:
+    def __init__(
+        self,
+        job: Callable[[], Awaitable[int]] | None = None,
+        interval: float = SWEEP_INTERVAL_SECONDS,
+    ) -> None:
         self._job = job
+        self._interval = interval
         self._task: asyncio.Task[None] | None = None
 
     async def _loop(self) -> None:
@@ -71,7 +76,7 @@ class ExpirySweep:
                 await (self._job or notify_expiring)()
             except Exception as exc:  # database down, ...
                 log.warning("Hourly notice sweep failed: %s", type(exc).__name__)
-            await asyncio.sleep(SWEEP_INTERVAL_SECONDS)
+            await asyncio.sleep(self._interval)
 
     def start(self) -> None:
         if self._task is None:
