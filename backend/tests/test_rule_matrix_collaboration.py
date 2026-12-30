@@ -151,6 +151,7 @@ SPECS: dict[tuple[str, str], Spec] = {
     ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/stop"): Spec("stop", 409),
     ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/continue"): Spec("variant", 409),
     ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/steps"): Spec("read", 200),
+    ("GET", "/api/v1/sessions/{session_id}/nik-activity"): Spec("read", 200),
     ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/steps/{step}/context"): Spec(
         "step_context", 200
     ),
