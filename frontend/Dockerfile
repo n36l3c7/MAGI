@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-alpine AS build
+FROM docker.io/library/node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -9,7 +9,7 @@ RUN npm run build
 
 # Unprivileged nginx: runs as the `nginx` user and listens on 8080 (and on 8443
 # when a certificate is mounted).
-FROM nginxinc/nginx-unprivileged:stable-alpine AS runtime
+FROM docker.io/nginxinc/nginx-unprivileged:stable-alpine AS runtime
 ENV MAGI_API_UPSTREAM=http://api:8000 \
     MAGI_MAX_UPLOAD_MB=50 \
     MAGI_WEB_TRUSTED_PROXIES= \

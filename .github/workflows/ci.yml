@@ -57,9 +57,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate compose file
+      - name: Check the shell scripts
         run: |
-          cp env.example .env
+          shellcheck init.sh
+          shellcheck --severity=error deploy/install.sh
+      - name: Prepare the checkout and validate the compose file
+        run: |
+          ./init.sh
+          if grep -q CHANGE_ME .env; then
+            echo "init.sh left a placeholder in .env"
+            exit 1
+          fi
+          cp .env "$RUNNER_TEMP/env.first"
+          ./init.sh
+          cmp .env "$RUNNER_TEMP/env.first"
           docker compose config --quiet
       - name: Build backend image
         run: docker build backend

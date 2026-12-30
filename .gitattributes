@@ -1,1 +1,4 @@
 * text=auto eol=lf
+# A CRLF shell script does not run on Linux. PowerShell reads LF as well.
+*.sh text eol=lf
+*.ps1 text eol=lf
