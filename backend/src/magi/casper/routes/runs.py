@@ -49,7 +49,7 @@ from magi.casper.run_views import (
 )
 from magi.casper.schemas import AskerOut, Page, StrictModel, no_nul
 from magi.casper.session_access import Level, SessionAccess, at_least, require_write
-from magi.integrations import playbooks
+from magi.integrations import nik, playbooks
 from magi.integrations.models import NIK
 from magi.integrations.views import Category, ResultView, TableView, category
 from magi.orchestrator import queries, runs, store
@@ -965,8 +965,13 @@ def _may_set(ctx: AuthContext, source: str) -> None:
 async def update_tool(name: str, body: ToolPatch, ctx: ToolAdmin, db: DbSession) -> ToolOut:
     """Switch a tool on or off for everybody, let a write tool run without asking, or make a
     tool stricter than its source says. Those of Nik need ``integrations.manage``."""
-    _may_set(ctx, NIK if name.startswith(NIK + SEPARATOR) else BUILTIN)
+    source = NIK if name.startswith(NIK + SEPARATOR) else BUILTIN
+    _may_set(ctx, source)
     await hold_account(db, ctx)
+    if source == NIK:
+        # Not while a refresh replaces the operations: the name is looked up afterwards, so
+        # nothing is written under one that went or is now of another operation.
+        await nik.load(db, lock=True)
     tool = (await registry.collect(db, None)).get(name)
     if tool is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "tool_not_found", "Tool not found")
