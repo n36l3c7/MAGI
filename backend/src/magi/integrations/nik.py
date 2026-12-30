@@ -23,7 +23,7 @@ from functools import partial
 from typing import Any, Final, Literal
 
 from cryptography.fernet import InvalidToken
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
@@ -608,6 +608,18 @@ def _screen(origin: str, value: Any, *, incident: bool) -> str | None:
     return results.incident_url(origin, value.get("number")) if incident else None
 
 
+def _view(build: Callable[[], BaseModel | None]) -> dict[str, Any] | None:
+    """The view people are shown. The call and what the model is given do not depend on it:
+    one that cannot be made is left out."""
+    try:
+        made = build()
+        return None if made is None else made.model_dump()
+    except Exception as exc:
+        # The type only: the message may quote the answer.
+        log.warning("The view of an answer of Nik could not be made: %s", type(exc).__name__)
+        return None
+
+
 async def _outcome(
     operation: Operation,
     found: Catalogue,
@@ -666,12 +678,12 @@ async def _outcome(
         body = "Done. There is no content."
     elif known:
         body = results.render(value, room)
-        view = views.build(value, answer.total)
+        view = _view(lambda: views.build(value, answer.total))
         if isinstance(value, list):
             summary += f", {len(value)} items"
     else:
         body = answer.text
-        view = views.text_view(answer.text)
+        view = _view(lambda: views.text_view(answer.text))
         if answer.truncated:
             head.append("truncated: only the beginning of the answer was read")
     return ToolOutput(
@@ -679,7 +691,7 @@ async def _outcome(
         summary=summary,
         tlp=tlp,
         web_url=url,
-        view=None if view is None else view.model_dump(),
+        view=view,
     )
 
 
