@@ -72,8 +72,20 @@
   width: min(100%, 56rem);
 }
 
+.full {
+  width: 100%;
+  max-width: calc(100vw - 2rem);
+  height: 100%;
+}
+
+.full .body {
+  flex: 1;
+  min-height: 0;
+}
+
+/* The width of a resizable panel is set on the element, over this one. */
 .side {
-  width: min(100%, 30rem);
+  width: 100%;
   border-width: 0 0 0 2px;
   border-left-color: var(--color-orange);
 }
@@ -89,6 +101,12 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
   border-bottom: 3px double var(--line-teal);
+}
+
+.headerActions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
 }
 
 .title {

@@ -1,0 +1,44 @@
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 12px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.left {
+  left: 0;
+}
+
+.right {
+  right: 0;
+}
+
+/* The visible line in the middle of the hit area. */
+.handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+  background: var(--color-line-strong);
+}
+
+.handle:hover::after,
+.handle:focus-visible::after,
+.handle:active::after {
+  background: var(--color-orange);
+}
+
+.handle:focus-visible {
+  outline-offset: -2px;
+}
+
+:global(body.resizing-x),
+:global(body.resizing-x *) {
+  cursor: col-resize !important;
+  user-select: none !important;
+}

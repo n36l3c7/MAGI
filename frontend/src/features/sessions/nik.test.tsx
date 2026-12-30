@@ -365,3 +365,101 @@ describe('the Nik tab', () => {
     await waitFor(() => expect(table.closest('article')).toHaveFocus());
   });
 });
+
+const WIDE = {
+  kind: 'table' as const,
+  columns: ['host', 'count', 'note'],
+  rows: [
+    ['WS-10', '9', 'beta'],
+    ['WS-2', '100', `<b>alpha</b> ${'long '.repeat(60)}`],
+    ['WS-1', '20', 'beta'],
+  ],
+  total: 3,
+  shown: 3,
+};
+
+describe('the full size of a result', () => {
+  async function openFull() {
+    const rendered = await openPanel(() => [
+      makeNikCall({ arguments: { body: { line: '!run query' } }, result_view: WIDE }),
+    ]);
+    await openTab(rendered.user);
+    const opener = await screen.findByRole('button', {
+      name: 'Open the result of “Nik · Run command” full size',
+    });
+    await rendered.user.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: 'Nik · Run command' });
+    const hosts = () =>
+      within(dialog)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('cell')[0]!.textContent);
+    return { ...rendered, opener, dialog, hosts };
+  }
+
+  it('shows markup literally and opens a long cell', async () => {
+    const { user, dialog } = await openFull();
+    const cell = within(dialog).getByRole('button', { name: /<b>alpha<\/b>/ });
+    expect(dialog.querySelector('b')).toBeNull();
+    expect(cell).toHaveAttribute('title', WIDE.rows[1]![2]);
+    expect(cell).toHaveAttribute('aria-expanded', 'false');
+    cell.focus();
+    await user.keyboard('{Enter}');
+    expect(cell).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('wraps the command or not', async () => {
+    const { user, dialog } = await openFull();
+    const command = within(dialog).getByLabelText('Command');
+    await user.click(within(dialog).getByRole('button', { name: 'No wrap' }));
+    expect(command).toHaveClass('noWrap');
+    await user.click(within(dialog).getByRole('button', { name: 'Wrap' }));
+    expect(command).not.toHaveClass('noWrap');
+  });
+
+  it('filters, sorts, hides columns and copies what is shown', async () => {
+    const { user, dialog, hosts } = await openFull();
+    const sort = within(dialog).getByRole('button', { name: 'count' });
+    await user.click(sort);
+    expect(hosts()).toEqual(['WS-10', 'WS-1', 'WS-2']);
+    await user.click(sort);
+    expect(hosts()).toEqual(['WS-2', 'WS-1', 'WS-10']);
+    await user.click(sort);
+    expect(hosts()).toEqual(['WS-10', 'WS-2', 'WS-1']);
+    await user.click(within(dialog).getByRole('button', { name: 'host' }));
+    expect(hosts()).toEqual(['WS-1', 'WS-2', 'WS-10']);
+
+    await user.type(within(dialog).getByRole('searchbox', { name: 'Filter rows' }), 'BETA');
+    expect(hosts()).toEqual(['WS-1', 'WS-10']);
+    expect(within(dialog).getByRole('status')).toHaveTextContent('2 of 3 rows');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Columns' }));
+    await user.click(within(dialog).getByRole('checkbox', { name: 'count' }));
+    expect(within(dialog).queryByRole('columnheader', { name: 'count' })).not.toBeInTheDocument();
+
+    const write = vi.spyOn(navigator.clipboard, 'writeText');
+    await user.click(within(dialog).getByRole('button', { name: 'Copy as CSV' }));
+    expect(write).toHaveBeenLastCalledWith(
+      toCsv(
+        ['host', 'note'],
+        [
+          ['WS-1', 'beta'],
+          ['WS-10', 'beta'],
+        ],
+      ),
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Copy command' }));
+    expect(write).toHaveBeenLastCalledWith('!run query');
+  });
+
+  it('keeps Tab inside, closes on Escape alone and returns to the opener', async () => {
+    const { user, dialog, opener } = await openFull();
+    expect(within(dialog).getByRole('searchbox')).toHaveFocus();
+    await user.tab();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Nik · Run command' })).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Nik' })).toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+});

@@ -22,6 +22,12 @@ export const shellStrings = {
     searchHint: 'Press / to search',
   },
   contextMenu: { label: 'Actions' },
+  resize: {
+    drawer: 'Resize panel',
+    sidebar: 'Resize sidebar',
+    expand: 'Expand panel',
+    restore: 'Restore panel size',
+  },
   keys: { delete: 'Del', enter: 'Enter', space: 'Space' },
   shortcuts: {
     title: 'Keyboard shortcuts',
