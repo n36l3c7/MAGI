@@ -80,7 +80,7 @@ async def test_new_providers_are_seeded_disabled_unconfigured_and_in_no_allowed_
     admin: User, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     c = await client_for(admin)
-    providers = by_id((await c.get(URL)).json())
+    providers = by_id((await c.get(URL)).json()["items"])
     for pid in ("openai", "gemini"):
         p = providers[pid]
         assert (p["enabled"], p["configured"], p["key_source"]) == (False, False, None)
@@ -127,7 +127,7 @@ async def test_openai_key_models_test_and_chat(
         assert_no_secrets(body, OPENAI_KEY)
 
         models = await c.get(f"{URL}/openai/models")
-        assert [m["id"] for m in models.json()] == ["gpt-4o"]
+        assert [m["id"] for m in models.json()["items"]] == ["gpt-4o"]
 
         r = await c.patch(f"{URL}/openai", json={"base_url": "https://evil.test/v1"})
         assert r.status_code == 422 and r.json()["detail"]["code"] == "base_url_not_allowed"
@@ -155,7 +155,7 @@ async def test_openai_key_from_the_environment(
     get_settings.cache_clear()
     try:
         c = await client_for(admin)
-        state = by_id((await c.get(URL)).json())["openai"]
+        state = by_id((await c.get(URL)).json()["items"])["openai"]
         assert (state["configured"], state["key_source"]) == (True, "environment")
         assert_no_secrets(state, "sk-from-env")
     finally:
@@ -260,7 +260,7 @@ async def test_gemini_needs_project_location_and_credentials_or_adc(
     c = await client_for(admin)
 
     async def configured() -> bool:
-        return bool(by_id((await c.get(URL)).json())["gemini"]["configured"])
+        return bool(by_id((await c.get(URL)).json()["items"])["gemini"]["configured"])
 
     await c.patch(f"{URL}/gemini", json={"enabled": True, "api_key": service_account_json()})
     assert not await configured()  # no project or location
@@ -276,7 +276,7 @@ async def test_gemini_needs_project_location_and_credentials_or_adc(
         f"{URL}/gemini",
         json={"settings": {"project": "my-project", "location": "us-central1", "use_adc": True}},
     )
-    state = by_id((await c.get(URL)).json())["gemini"]
+    state = by_id((await c.get(URL)).json()["items"])["gemini"]
     assert state["configured"] is True and state["key_source"] is None
     assert state["settings"]["use_adc"] is True
 
@@ -290,11 +290,11 @@ async def test_gemini_project_and_location_may_come_from_the_environment(
     try:
         c = await client_for(admin)
         await c.patch(f"{URL}/gemini", json={"settings": {"use_adc": True}})
-        assert by_id((await c.get(URL)).json())["gemini"]["configured"] is True
+        assert by_id((await c.get(URL)).json()["items"])["gemini"]["configured"] is True
         # An invalid value from the environment is treated as unset.
         monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "not valid!")
         get_settings.cache_clear()
-        assert by_id((await c.get(URL)).json())["gemini"]["configured"] is False
+        assert by_id((await c.get(URL)).json()["items"])["gemini"]["configured"] is False
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
@@ -315,7 +315,7 @@ async def test_gemini_chat_end_to_end(admin: User, client_for: ClientFor) -> Non
         c = await client_for(admin)
         assert (await configure_gemini(c)).status_code == 200
         models = await c.get(f"{URL}/gemini/models")
-        assert [m["id"] for m in models.json()] == ["gemini-x"]
+        assert [m["id"] for m in models.json()["items"]] == ["gemini-x"]
         created = await c.post(
             "/api/v1/sessions", json={"title": "t", "provider": "gemini", "model": "gemini-x"}
         )
@@ -395,7 +395,7 @@ async def test_test_endpoint_records_the_result_without_secrets(
         out = r.json()
         assert out["status"] == "down" and out["checked_at"]
         assert "internal-hostname" not in r.text and SECRET_MARKER not in r.text
-        listed = by_id((await c.get(URL)).json())["gemini"]["health"]
+        listed = by_id((await c.get(URL)).json()["items"])["gemini"]["health"]
         assert listed == out | {} and listed["status"] == "down"
     stored = await row(db_session, "gemini")
     assert (stored.health_status, stored.health_checked_at is not None) == ("down", True)

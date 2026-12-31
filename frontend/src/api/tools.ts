@@ -1,5 +1,6 @@
 /** Tools of a session (wave 21): steps, confirmations, questions, verdicts and the admin list. */
-import { api } from './client';
+import { api, itemsIn } from './client';
+import type { Listing } from './client';
 import type { MessageContext, Tlp, Uuid } from './types';
 
 export interface Person {
@@ -242,6 +243,8 @@ export interface Tool {
   enabled: boolean;
   safe: boolean;
   safe_outdated: boolean;
+  /** Of a tool of Nik, else null: sent back to make it less strict. */
+  definition: string | null;
   updated_at: string | null;
   updated_by: Person | null;
 }
@@ -276,16 +279,23 @@ export const toolsApi = {
   answer: (sessionId: Uuid, callId: Uuid, body: ReplyBody) =>
     api.post<ToolCall>(`${session(sessionId)}/tool-calls/${callId}/answer`, body),
   approvals: (sessionId: Uuid, o?: Signal) =>
-    api.get<ToolApproval[]>(`${session(sessionId)}/tool-approvals`, undefined, withSignal(o)),
+    api
+      .get<Listing<ToolApproval>>(`${session(sessionId)}/tool-approvals`, undefined, withSignal(o))
+      .then(itemsIn<ToolApproval>),
   revokeApproval: (sessionId: Uuid, tool: string) =>
     api.delete(`${session(sessionId)}/tool-approvals/${encodeURIComponent(tool)}`),
   verdict: (sessionId: Uuid, o?: Signal) =>
     api.get<SessionVerdicts>(`${session(sessionId)}/verdict`, undefined, withSignal(o)),
   setVerdict: (sessionId: Uuid, body: VerdictBody) =>
     api.put<SessionVerdicts>(`${session(sessionId)}/verdict`, body),
-  list: (o?: Signal) => api.get<Tool[]>('/tools', undefined, withSignal(o)),
-  update: (name: string, body: { enabled?: boolean; safe?: boolean; destructive?: boolean }) =>
-    api.patch<Tool>(`/tools/${encodeURIComponent(name)}`, body),
+  list: (o?: Signal) =>
+    api.get<Listing<Tool>>('/tools', undefined, withSignal(o)).then(itemsIn<Tool>),
+  update: (
+    name: string,
+    body: { enabled?: boolean; safe?: boolean; destructive?: boolean; definition?: string },
+  ) => api.patch<Tool>(`/tools/${encodeURIComponent(name)}`, body),
   updateSource: (source: string, body: { enabled: boolean }) =>
-    api.patch<Tool[]>(`/tools/sources/${encodeURIComponent(source)}`, body),
+    api
+      .patch<Listing<Tool>>(`/tools/sources/${encodeURIComponent(source)}`, body)
+      .then(itemsIn<Tool>),
 };

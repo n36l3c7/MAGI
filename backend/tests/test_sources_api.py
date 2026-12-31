@@ -95,7 +95,7 @@ async def scene(
 async def share(c: AsyncClient, sid: str, *, ack: bool = True) -> Any:
     return await c.patch(
         f"{API}/sessions/{sid}",
-        json={"visibility": "shared", "acknowledge_personal_sources": ack},
+        json={"team_access": "read", "acknowledge_personal_sources": ack},
     )
 
 
@@ -105,7 +105,7 @@ def session_calls(sid: str, did: str, mid: str) -> list[tuple[str, str, dict[str
         ("PUT", f"/sessions/{sid}/sources/{did}", {"state": "pinned"}),
         ("GET", f"/sessions/{sid}/collections", None),
         ("PUT", f"/sessions/{sid}/collections", {"collection_ids": []}),
-        ("GET", f"/messages/{mid}/context", None),
+        ("GET", f"/sessions/{sid}/messages/{mid}/context", None),
         ("GET", f"/sessions/{sid}/sources/{did}/versions/1", None),
         ("POST", f"/sessions/{sid}/save-as-document", {"title": "T", "collection_id": str(did)}),
     ]
@@ -164,8 +164,8 @@ async def test_private_session_does_not_exist_for_others(scene: Scene) -> None:
         assert (await other.get(f"{API}/sessions/{sid}/messages")).status_code == 404
     unknown = str(uuid.uuid4())
     # The same answer for a message that does not exist.
-    gone = await scene.bob.get(f"{API}/messages/{unknown}/context")
-    hidden = await scene.bob.get(f"{API}/messages/{mid}/context")
+    gone = await scene.bob.get(f"{API}/sessions/{sid}/messages/{unknown}/context")
+    hidden = await scene.bob.get(f"{API}/sessions/{sid}/messages/{mid}/context")
     assert gone.status_code == hidden.status_code == 404
     assert gone.json() == hidden.json()
 
@@ -196,7 +196,7 @@ def assert_hidden(scene: Scene, *responses: Any) -> None:
 
 
 async def test_owner_sees_everything_in_their_own_session(scene: Scene) -> None:
-    sources = (await scene.alice.get(f"{API}/sessions/{scene.sid}/sources")).json()
+    sources = (await scene.alice.get(f"{API}/sessions/{scene.sid}/sources")).json()["items"]
     by_id = {s["document_id"]: s for s in sources}
     assert set(by_id) == {scene.personal, scene.shared}
     for s in sources:
@@ -207,7 +207,7 @@ async def test_owner_sees_everything_in_their_own_session(scene: Scene) -> None:
             False,
         )
         assert s["last_used_at"] is not None
-    ctx = (await scene.alice.get(f"{API}/messages/{scene.mid}/context")).json()
+    ctx = (await scene.alice.get(f"{API}/sessions/{scene.sid}/messages/{scene.mid}/context")).json()
     assert {i["document_id"] for i in ctx["items"]} == {scene.personal, scene.shared}
     item = ctx["items"][0]
     assert set(item) == {
@@ -247,7 +247,7 @@ async def test_shared_session_hides_the_owners_personal_sources(scene: Scene, vi
     sid, mid = scene.sid, scene.mid
 
     sources = await c.get(f"{API}/sessions/{sid}/sources")
-    context = await c.get(f"{API}/messages/{mid}/context")
+    context = await c.get(f"{API}/sessions/{sid}/messages/{mid}/context")
     messages = await c.get(f"{API}/sessions/{sid}/messages")
     hidden_version = await c.get(f"{API}/sessions/{sid}/sources/{scene.personal}/versions/1")
     shown_version = await c.get(f"{API}/sessions/{sid}/sources/{scene.shared}/versions/1")
@@ -258,8 +258,8 @@ async def test_shared_session_hides_the_owners_personal_sources(scene: Scene, vi
     assert_hidden(scene, sources, context, messages, shown_version, collections)
 
     # Sources: only the shared document, with its own counts.
-    assert [s["document_id"] for s in sources.json()] == [scene.shared]
-    assert sources.json()[0]["times_retrieved"] == 1
+    assert [s["document_id"] for s in sources.json()["items"]] == [scene.shared]
+    assert sources.json()["items"][0]["times_retrieved"] == 1
     # Context items: only the shared one.
     items = context.json()["items"]
     assert [i["document_id"] for i in items] == [scene.shared]
@@ -274,7 +274,7 @@ async def test_shared_session_hides_the_owners_personal_sources(scene: Scene, vi
     assert shown_version.json()["content"] == SHARED_TEXT and shown_version.json()["number"] == 1
 
     # The composition does not account for the hidden item and carries no drop counts.
-    owner_view = (await scene.alice.get(f"{API}/messages/{mid}/context")).json()
+    owner_view = (await scene.alice.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     seen = context.json()["composition"]
     assert "dropped" not in seen
     assert seen["pinned"] == 0 and seen["retrieved"] == sum(i["token_count"] for i in items)
@@ -292,11 +292,11 @@ async def test_viewer_context_without_any_visible_source_looks_like_no_material(
     r = await scene.alice.patch(f"{API}/documents/{scene.shared}", json={"visibility": "personal"})
     assert r.status_code == 200, r.text
     await share(scene.alice, scene.sid)
-    context = await scene.bob.get(f"{API}/messages/{scene.mid}/context")
+    context = await scene.bob.get(f"{API}/sessions/{scene.sid}/messages/{scene.mid}/context")
     assert context.json()["items"] == []
     composition = context.json()["composition"]
     assert composition["pinned"] == composition["retrieved"] == 0
-    assert (await scene.bob.get(f"{API}/sessions/{scene.sid}/sources")).json() == []
+    assert (await scene.bob.get(f"{API}/sessions/{scene.sid}/sources")).json()["items"] == []
     assert_hidden(scene, context)
 
 
@@ -315,10 +315,12 @@ async def test_at_field_exclusions_are_limited_to_what_the_viewer_can_see(
     sid = await new_session(alice)
     await ask(alice, sid, "kerberoasting detection")
     mid = await assistant_id(alice, sid)
-    mine = (await alice.get(f"{API}/messages/{mid}/context")).json()["at_field_excluded"]
+    mine = (await alice.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()[
+        "at_field_excluded"
+    ]
     assert {e["name"] for e in mine} == {"Cloud private", "Cloud shared"}
     await share(alice, sid)
-    theirs = await bob.get(f"{API}/messages/{mid}/context")
+    theirs = await bob.get(f"{API}/sessions/{sid}/messages/{mid}/context")
     assert [e["name"] for e in theirs.json()["at_field_excluded"]] == ["Cloud shared"]
     assert "Cloud private" not in theirs.text and "secret" not in theirs.text
 
@@ -327,11 +329,11 @@ async def test_unsharing_removes_access_at_once(scene: Scene) -> None:
     await share(scene.alice, scene.sid)
     sid, mid = scene.sid, scene.mid
     assert (await scene.bob.get(f"{API}/sessions/{sid}/sources")).status_code == 200
-    r = await scene.alice.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+    r = await scene.alice.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
     assert r.status_code == 200
     for path in (
         f"/sessions/{sid}/sources",
-        f"/messages/{mid}/context",
+        f"/sessions/{sid}/messages/{mid}/context",
         f"/sessions/{sid}/messages",
         f"/sessions/{sid}/sources/{scene.shared}/versions/1",
         f"/sessions/{sid}/collections",
@@ -346,7 +348,7 @@ async def test_sharing_after_personal_material_needs_acknowledgement(
     scene: Scene, db_session: AsyncSession
 ) -> None:
     sid = scene.sid
-    r = await scene.alice.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+    r = await scene.alice.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert r.status_code == 409
     detail = r.json()["detail"]
     assert detail["code"] == "personal_sources_require_acknowledgement"
@@ -358,7 +360,7 @@ async def test_sharing_after_personal_material_needs_acknowledgement(
 
     # The refused request changed nothing else, even in the same PATCH.
     r = await scene.alice.patch(
-        f"{API}/sessions/{sid}", json={"title": "Renamed", "visibility": "shared"}
+        f"{API}/sessions/{sid}", json={"title": "Renamed", "team_access": "read"}
     )
     assert r.status_code == 409
     assert (await scene.alice.get(f"{API}/sessions/{sid}")).json()["title"] == "Triage"
@@ -379,16 +381,16 @@ async def test_sharing_a_session_with_only_shared_material_needs_nothing(
     await shared_doc(alice, general_id, SHARED_TEXT, title="Team runbook")
     sid = await new_session(alice)
     await ask(alice, sid, "kerberoasting detection")
-    r = await alice.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+    r = await alice.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert r.status_code == 200, r.text
     (event,) = await audit_events(db_session, "session.shared")
     assert event.details["acknowledged"] is False
     # Once a shared document turns personal, a later share must be acknowledged again.
-    await alice.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+    await alice.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
     doc = (await alice.get(f"{API}/documents", params={"scope": "shared"})).json()["items"][0]["id"]
     await alice.patch(f"{API}/documents/{doc}", json={"visibility": "personal"})
     assert (
-        await alice.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+        await alice.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     ).status_code == 409
 
 
@@ -419,7 +421,8 @@ async def test_pinned_and_excluded_documents_shape_the_next_answer(
     }
     assert (await put_state(alice, sid, excluded, "excluded")).status_code == 200
     listed = {
-        s["document_id"]: s for s in (await alice.get(f"{API}/sessions/{sid}/sources")).json()
+        s["document_id"]: s
+        for s in (await alice.get(f"{API}/sessions/{sid}/sources")).json()["items"]
     }
     assert listed[pinned]["state"] == "pinned" and listed[pinned]["times_retrieved"] == 0
     assert listed[excluded]["state"] == "excluded" and listed[excluded]["last_used_at"] is None
@@ -428,7 +431,7 @@ async def test_pinned_and_excluded_documents_shape_the_next_answer(
     turn = sent_turn(fake_provider)
     assert "PINNEDMARKER" in turn and "KEPTMARKER" in turn and "EXCLUDEDMARKER" not in turn
     mid = await assistant_id(alice, sid)
-    items = (await alice.get(f"{API}/messages/{mid}/context")).json()["items"]
+    items = (await alice.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()["items"]
     first = items[0]
     assert (first["document_id"], first["label"], first["origin"]) == (pinned, "S1", "pinned")
     assert kept in {i["document_id"] for i in items} and excluded not in {
@@ -439,7 +442,10 @@ async def test_pinned_and_excluded_documents_shape_the_next_answer(
     assert (await put_state(alice, sid, excluded, "none")).json()["state"] is None
     await ask(alice, sid, "kerberoasting detection again")
     assert "EXCLUDEDMARKER" in sent_turn(fake_provider)
-    final = {s["document_id"]: s for s in (await alice.get(f"{API}/sessions/{sid}/sources")).json()}
+    final = {
+        s["document_id"]: s
+        for s in (await alice.get(f"{API}/sessions/{sid}/sources")).json()["items"]
+    }
     assert final[excluded]["state"] is None and final[excluded]["times_retrieved"] == 1
     assert final[pinned]["times_retrieved"] == 2
 
@@ -638,7 +644,7 @@ async def test_cited_version_of_a_deleted_document_stays_readable(scene: Scene) 
         assert r.json()["content"] == SHARED_TEXT
     sources = {
         s["document_id"]: s
-        for s in (await scene.bob.get(f"{API}/sessions/{scene.sid}/sources")).json()
+        for s in (await scene.bob.get(f"{API}/sessions/{scene.sid}/sources")).json()["items"]
     }
     assert sources[did]["deleted"] is True
     # A deleted personal document stays hidden from others.
@@ -761,11 +767,13 @@ async def test_contexts_are_only_what_was_saved(scene: Scene, db_session: AsyncS
     # The helper reads and the endpoint agree on the stored items.
     (ctx,) = await contexts(db_session, scene.sid)
     stored = await items_of(db_session, ctx.message_id)
-    served = (await scene.alice.get(f"{API}/messages/{scene.mid}/context")).json()["items"]
+    served = (
+        await scene.alice.get(f"{API}/sessions/{scene.sid}/messages/{scene.mid}/context")
+    ).json()["items"]
     assert [i.content for i in stored] == [i["content"] for i in served]
     assert [str(i.document_id) for i in stored] == [i["document_id"] for i in served]
     # A user message has no context.
     messages = (await scene.alice.get(f"{API}/sessions/{scene.sid}/messages")).json()["items"]
     question = next(m["id"] for m in messages if m["role"] == "user")
-    r = await scene.alice.get(f"{API}/messages/{question}/context")
+    r = await scene.alice.get(f"{API}/sessions/{scene.sid}/messages/{question}/context")
     assert r.status_code == 404 and r.json()["detail"]["code"] == "context_not_found"

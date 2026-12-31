@@ -384,7 +384,7 @@ describe('notifications page', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/status/evaluation/runs/r1'));
   });
 
-  it('shows one real switch per kind, all on by default, and saves the whole map with PUT', async () => {
+  it('shows one real switch per kind, all on by default, and saves the whole map with PATCH', async () => {
     const state = mockNotifications(mixed());
     const { user } = render('/notifications');
     const group = await screen.findByRole('group', { name: 'Events' });
@@ -402,8 +402,8 @@ describe('notifications page', () => {
     await user.click(within(group).getByRole('switch', { name: 'Unreachable providers' }));
     expect(save).toBeEnabled();
     await user.click(save);
-    await waitFor(() => expect(state.calls.some((c) => c.method === 'PUT')).toBe(true));
-    const put = state.calls.find((c) => c.method === 'PUT')!;
+    await waitFor(() => expect(state.calls.some((c) => c.method === 'PATCH')).toBe(true));
+    const put = state.calls.find((c) => c.method === 'PATCH')!;
     expect(put.path).toBe('/notifications/preferences');
     expect(put.body).toMatchObject({ 'provider.down': false, 'document.changed': true });
     expect(Object.keys(put.body as object)).toHaveLength(24);

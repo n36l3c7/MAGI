@@ -20,7 +20,12 @@ from magi.config import Settings, get_settings
 from magi.orchestrator.models import MessageContextItem
 from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events, record_usage, set_locality
+from tests.helpers import (
+    audit_events,
+    record_usage,
+    set_locality,
+    settings_patch,
+)
 from tests.test_disclosure_rules import pin, share
 from tests.test_documents_api import upload
 from tests.test_export import export
@@ -731,9 +736,11 @@ async def test_put_changes_the_effective_value_and_delete_restores_it(
     make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     user, c = await _settings_admin(make_user, client_for)
-    r = await c.put(
+    r = await c.patch(
         f"{API}/settings",
-        json={"context_retrieved_limit": 7, "search_weight_exact": 2, "currency": "USD"},
+        json=settings_patch(
+            {"context_retrieved_limit": 7, "search_weight_exact": 2, "currency": "USD"}
+        ),
     )
     assert r.status_code == 200, r.text
     found = _editable(r.json())
@@ -755,10 +762,10 @@ async def test_put_changes_the_effective_value_and_delete_restores_it(
     assert changes["currency"]["before"] == "EUR" and changes["currency"]["after"] == "USD"
 
     # Saving the same value again writes nothing new.
-    await c.put(f"{API}/settings", json={"context_retrieved_limit": 7})
+    await c.patch(f"{API}/settings", json=settings_patch({"context_retrieved_limit": 7}))
     assert len(await audit_events(db_session, "settings.updated")) == 1
 
-    r = await c.delete(f"{API}/settings/context_retrieved_limit")
+    r = await c.post(f"{API}/settings/context_retrieved_limit/reset")
     assert r.status_code == 204
     again = _editable((await c.get(f"{API}/settings")).json())["context_retrieved_limit"]
     assert (again["value"], again["source"]) == (20, "environment")
@@ -768,7 +775,7 @@ async def test_put_changes_the_effective_value_and_delete_restores_it(
         {"key": "context_retrieved_limit", "before": 7, "after": 20}
     ]
     # Resetting what has no override is harmless and not audited.
-    assert (await c.delete(f"{API}/settings/context_retrieved_limit")).status_code == 204
+    assert (await c.post(f"{API}/settings/context_retrieved_limit/reset")).status_code == 204
     assert len(await audit_events(db_session, "settings.reset")) == 1
     assert (
         await db_session.execute(text("SELECT value FROM instance_settings WHERE key = 'currency'"))
@@ -835,10 +842,10 @@ async def test_bounds_are_enforced_like_the_environment(
     key: str, value: Any, make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     _, c = await _settings_admin(make_user, client_for)
-    r = await c.put(f"{API}/settings", json={key: value})
+    r = await c.patch(f"{API}/settings", json=settings_patch({key: value}))
     assert r.status_code == 422, r.text
     (error,) = r.json()["detail"]
-    assert error["loc"] == ["body", key]
+    assert error["loc"] == ["body", "settings", key]
     assert "input" not in error
     assert await audit_events(db_session, "settings.updated") == []
     assert (await db_session.execute(text("SELECT count(*) FROM instance_settings"))).scalar() == 0
@@ -860,7 +867,7 @@ async def test_valid_edge_values_are_accepted(make_user: MakeUser, client_for: C
         "draft_min_interval_ms": 50,
         "provider_health_interval_seconds": 0,
     }
-    r = await c.put(f"{API}/settings", json=edge)
+    r = await c.patch(f"{API}/settings", json=settings_patch(edge))
     assert r.status_code == 200, r.text
     found = _editable(r.json())
     assert {k: found[k]["value"] for k in edge} == edge | {
@@ -871,7 +878,7 @@ async def test_valid_edge_values_are_accepted(make_user: MakeUser, client_for: C
         "provider_health_interval_seconds": 0.0,
     }
     for key, value in (("provider_health_interval_seconds", 5), ("draft_min_interval_ms", 10_000)):
-        r = await c.put(f"{API}/settings", json={key: value})
+        r = await c.patch(f"{API}/settings", json=settings_patch({key: value}))
         assert r.status_code == 200, (key, r.text)
 
 
@@ -879,13 +886,13 @@ async def test_api_key_max_days_is_editable_and_audited(
     make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     user, c = await _settings_admin(make_user, client_for)
-    r = await c.put(f"{API}/settings", json={"api_key_max_days": 30})
+    r = await c.patch(f"{API}/settings", json=settings_patch({"api_key_max_days": 30}))
     assert r.status_code == 200, r.text
     assert instance_settings.effective().api_key_max_days == 30
     (event,) = await audit_events(db_session, "settings.updated")
     assert event.actor_id == user.id
     assert event.details["changes"] == [{"key": "api_key_max_days", "before": 90, "after": 30}]
-    assert (await c.delete(f"{API}/settings/api_key_max_days")).status_code == 204
+    assert (await c.post(f"{API}/settings/api_key_max_days/reset")).status_code == 204
     (reset,) = await audit_events(db_session, "settings.reset")
     assert reset.details["changes"] == [{"key": "api_key_max_days", "before": 30, "after": 90}]
 
@@ -894,15 +901,19 @@ async def test_a_put_with_one_bad_value_stores_nothing(
     make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     _, c = await _settings_admin(make_user, client_for)
-    r = await c.put(f"{API}/settings", json={"context_retrieved_limit": 5, "max_upload_mb": 0})
+    r = await c.patch(
+        f"{API}/settings", json=settings_patch({"context_retrieved_limit": 5, "max_upload_mb": 0})
+    )
     assert r.status_code == 422
-    assert [e["loc"] for e in r.json()["detail"]] == [["body", "max_upload_mb"]]
+    assert [e["loc"] for e in r.json()["detail"]] == [["body", "settings", "max_upload_mb"]]
     assert (await db_session.execute(text("SELECT count(*) FROM instance_settings"))).scalar() == 0
     assert (
         _editable((await c.get(f"{API}/settings")).json())["context_retrieved_limit"]["value"] == 20
     )
     # An unknown key next to valid ones refuses everything too.
-    r = await c.put(f"{API}/settings", json={"context_retrieved_limit": 5, "nope": 1})
+    r = await c.patch(
+        f"{API}/settings", json=settings_patch({"context_retrieved_limit": 5, "nope": 1})
+    )
     assert r.status_code == 422 and r.json()["detail"]["code"] == "unknown_setting"
     assert (await db_session.execute(text("SELECT count(*) FROM instance_settings"))).scalar() == 0
 
@@ -915,13 +926,13 @@ async def test_read_only_and_unknown_keys_are_refused(
     key: str, make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     _, c = await _settings_admin(make_user, client_for)
-    r = await c.put(f"{API}/settings", json={key: "x"})
+    r = await c.patch(f"{API}/settings", json=settings_patch({key: "x"}))
     assert r.status_code == 422 and r.json()["detail"]["code"] == "unknown_setting"
-    assert (await c.delete(f"{API}/settings/{key}")).status_code == 422
+    assert (await c.post(f"{API}/settings/{key}/reset")).status_code == 422
     assert (await db_session.execute(text("SELECT count(*) FROM instance_settings"))).scalar() == 0
     # The keys that existed before this feature are not editable through it either.
     for stored in ("mfa_required_for_all", "embedding_model", "security"):
-        r = await c.put(f"{API}/settings", json={stored: True})
+        r = await c.patch(f"{API}/settings", json=settings_patch({stored: True}))
         assert r.status_code == 422 and r.json()["detail"]["code"] == "unknown_setting"
 
 
@@ -931,12 +942,14 @@ async def test_settings_need_settings_manage(
     for permissions in (["providers.manage", "usage.read", "audit.read"], ["sessions.use"]):
         c = await client_for(await make_user(permissions=permissions))
         assert (await c.get(f"{API}/settings")).status_code == 403
-        assert (await c.put(f"{API}/settings", json={"currency": "USD"})).status_code == 403
-        assert (await c.delete(f"{API}/settings/currency")).status_code == 403
+        assert (
+            await c.patch(f"{API}/settings", json=settings_patch({"currency": "USD"}))
+        ).status_code == 403
+        assert (await c.post(f"{API}/settings/currency/reset")).status_code == 403
     editor = await client_for(await make_user(role="editor"))
     assert (await editor.get(f"{API}/settings")).status_code == 403
     assert (await api_client.get(f"{API}/settings")).status_code == 401
-    assert (await api_client.put(f"{API}/settings", json={})).status_code == 401
+    assert (await api_client.patch(f"{API}/settings", json=settings_patch({}))).status_code == 401
     assert (await db_session.execute(text("SELECT count(*) FROM instance_settings"))).scalar() == 0
 
 
@@ -951,10 +964,12 @@ async def test_max_upload_mb_governs_imports(
     big = b"# Notes\n" + b"x" * (1024 * 1024 + 1)
     r = await upload(editor, general_id, "big.md", big)
     assert r.status_code == 201, r.text
-    assert (await admin.put(f"{API}/settings", json={"max_upload_mb": 1})).status_code == 200
+    assert (
+        await admin.patch(f"{API}/settings", json=settings_patch({"max_upload_mb": 1}))
+    ).status_code == 200
     r = await upload(editor, general_id, "big2.md", big)
     assert r.status_code == 413
-    assert (await admin.delete(f"{API}/settings/max_upload_mb")).status_code == 204
+    assert (await admin.post(f"{API}/settings/max_upload_mb/reset")).status_code == 204
     assert (await upload(editor, general_id, "big3.md", big)).status_code == 201
 
 
@@ -966,7 +981,7 @@ async def test_draft_max_chars_governs_drafts(
     sid = await new_session(owner)
     text_ = "x" * 30
     assert (await owner.put(f"{API}/sessions/{sid}/draft", json={"text": text_})).status_code == 204
-    await admin.put(f"{API}/settings", json={"draft_max_chars": 10})
+    await admin.patch(f"{API}/settings", json=settings_patch({"draft_max_chars": 10}))
     r = await owner.put(f"{API}/sessions/{sid}/draft", json={"text": text_})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "draft_too_long"
     assert "10 characters" in r.json()["detail"]["message"]
@@ -986,11 +1001,11 @@ async def test_model_knowledge_default_governs_new_sessions(
         return bool(r.json()["model_knowledge"])
 
     assert await created() is True
-    await admin.put(f"{API}/settings", json={"model_knowledge_default": False})
+    await admin.patch(f"{API}/settings", json=settings_patch({"model_knowledge_default": False}))
     assert await created() is False
     me = (await owner.get(f"{API}/auth/me")).json()
     assert me["model_knowledge_default"] is False
-    await admin.delete(f"{API}/settings/model_knowledge_default")
+    await admin.post(f"{API}/settings/model_knowledge_default/reset")
     assert await created() is True
 
 
@@ -1030,7 +1045,7 @@ async def test_context_retrieved_limit_governs_the_search_of_a_turn(
     await ask(owner, sid, "kerberoasting request burst")
     unlimited = await items_of_last_answer()
     assert unlimited >= 2
-    await admin.put(f"{API}/settings", json={"context_retrieved_limit": 1})
+    await admin.patch(f"{API}/settings", json=settings_patch({"context_retrieved_limit": 1}))
     await ask(owner, sid, "kerberoasting request burst again")
     assert await items_of_last_answer() == 1
 

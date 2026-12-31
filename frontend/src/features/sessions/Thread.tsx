@@ -846,6 +846,7 @@ function AssistantBubble({
       />
       {message.content ? (
         <AnswerBody
+          sessionId={sessionId}
           messageId={message.id}
           citations={citations}
           onOpenCitation={onOpenCitation}

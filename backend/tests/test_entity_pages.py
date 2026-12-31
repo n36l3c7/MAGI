@@ -49,7 +49,7 @@ async def test_types_and_search(alice: AsyncClient, general_id: str) -> None:
 
     r = await alice.get(f"{API}/entities/types")
     assert r.status_code == 200
-    counts = {i["type"]: i["count"] for i in r.json()}
+    counts = {i["type"]: i["count"] for i in r.json()["items"]}
     assert list(counts) == [
         "ip",
         "domain",
@@ -178,7 +178,9 @@ async def test_overrides_show_in_pages_and_counts(
     await db_session.commit()
     out = (await detail(alice, "email", "ops@evil.example.com")).json()
     assert [(i["document_id"], i["source"]) for i in out["items"]] == [(d2, "import")]
-    types = {i["type"]: i["count"] for i in (await alice.get(f"{API}/entities/types")).json()}
+    types = {
+        i["type"]: i["count"] for i in (await alice.get(f"{API}/entities/types")).json()["items"]
+    }
     assert types["email"] == 1 and types["cve"] == 1
 
     # An entity both detected and added stays "regex", with its occurrences.

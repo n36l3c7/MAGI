@@ -14,14 +14,14 @@ function mock(extra: Partial<MailSettings> = {}) {
   const calls: { method: string; body: unknown }[] = [];
   server.use(
     http.get(URL, () => HttpResponse.json(state)),
-    http.put(URL, async ({ request }) => {
+    http.patch(URL, async ({ request }) => {
       const body = (await request.json()) as Partial<MailSettings>;
-      calls.push({ method: 'PUT', body });
+      calls.push({ method: 'PATCH', body });
       state = { ...state, ...body };
       return HttpResponse.json(state);
     }),
-    http.delete(`${URL}/password`, async ({ request }) => {
-      calls.push({ method: 'DELETE', body: await request.json() });
+    http.post(`${URL}/password/clear`, async ({ request }) => {
+      calls.push({ method: 'POST', body: await request.json() });
       state = { ...state, has_password: false };
       return new HttpResponse(null, { status: 204 });
     }),
@@ -89,7 +89,7 @@ describe('mail settings', () => {
     await confirm(user, 'Remove');
     await waitFor(() =>
       expect(calls).toContainEqual({
-        method: 'DELETE',
+        method: 'POST',
         body: { current_password: 'my-password' },
       }),
     );

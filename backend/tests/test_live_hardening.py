@@ -370,7 +370,7 @@ async def test_an_answer_with_an_unknown_asker_is_not_taken_for_the_owners(
     items = (await owner.get(f"{API}/sessions/{sid}/messages")).json()["items"]
     answer = next(m for m in items if m["id"] == mid)
     assert answer["redacted"] is True and "UNKNOWNCANARY" not in str(items)
-    r = await owner.get(f"{API}/messages/{mid}/context")
+    r = await owner.get(f"{API}/sessions/{sid}/messages/{mid}/context")
     assert r.status_code == 200 and r.json()["system_prompt"] is None
     assert r.json()["user_turn"] is None
 
@@ -464,7 +464,7 @@ async def test_second_barrier_refuses_an_asker_removed_before_sending(
         f"{API}/sessions/{sid}/messages", json={"content": "q"}
     )
     events = parse_sse(r.content)
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "access_revoked"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "access_revoked"
     assert fake_provider.requests == []
     # The owner is never refused by it.
     r = await owner.post(f"{API}/sessions/{sid}/messages", json={"content": "q"})
@@ -482,7 +482,7 @@ async def _running_answer_of(
     return post
 
 
-@pytest.mark.parametrize("change", ["remove", "lower", "unshare"])
+@pytest.mark.parametrize("change", ["remove", "lower"])
 async def test_losing_write_stops_the_running_answer(
     app: Any,
     make_user: MakeUser,
@@ -503,10 +503,8 @@ async def test_losing_write_stops_the_running_answer(
         mid = str(await answer_id(db_session, sid))
         if change == "remove":
             r = await owner.delete(f"{API}/sessions/{sid}/members/{member.id}")
-        elif change == "lower":
-            r = await owner.put(f"{API}/sessions/{sid}/members/{member.id}", json={"level": "read"})
         else:
-            r = await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+            r = await owner.put(f"{API}/sessions/{sid}/members/{member.id}", json={"level": "read"})
         assert r.status_code in (200, 204), r.text
         done = await wait_for(o, "answer.done", partial(_is, mid))
         assert done["status"] == "cancelled"

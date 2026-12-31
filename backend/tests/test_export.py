@@ -450,9 +450,9 @@ async def test_usage_counts_only_answers_the_reader_may_see(
     def usage(rows: list[dict[str, Any]]) -> dict[str, Any]:
         return next(row for row in rows if row["document_id"] == team)
 
-    owner = usage((await alice.get(f"{API}/sessions/{sid}/sources")).json())
+    owner = usage((await alice.get(f"{API}/sessions/{sid}/sources")).json()["items"])
     assert owner["times_retrieved"] == 2
-    reader = usage((await bob.get(f"{API}/sessions/{sid}/sources")).json())
+    reader = usage((await bob.get(f"{API}/sessions/{sid}/sources")).json()["items"])
     assert reader["times_retrieved"] == 1
     assert reader["times_cited"] <= 1
     assert reader["last_used_at"].replace("Z", "+00:00") == first_at.isoformat()

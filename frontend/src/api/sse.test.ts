@@ -240,13 +240,13 @@ describe('streamMessage', () => {
     server.use(
       http.post('/api/v1/sessions/:id/messages', () =>
         sseResponse(
-          'event: error\ndata: {"kind":"unavailable","message":"The provider is unavailable"}\n\nevent: delta\ndata: {"text":"late"}\n\n',
+          'event: error\ndata: {"code":"unavailable","message":"The provider is unavailable"}\n\nevent: delta\ndata: {"text":"late"}\n\n',
         ),
       ),
     );
     const { calls, callbacks } = collect();
     await streamMessage('s1', 'x', callbacks);
-    expect(calls.errors).toEqual([{ kind: 'unavailable', message: 'The provider is unavailable' }]);
+    expect(calls.errors).toEqual([{ code: 'unavailable', message: 'The provider is unavailable' }]);
     expect(calls.deltas).toEqual([]);
   });
 
@@ -259,7 +259,7 @@ describe('streamMessage', () => {
     const { calls, callbacks } = collect();
     await streamMessage('s1', 'x', callbacks);
     expect(calls.deltas).toEqual(['a']);
-    expect(calls.errors).toEqual([{ kind: 'interrupted', message: '' }]);
+    expect(calls.errors).toEqual([{ code: 'interrupted', message: '' }]);
   });
 
   it.each([

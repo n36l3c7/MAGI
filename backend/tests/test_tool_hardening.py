@@ -34,7 +34,10 @@ from magi.orchestrator.tools import (
 from magi.orchestrator.tools.builtin import TOOLS
 from tests.conftest import DEFAULT_PASSWORD, AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider, Turn
-from tests.helpers import set_locality
+from tests.helpers import (
+    set_locality,
+    settings_patch,
+)
 from tests.live_helpers import live, of, wait_for
 from tests.sse_driver import parse_sse
 from tests.test_orchestrator_api import ask, new_session
@@ -542,7 +545,7 @@ async def test_a_safe_mark_does_not_outlive_the_implementation(
     async with registered(FakeTools()) as tools:
         await boss.patch(f"{API}/tools/{ISOLATE}", json={"safe": True})
         tools.change(ISOLATE, implementation="DELETE /hosts/{host} v2")
-        shown = {t["name"]: t for t in (await boss.get(f"{API}/tools")).json()}[ISOLATE]
+        shown = {t["name"]: t for t in (await boss.get(f"{API}/tools")).json()["items"]}[ISOLATE]
         assert (shown["safe"], shown["safe_outdated"]) == (False, True)
         sid = await new_session(ann)
         once_isolating(fake_provider)
@@ -583,7 +586,7 @@ async def test_what_cannot_be_undone_is_confirmed_call_by_call(
         assert r.status_code == (422 if by == "source" else 200)
 
 
-@pytest.mark.parametrize("how", ["removed", "level", "role", "permission", "disabled", "unshared"])
+@pytest.mark.parametrize("how", ["removed", "level", "role", "permission", "disabled"])
 async def test_an_approval_goes_with_whoever_gave_it_and_does_not_come_back(
     ann: AsyncClient,
     boss: AsyncClient,
@@ -612,13 +615,11 @@ async def test_an_approval_goes_with_whoever_gave_it_and_does_not_come_back(
             r = await boss.patch(user, json={"role_id": str(plain)})
         elif how == "permission":
             r = await boss.patch(role, json={"permissions": WRITER})
-        elif how == "disabled":
-            r = await boss.patch(user, json={"is_active": False})
         else:
-            r = await ann.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+            r = await boss.patch(user, json={"is_active": False})
         assert r.status_code < 300, r.text
         url = f"{API}/sessions/{sid}/tool-approvals"
-        assert (await ann.get(url)).json() == []
+        assert (await ann.get(url)).json()["items"] == []
         # Everything given back: the approval stays gone.
         if how in ("role", "permission", "disabled"):
             back = {
@@ -629,7 +630,7 @@ async def test_an_approval_goes_with_whoever_gave_it_and_does_not_come_back(
             assert (await boss.patch(back[0], json=back[1])).status_code == 200
         else:
             await invite(ann, sid, bob_user)
-        assert (await ann.get(url)).json() == []
+        assert (await ann.get(url)).json()["items"] == []
         async with Asking(ann, sid):
             await decide(ann, await wait_pending(ann), "deny")
         assert len(tools.ran) == 1
@@ -647,7 +648,7 @@ async def test_an_approval_stays_when_somebody_else_leaves(
         async with Asking(ann, sid):
             await decide(ann, await wait_pending(ann), "session")
         await ann.delete(f"{API}/sessions/{sid}/members/{bob_user.id}")
-        (kept,) = (await ann.get(f"{API}/sessions/{sid}/tool-approvals")).json()
+        (kept,) = (await ann.get(f"{API}/sessions/{sid}/tool-approvals")).json()["items"]
         assert kept["active"] is True
 
 
@@ -793,7 +794,7 @@ async def test_the_tools_of_a_source_are_off_until_switched_on(
         for c, status in ((ann, 403), (boss, 200)):
             r = await c.patch(f"{API}/tools/sources/fake", json={"enabled": True})
             assert r.status_code == status, r.text
-        assert {t["name"]: t["enabled"] for t in r.json()} == {ISOLATE: True, ALERT: True}
+        assert {t["name"]: t["enabled"] for t in r.json()["items"]} == {ISOLATE: True, ALERT: True}
         await ask_ok(ann, sid, "q")
         assert offered() >= {ISOLATE, ALERT}
         # What it offers later is off again.
@@ -934,8 +935,8 @@ async def test_everybody_is_told_the_limits_of_an_answer(
     ann: AsyncClient, boss: AsyncClient
 ) -> None:
     changed = {"tool_steps_manual": 6, "verdict_confidence_floor": 75}
-    assert (await ann.put(f"{API}/settings", json=changed)).status_code == 403
-    assert (await boss.put(f"{API}/settings", json=changed)).status_code == 200
+    assert (await ann.patch(f"{API}/settings", json=settings_patch(changed))).status_code == 403
+    assert (await boss.patch(f"{API}/settings", json=settings_patch(changed))).status_code == 200
     told = (await ann.get(f"{API}/auth/me")).json()
     assert {k: v for k, v in told.items() if k.startswith(("tool_steps", "verdict"))} == {
         "tool_steps_default": get_settings().tool_steps_default,

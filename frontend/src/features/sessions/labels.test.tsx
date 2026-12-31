@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -24,7 +25,7 @@ function labelServer(data: Backend['sessions'], failure?: { status: number; code
   const fail = () =>
     failure ? HttpResponse.json(errorBody(failure.code), { status: failure.status }) : null;
   server.use(
-    http.get('/api/v1/session-labels', () => HttpResponse.json(labels)),
+    http.get('/api/v1/session-labels', () => HttpResponse.json(listing(labels))),
     http.post('/api/v1/session-labels', async ({ request }) => {
       note(request);
       const { name } = (await request.json()) as { name: string };

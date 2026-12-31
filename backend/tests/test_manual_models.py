@@ -42,7 +42,7 @@ async def session(c: AsyncClient, model: str) -> Any:
 async def listing(c: AsyncClient) -> dict[str, dict[str, Any]]:
     r = await c.get(MODELS)
     assert r.status_code == 200, r.text
-    return {m["id"]: m for m in r.json()}
+    return {m["id"]: m for m in r.json()["items"]}
 
 
 async def test_add_use_and_remove(

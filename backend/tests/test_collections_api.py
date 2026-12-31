@@ -16,7 +16,7 @@ async def test_seeded_general_collection(
     make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     c = await client_for(await make_user(role="reader"))
-    out = (await c.get(f"{API}/collections")).json()
+    out = (await c.get(f"{API}/collections")).json()["items"]
     assert [x["name"] for x in out] == ["General"]
     providers = set((await db_session.execute(text("SELECT id FROM providers"))).scalars())
     assert {"claude", "local", "openai", "gemini"} <= providers

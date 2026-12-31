@@ -487,6 +487,9 @@ class ToolSetting(Base):
     safe_fingerprint: Mapped[str | None] = mapped_column(String(64))
     # It was on, and its source changed its definition: off until somebody looks at it.
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # The whole definition it was set for, where its source publishes more than the tool shows
+    # (``integrations.openapi``). None: not kept.
+    definition: Mapped[str | None] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

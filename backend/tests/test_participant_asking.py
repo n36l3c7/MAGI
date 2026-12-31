@@ -172,7 +172,7 @@ async def test_a_participant_never_gets_the_owners_personal_documents(
     # How many of the owner's pins the member could not use is not recorded for them.
     assert ctx.composition["dropped"]["pinned_personal"] == 0
     assert ctx.composition["dropped"]["pinned_unavailable"] == 0
-    for item in (await member.get(f"{API}/sessions/{sid}/sources")).json():
+    for item in (await member.get(f"{API}/sessions/{sid}/sources")).json()["items"]:
         assert item["document_id"] != personal
     answer = (await listed(member, sid))[-1]
     assert {c["title"] for c in answer["citations"]} <= {"Team runbook"}
@@ -229,11 +229,11 @@ async def test_the_owner_never_reads_a_participants_answer_built_from_what_they_
     assert "SECRETANSWER" in mine[answer_id]["content"]
 
     # The full record of an answer is for whoever asked it.
-    r = await member.get(f"{API}/messages/{answer_id}/context")
+    r = await member.get(f"{API}/sessions/{sid}/messages/{answer_id}/context")
     assert (
         r.status_code == 200 and "SHAREDMARKER" in r.json()["system_prompt"] + r.json()["user_turn"]
     )
-    r = await owner.get(f"{API}/messages/{answer_id}/context")
+    r = await owner.get(f"{API}/sessions/{sid}/messages/{answer_id}/context")
     assert r.status_code == 200
     assert r.json()["system_prompt"] is None and r.json()["items"] == []
     assert "SHAREDMARKER" not in r.text

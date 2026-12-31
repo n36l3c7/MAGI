@@ -6,8 +6,12 @@ type Signal = { signal?: AbortSignal };
 const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
 
 export const answerEntitiesApi = {
-  get: (messageId: Uuid, o?: Signal) =>
-    api.get<AnswerEntities>(`/messages/${messageId}/entities`, undefined, withSignal(o)),
+  get: (sessionId: Uuid, messageId: Uuid, o?: Signal) =>
+    api.get<AnswerEntities>(
+      `/sessions/${sessionId}/messages/${messageId}/entities`,
+      undefined,
+      withSignal(o),
+    ),
 };
 
 export const statusHistoryApi = {

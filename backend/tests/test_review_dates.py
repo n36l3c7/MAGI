@@ -193,10 +193,10 @@ async def test_sources_carry_the_review_state(
     done = (await ask(ann, sid, "kerberoasting detection"))[-1][1]
     mid = await assistant_id(ann, sid)
     messages = (await ann.get(f"{API}/sessions/{sid}/messages")).json()["items"]
-    context = (await ann.get(f"{API}/messages/{mid}/context")).json()
+    context = (await ann.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
 
     async def places() -> list[dict[str, Any]]:
-        return list((await ann.get(f"{API}/sessions/{sid}/sources")).json())
+        return list((await ann.get(f"{API}/sessions/{sid}/sources")).json()["items"])
 
     for source in (
         done["citations"][0],

@@ -37,7 +37,7 @@ async def reader(
     await db.commit()
     c = await client_for(user)
     if on:
-        r = await c.put(PREFS, json={"session.invited": True, "provider.down": True})
+        r = await c.patch(PREFS, json={"kinds": {"session.invited": True, "provider.down": True}})
         assert r.status_code == 200, r.text
     return user, c
 
@@ -67,9 +67,10 @@ async def test_off_unless_switched_on_and_only_the_listed_kinds(
     user, c = await reader(db_session, make_user, client_for, on=False)
     switches = (await c.get(PREFS)).json()
     assert switches.pop("mail_enabled") is False  # no server set up
-    assert set(switches) == set(notify.KINDS)
-    assert not any(s["email"] for s in switches.values())
-    assert {k for k, s in switches.items() if s["email_available"]} == {
+    assert set(switches) == {"kinds"} and not any(switches["kinds"].values())
+    assert set(switches["kinds"]) <= set(notify.KINDS)
+    # Only the kinds that can be mailed are listed.
+    assert set(switches["kinds"]) == {
         "run.confirmation_wanted",
         "run.answer_wanted",
         "session.invited",
@@ -83,11 +84,11 @@ async def test_off_unless_switched_on_and_only_the_listed_kinds(
     }
     await invite(owner, user)
     assert await queued(db_session) == []
-    r = await c.put(PREFS, json={"comment.reply": True})
+    r = await c.patch(PREFS, json={"kinds": {"comment.reply": True}})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "email_not_available"
-    assert (await c.put(PREFS, json={"nothing": True})).status_code == 422
-    r = await c.put(PREFS, json={"session.invited": True})
-    assert r.json()["session.invited"] == {"email": True, "email_available": True}
+    assert (await c.patch(PREFS, json={"kinds": {"nothing": True}})).status_code == 422
+    r = await c.patch(PREFS, json={"kinds": {"session.invited": True}})
+    assert r.json()["kinds"]["session.invited"] is True
     # The in-app switch is a separate one.
     assert (await c.get("/api/v1/notifications/preferences")).json()["session.invited"] is True
 
@@ -145,7 +146,7 @@ async def test_a_provider_is_not_named(
     admin = await make_user("boss", role="admin")
     admin.email = "boss@example.org"
     await db_session.commit()
-    await (await client_for(admin)).put(PREFS, json={"provider.down": True})
+    await (await client_for(admin)).patch(PREFS, json={"kinds": {"provider.down": True}})
     await notify.provider_down(db_session, provider_id="claude")
     await db_session.commit()
     assert await mail_outbox.deliver() == 1
@@ -174,7 +175,7 @@ async def test_nothing_for_who_may_not_see_it_when_it_is_sent(
     elif lost == "address":
         user.email = None
     elif lost == "switch":
-        await c.put(PREFS, json={"session.invited": False})
+        await c.patch(PREFS, json={"kinds": {"session.invited": False}})
     else:
         monkeypatch.setattr(get_settings(), "public_url", "")
     await db_session.commit()
@@ -218,7 +219,7 @@ async def test_capped_alerts_do_not_hold_back_a_recovery_mail(
     admin = await make_user("boss", role="admin")
     admin.email = "boss@example.org"
     await db_session.commit()
-    await (await client_for(admin)).put(PREFS, json={"provider.down": True})
+    await (await client_for(admin)).patch(PREFS, json={"kinds": {"provider.down": True}})
     await notify.provider_down(db_session, provider_id="claude")
     await db_session.commit()
     assert await mail_outbox.deliver() == 1  # the other alert waits

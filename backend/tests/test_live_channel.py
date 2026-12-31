@@ -599,7 +599,7 @@ async def test_unshare_and_delete_revoke_listeners(
         # A settings change only asks to refetch.
         await owner.patch(f"{API}/sessions/{sid}", json={"title": "renamed"})
         await wait_for(p, "session", lambda d: d == {"reason": "settings"})
-        await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+        await owner.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
         await wait_closed(p)
         assert names(p)[-1] == "revoked"
         assert not o.finished.is_set()

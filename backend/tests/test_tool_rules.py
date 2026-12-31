@@ -369,7 +369,7 @@ async def test_a_result_too_reserved_for_the_provider_is_left_out(
         assert "ALERT" not in everything(fake_provider)
         (made,) = await calls_of(boss, sid, mid)
         assert made["at_field_blocked"] is True and "ALERTBODY" not in str(made)
-        ctx = (await boss.get(f"{API}/messages/{mid}/context")).json()
+        ctx = (await boss.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
         (excluded,) = ctx["at_field_excluded"]
         assert excluded["reason"] == "tool"
     event = (
@@ -407,7 +407,7 @@ async def test_the_barrier_is_checked_again_before_every_step(
         )
         fake_provider.turns = [[first, call("fake__isolate_host", "c2", host="a")], "never"]
         events = await ask(boss, sid, "qqq")
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "at_field"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "at_field"
     assert len(fake_provider.requests) == 1
 
 
@@ -611,7 +611,7 @@ async def test_the_tools_are_managed_with_a_permission(
         ).status_code == 403
         # The permission counts, not the name of the role.
         ops = await client_for(await make_user("ops", permissions=["settings.manage"]))
-        listed_tools = {t["name"]: t for t in (await ops.get(f"{API}/tools")).json()}
+        listed_tools = {t["name"]: t for t in (await ops.get(f"{API}/tools")).json()["items"]}
         assert listed_tools["fake__isolate_host"]["source"] == "fake"
         assert listed_tools["fake__isolate_host"]["kind"] == "write"
         assert listed_tools["search_knowledge"]["enabled"] is True

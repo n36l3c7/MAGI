@@ -31,7 +31,7 @@ const open = () =>
 describe('entities of an answer', () => {
   it('links them to their page, with the entity menu', async () => {
     server.use(
-      http.get('/api/v1/messages/a1/entities', () =>
+      http.get('/api/v1/sessions/s1/messages/a1/entities', () =>
         HttpResponse.json({
           message_id: 'a1',
           items: [{ id: 'e1', type: 'ip', value: '10.0.0.1' }],

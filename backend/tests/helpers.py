@@ -48,3 +48,10 @@ async def record_usage(db: AsyncSession, message_id: uuid.UUID) -> None:
     """Append an answer inserted by hand to the usage ledger, as closing it would."""
     await store.record_usage(db, message_id)
     await db.commit()
+
+
+def settings_patch(body: dict[str, Any]) -> dict[str, Any]:
+    """The body of ``PATCH /settings``: the settings of ``body``, the proof of identity beside
+    them."""
+    proof = {k: v for k, v in body.items() if k in ("current_password", "mfa_code")}
+    return {"settings": {k: v for k, v in body.items() if k not in proof}, **proof}

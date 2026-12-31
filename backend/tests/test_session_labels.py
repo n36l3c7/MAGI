@@ -93,7 +93,7 @@ async def test_labels_and_pins_filter_and_order_the_callers_list(alice: AsyncCli
     assert await listed(alice, label=hunting) == []
     await alice.put(url)
     assert (await alice.delete(f"{API}/session-labels/{hunting}")).status_code == 204
-    assert (await alice.get(f"{API}/session-labels")).json() == []
+    assert (await alice.get(f"{API}/session-labels")).json()["items"] == []
     assert (await alice.delete(f"{API}/sessions/{first}/pin")).status_code == 204
     assert (await listed(alice, pinned="true")) == []
 
@@ -110,7 +110,7 @@ async def test_nobody_sees_or_touches_another_users_labels_and_pins(
     seen = await bob.get(f"{API}/sessions/{sid}")
     assert (seen.json()["labels"], seen.json()["pinned"]) == ([], False)
     assert "ALICESECRET" not in (await bob.get(f"{API}/sessions")).text
-    assert (await bob.get(f"{API}/session-labels")).json() == []
+    assert (await bob.get(f"{API}/session-labels")).json()["items"] == []
     assert await listed(bob, label=private) == []
     assert await listed(bob, pinned="true") == []
     own = await label(bob, "mine")
@@ -158,8 +158,8 @@ async def test_deleted_with_the_user_and_ownerless_sessions_carry_no_content(
     await bob.put(f"{API}/sessions/{sid}/pin")
     assert (await boss.get(f"{API}/sessions/ownerless")).json()["total"] == 0
 
-    r = await boss.request(
-        "DELETE", f"{API}/users/{bob_user.id}", json={"current_password": DEFAULT_PASSWORD}
+    r = await boss.post(
+        f"{API}/users/{bob_user.id}/delete", json={"current_password": DEFAULT_PASSWORD}
     )
     assert r.status_code < 300, r.text
     for table in ("session_labels", "session_label_links", "session_pins"):

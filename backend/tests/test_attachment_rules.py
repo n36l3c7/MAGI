@@ -21,7 +21,11 @@ from magi.orchestrator import attachments as sending
 from magi.orchestrator import pipeline, suggestions, summary
 from tests.conftest import DEFAULT_PASSWORD, AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events, set_locality
+from tests.helpers import (
+    audit_events,
+    set_locality,
+    settings_patch,
+)
 from tests.image_factory import png
 from tests.live_helpers import live, of, wait_for
 from tests.sse_driver import parse_sse
@@ -89,7 +93,7 @@ async def test_an_unsent_attachment_is_its_authors_alone(
     path = f"{API}/sessions/{sid}/attachments/{aid}"
     assert (await bob.get(f"{path}/content")).status_code == 200
     # Not even the owner of the session.
-    assert (await ann.get(f"{API}/sessions/{sid}/attachments")).json() == []
+    assert (await ann.get(f"{API}/sessions/{sid}/attachments")).json()["items"] == []
     for r in (
         await ann.get(f"{path}/content"),
         await ann.delete(path),
@@ -272,7 +276,7 @@ async def test_a_change_of_model_leaves_blocked_turns_out(
     entry = {"id": aid, "name": "plan.txt", "reason": "attachment_tlp", "tlp": "amber"}
     assert phase["excluded"] == [entry]
     answer = (await listed(ann, sid))[-1]
-    saved = (await ann.get(f"{API}/messages/{answer['id']}/context")).json()
+    saved = (await ann.get(f"{API}/sessions/{sid}/messages/{answer['id']}/context")).json()
     assert [e["reason"] for e in saved["at_field_excluded"]] == ["attachment_tlp"]
     assert saved["composition"]["dropped"]["history_attachment_tlp"] == 2
     # Back to a provider that may read it.
@@ -325,7 +329,7 @@ async def test_the_check_is_repeated_right_before_the_request(
     monkeypatch.setattr(pipeline, "second_barrier", changed)
     r = await send(ann, sid, "read", [] if through_history else [aid])
     name, data = parse_sse(r.content)[-1]
-    assert (name, data["kind"]) == ("error", "at_field")
+    assert (name, data["code"]) == ("error", "at_field")
     assert len(fake_provider.requests) == before
     (blocked,) = [e for e in await audit_events(db_session) if e.action == "at_field.blocked"]
     assert blocked.details["attachment_ids"] == [aid]
@@ -372,7 +376,7 @@ async def test_suggestions_are_checked_too(
     """The answer goes to the model once more, to ask for suggestions: not when the
     provider may no longer receive the attachment behind it."""
     boss = await client_for(await make_user("boss", role="admin"))
-    r = await boss.put(f"{API}/settings", json={"suggestions_enabled": True})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"suggestions_enabled": True}))
     assert r.status_code == 200, r.text
     await shared_doc(ann, general_id, KERBEROS, tlp="green")
     sid = await new_session(ann)
@@ -481,8 +485,8 @@ async def test_a_deleted_user_leaves_no_file_on_disk_or_in_backups(
     # Files not sent yet are in no backup.
     paths = await anyio.to_thread.run_sync(database.original_paths)
     assert {p.rsplit("/", 1)[1] for p in paths} == {digest(b"PRIVATE"), digest(png())}
-    r = await boss.request(
-        "DELETE", f"{API}/users/{ann_user.id}", json={"current_password": DEFAULT_PASSWORD}
+    r = await boss.post(
+        f"{API}/users/{ann_user.id}/delete", json={"current_password": DEFAULT_PASSWORD}
     )
     assert r.status_code == 204, r.text
     assert not {digest(d) for d in everywhere} & originals()

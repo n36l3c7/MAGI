@@ -13,13 +13,23 @@ export interface ToolChange {
   enabled?: boolean;
   safe?: boolean;
   destructive?: boolean;
+  /** Of a tool of Nik, as it was shown: needed for a change that makes it less strict. */
+  definition?: string;
 }
 
 /** What the marks need: a tool of `/tools`, or an operation of the Nik catalogue. */
 export type Markable = Pick<
   Tool,
-  'name' | 'title' | 'destructive' | 'declared_destructive' | 'safe' | 'safe_outdated'
+  | 'name'
+  | 'title'
+  | 'destructive'
+  | 'declared_destructive'
+  | 'safe'
+  | 'safe_outdated'
+  | 'definition'
 > & { kind: Tool['kind'] };
+
+const shown = (tool: Markable) => (tool.definition ? { definition: tool.definition } : {});
 
 export function useToolMarks() {
   const queryClient = useQueryClient();
@@ -40,7 +50,7 @@ export function useToolMarks() {
     else update.mutate({ name: tool.name, safe: false });
   };
   const setDestructive = (tool: Markable, destructive: boolean) =>
-    update.mutate({ name: tool.name, destructive });
+    update.mutate({ name: tool.name, destructive, ...(destructive ? {} : shown(tool)) });
 
   const menuItems = (tool: Markable): MenuItem[] => [
     ...(tool.kind !== 'interaction' && !tool.declared_destructive
@@ -73,7 +83,7 @@ export function useToolMarks() {
       danger
       onClose={() => setMarking(null)}
       onConfirm={async () => {
-        await update.mutateAsync({ name: marking.name, safe: true });
+        await update.mutateAsync({ name: marking.name, safe: true, ...shown(marking) });
       }}
       errorMessage={governanceErrorText}
     >

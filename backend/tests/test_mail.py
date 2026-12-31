@@ -61,7 +61,7 @@ def settings_body(port: int, **extra: Any) -> dict[str, Any]:
 
 
 async def forget_password(c: AsyncClient) -> Any:
-    return await c.request("DELETE", f"{URL}/password", json=CONFIRM)
+    return await c.post(f"{URL}/password/clear", json=CONFIRM)
 
 
 async def run_test(c: AsyncClient, to: str = "someone@example.org") -> Any:
@@ -101,7 +101,7 @@ async def test_the_password_is_stored_encrypted_and_never_shown(
     empty = (await admin.get(URL)).json()
     assert empty["enabled"] is False and empty["has_password"] is False
     assert empty["recovery_available"] is False
-    r = await admin.put(URL, json=settings_body(25, username=SMTP_USER, password=SMTP_PASSWORD))
+    r = await admin.patch(URL, json=settings_body(25, username=SMTP_USER, password=SMTP_PASSWORD))
     assert r.status_code == 200, r.text
     assert r.json()["has_password"] is True and "password" not in r.json()
     stored = (await db_session.execute(select(MailSettings))).scalar_one()
@@ -113,26 +113,26 @@ async def test_the_password_is_stored_encrypted_and_never_shown(
     assert "password" in events[0].details["changed"]
 
     # Another server does not receive the stored password.
-    r = await admin.put(URL, json={"host": "other.example.org", "allow_insecure": True} | CONFIRM)
+    r = await admin.patch(URL, json={"host": "other.example.org", "allow_insecure": True} | CONFIRM)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "password_required"
-    assert (await admin.put(URL, json={"from_name": "Team"})).status_code == 200
+    assert (await admin.patch(URL, json={"from_name": "Team"})).status_code == 200
     assert (await forget_password(admin)).status_code == 204
     assert (await admin.get(URL)).json()["has_password"] is False
 
 
 async def test_security_none_needs_loopback_or_the_explicit_flag(admin: AsyncClient) -> None:
     body = settings_body(25, host="mail.example.org")
-    r = await admin.put(URL, json=body)
+    r = await admin.patch(URL, json=body)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "insecure_not_allowed"
-    assert (await admin.put(URL, json=body | {"allow_insecure": True})).status_code == 200
+    assert (await admin.patch(URL, json=body | {"allow_insecure": True})).status_code == 200
     for mode in ("starttls", "tls"):
-        r = await admin.put(URL, json={"security": mode, "allow_insecure": False} | CONFIRM)
+        r = await admin.patch(URL, json={"security": mode, "allow_insecure": False} | CONFIRM)
         assert r.status_code == 200, r.text
-    assert (await admin.put(URL, json={"security": "none"} | CONFIRM)).status_code == 422
+    assert (await admin.patch(URL, json={"security": "none"} | CONFIRM)).status_code == 422
     assert (
-        await admin.put(URL, json={"host": "localhost", "security": "none"} | CONFIRM)
+        await admin.patch(URL, json={"host": "localhost", "security": "none"} | CONFIRM)
     ).status_code == 200
-    r = await admin.put(URL, json={"from_address": ""} | CONFIRM)
+    r = await admin.patch(URL, json={"from_address": ""} | CONFIRM)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "mail_incomplete"
 
 
@@ -150,7 +150,7 @@ async def test_security_none_needs_loopback_or_the_explicit_flag(admin: AsyncCli
 async def test_header_injection_is_refused_by_the_settings(
     admin: AsyncClient, body: dict[str, Any]
 ) -> None:
-    assert (await admin.put(URL, json=body | CONFIRM)).status_code == 422
+    assert (await admin.patch(URL, json=body | CONFIRM)).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -181,7 +181,7 @@ async def test_an_injected_value_sends_nothing(
 
 async def test_only_who_manages_the_settings(make_user: MakeUser, client_for: ClientFor) -> None:
     c = await client_for(await make_user(role="editor"))
-    for method, path in (("GET", URL), ("PUT", URL), ("POST", f"{URL}/test")):
+    for method, path in (("GET", URL), ("PATCH", URL), ("POST", f"{URL}/test")):
         assert (await c.request(method, path, json={})).status_code == 403
 
 
@@ -192,7 +192,7 @@ async def test_the_test_message(admin: AsyncClient, inbox: Inbox, db_session: As
     r = await admin.post(f"{URL}/test", json={"to": "a@example.org"} | CONFIRM)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "mail_not_configured"
     await set_up_mail(db_session, inbox.port, username=SMTP_USER)
-    assert (await admin.put(URL, json={"password": SMTP_PASSWORD} | CONFIRM)).status_code == 200
+    assert (await admin.patch(URL, json={"password": SMTP_PASSWORD} | CONFIRM)).status_code == 200
     result = await run_test(admin)
     assert result["ok"] is True and result["recovery_available"] is False  # no public URL
     assert outcome(result) == [("connect", True, None), ("auth", True, None), ("send", True, None)]
@@ -208,10 +208,10 @@ async def test_the_test_outcomes(
     admin: AsyncClient, inbox: Inbox, db_session: AsyncSession
 ) -> None:
     await set_up_mail(db_session, inbox.port, username=SMTP_USER)
-    await admin.put(URL, json={"password": "not the right one"} | CONFIRM)
+    await admin.patch(URL, json={"password": "not the right one"} | CONFIRM)
     assert outcome(await run_test(admin))[-1] == ("auth", False, "auth_failed")
 
-    await admin.put(URL, json={"username": None} | CONFIRM)
+    await admin.patch(URL, json={"username": None} | CONFIRM)
     inbox.rcpt_reply = "550 no such\x07 mailbox " + "x" * 500
     result = await run_test(admin)
     assert outcome(result)[-1] == ("send", False, "recipient_refused")
@@ -219,10 +219,10 @@ async def test_the_test_outcomes(
     assert reply.startswith("550 no such mailbox") and len(reply) <= mail.MAX_REPLY_CHARS
 
     inbox.rcpt_reply = None
-    await admin.put(URL, json={"security": "starttls", "password": "x"} | CONFIRM)
+    await admin.patch(URL, json={"security": "starttls", "password": "x"} | CONFIRM)
     assert outcome(await run_test(admin))[-1] == ("tls", False, "starttls_unsupported")
 
-    await admin.put(URL, json={"port": 1, "security": "none", "password": "x"} | CONFIRM)
+    await admin.patch(URL, json={"port": 1, "security": "none", "password": "x"} | CONFIRM)
     assert outcome(await run_test(admin))[-1] == ("connect", False, "connect_failed")
 
     # Five in ten minutes for one administrator.
@@ -362,14 +362,14 @@ async def test_settings_manage_alone_cannot_redirect_mail(
     await set_up_mail(db_session, 25, enabled=False)
     c = await client_for(await make_user(permissions=["settings.manage"]))
     for r in (
-        await c.put(URL, json=change | CONFIRM),
+        await c.patch(URL, json=change | CONFIRM),
         await c.post(f"{URL}/test", json={"to": "a@example.org"} | CONFIRM),
         await forget_password(c),
     ):
         assert r.status_code == 403, r.text
         assert r.json()["detail"]["code"] == "insufficient_privilege"
     # What does not decide where mail goes stays theirs.
-    assert (await c.put(URL, json={"from_name": "Team", "port": 25})).status_code == 200
+    assert (await c.patch(URL, json={"from_name": "Team", "port": 25})).status_code == 200
     stored = (await db_session.execute(select(MailSettings))).scalar_one()
     await db_session.refresh(stored)
     assert (stored.host, stored.port, stored.enabled) == ("127.0.0.1", 25, False)
@@ -381,14 +381,14 @@ async def test_an_admin_proves_who_they_are(
     await set_up_mail(db_session, inbox.port)
     for extra in ({}, {"current_password": "wrong"}):
         for r in (
-            await admin.put(URL, json={"host": "localhost"} | extra),
+            await admin.patch(URL, json={"host": "localhost"} | extra),
             await admin.post(f"{URL}/test", json={"to": "a@example.org"} | extra),
-            await admin.request("DELETE", f"{URL}/password", json=extra),
+            await admin.post(f"{URL}/password/clear", json=extra),
         ):
             assert r.status_code == 403, r.text
             assert r.json()["detail"]["code"] == "invalid_password"
     assert inbox.mails == []
-    r = await admin.put(URL, json={"host": "localhost"} | CONFIRM)
+    r = await admin.patch(URL, json={"host": "localhost"} | CONFIRM)
     assert r.status_code == 200, r.text
     (event,) = await audit_events(db_session, "settings.mail_changed")
     assert event.details == {
@@ -406,11 +406,11 @@ async def test_with_mfa_the_code_is_asked(
     user = await make_user(role="admin", mfa=True)
     c = await client_for(user)
     body = {"host": "localhost"} | CONFIRM
-    r = await c.put(URL, json=body)
+    r = await c.patch(URL, json=body)
     assert r.status_code == 403 and r.json()["detail"]["code"] == "mfa_code_required"
     assert user.totp_secret_encrypted is not None
     secret = security.decrypt_totp_secret(user.totp_secret_encrypted)
-    r = await c.put(URL, json=body | {"mfa_code": code_for(secret, clock)})
+    r = await c.patch(URL, json=body | {"mfa_code": code_for(secret, clock)})
     assert r.status_code == 200, r.text
 
 

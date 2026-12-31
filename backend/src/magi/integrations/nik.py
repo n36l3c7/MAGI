@@ -12,6 +12,7 @@ about one incident that states none takes the one of the incident, asked for on 
 
 import asyncio
 import logging
+import math
 import re
 import time
 import uuid
@@ -165,11 +166,18 @@ async def catalogue_of(db: AsyncSession, integration_id: uuid.UUID) -> tuple[str
     ).one_or_none()
     if row is None:  # pragma: no cover - deleted meanwhile
         return None
-    return row[0], _keep(row[0], await asyncio.to_thread(openapi.build, row[1]))
+    # What an earlier version stored may have numbers in another form.
+    return row[0], _keep(row[0], await asyncio.to_thread(lambda: openapi.build(_storable(row[1]))))
 
 
 def _storable(value: Any) -> Any:
-    """Without what the database cannot hold in JSON: NUL and lone surrogates."""
+    """As the database gives it back, so that a hash of it is the same before and after. NUL and
+    lone surrogates cannot be stored; a whole number is written in full there, whatever its form
+    (``1e16``, ``1.0``, ``-0.0``). ``ValueError``: a number that is none, or too large."""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Not a number JSON has")
+        return int(value) if value.is_integer() else value
     if isinstance(value, str):
         return value.replace("\x00", "").encode("utf-8", "ignore").decode()
     if isinstance(value, dict):
@@ -197,7 +205,7 @@ async def fetch_document(to: Connection) -> dict[str, Any]:
         raise ClientError("not_openapi")
     try:
         return dict(_storable(document))
-    except RecursionError:
+    except (RecursionError, ValueError):
         raise ClientError("not_openapi") from None
 
 
@@ -233,18 +241,28 @@ class Carried:
         }
 
 
+# ``changed``: Nik defines it otherwise. ``not_compared``: it was switched on by a version of MAGI
+# that did not keep the whole definition, and something of it was left out.
+ReviewReason = Literal["changed", "not_compared"]
+
+
 @dataclass(frozen=True, slots=True)
 class Refreshed:
     operations: int
     added: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
     changed: tuple[str, ...] = ()
-    # Of the changed ones, those that were on: they are off until somebody looks at them.
-    needs_review: tuple[str, ...] = ()
+    # Those that were on and are not known to be what was approved, by name, and why: they are
+    # off until somebody looks at them.
+    reviewed: tuple[tuple[str, ReviewReason], ...] = ()
     # (before, now): the same method and path under another name. Not in added nor removed.
     renamed: tuple[tuple[str, str], ...] = ()
     # Of the renames, those that took something along. For the audit log only, every one.
     carried: tuple[Carried, ...] = ()
+
+    @property
+    def needs_review(self) -> tuple[str, ...]:
+        return tuple(name for name, _ in self.reviewed)
 
     @property
     def details(self) -> dict[str, object]:
@@ -303,7 +321,8 @@ def _difference(
 
 
 def _defined(operation: Operation) -> Operation:
-    """What an administrator agreed to by switching an operation on: all of it but its tags. The
+    """What an administrator agreed to by switching an operation on: all of it but its tags, with
+    the hash of what Nik publishes (``Operation.definition``) for what MAGI leaves out. The
     version of the API is not part of it: it makes approvals and safe marks lapse
     (``Tool.fingerprint``), and says nothing of the operation."""
     return replace(operation, tags=())
@@ -314,21 +333,72 @@ async def _to_review(
 ) -> tuple[str, ...]:
     """Switch off the operations that are not what they were, and say so on their settings, which
     stay: what an administrator made stricter is still stricter when it is on again."""
-    changed = [
-        name
-        for name, o in old.by_name.items()
-        if (now_is := new.by_name.get(name)) is not None and _defined(now_is) != _defined(o)
-    ]
     rows = await db.execute(
         select(ToolSetting)
-        .where(ToolSetting.name.in_(changed), ToolSetting.enabled)
+        .where(
+            ToolSetting.name.in_([n for n in old.by_name if n in new.by_name]),
+            ToolSetting.enabled,
+        )
         .order_by(ToolSetting.name)
         .with_for_update()
     )
-    found = list(rows.scalars())
+    found = [
+        s
+        for s in rows.scalars()
+        if _defined(new.by_name[s.name]) != _defined(old.by_name[s.name])
+        or _is_another(s, new.by_name[s.name])
+    ]
     for setting in found:
         _switch_off(setting, now)
     return tuple(setting.name for setting in found)
+
+
+def _is_another(setting: ToolSetting, operation: Operation) -> bool:
+    """Whether the setting was made for another definition than that of ``operation``."""
+    return setting.definition is not None and setting.definition != operation.definition
+
+
+async def _take_in(
+    db: AsyncSession, old: Catalogue, tools: Mapping[str, Tool], now: datetime
+) -> list[str]:
+    """Settings from before the whole definition was kept: only what MAGI offers of an operation
+    was compared then. Where that was all of it, the setting, a "safe" mark and the approvals of
+    sessions that hold are for the stored definition. Where something was left out, a change of it
+    may have gone unseen: what is on is switched off. The names of those."""
+    rows = await db.execute(
+        select(ToolSetting)
+        .where(ToolSetting.name.in_(list(old.by_name)), ToolSetting.definition.is_(None))
+        .order_by(ToolSetting.name)
+        .with_for_update()
+    )
+    known: dict[str, ToolSetting] = {}
+    doubted: list[str] = []
+    for setting in rows.scalars():
+        operation = old.by_name[setting.name]
+        if operation.name in tools and not operation.cut:
+            known[setting.name] = setting
+            setting.definition = operation.definition
+        elif setting.enabled:
+            _switch_off(setting, now)
+            doubted.append(setting.name)
+
+    def taken_in[Mark: str | None](name: str, mark: Mark) -> Mark | str:
+        tool = runs.as_set(tools[name], known[name])
+        before = tool.implementation.removesuffix(_as_defined(old.by_name[name]))
+        held = replace(tool, implementation=before).fingerprint
+        return tool.fingerprint if mark == held else mark
+
+    for name, setting in known.items():
+        setting.safe_fingerprint = taken_in(name, setting.safe_fingerprint)
+    approvals = await db.execute(
+        select(SessionToolApproval)
+        .where(SessionToolApproval.tool.in_(list(known)))
+        .with_for_update()
+    )
+    for approval in approvals.scalars():
+        approval.fingerprint = taken_in(approval.tool, approval.fingerprint)
+    await db.flush()
+    return doubted
 
 
 def _switch_off(setting: ToolSetting, now: datetime) -> None:
@@ -381,6 +451,7 @@ async def _carried(
             force_destructive=s.force_destructive,
             safe_fingerprint=fingerprint(name, s.safe_fingerprint),
             needs_review=s.needs_review,
+            definition=s.definition,
             updated_at=s.updated_at,
             updated_by=s.updated_by,
         )
@@ -517,19 +588,17 @@ async def refresh(
     if old is None or before is None:
         await drop_settings(db)
     else:
-        carried: list[ToolSetting] = []
-        took: tuple[Carried, ...] = ()
-        if renames:
-            providers = frozenset((await db.execute(select(ProviderRow.id))).scalars())
-            # With the source the registry gives them: it is part of what a mark was given to.
-            tools = [
-                {
-                    t.name: replace(t, source=NIK)
-                    for t in tools_of(*of, current.base_url, current.tlp, providers)
-                }
-                for of in (before, (digest, found))
-            ]
-            carried, took = await _carried(db, renames, *tools)
+        providers = frozenset((await db.execute(select(ProviderRow.id))).scalars())
+        # With the source the registry gives them: it is part of what a mark was given to.
+        tools = [
+            {
+                t.name: replace(t, source=NIK)
+                for t in tools_of(*of, current.base_url, current.tlp, providers)
+            }
+            for of in (before, (digest, found))
+        ]
+        doubted = await _take_in(db, old, tools[0], now)
+        carried, took = await _carried(db, renames, *tools)
         other = [
             name
             for name, o in old.by_name.items()
@@ -539,20 +608,27 @@ async def refresh(
         if other or renames:
             await drop_settings(db, [*other, *renames.values()])
         await _drop_orphans(db, old, found)
-        off = await _to_review(db, old, found, now)
+        off: dict[str, ReviewReason] = {
+            renames.get(name, name): "not_compared"
+            for name in doubted
+            if name in renames or name not in other
+        }
+        off |= dict.fromkeys(await _to_review(db, old, found, now), "changed")
         redefined = _redefined(old, found, renames)
         for setting in carried:
-            if setting.name in redefined and setting.enabled:
+            if setting.enabled and (
+                setting.name in redefined or _is_another(setting, found.by_name[setting.name])
+            ):
                 _switch_off(setting, now)
-                off = (*off, setting.name)
+                off[setting.name] = "changed"
             db.add(setting)
         difference = replace(
             difference,
             changed=tuple(sorted({*difference.changed, *redefined})),
-            needs_review=tuple(sorted(off)),
+            reviewed=tuple(sorted(off.items())),
             carried=took,
         )
-    if changed or actor is not None or difference.renamed:
+    if changed or actor is not None or difference.renamed or difference.reviewed:
         audit.record(
             db,
             actor,
@@ -563,6 +639,7 @@ async def refresh(
                 "api_version": found.version,
                 **difference.details,
                 "carried": [c.details for c in difference.carried],
+                "reviewed": [{"name": n, "reason": why} for n, why in difference.reviewed],
             },
             actor_username="system" if actor is None else None,
             at=now,
@@ -604,6 +681,11 @@ async def refresh_due(now: datetime | None = None) -> int:
 _tools: OrderedDict[tuple[str, str, str, frozenset[str]], list[Tool]] = OrderedDict()
 
 
+def _as_defined(operation: Operation) -> str:
+    """The end of ``Tool.implementation``: an approval holds for this definition alone."""
+    return f" as {operation.definition}"
+
+
 def tools_of(
     digest: str, found: Catalogue, origin: str, tlp: str, providers: frozenset[str]
 ) -> list[Tool]:
@@ -635,7 +717,7 @@ def tools_of(
                 allowed_providers=providers,
                 destructive=operation.destructive,
                 implementation=f"{operation.method} {operation.template} "
-                f"v{found.version} at {origin}",
+                f"v{found.version} at {origin}{_as_defined(operation)}",
                 http=(operation.method, operation.template),
                 declared=operation.pinned,
             )

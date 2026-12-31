@@ -5,21 +5,32 @@ The dump and restore tests are skipped when the client programs are not on PATH.
 
 import asyncio
 import hashlib
+import json
 import shutil
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from alembic import command
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.engine import URL
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from magi import cli
 from magi.backup import cli as backup_cli
-from magi.backup import database, service
+from magi.backup import database, guard, service
 from magi.backup.errors import BackupError
+from magi.balthasar.provider_config import decrypt_api_key
+from magi.casper import mail, security
+from magi.casper.security import SecretDecryptionError
 from magi.config import get_settings
+from magi.integrations import nik
+from tests import current_instance, old_instance
+from tests.conftest import alembic_config
+from tests.old_instance import Row, on_server, rows_of
 
 pytestmark = pytest.mark.integration
 
@@ -148,7 +159,10 @@ def test_backup_and_restore(
     done = service.restore(archive_path, passphrase=b"integration passphrase")
     assert not done.needs_upgrade
     assert asyncio.run(_unsent(second_database)) == 0
-    # Same totals: the source got "backup.created" after the dump, the copy "backup.restored".
+    # The source got "backup.created" after the dump, the copy "backup.restored" for the whole
+    # and for each of the six parts of what was under way.
+    counts["audit_events"] += 6
+    counts["session_tool_approvals"] = 0
     assert asyncio.run(_row_counts(second_database)) == counts
     kept = _hashes(source)
     assert kept.pop("cc/dd/loose")
@@ -157,14 +171,171 @@ def test_backup_and_restore(
     # one by time" is not reliable: each event must be there exactly where it belongs.
     restored = asyncio.run(_actions(second_database))
     source_actions = asyncio.run(_actions(test_database))
-    assert restored.count("backup.restored") == source_actions.count("backup.restored") + 1
+    assert restored.count("backup.restored") == source_actions.count("backup.restored") + 7
     assert source_actions.count("backup.created") == restored.count("backup.created") + 1
     assert database.current_head() == manifest.alembic_head
 
     with pytest.raises(BackupError, match="not empty"):
         service.restore(archive_path, passphrase=b"integration passphrase")
+
+    # Somebody is connected: refused before anything changes, whatever the options.
+    async def _with_a_client() -> None:
+        engine = create_async_engine(second_database, poolclass=NullPool)
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+            with pytest.raises(BackupError, match="Other clients are connected"):
+                await asyncio.to_thread(
+                    service.restore, archive_path, passphrase=b"integration passphrase", force=True
+                )
+        await engine.dispose()
+
+    actions = asyncio.run(_actions(second_database))
+    asyncio.run(_with_a_client())
+    guard.refuse_unfinished()
+    assert asyncio.run(_actions(second_database)) == actions
+    # The closing step fails, after the real load: MAGI may not start until it is done again.
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "close_pending", None)
+        with pytest.raises(BackupError, match="does not start"):
+            service.restore(archive_path, passphrase=b"integration passphrase", force=True)
+    with pytest.raises(guard.RestoreUnfinished):
+        guard.refuse_unfinished()
     service.restore(archive_path, passphrase=b"integration passphrase", force=True)
+    guard.refuse_unfinished()
     assert asyncio.run(_row_counts(second_database)) == counts
+
+
+# --- every table -------------------------------------------------------------------------
+
+
+def _by_content(rows: list[Row], *but: str) -> list[str]:
+    return sorted(
+        json.dumps({k: v for k, v in r.items() if k not in but}, sort_keys=True) for r in rows
+    )
+
+
+def _under_way(rows: dict[str, list[Row]]) -> tuple[int, int, int]:
+    """Answers being written, mails to send, recovery links that work."""
+    return (
+        len([r for r in rows["messages"] if r["status"] == "streaming"]),
+        len([r for r in rows["mail_outbox"] if not r["sent_at"] and not r["failed_at"]]),
+        len([r for r in rows["password_recoveries"] if not r["used_at"]]),
+    )
+
+
+@needs_client_programs
+def test_every_table_and_file_comes_back(
+    test_database: URL,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A table or a kind of file added later and not covered here fails the first checks."""
+    settings = get_settings()
+    source, target = (
+        test_database.set(database=f"{test_database.database}_{n}_{uuid.uuid4().hex[:8]}")
+        for n in ("full", "copy")
+    )
+    ids: dict[str, uuid.UUID] = {}
+    for url in (source, target):
+        on_server(test_database, f'CREATE DATABASE "{url.database}"')
+    try:
+        monkeypatch.setattr(settings, "secret_key", SecretStr(old_instance.SECRET_KEY))
+        monkeypatch.setattr(settings, "data_dir", tmp_path / "source")
+        monkeypatch.setattr(settings, "database_url", source.render_as_string(False))
+        command.upgrade(alembic_config(), old_instance.HEAD_OF_0_20)
+        asyncio.run(old_instance.fill(source, ids))
+        command.upgrade(alembic_config(), "head")
+        asyncio.run(current_instance.fill(source, ids))
+        for instance in (old_instance, current_instance):
+            instance.write_files(tmp_path / "source")
+        before = rows_of(source)
+        assert [t for t, rows in before.items() if not rows] == []
+        assert [t for t, rows in rows_of(source, unlogged=True).items() if not rows] == []
+
+        service.create(tmp_path / "b.enc", passphrase=b"integration passphrase")
+        monkeypatch.setattr(settings, "data_dir", tmp_path / "target")
+        monkeypatch.setattr(settings, "database_url", target.render_as_string(False))
+        done = service.restore(
+            tmp_path / "b.enc", passphrase=b"integration passphrase", keep_pending=True
+        )
+        after = rows_of(target)
+        # Restored again as it is by default, with the command.
+        phrase = tmp_path / "pass"
+        phrase.write_bytes(b"integration passphrase")
+        command_line = ["restore", str(tmp_path / "b.enc"), "--passphrase-file", str(phrase)]
+        assert cli.main([*command_line, "--force"]) == 0
+        quiet = rows_of(target)
+        # Limits, presence and drafts of the processes of then are nobody's now.
+        assert not any(rows_of(target, unlogged=True).values())
+    finally:
+        for url in (source, target):
+            on_server(test_database, f'DROP DATABASE IF EXISTS "{url.database}" WITH (FORCE)')
+
+    assert not done.needs_upgrade
+    # One of the answers is of 0.20.0, without what is needed to resume it.
+    assert _under_way(before) == _under_way(after) == (2, 1, 1)
+    assert _under_way(quiet) == (0, 0, 0)
+    closed = (
+        "2 answer(s) under way, 0 approved change(s) not made, 1 approval(s) for a session, "
+        "1 e-mail(s) not sent, 1 recovery link(s)"
+    )
+    assert before["session_tool_approvals"] and not quiet["session_tool_approvals"]
+    assert closed in capsys.readouterr().out
+    # The confirmation the answer waited for, and what is needed to continue it, are as they were.
+    for table in ("tool_calls", "message_steps", "user_restore_requests"):
+        assert _by_content(quiet[table]) == _by_content(before[table]), table
+    [run], [parked] = before["message_runs"], quiet["message_runs"]
+    assert (parked["input"], parked["checkpoint"]) == (run["input"], run["checkpoint"])
+    assert parked["parked_at"] and not run["parked_at"]
+
+    assert before.keys() == after.keys()
+    # What a restore changes: credentials are revoked, files never sent are forgotten and the
+    # restore is in the activity log. Everything else is as it was.
+    revoked = {"login_sessions", "api_keys"}
+    for table in before.keys() - revoked - {"attachments", "audit_events"}:
+        assert _by_content(after[table]) == _by_content(before[table]), table
+    for table in revoked:
+        assert _by_content(after[table], "revoked_at") == _by_content(before[table], "revoked_at")
+        assert all(r["revoked_at"] for r in after[table])
+    sent = [r for r in before["attachments"] if r["message_id"]]
+    assert len(sent) == len(before["attachments"]) - 1
+    assert _by_content(after["attachments"]) == _by_content(sent)
+    added = set(_by_content(after["audit_events"])) - set(_by_content(before["audit_events"]))
+    assert [json.loads(e)["action"] for e in added] == ["backup.restored"]
+
+    contents = (
+        old_instance.ORIGINAL,
+        old_instance.ATTACHED,
+        current_instance.KEPT,
+        current_instance.SENT,
+    )
+    assert set(_hashes(tmp_path / "target").values()) == {
+        old_instance.digest_of(c) for c in contents
+    }
+
+    # Secrets need the key they were made with.
+    [integration], [smtp] = after["integrations"], after["mail_settings"]
+    provider = next(r for r in after["providers"] if r["id"] == "openai")
+    totp = next(r for r in after["users"] if r["username"] == "mia")
+    body = next(r for r in after["mail_outbox"] if r["kind"] == "recovery")
+    readers: dict[str, Callable[[], str]] = {
+        old_instance.PROVIDER_KEY: lambda: decrypt_api_key("openai", provider["api_key_encrypted"]),
+        old_instance.TOTP_SECRET: lambda: security.decrypt_totp_secret(
+            totp["totp_secret_encrypted"]
+        ),
+        current_instance.NIK_KEY: lambda: nik.decrypt_key(
+            uuid.UUID(integration["id"]), integration["api_key_encrypted"]
+        ),
+        current_instance.SMTP_PASSWORD: lambda: mail.decrypt_password(smtp["password_encrypted"]),
+        current_instance.RECOVERY_BODY: lambda: mail.decrypt_body(body["body"]),
+    }
+    for secret, read in readers.items():
+        assert read() == secret
+    monkeypatch.setattr(settings, "secret_key", SecretStr("another-key-" + "x" * 32))
+    for read in readers.values():
+        with pytest.raises(SecretDecryptionError):
+            read()
 
 
 @needs_client_programs

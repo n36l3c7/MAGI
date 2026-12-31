@@ -1050,7 +1050,7 @@ describe('Team: deleting a user', () => {
           ...extra,
         } satisfies DeletionPreview),
       ),
-      http.delete('/api/v1/users/:id', async ({ request, params }) => {
+      http.post('/api/v1/users/:id/delete', async ({ request, params }) => {
         deletions.push(await request.json());
         if (failure) {
           return HttpResponse.json(errorBody(failure.code), { status: failure.status });

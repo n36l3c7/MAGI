@@ -47,7 +47,13 @@ from magi.casper.run_views import (
     steps_out,
     verdicts_out,
 )
-from magi.casper.schemas import AskerOut, Page, StrictModel, no_nul
+from magi.casper.schemas import (
+    AskerOut,
+    Listing,
+    Page,
+    StrictModel,
+    no_nul,
+)
 from magi.casper.session_access import Level, SessionAccess, at_least, require_write
 from magi.integrations import nik, playbooks
 from magi.integrations.models import NIK
@@ -213,7 +219,7 @@ def _nik_call(message_id: uuid.UUID, call: ToolCallOut, row: ToolCallRecord) -> 
         at_field_blocked=call.at_field_blocked,
         tlp=call.tlp,
         web_url=call.web_url,
-        operation=call.operation,
+        operation=call.http,
         truncated=call.truncated,
         result_view=view,
     )
@@ -640,7 +646,7 @@ class ToolApprovalOut(BaseModel):
 @router.get("/sessions/{session_id}/tool-approvals")
 async def list_approvals(
     session_id: uuid.UUID, ctx: Member, db: DbSession
-) -> list[ToolApprovalOut]:
+) -> Listing[ToolApprovalOut]:
     """The tools approved for the rest of the session."""
     await session_access.load(db, ctx, session_id)
     rows = list(
@@ -671,7 +677,7 @@ async def list_approvals(
                 active=valid,
             )
         )
-    return found
+    return Listing.of(found)
 
 
 @router.delete(
@@ -825,6 +831,8 @@ class ToolOut(BaseModel):
     safe_outdated: bool
     # Switched off because its source changed its definition: switching it on accepts it.
     needs_review: bool
+    # Of a tool of Nik, else null: what it was shown as, given back to make it less strict.
+    definition: str | None = None
     updated_at: datetime | None
     updated_by: AskerOut | None
 
@@ -835,6 +843,12 @@ class ToolPatch(StrictModel):
     # Make it stricter than its source says, or take that back.
     force_write: bool | None = None
     destructive: bool | None = None
+    # For a tool of Nik, to switch it on or make it less strict: the one that was shown.
+    definition: Annotated[str, Field(max_length=64)] | None = None
+
+    @property
+    def loosens(self) -> bool:
+        return True in (self.enabled, self.safe) or False in (self.force_write, self.destructive)
 
     @model_validator(mode="after")
     def _no_null_fields(self) -> Self:
@@ -872,16 +886,18 @@ async def _tool_out(db: AsyncSession, declared: Tool, setting: ToolSetting | Non
 
 
 @router.get("/tools")
-async def list_tools(ctx: Admin, db: DbSession) -> list[ToolOut]:
+async def list_tools(ctx: Admin, db: DbSession) -> Listing[ToolOut]:
     """Every tool a model could be offered, but for those of Nik: they are listed and managed at
     ``/integrations/nik/operations``."""
     settings = await runs.tool_settings(db)
     found = await registry.collect(db, None)
-    return [
-        await _tool_out(db, tool, settings.get(name))
-        for name, tool in found.items()
-        if tool.source != NIK
-    ]
+    return Listing.of(
+        [
+            await _tool_out(db, tool, settings.get(name))
+            for name, tool in found.items()
+            if tool.source != NIK
+        ]
+    )
 
 
 def _unprocessable(code: str, message: str) -> HTTPException:
@@ -958,6 +974,18 @@ async def change_tool(
     return saved
 
 
+def as_shown(shown: str | None, now_is: str | None) -> None:
+    """What is allowed is what was looked at: a refresh may have come in between."""
+    if shown is None:
+        raise _unprocessable("definition_required", "Give the definition that was shown")
+    if shown != now_is:
+        raise api_error(
+            status.HTTP_409_CONFLICT,
+            "operation_changed",
+            "Nik changed this since it was shown: look at it again",
+        )
+
+
 def _may_set(ctx: AuthContext, source: str) -> None:
     """The tools of a connected system belong to who manages it, the others to who manages the
     settings: neither permission reaches the tools of the other."""
@@ -969,20 +997,29 @@ def _may_set(ctx: AuthContext, source: str) -> None:
 @router.patch("/tools/{name}")
 async def update_tool(name: str, body: ToolPatch, ctx: ToolAdmin, db: DbSession) -> ToolOut:
     """Switch a tool on or off for everybody, let a write tool run without asking, or make a
-    tool stricter than its source says. Those of Nik need ``integrations.manage``."""
+    tool stricter than its source says. Those of Nik need ``integrations.manage`` and, to be
+    switched on or made less strict, the ``definition`` that was shown."""
     source = NIK if name.startswith(NIK + SEPARATOR) else BUILTIN
     _may_set(ctx, source)
     await hold_account(db, ctx)
+    operation = None
     if source == NIK:
         # Not while a refresh replaces the operations: the name is looked up afterwards, so
         # nothing is written under one that went or is now of another operation.
-        await nik.load(db, lock=True)
+        row = await nik.load(db, lock=True)
+        found = None if row is None else await nik.catalogue_of(db, row.id)
+        operation = None if found is None else found[1].by_name.get(name)
     tool = (await registry.collect(db, None)).get(name)
     if tool is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "tool_not_found", "Tool not found")
+    if operation is not None and body.loosens:
+        as_shown(body.definition, operation.definition)
     setting = await change_tool(db, ctx, tool, body)
+    if operation is not None and body.loosens and setting is not None:
+        setting.definition = operation.definition
     await db.commit()
-    return await _tool_out(db, tool, setting)
+    out = await _tool_out(db, tool, setting)
+    return out.model_copy(update={"definition": operation and operation.definition})
 
 
 class SourcePatch(StrictModel):
@@ -990,7 +1027,9 @@ class SourcePatch(StrictModel):
 
 
 @router.patch("/tools/sources/{source}")
-async def update_source(source: str, body: SourcePatch, ctx: Admin, db: DbSession) -> list[ToolOut]:
+async def update_source(
+    source: str, body: SourcePatch, ctx: Admin, db: DbSession
+) -> Listing[ToolOut]:
     """Switch on or off every tool a source offers now. One it offers later starts off, and one
     that has to be looked at again stays off. Not for Nik, whose write tools are switched on one
     by one."""
@@ -1008,4 +1047,4 @@ async def update_source(source: str, body: SourcePatch, ctx: Admin, db: DbSessio
         if (changed := await change_tool(db, ctx, tool, patch)) is not None:
             settings[tool.name] = changed
     await db.commit()
-    return [await _tool_out(db, tool, settings.get(tool.name)) for tool in tools]
+    return Listing.of([await _tool_out(db, tool, settings.get(tool.name)) for tool in tools])

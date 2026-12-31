@@ -24,6 +24,7 @@ from magi.casper.routes import providers as provider_routes
 from magi.casper.shared_limits import GateFull, LeaseGate, SlidingWindow
 from magi.main import create_app
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
+from tests.helpers import settings_patch
 from tests.live_helpers import API, wait_for
 from tests.sse_driver import wait_until
 from tests.test_live_channel import new_session
@@ -343,7 +344,9 @@ async def test_a_change_there_reaches_the_caches_here_at_once(
     await (await registry.acquire(row)).release()
     assert "claude" in registry._entries
     async with AsyncClient(base_url=two, headers=admin) as there:
-        r = await there.put(f"{API}/settings", json={"sharing_review_required": True})
+        r = await there.patch(
+            f"{API}/settings", json=settings_patch({"sharing_review_required": True})
+        )
         assert r.status_code == 200, r.text
         with anyio.fail_after(5):
             await wait_until(lambda: instance_settings.effective().sharing_review_required)

@@ -66,7 +66,7 @@ with reason `tlp`. Default policy:
 
 ## Deleting a user
 
-`DELETE /api/v1/users/{id}` (permission `users.delete`, administrators only, never with an
+`POST /api/v1/users/{id}/delete` (permission `users.delete`, administrators only, never with an
 API key; a role with `users.delete` must also hold `users.manage`, else
 `422 delete_requires_manage`) deletes an account for good. It asks who is deleting for a code of their
 authenticator app when MFA applies to them, for their password otherwise. Nobody can
@@ -125,7 +125,7 @@ While the material is kept, a holder of `users.manage` (never with an API key) c
   both confirming who they are; who asked can withdraw. The second factor, API keys, logins,
   places in other people's sessions and sessions that passed to somebody else do not come
   back; a shared session nobody took over comes back archived;
-- **purge** it at once (`DELETE /api/v1/users/deletions/{id}`), confirming who they are as
+- **purge** it at once (`POST /api/v1/users/deletions/{id}/purge`), confirming who they are as
   for a deletion.
 
 A restore takes two people because it ends with a password to somebody else's private

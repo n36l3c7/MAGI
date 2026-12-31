@@ -575,7 +575,7 @@ async def test_each_step_asks_whether_the_provider_may_be_used(
         assert answer["status"] == "complete" and len(fake_provider.requests) == 2
         assert len(fake_provider.built_for) > built
         return
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "unavailable"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "unavailable"
     assert (answer["status"], answer["error_kind"]) == ("error", "unavailable")
     assert len(fake_provider.requests) == 1
 

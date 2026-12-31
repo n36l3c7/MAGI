@@ -228,7 +228,7 @@ async def snapshot(w: World, actor: Actor) -> tuple[dict[str, Any], list[str]]:
     for kind, value in (("ip", IP_P), ("hash", HASH_P), ("cve", CVE_P), ("ip", UNKNOWN_IP)):
         await get(f"entity_{kind}_{value}", "/entities", type=kind, value=value)
     colls = await get("collections", "/collections")
-    out["collections"] = sorted((x["id"], x["document_count"]) for x in colls)
+    out["collections"] = sorted((x["id"], x["document_count"]) for x in colls["items"])
     for query in SEARCHES:
         for grouped in (False, True):
             ids, text = await hit_ids(c, query, grouped)
@@ -343,17 +343,19 @@ async def test_shared_session_exposes_nothing_personal(world: World) -> None:
     failures: list[str] = []
 
     # The owner sees the personal source in the very same session.
-    mine = (await w.author.client.get(f"{API}/sessions/{sid}/sources")).json()
+    mine = (await w.author.client.get(f"{API}/sessions/{sid}/sources")).json()["items"]
     assert personal in {s["document_id"] for s in mine}
 
     for name in LOGGED_IN:
         c = w.actors[name].client
         sources = await c.get(f"{API}/sessions/{sid}/sources")
         assert sources.status_code == 200
-        if leaks(sources.text, forbidden) or personal in {s["document_id"] for s in sources.json()}:
+        if leaks(sources.text, forbidden) or personal in {
+            s["document_id"] for s in sources.json()["items"]
+        }:
             failures.append(f"{name}: sources")
 
-        context = await c.get(f"{API}/messages/{mid}/context")
+        context = await c.get(f"{API}/sessions/{sid}/messages/{mid}/context")
         assert context.status_code == 200
         body = context.json()
         if leaks(context.text, forbidden):
@@ -367,13 +369,13 @@ async def test_shared_session_exposes_nothing_personal(world: World) -> None:
         if body["composition"]["pinned"] != 0:
             failures.append(f"{name}: only the personal source was pinned")
 
-        found = await c.get(f"{API}/messages/{mid}/entities")
+        found = await c.get(f"{API}/sessions/{sid}/messages/{mid}/entities")
         assert found.status_code == 200
         if leaks(found.text, forbidden):
             failures.append(f"{name}: entities of the answer leak")
-        private = await c.get(f"{API}/messages/{w.mid_private}/entities")
+        private = await c.get(f"{API}/sessions/{w.sid_private}/messages/{w.mid_private}/entities")
         if private.status_code != 404 or shape(private) != shape(
-            await c.get(f"{API}/messages/{new_id()}/entities")
+            await c.get(f"{API}/sessions/{w.sid_private}/messages/{new_id()}/entities")
         ):
             failures.append(f"{name}: entities of a private answer: {private.status_code}")
 
@@ -425,7 +427,7 @@ async def flip(w: World, fake_provider: FakeProvider) -> tuple[str, dict[str, st
         messages = (await c.get(f"{API}/sessions/{sid}/messages")).json()["items"]
         mids[name] = next(m["id"] for m in messages if m["role"] == "assistant")
         assert did in {x["document_id"] for m in messages for x in m["citations"]}
-        sources = (await c.get(f"{API}/sessions/{sid}/sources")).json()
+        sources = (await c.get(f"{API}/sessions/{sid}/sources")).json()["items"]
         assert did in {s["document_id"] for s in sources}
     r = await w.author.client.patch(f"{API}/documents/{did}", json={"visibility": "personal"})
     assert r.status_code == 200
@@ -451,7 +453,7 @@ async def test_flipping_shared_to_personal_closes_earlier_pins_and_citations(
         r = await c.get(f"{API}/documents/{did}")
         if shape(r) != shape(await c.get(f"{API}/documents/{new_id()}")):
             failures.append(f"{name}: document get distinguishes")
-        context = await c.get(f"{API}/messages/{mid}/context")
+        context = await c.get(f"{API}/sessions/{sid}/messages/{mid}/context")
         if did in {i["document_id"] for i in context.json()["items"]}:
             failures.append(f"{name}: context still lists the flipped source")
         if leaks(json.dumps(context.json()["items"]), forbidden):
@@ -489,7 +491,11 @@ async def test_flipped_document_text_is_not_kept_in_the_saved_prompt(
     did, mids = await flip(world, fake_provider)
     for name in LOGGED_IN:
         c = world.actors[name].client
-        body = (await c.get(f"{API}/messages/{mids[name]}/context")).json()
+        body = (
+            await c.get(
+                f"{API}/sessions/{world.actors[name].session_id}/messages/{mids[name]}/context"
+            )
+        ).json()
         assert body["system_prompt"] is None and body["user_turn"] is None, name
         assert body["prompt_withheld"] is True, name
         assert FLIP_CANARY not in json.dumps(body) and did not in json.dumps(body), name
@@ -497,6 +503,10 @@ async def test_flipped_document_text_is_not_kept_in_the_saved_prompt(
     assert r.status_code == 200
     for name in LOGGED_IN:
         c = world.actors[name].client
-        body = (await c.get(f"{API}/messages/{mids[name]}/context")).json()
+        body = (
+            await c.get(
+                f"{API}/sessions/{world.actors[name].session_id}/messages/{mids[name]}/context"
+            )
+        ).json()
         assert body["prompt_withheld"] is False, name
         assert FLIP_CANARY in str(body["user_turn"]), name

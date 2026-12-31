@@ -650,7 +650,8 @@ class RefreshOut(BaseModel):
     removed: NamesOut
     # Those with another definition: approvals and safe marks given before do not hold.
     changed: NamesOut
-    # Of those, the ones that were on: they are off until somebody switches them on again.
+    # Those that were on and are not known to be what was approved (changed, or switched on by a
+    # version of MAGI that did not compare all of it): off until somebody switches them on again.
     needs_review: NamesOut
     # Another name, the same method and path: the settings followed. Not in added nor removed.
     renamed: RenamesOut
@@ -697,6 +698,9 @@ class OperationOut(BaseModel):
     safe_outdated: bool
     # It was on and a refresh found another definition: switching it on accepts that.
     needs_review: bool
+    # Of all that Nik publishes of it: given back to switch it on or make it less strict, so that
+    # what is allowed is what was shown. Null: it cannot be made, and the operation is unavailable.
+    definition: str | None
 
 
 class TagOut(BaseModel):
@@ -713,6 +717,9 @@ class OperationsOut(Page[OperationOut]):
     needs_review: int
     # Left out by a rule of MAGI: they cannot be switched on.
     excluded: int
+    # Of the definitions of all the operations: given back to switch many on
+    # (``operations/bulk``). Null: there are none yet.
+    definition: str | None
 
 
 async def _tools(db: AsyncSession) -> dict[str, Tool]:
@@ -749,6 +756,7 @@ def _operation_out(
         safe=safe,
         safe_outdated=setting is not None and setting.safe_fingerprint is not None and not safe,
         needs_review=setting is not None and setting.needs_review,
+        definition=operation.definition,
     )
 
 
@@ -808,11 +816,17 @@ async def list_operations(
         available=sum(o.available for o in everything),
         needs_review=sum(o.needs_review for o in everything),
         excluded=0 if found is None else found.excluded,
+        definition=None if found is None else found.definition,
     )
+
+
+Definition = Annotated[str, Field(max_length=64)]
 
 
 class EnabledBody(StrictModel):
     enabled: bool
+    # To switch it on: the ``definition`` that was shown.
+    definition: Definition | None = None
 
 
 @router.patch("/operations/{name}")
@@ -831,7 +845,11 @@ async def switch_operation(name: str, body: EnabledBody, ctx: Admin, db: DbSessi
             "operation_unavailable",
             "MAGI cannot check the arguments of this operation",
         )
+    if body.enabled:
+        runs.as_shown(body.definition, operation.definition)
     setting = await runs.change_tool(db, ctx, tool, runs.ToolPatch(enabled=body.enabled))
+    if body.enabled and setting is not None:
+        setting.definition = operation.definition
     await db.commit()
     return _operation_out(operation, tool, setting)
 
@@ -842,6 +860,9 @@ class BulkBody(StrictModel):
     # tag narrows. What writes is switched on one by one.
     tag: Annotated[str, Field(min_length=1, max_length=60), AfterValidator(no_nul)] | None = None
     kind: Literal["read", "write"] | None = None
+    # To switch on: the ``definition`` of the list that was shown. If any operation changed since,
+    # nothing is switched on.
+    definition: Definition | None = None
 
     @model_validator(mode="after")
     def _one(self) -> Self:
@@ -864,6 +885,8 @@ async def switch_operations(body: BulkBody, ctx: Admin, db: DbSession) -> BulkOu
     await hold_account(db, ctx)
     row = await _loaded(db, lock=True)
     found = await _catalogue(db, row.id)
+    if body.enabled:
+        runs.as_shown(body.definition, None if found is None else found.definition)
     if found is None:
         return BulkOut(matched=0, changed=0)
     tools = await _tools(db)
@@ -881,7 +904,9 @@ async def switch_operations(body: BulkBody, ctx: Admin, db: DbSession) -> BulkOu
             skipped += 1
             continue
         if run_state.is_enabled(tool, setting) != body.enabled:
-            await runs.change_tool(db, ctx, tool, runs.ToolPatch(enabled=body.enabled))
+            saved = await runs.change_tool(db, ctx, tool, runs.ToolPatch(enabled=body.enabled))
+            if body.enabled and saved is not None:
+                saved.definition = found.by_name[name].definition
             changed += 1
     await db.commit()
     return BulkOut(matched=matched, changed=changed, needs_review=skipped)

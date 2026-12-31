@@ -123,7 +123,8 @@ export const integrationsStrings = {
     toReview: 'to review',
     reviewCount: '{count} to review',
     nikValidated: 'validated by Nik',
-    needsReview: 'Turned off because Nik changed it: check it and enable it again.',
+    needsReview:
+      'Turned off because Nik changed it, or may have before this version of MAGI could tell: check it and enable it again.',
     refreshed: 'Catalogue updated: {operations} operations.',
     added: 'Added ({count})',
     removed: 'Removed ({count})',
@@ -222,6 +223,8 @@ export const integrationsStrings = {
     user_not_found: 'The chosen user does not exist or is not active.',
     integration_not_found: 'Nik is not configured.',
     operation_not_found: 'The operation no longer exists.',
+    operation_changed:
+      'Nik changed the operations after they were shown. Nothing was done: look at them again, then repeat.',
     operation_unavailable: 'MAGI cannot check the arguments of this operation.',
     not_an_operation: 'Set up the operations it leads to.',
     unknown_operation: 'Unknown or disabled Nik operation.',

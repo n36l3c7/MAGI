@@ -27,7 +27,11 @@ from magi.casper.routes.documents import (
     _service_error,
     attach_reach,
 )
-from magi.casper.schemas import Page, StrictModel
+from magi.casper.schemas import (
+    Listing,
+    Page,
+    StrictModel,
+)
 from magi.melchior import access, entities, entity_queries, service
 from magi.melchior.models import (
     Document,
@@ -350,10 +354,10 @@ async def find_documents_with_entity(
 
 
 @router.get("/entities/types")
-async def entity_types(ctx: Reader, db: DbSession) -> list[EntityTypeCount]:
+async def entity_types(ctx: Reader, db: DbSession) -> Listing[EntityTypeCount]:
     """Distinct entities per type held by at least one document the caller may read."""
     counts = await entity_queries.type_counts(db, _reader(ctx))
-    return [EntityTypeCount(type=t, count=n) for t, n in counts.items()]
+    return Listing.of([EntityTypeCount(type=t, count=n) for t, n in counts.items()])
 
 
 @router.get("/entities/search")

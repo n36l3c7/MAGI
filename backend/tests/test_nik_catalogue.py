@@ -134,10 +134,7 @@ def test_what_cannot_be_sent_is_unavailable_with_a_reason(
 
 
 def test_a_limit_that_is_not_checked_is_left_out_and_said(built: openapi.Catalogue) -> None:
-    for name, what in (
-        *(("by_pattern", "pattern"), ("save_tree", "recursion")),
-        ("remote_schema", "reference"),
-    ):
+    for name, what in (*(("by_pattern", "pattern"), ("save_tree", "recursion")),):
         found = op(built, name)
         assert found.parameters is not None and found.loosened == (what,), name
         assert found.description.endswith(openapi.VALIDATED)
@@ -408,7 +405,7 @@ def test_nothing_of_a_large_document_is_left_out() -> None:
         {o.name for o in found.operations if o.parameters is None}
         == before
         == {
-            *("nik__needs_header", "nik__upload_evidence"),
+            *("nik__needs_header", "nik__remote_schema", "nik__upload_evidence"),
         }
     )
     created = found.by_name["nik__create_7"]

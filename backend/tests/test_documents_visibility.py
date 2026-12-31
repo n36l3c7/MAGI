@@ -44,7 +44,7 @@ async def visible_counts(c: AsyncClient, general_id: str) -> dict[str, Any]:
     docs = (await c.get(f"{API}/documents")).json()
     shared = (await c.get(f"{API}/documents", params={"scope": "shared"})).json()
     lookup = (await c.get(f"{API}/entities", params={"type": "ip", "value": EVIL_IP})).json()
-    collections = (await c.get(f"{API}/collections")).json()
+    collections = (await c.get(f"{API}/collections")).json()["items"]
     return {
         "total": docs["total"],
         "ids": [d["id"] for d in docs["items"]],
@@ -170,7 +170,7 @@ async def test_user_without_read_shared_sees_only_own_documents(
     listing = (await writer.get(f"{API}/documents")).json()
     assert [d["id"] for d in listing["items"]] == [mine["id"]]
     assert (await writer.get(f"{API}/documents/{shared['id']}")).status_code == 404
-    collections = (await writer.get(f"{API}/collections")).json()
+    collections = (await writer.get(f"{API}/collections")).json()["items"]
     assert collections[0]["document_count"] == 1
 
 

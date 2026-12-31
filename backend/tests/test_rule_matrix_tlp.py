@@ -377,7 +377,7 @@ async def test_second_barrier_aborts_when_the_policy_tightens_before_sending(
 
     monkeypatch.setattr(pipeline, "second_barrier", tightened_in_between)
     events = await ask(scene.alice, sid, TOPIC)
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "at_field"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "at_field"
     assert scene.fake.requests == [] and scene.fake.streams_opened == 0
     assert await contexts(scene.db, sid) == []
     rows = (
@@ -440,12 +440,12 @@ async def test_tlp_entries_are_the_askers_alone(scene: Scene) -> None:
     await ask(scene.alice, sid, TOPIC)
     messages = (await scene.alice.get(f"{API}/sessions/{sid}/messages")).json()["items"]
     mid = next(m["id"] for m in messages if m["role"] == "assistant")
-    own = (await scene.alice.get(f"{API}/messages/{mid}/context")).json()
+    own = (await scene.alice.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     assert [e["reason"] for e in own["at_field_excluded"]] == ["tlp"]
     assert own["at_field_excluded"][0]["count"] == 1
-    share = await scene.alice.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+    share = await scene.alice.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert share.status_code == 200, share.text
-    seen = (await scene.bob.get(f"{API}/messages/{mid}/context")).json()
+    seen = (await scene.bob.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     assert seen["at_field_excluded"] == []
 
 
@@ -511,7 +511,7 @@ async def test_second_barrier_aborts_when_the_locality_changes_before_sending(
         await set_locality(scene.db, PROVIDER, "external")
 
     events = await _barrier_after(scene, monkeypatch, to_external)
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "at_field"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "at_field"
     assert scene.fake.requests == [] and scene.fake.streams_opened == 0
     assert GREEN not in json.dumps(events)
 
@@ -529,7 +529,7 @@ async def test_second_barrier_aborts_when_the_provider_row_disappears(
         await scene.db.commit()
 
     events = await _barrier_after(scene, monkeypatch, deleted)
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "at_field"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "at_field"
     assert scene.fake.requests == [] and scene.fake.streams_opened == 0
     assert GREEN not in json.dumps(events)
 
@@ -579,10 +579,10 @@ async def test_a_participants_tlp_entries_reach_nobody_else(
         assert "tlp:" not in bytes(stream.body).decode()
     messages = (await owner.get(f"{API}/sessions/{sid}/messages")).json()["items"]
     mid = next(m["id"] for m in messages if m["role"] == "assistant")
-    mine = (await asker.get(f"{API}/messages/{mid}/context")).json()
+    mine = (await asker.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     assert [e["reason"] for e in mine["at_field_excluded"]] == ["tlp"]
     for user in readers:
-        r = await (await client_for(user)).get(f"{API}/messages/{mid}/context")
+        r = await (await client_for(user)).get(f"{API}/sessions/{sid}/messages/{mid}/context")
         assert r.status_code == 200, r.text
         assert [e for e in r.json()["at_field_excluded"] if e.get("reason") == "tlp"] == []
         assert "tlp:" not in r.text

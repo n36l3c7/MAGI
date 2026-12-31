@@ -49,7 +49,7 @@ PASSWORD = {"current_password": DEFAULT_PASSWORD}
 
 async def delete(c: AsyncClient, user: User | uuid.UUID, body: Any = PASSWORD) -> Any:
     user_id = user.id if isinstance(user, User) else user
-    return await c.request("DELETE", f"{API}/users/{user_id}", json=body)
+    return await c.post(f"{API}/users/{user_id}/delete", json=body)
 
 
 def code(r: Any) -> str:

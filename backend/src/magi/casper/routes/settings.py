@@ -74,8 +74,12 @@ async def put_security(body: SecuritySettings, ctx: Manager, db: DbSession) -> S
 CODE_UNKNOWN_SETTING = "unknown_setting"
 INSTANCE_TARGET_ID = "instance"
 SHARING_REVIEW = "sharing_review_required"
-# In the body of ``PUT``, beside the settings: the caller's own, for the guarded ones.
-PROOF = ("current_password", "mfa_code")
+
+
+class SettingsPatch(IdentityConfirmation):
+    """The settings to change. The proof of identity is asked for when a guarded one does."""
+
+    settings: dict[str, Any]
 
 
 class EditableOut(BaseModel):
@@ -205,30 +209,25 @@ async def _tell_restore_rule(
             )
 
 
-@router.put("")
-async def put_instance_settings(
-    body: dict[str, Any], ctx: Manager, db: DbSession
+@router.patch("")
+async def update_instance_settings(
+    body: SettingsPatch, ctx: Manager, db: DbSession
 ) -> InstanceSettingsOut:
     """Every key is validated first; nothing is stored unless all are valid. A guarded
-    setting needs every permission and ``current_password`` or ``mfa_code`` beside it."""
-    given = {key: body.pop(key) for key in PROOF if key in body}
-    try:
-        proof = IdentityConfirmation.model_validate(given)
-    except ValidationError as exc:
-        raise RequestValidationError(
-            [{"type": e["type"], "loc": ("body", *e["loc"]), "msg": e["msg"]} for e in exc.errors()]
-        ) from None
-    for key in body:
+    setting needs every permission and ``current_password`` or ``mfa_code``."""
+    given = body.settings
+    for key in given:
         if key not in instance_settings.EDITABLE:
             raise _unknown(key)
     checked: dict[str, Any] = {}
     problems: list[dict[str, Any]] = []
-    for key, value in body.items():
+    for key, value in given.items():
         try:
             checked[key] = instance_settings.EDITABLE[key].validate(value)
         except ValidationError as exc:
             first = exc.errors()[0]
-            problems.append({"type": first["type"], "loc": ("body", key), "msg": first["msg"]})
+            loc = ("body", "settings", key)
+            problems.append({"type": first["type"], "loc": loc, "msg": first["msg"]})
     if problems:
         raise RequestValidationError(problems)
     await instance_settings.load(db)
@@ -239,7 +238,7 @@ async def put_instance_settings(
         await instance_settings.load(db)
     if any(_writes(key, checked[key]) for key in guarded):
         await db.commit()  # nothing written yet: the accounts are locked together, in order
-        await _hold_guarded(db, ctx, proof)
+        await _hold_guarded(db, ctx, body)
         # Under the lock: what it was, whatever another request did meanwhile.
         await instance_settings.load(db)
     else:
@@ -272,7 +271,7 @@ async def put_instance_settings(
     return _out()
 
 
-@router.delete("/{key}", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{key}/reset", status_code=status.HTTP_204_NO_CONTENT)
 async def reset_instance_setting(
     key: str, ctx: Manager, db: DbSession, body: IdentityConfirmation | None = None
 ) -> Response:

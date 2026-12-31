@@ -1,7 +1,9 @@
 # MAGI HTTP API
 
 The reference of what the API does today. Request and response schemas are in the OpenAPI
-document served at `/openapi.json` (interactive page at `/docs`).
+document at `/api/v1/openapi.json`, served to any signed-in caller (a browser session or any
+API key; anonymous gets `401 not_authenticated`). The interactive pages `/docs` and `/redoc`,
+on the API port only, load it with the browser's session.
 
 ## Conventions
 
@@ -35,7 +37,8 @@ header `X-MAGI-CSRF: 1` (`403 csrf_header_required`). Bearer requests do not nee
 ### Bodies
 
 JSON, except uploads (`multipart/form-data`) and the YAML import of evaluation cases. Unknown
-fields in a JSON body are refused. `PATCH` changes only the fields sent.
+fields in a JSON body are refused. `PATCH` changes only the fields sent; `PUT` replaces the
+resource. No `DELETE` takes a body: what needs one (proof of identity) is a `POST` action.
 
 ### Ids, dates, numbers
 
@@ -61,8 +64,12 @@ Long lists take `limit` (default 50, at most 200) and `offset`, and answer
   keys, evaluation cases;
 - not paginated, an object with `items`: folder tree (at most 5000 folders in a collection,
   `409 too_many_folders`), usage, prices, budgets, document entities, answer entities;
-- not paginated, a bare array: collections, providers, models, members, labels, sources,
-  unsent attachments, turn variants, entity types, feedback summary.
+- not paginated, `{"items": [...], "total"}`: collections, providers, models, labels, tools,
+  entity types, feedback summary, and in a session the members, sources, tool approvals,
+  unsent attachments and turn variants; `POST .../messages/{message_id}/activate` and
+  `PATCH /tools/sources/{source}` answer a list the same way.
+
+No list answers a bare array.
 
 ### Errors
 
@@ -76,11 +83,17 @@ acknowledgement, `last` for a provider test made too soon).
 - An unknown path or method answers `{"detail": "Not Found"}` (or `"Method Not Allowed"`).
 - `401 not_authenticated`, `403 permission_denied`. Something the caller may not see answers
   `404`, like something that does not exist.
+- A wrong proof of identity by someone signed in is `403` (`invalid_password`,
+  `mfa_code_required`, `invalid_mfa_code`), never `400` or `401`. The sign-in keeps `401`
+  (`invalid_credentials` at the login, `invalid_code` at its MFA step); confirming an
+  enrolment with a wrong code is `400 invalid_code`.
+- Every code is listed under [Error codes](#error-codes).
 
 ### Status codes
 
 `200` for reads and changes, `201` when a resource is created, `202` for work started in the
-background (evaluation runs, reindex), `204` for changes with nothing to return. Asking a
+background (evaluation runs, reindex, a password recovery request, a request to restore a
+deleted user), `204` for changes with nothing to return. Asking a
 question answers `200` with a stream.
 
 ### Rate limits
@@ -100,7 +113,7 @@ question answers `200` with a stream.
 | Playbook routes of Nik: 240 requests a minute per key, of which 20 that start or ask | `429 too_many_requests`, `Retry-After` |
 | Upload size (`max_upload_mb`, `max_attachment_mb`) | `413 file_too_large` |
 
-The counters are kept in memory, per API process.
+The counters are kept in the database, shared by every API process.
 
 ### Server-Sent Events
 
@@ -110,9 +123,27 @@ the current state again; there is no `Last-Event-ID` replay.
 
 | Route | Events |
 |---|---|
-| `POST .../messages`, `.../regenerate`, `.../edit`, `.../compare`, `.../continue` | `phase`, `delta`, `reset`, `step`, `tool_call`, `tool_result`, `confirmation_wanted`, `confirmation_decided`, `question`, `question_answered`, `verdict`, `limit`, `done`, `error` |
-| `GET /api/v1/sessions/{session_id}/events` | `presence`, `floor`, `draft`, `session`, `message`, `answer.started`, `answer.phase`, `answer.delta`, `answer.reset`, `answer.step`, `answer.tool_call`, `answer.tool_result`, `answer.confirmation_wanted`, `answer.confirmation_decided`, `answer.question`, `answer.question_answered`, `answer.verdict`, `answer.limit`, `answer.snapshot`, `answer.withheld`, `answer.suggestions`, `answer.error`, `answer.done`, `revoked` |
+| `POST .../messages`, `.../regenerate`, `.../edit`, `.../compare`, `.../continue` | `phase`, `delta`, `reset`, `step`, `tool_call`, `tool_result`, `confirmation_wanted`, `confirmation_decided`, `question`, `question_answered`, `verdict`, `limit_reached`, `done`, `error` |
+| `GET /api/v1/sessions/{session_id}/events` | `presence`, `floor`, `draft`, `session`, `message`, `answer.started`, `answer.phase`, `answer.delta`, `answer.reset`, `answer.step`, `answer.tool_call`, `answer.tool_result`, `answer.confirmation_wanted`, `answer.confirmation_decided`, `answer.question`, `answer.question_answered`, `answer.verdict`, `answer.limit_reached`, `answer.snapshot`, `answer.withheld`, `answer.suggestions`, `answer.error`, `answer.done`, `revoked` |
 | `GET /api/v1/notifications/stream` | `notifications.sync`, `notifications.created`, `notifications.read`, `notifications.deleted`, `evaluation.progress`, `revoked` |
+
+The top-level keys of the `data` of the events of an asking request:
+
+| Event | Keys |
+|---|---|
+| `phase` | `phase` (`melchior`, `at_field`, `tools`, `balthasar`) and, by phase, `warnings`, `personal_sources_disabled`, `excluded`, `retrieved_count`, `step` |
+| `delta` | `text` |
+| `reset` | none (`{}`) |
+| `step` | `step` |
+| `tool_call`, `tool_result`, `confirmation_wanted`, `confirmation_decided`, `question`, `question_answered` | `call` |
+| `verdict` | `verdict`, `current` |
+| `limit_reached` | `step`, `limit` |
+| `done` | `message_id`, `stop_reason`, `usage`, `citations`, `grounding`, `step_count`, `tools`, `limit_reached`, `context`, `attachments` |
+| `error` | `code`, `message` |
+
+On the live channel `answer.<event>` carries the same keys and the ids of the session and of
+the message; `answer.error` has `code` and `message`; in `answer.snapshot` `steps` is the list
+of steps (the count of a finished answer is `step_count`, in `done`).
 
 An answer that uses tools is a run of steps, one model call each. `reset` starts the text
 again: what the last step writes is the answer. The events about calls carry the call as
@@ -126,10 +157,293 @@ the answer goes on afterwards. Read it from the live channel or from `.../messag
 
 ## Stability
 
-Until 1.0.0 routes and shapes may change between minor versions. From 1.0.0 on, routes under
-`/api/v1` change only compatibly: new routes, new optional parameters and new response fields
-may appear, and clients must ignore fields, events and error codes they do not know. Anything
-incompatible goes under a new prefix.
+From 1.0.0 on the following are stable: the paths and methods under `/api/v1`, their request
+and response fields, the documented error codes, the documented event names of the streams,
+and `/health`. Changes are compatible: new routes, new optional parameters, new response
+fields, new events and new error codes may appear, and clients must ignore what they do not
+know. Enums may gain values unless they are declared closed (the `status` of a Nik run, the
+TLP levels). Anything incompatible goes under a new prefix.
+
+These may change without notice: `details` of `/status`, `instance_id`, `processes`,
+`live_connections`, `check_name` and `detail` of the status history, `settings` and `metrics`
+of an evaluation run, the `context` of a message or step, `composition`, `scores`, `details`
+of audit events, `params` of notifications, setting keys, `loosened`, and every
+human-readable `message`.
+
+Two rules that hold everywhere:
+
+- `*_not_found` is `404` when the id is in the path, and `422` when it is in a body.
+- `provider_unavailable` is `409` when a question is asked of it, `422` when it is chosen for
+  a session or a setting, and `502` when its models cannot be listed.
+
+The OpenAPI document declares every error with one schema (`ErrorResponse`), and its
+`operationId`s are `<tag>_<function>`; its texts may change.
+
+## Error codes
+
+The status is that of the HTTP answer. `stream` marks the `code` of an `error` event of a
+stream (also the `error_kind` of a stored answer), which has no status of its own.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `access_revoked` | stream | The asker may no longer ask in the session; the answer is ended. |
+| `account_reactivated` | 409 | The account was reactivated meanwhile. |
+| `admin_permissions_locked` | 422 | The permissions of the admin role cannot be changed. |
+| `admin_role_incomplete` | 500 | The admin role lacks permissions; first run cannot go on. |
+| `admin_role_missing` | 500 | The admin role is missing; first run cannot go on. |
+| `allowed_providers_not_subset` | 422 | A document cannot allow a provider its collection does not. |
+| `already_asked` | 409 | A playbook run already asked something else for this session. |
+| `already_current` | 409 | The version is already the current one. |
+| `already_decided` | 409 | The tool call was already decided. |
+| `already_set_up` | 409 | MAGI already has a user. |
+| `already_shared` | 409 | The document is already shared. |
+| `answer_in_progress` | 409 | An answer of the user is still running. |
+| `answer_model_required` | 422 | An evaluation of answers needs a provider and a model. |
+| `answer_withheld` | 403 | The answer is withheld from the caller. |
+| `api_key_not_found` | 404 | No such API key. |
+| `api_key_required` | 403, 422 | A playbook route needs an API key (403); the integration needs one of Nik (422). |
+| `approval_not_found` | 404 | No such tool approval. |
+| `arguments_changed` | 409 | The call is not the one the caller was shown. |
+| `at_field` | stream | Some material may not be sent to the provider. |
+| `attachment_file_missing` | 404 | The file of the attachment is gone from the server. |
+| `attachment_not_found` | 404 | No such attachment. |
+| `attachment_quota_exceeded` | 413 | The attachments of the user are at their limit. |
+| `attachment_removal_not_allowed` | 403 | Only its author or who moderates may remove the file. |
+| `attachment_removed` | 410 | The content of the attachment was removed. |
+| `attachment_sent` | 409 | A sent attachment cannot be changed. |
+| `attachment_tlp_blocked` | 409 | The TLP of an attachment does not allow the provider. |
+| `auth` | stream | The provider rejected the configured credentials. |
+| `bad_request` | stream | The provider rejected the request. |
+| `base_url_not_allowed` | 422 | The address of the provider is not accepted. |
+| `budget_exceeded` | 409, stream | The monthly budget of the provider is used up. |
+| `cancelled` | stream | The answer was stopped. |
+| `changed_meanwhile` | 502 | The integration was changed while Nik was being read. |
+| `collection_archived` | 409 | The collection is archived. |
+| `collection_held` | 409 | Kept material of a deleted user still uses the collection. |
+| `collection_in_use` | 409 | Something still refers to the collection. |
+| `collection_name_taken` | 409 | Another collection has the name. |
+| `collection_not_empty` | 409 | The collection still holds documents. |
+| `collection_not_found` | 404, 422 | No such collection. |
+| `collection_too_open` | 409 | The collection is more open than the material of the session. |
+| `comment_not_found` | 404 | No such comment. |
+| `connection_lost` | 502 | The connection to Nik broke. |
+| `context_not_found` | 404 | The answer has no saved context. |
+| `csrf_header_required` | 403 | A request with the cookie lacks X-MAGI-CSRF. |
+| `declared_destructive` | 422 | The source says the tool is destructive; it cannot be made less. |
+| `definition_required` | 422 | Switching the operation needs the definition the caller was shown. |
+| `delete_requires_manage` | 422 | The role would delete users without managing them. |
+| `destructive_tool` | 422 | A destructive call is allowed only once and never marked as safe. |
+| `document_not_found` | 404 | No such document, or not readable. |
+| `document_too_large` | 502 | The API description of Nik is too large. |
+| `draft_rate_limited` | 429 | Drafts are sent too often. |
+| `draft_too_long` | 422 | The draft is too long. |
+| `duplicate_entry` | 422 | The same entry appears twice. |
+| `email_not_available` | 422 | The notification kind is not sent by e-mail. |
+| `embedding_model_mismatch` | 503 | The index was built with another embedding model. |
+| `empty_file` | 422 | The file is empty. |
+| `entity_not_found` | 404 | No such entity. |
+| `eval_case_not_found` | 404, 422 | No such evaluation case. |
+| `eval_run_not_found` | 404 | No such evaluation run. |
+| `expected_document_not_shared` | 422 | An evaluation case may only expect shared documents. |
+| `export_too_large` | 413 | What is to be exported is too long. |
+| `extraction_timeout` | 422 | Reading the file took too long. |
+| `feedback_not_found` | 404 | No such feedback. |
+| `file_too_large` | 413 | The upload is over the limit. |
+| `file_type_mismatch` | 422 | The content of the file is not of its declared type. |
+| `floor_taken` | 409 | Someone else is writing in the session (`holder_id`). |
+| `folder_cycle` | 409 | A folder cannot go inside itself. |
+| `folder_name_taken` | 409 | A folder there has the name. |
+| `folder_not_found` | 404, 422 | No such folder. |
+| `folder_too_deep` | 422 | Folders are nested too deep. |
+| `host_not_allowed` | 403 | First run is not accepted under this Host. |
+| `image_invalid` | 422 | The image cannot be read. |
+| `image_too_large` | 422 | The image is larger than the provider accepts. |
+| `image_type_unsupported` | 422 | The provider does not accept this type of image. |
+| `incident_session` | 409 | An answer of a session about an incident cannot become a case. |
+| `insecure_not_allowed` | 422 | Mail without TLS needs a loopback host or allow_insecure. |
+| `insufficient_privilege` | 403 | The caller lacks permissions the action hands out or touches. |
+| `integration_disabled` | 409 | The Nik integration is off. |
+| `integration_not_found` | 404 | Nik was never set up. |
+| `internal` | stream | The answer could not be completed. |
+| `interrupted` | stream | A restart of the server interrupted the answer. |
+| `invalid_api_key` | 422 | The API key of Nik is not acceptable. |
+| `invalid_case` | 422 | The evaluation case is not valid. |
+| `invalid_code` | 400, 401 | Wrong MFA code: 400 to confirm an enrolment, 401 to complete a login. |
+| `invalid_credentials` | 401 | Login refused. |
+| `invalid_date` | 422 | Not a date or date-time. |
+| `invalid_encoding` | 422 | The text of the file has an unreadable encoding. |
+| `invalid_entity_value` | 422 | Not a value of that entity type. |
+| `invalid_expiry` | 422 | The expiry of the API key is not accepted. |
+| `invalid_mfa_code` | 403 | Wrong code given as proof of identity. |
+| `invalid_model` | 422 | The model id is not acceptable. |
+| `invalid_password` | 403 | Wrong or missing current password given as proof of identity. |
+| `invalid_provider_credentials` | 422 | The credentials given for a provider are not acceptable. |
+| `invalid_query` | 422 | The search query is not acceptable. |
+| `invalid_scope` | 422 | A scope the key cannot have. |
+| `invalid_settings` | 422 | The settings of the provider are not valid. |
+| `invalid_tags` | 422 | Tags are not acceptable. |
+| `invalid_tlp` | 422 | Not a TLP level. |
+| `invalid_upload` | 422 | The upload is not a single file. |
+| `invalid_url` | 422 | The address of Nik is not acceptable. |
+| `invalid_username` | 400 | The username is not acceptable. |
+| `invalid_yaml` | 422 | The file is not valid YAML. |
+| `judge_incomplete` | 422 | The judge needs a provider and a model together. |
+| `judge_not_configured` | 409 | No judge model is set. |
+| `key_unreadable` | 502 | The stored API key of Nik cannot be read. |
+| `label_exists` | 409 | A label of the caller has the name. |
+| `label_not_found` | 404 | No such label. |
+| `last_active_collection` | 409 | The last active collection cannot be archived or deleted. |
+| `last_role_manager` | 409 | Somebody must keep managing roles. |
+| `last_user_manager` | 409 | Somebody must keep managing users. |
+| `locality_not_local` | 422 | The provider cannot be declared local. |
+| `mail_incomplete` | 422 | Mail needs a host and a sender to be enabled. |
+| `mail_not_configured` | 409 | No mail server is set up. |
+| `member_is_owner` | 422 | The owner is not a member. |
+| `member_not_found` | 404 | No such member. |
+| `message_not_found` | 404 | No such message in the session. |
+| `metadata_changed` | 409 | The document changed after the request was read. |
+| `mfa_already_enabled` | 409 | MFA is already on. |
+| `mfa_code_required` | 403 | A code of the authenticator is needed as proof. |
+| `mfa_enrollment_required` | 403 | MFA must be enrolled before anything else. |
+| `mfa_not_enabled` | 409 | MFA is not on. |
+| `mfa_not_enrolling` | 409 | No enrolment was started. |
+| `mfa_not_pending` | 409 | No MFA verification is waited for. |
+| `mfa_required_by_policy` | 403 | MFA cannot be switched off. |
+| `mfa_verification_required` | 403 | The login awaits its second factor. |
+| `model_check_failed` | 422 | The model could not be checked. |
+| `model_exists` | 409 | The model is already listed. |
+| `model_not_found` | 404 | No such model added by hand or configured. |
+| `model_not_used` | 422 | A compared model is not one of the run. |
+| `model_required` | 422 | A provider and model must be chosen. |
+| `model_without_reasoning` | 422 | The model does not reason. |
+| `model_without_tools` | 422 | The model does not call tools. |
+| `model_without_vision` | 422 | The model does not read images. |
+| `nested_reply` | 422 | A reply cannot be replied to. |
+| `no_answer` | stream | The model ended without an answer. |
+| `no_cases` | 422 | There is no enabled case to run. |
+| `no_key` | 502 | No API key of Nik is stored. |
+| `no_operations` | 502 | The API description has no operations. |
+| `no_original` | 404 | The document has no imported original. |
+| `no_question` | 409 | The run waits for no question. |
+| `not_a_read_tool` | 422 | Only a reading tool can be made to ask. |
+| `not_a_thread` | 422 | Only a thread can be resolved. |
+| `not_a_write_tool` | 422 | The tool changes nothing that could be allowed or destroyed. |
+| `not_allowed_with_api_key` | 403 | The route refuses API keys. |
+| `not_an_operation` | 422 | Set the operations the tool leads to instead. |
+| `not_authenticated` | 401 | No valid login or key. |
+| `not_last_turn` | 409 | Only the last turn can be changed. |
+| `not_openapi` | 502 | What Nik served is not an API description. |
+| `not_session_owner` | 403 | Only the owner may. |
+| `not_streaming` | 409 | No answer is streaming. |
+| `not_the_service_user` | 403 | The key is not of the service user of the integration. |
+| `not_your_request` | 403 | Only who asked may withdraw. |
+| `nothing_to_continue` | 409 | The last answer cannot be continued. |
+| `notification_always_on` | 422 | The kind cannot be switched off. |
+| `notification_not_found` | 404 | No such notification. |
+| `null_not_allowed` | 422 | The field cannot be null. |
+| `operation_changed` | 409 | The operation is no longer the one the caller was shown. |
+| `operation_not_found` | 404 | No such operation. |
+| `operation_unavailable` | 409 | Nik no longer offers the operation. |
+| `original_missing` | 404 | The original file is gone from the server. |
+| `override_not_found` | 404 | No such entity correction. |
+| `own_share_request` | 403 | Nobody decides on their own share request. |
+| `password_change_required` | 403 | The password must be changed first. |
+| `password_policy` | 400 | The new password is not acceptable. |
+| `password_required` | 422 | Another mail server needs the password again. |
+| `password_unreadable` | 409 | The stored mail password cannot be read. |
+| `path_not_allowed` | 502 | A path of Nik that MAGI does not call. |
+| `payload_too_large` | 413 | The YAML file is too large. |
+| `pdf_encrypted` | 422 | The PDF is encrypted. |
+| `pdf_invalid` | 422 | The PDF cannot be read. |
+| `pdf_too_large` | 422 | The PDF has too many pages. |
+| `permission_denied` | 403 | The caller lacks the permission. |
+| `personal_document_in_shared_session` | 409 | A personal document cannot be pinned in a shared session. |
+| `personal_sources_require_acknowledgement` | 409 | Sharing needs acknowledge_personal_sources (`personal_sources`). |
+| `pinned_document_not_found` | 422 | A document of the template is not readable. |
+| `pinned_document_not_shared` | 422 | A shared template may only pin shared documents. |
+| `pinned_limit_reached` | 409, 422 | Too many pinned documents. |
+| `provider_not_allowed` | 409 | The material or the incident does not admit the provider. |
+| `provider_not_found` | 404 | No such provider. |
+| `provider_unavailable` | 409, 422, 502 | The provider cannot be used (see "Stability"). |
+| `provider_widening_not_allowed` | 403 | The caller may not widen the providers of a document. |
+| `rate_limit` | stream | The provider is rate limiting. |
+| `recovery_invalid` | 400 | The recovery link does not work. |
+| `request_conflict` | 409 | Another question with the same playbook run and step. |
+| `requester_cannot_share` | 409 | Who asked may no longer share the document. |
+| `restore_request_changed` | 409 | request_id is not the one waiting. |
+| `restore_request_expired` | 409 | The restore request expired. |
+| `restore_request_not_found` | 404 | No restore request is waiting. |
+| `restore_request_pending` | 409 | A restore request is already waiting. |
+| `restore_request_void` | 409 | Who asked lost the right to. |
+| `retention_over` | 409 | The kept material is past its date. |
+| `review_owner_not_allowed` | 422 | That user cannot be the review owner. |
+| `role_in_use` | 409 | Users still have the role. |
+| `role_name_taken` | 409 | Another role has the name. |
+| `role_not_found` | 404 | No such role. |
+| `run_in_progress` | 409 | An evaluation run is going on. |
+| `run_not_found` | 404 | No such playbook run. |
+| `second_person_needed` | 403 | Another person must decide. |
+| `semantic_unavailable` | 200 warning | Search went on without semantic matches. |
+| `session_archived` | 409 | The session is archived. |
+| `session_empty` | 409 | There is nothing to save. |
+| `session_not_found` | 404 | No such session, or not readable. |
+| `session_read_only` | 403 | The caller may only read the session. |
+| `share_request_closed` | 409 | The share request was already decided or withdrawn. |
+| `share_request_not_found` | 404 | No such share request. |
+| `share_request_pending` | 409 | A share request is already waiting. |
+| `sharing_review_not_required` | 409 | Sharing needs no review. |
+| `sharing_review_required` | 403 | Sharing needs a review. |
+| `source_not_found` | 404 | No such source of tools. |
+| `sources_no_longer_available` | 409 | A source of the session is no longer readable. |
+| `step_limit_above_default` | 403 | Only who manages the settings may set that many steps. |
+| `step_not_found` | 404 | No such step. |
+| `stop_failed` | 409 | The run still runs. |
+| `stop_not_allowed` | 403 | The caller may not stop this answer. |
+| `stream_in_progress` | 409 | An answer is streaming in the session. |
+| `structured_too_deep` | 422 | The structured file is nested too deep. |
+| `structured_too_large` | 422 | The structured file is too large. |
+| `system_role_protected` | 409 | A system role cannot be changed that way. |
+| `template_not_found` | 404, 422 | No such session template. |
+| `text_too_large` | 422 | The text of the file is too large. |
+| `timeout` | 502 | Nik did not answer in time. |
+| `tlp_too_low` | 422 | The TLP cannot be lower than the marking of the file or the incident. |
+| `tls_failed` | 502 | TLS with Nik failed. |
+| `tls_pin_mismatch` | 502 | The certificate of Nik is not the pinned one. |
+| `too_many_folders` | 409 | The collection has too many folders. |
+| `too_many_images` | 422 | The images are too many for one question. |
+| `too_many_keys` | 409 | The user has too many API keys. |
+| `too_many_labels` | 422 | The user has too many labels. |
+| `too_many_live_streams` | 429 | Too many live views are open. |
+| `too_many_operations` | 502 | The API description has too many operations. |
+| `too_many_requests` | 429 | Asked too often; see "Rate limits". |
+| `too_many_streams` | 429 | Too many answers of the user are streaming. |
+| `too_many_uploads` | 429 | Too many uploads are waiting. |
+| `tool_call_not_found` | 404 | No such tool call. |
+| `tool_call_withheld` | 403 | A withheld call cannot be decided. |
+| `tool_not_found` | 404 | No such tool. |
+| `transcript_too_large` | 422 | The session is too long to save. |
+| `unavailable` | stream | The provider is unavailable. |
+| `unexpected_answer` | 502 | Nik answered something else than expected. |
+| `unknown` | stream | The provider request failed. |
+| `unknown_kind` | 422 | Not a notification kind. |
+| `unknown_model` | 422 | The provider does not offer the model. |
+| `unknown_option` | 422 | Not an option of the question. |
+| `unknown_provider` | 422 | Not a provider. |
+| `unknown_role` | 422 | Not a role. |
+| `unknown_setting` | 422 | Unknown or read-only setting. |
+| `unreachable` | 502 | Nik could not be reached. |
+| `unsupported_file_type` | 422 | The type of file is not supported. |
+| `unsupported_format` | 422 | The export format is not supported. |
+| `unsupported_media_type` | 415 | The body has another media type than asked. |
+| `update_failed` | 200 result | A document of a bulk action could not be changed. |
+| `upload_timeout` | 408 | The upload took too long. |
+| `url_required` | 422 | The integration needs an address. |
+| `use_your_profile` | 403 | One's own address and password are changed under /auth. |
+| `user_deletion_not_found` | 404 | Already restored or purged. |
+| `user_not_found` | 404, 422 | No such user. |
+| `username_taken` | 409 | Another user has the username. |
+| `version_changed` | 409 | The document has a newer version than the request. |
+| `version_not_found` | 404 | No such version. |
 
 ## Routes
 
@@ -146,6 +460,12 @@ whether a personal API key may call the route (its scopes still apply).
 |---|---|---|---|---|
 | GET | `/health` | public | - | Liveness and version. |
 | GET | `/health/ready` | public | - | Readiness: 200, or 503 while the database is unreachable. |
+
+### API description
+
+| Method | Path | Permission | Key | What it does |
+|---|---|---|---|---|
+| GET | `/api/v1/openapi.json` | signed in | yes | The OpenAPI document of this version. |
 
 ### Authentication
 
@@ -169,11 +489,16 @@ whether a personal API key may call the route (its scopes still apply).
 | POST | `/api/v1/auth/mfa/disable` | signed in (restricted too) | no | Switch TOTP off. |
 | POST | `/api/v1/auth/mfa/recovery-codes` | signed in (restricted too) | no | New recovery codes. |
 
+`/auth/password` and `/auth/mfa/enroll` answer a wrong current password `403
+invalid_password`; `/auth/mfa/disable` and `/auth/mfa/recovery-codes` answer a wrong proof
+`403` `invalid_password` or `invalid_mfa_code`; `/auth/mfa/confirm` with a wrong code is
+`400 invalid_code`.
+
 #### E-mail address and password recovery
 
 `PATCH /api/v1/auth/me` with `{"email": "a@example.org" | null, "current_password": "..."}`,
 both required (`null` removes the address). It answers the user as in `GET /auth/me`
-(`user`). `400 invalid_password` (counts toward the lockout), `401 not_authenticated` if the login was ended meanwhile, `422` for a bad address. When
+(`user`). `403 invalid_password` (counts toward the lockout), `401 not_authenticated` if the login was ended meanwhile, `422` for a bad address. When
 the address changes, the old and the new one are sent a notice and pending recovery links stop
 working; the same happens when an administrator changes it.
 
@@ -216,7 +541,7 @@ as it is and nobody is signed in: the user signs in next.
 | POST | `/api/v1/users` | users.manage | no | Create a user with a temporary password (body: password or MFA code too, for a role that manages users). |
 | GET | `/api/v1/users/{user_id}` | users.manage | no | One user. |
 | PATCH | `/api/v1/users/{user_id}` | users.manage | no | Change name, role, state. |
-| DELETE | `/api/v1/users/{user_id}` | users.delete | no | Delete an account (body: password or MFA code). |
+| POST | `/api/v1/users/{user_id}/delete` | users.delete | no | Delete an account (body: password or MFA code; `204`). |
 | GET | `/api/v1/users/{user_id}/deletion-preview` | users.delete | no | What a deletion keeps and ends. |
 | POST | `/api/v1/users/{user_id}/reset-password` | users.manage | no | Set a temporary password (body: password or MFA code too, over who manages users). |
 | POST | `/api/v1/users/{user_id}/reset-mfa` | users.manage | no | Remove the second factor (body: password or MFA code, over who manages users). |
@@ -228,7 +553,7 @@ as it is and nobody is signed in: the user signs in next.
 | DELETE | `/api/v1/users/deletions/{user_id}/restore-request` | users.manage | no | Withdraw one's own request. |
 | POST | `/api/v1/users/deletions/{user_id}/restore-request/approve` | users.manage | no | Restore it; another person than who asked (body: password or MFA code too). |
 | POST | `/api/v1/users/deletions/{user_id}/restore-request/reject` | users.manage | no | Refuse the request; another person than who asked (body: password or MFA code too). |
-| DELETE | `/api/v1/users/deletions/{user_id}` | users.manage | no | Purge now (body: password or MFA code). |
+| POST | `/api/v1/users/deletions/{user_id}/purge` | users.manage | no | Purge now (body: password or MFA code; `204`). |
 
 **Proof of identity over who manages users.** These need the caller's `current_password`, or
 `mfa_code` when MFA applies to them, in the body beside the rest, when the role involved holds
@@ -301,25 +626,25 @@ Before, `restore` took the new `password` and answered the user. A `password` is
 | GET | `/api/v1/settings/security` | settings.manage | no | Security settings (MFA requirement). |
 | PUT | `/api/v1/settings/security` | settings.manage | no | Change them. |
 | GET | `/api/v1/settings` | settings.manage | no | Instance settings. |
-| PUT | `/api/v1/settings` | settings.manage | no | Change settings, all or nothing. |
-| DELETE | `/api/v1/settings/{key}` | settings.manage | no | Back to the environment value. |
+| PATCH | `/api/v1/settings` | settings.manage | no | Change the settings sent, all or nothing: `{"settings": {<key>: <value>}, "current_password"?, "mfa_code"?}`. |
+| POST | `/api/v1/settings/{key}/reset` | settings.manage | no | Back to the environment value (`204`; optional body with the proof of identity). |
 | GET | `/api/v1/settings/mail` | settings.manage | no | The SMTP server. |
-| PUT | `/api/v1/settings/mail` | settings.manage | no | Change it (only the fields sent). |
-| DELETE | `/api/v1/settings/mail/password` | settings.manage | no | Forget the SMTP password (`204`). |
+| PATCH | `/api/v1/settings/mail` | settings.manage | no | Change it (only the fields sent). |
+| POST | `/api/v1/settings/mail/password/clear` | settings.manage | no | Forget the SMTP password (`204`). |
 | POST | `/api/v1/settings/mail/test` | settings.manage | no | Send a test message now. |
 | GET | `/api/v1/tlp-policy` | signed in | yes | Which providers read which TLP level. |
 | PUT | `/api/v1/tlp-policy` | collections.manage | no | Change the policy. |
 
 `user_restore_second_approver` (default `true`: restoring a deleted user takes two people) is
-guarded like the mail server below. A `PUT /api/v1/settings` that writes it, or
-`DELETE /api/v1/settings/user_restore_second_approver`, needs every permission there is (`403
+guarded like the mail server below. A `PATCH /api/v1/settings` that writes it, or
+`POST /api/v1/settings/user_restore_second_approver/reset`, needs every permission there is (`403
 insufficient_privilege`) and the caller's `current_password` or `mfa_code` in the body, beside
-the settings. Sent unchanged when it is already stored, it needs only `settings.manage`. A
+`settings`. A refused value answers `422` with `loc` `["body", "settings", <key>]`. Sent unchanged when it is already stored, it needs only `settings.manage`. A
 change is notified to every other holder of `users.manage` (`user_restore.rule_changed`).
 
 #### E-mail settings
 
-`GET` and `PUT /api/v1/settings/mail` answer:
+`GET` and `PATCH /api/v1/settings/mail` answer:
 
 ```json
 {"enabled": false, "host": "", "port": 587, "security": "starttls", "allow_insecure": false,
@@ -330,9 +655,9 @@ change is notified to every other holder of `users.manage` (`user_restore.rule_c
 `recovery_available` is true when mail is enabled with a host and a sender and
 `MAGI_PUBLIC_URL` is set.
 
-Whoever decides where mail goes can read a recovery link. So a `PUT` that changes `enabled`,
+Whoever decides where mail goes can read a recovery link. So a `PATCH` that changes `enabled`,
 `host`, `port`, `security`, `allow_insecure`, `username`, `from_address` or sends `password`,
-`DELETE /password` and `POST /test` need both:
+`POST /password/clear` and `POST /test` need both:
 
 - every permission there is, as to reset anybody's password: else `403 insufficient_privilege`;
 - a fresh proof of identity, in the body: `mfa_code` (the caller's TOTP code) when MFA applies
@@ -340,10 +665,10 @@ Whoever decides where mail goes can read a recovery link. So a `PUT` that change
   `invalid_password` (missing or wrong; counts toward the lockout), `mfa_code_required`,
   `invalid_mfa_code`. A TOTP code is accepted once: ask for a new one for each request.
 
-`DELETE /password` therefore takes a JSON body, `{"current_password"}` or `{"mfa_code"}`.
+`POST /password/clear` takes a JSON body, `{"current_password"}` or `{"mfa_code"}`.
 `from_name`, `timeout_seconds`, or guarded fields sent unchanged need only `settings.manage`.
 
-`PUT` takes any of `enabled`, `host` (at most 253), `port` (1 to 65535), `security`
+`PATCH` takes any of `enabled`, `host` (at most 253), `port` (1 to 65535), `security`
 (`starttls`, `tls`, `none`), `allow_insecure`, `username` (`null` or `""` removes it),
 `password` (write-only, 1 to 1024), `from_address` (plain ASCII address), `from_name` (at most
 100), `timeout_seconds` (1 to 120). Values with control characters are refused. Errors, all
@@ -389,7 +714,7 @@ The instance setting `mail_max_per_hour` (group `system`, 1 to 5000, default 200
 | GET | `/api/v1/sessions/ownerless` | users.delete | no | Sessions of deleted users nobody took over (no content). |
 | GET | `/api/v1/sessions/search` | sessions.use | yes | Search questions and answers. |
 | GET | `/api/v1/sessions/{session_id}` | sessions.use | yes | One session, with its verdict like the list. Like the list, `step_limit` (the session's own, null for none) and `step_allowance` (the steps the next autonomous answer may take). |
-| PATCH | `/api/v1/sessions/{session_id}` | sessions.use | yes | Change title, model, sharing, archive, autonomy (turning it on needs sessions.autonomy), `step_limit` (2 to 500 or null; needs sessions.autonomy; above the instance's `tool_steps_default` also settings.manage, else `403 step_limit_above_default`). |
+| PATCH | `/api/v1/sessions/{session_id}` | sessions.use | yes | Change title, model, sharing (`team_access`; `visibility` is only answered), archive, autonomy (turning it on needs sessions.autonomy), `step_limit` (2 to 500 or null; needs sessions.autonomy; above the instance's `tool_steps_default` also settings.manage, else `403 step_limit_above_default`). |
 | DELETE | `/api/v1/sessions/{session_id}` | sessions.use | yes | Delete (owner; ownerless ones need users.delete). |
 | GET | `/api/v1/sessions/{session_id}/members` | sessions.use | yes | Members. |
 | PUT | `/api/v1/sessions/{session_id}/members/{user_id}` | sessions.use | yes | Invite or change a level (owner). |
@@ -434,8 +759,8 @@ The instance setting `mail_max_per_hour` (group `system`, 1 to 5000, default 200
 | GET | `/api/v1/sessions/{session_id}/messages/{message_id}/steps/{step}/context` | sessions.use | yes | What the model was sent for one step. |
 | PUT | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Rate an answer. |
 | DELETE | `/api/v1/sessions/{session_id}/messages/{message_id}/feedback` | sessions.use | yes | Withdraw the rating. |
-| GET | `/api/v1/messages/{message_id}/context` | sessions.use | yes | The context an answer was built from. |
-| GET | `/api/v1/messages/{message_id}/entities` | sessions.use | yes | Entities of an answer found in its sources. |
+| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/context` | sessions.use | yes | The context an answer was built from. `404 session_not_found` for a session the caller may not read, `404 message_not_found` for a message that is not in it. |
+| GET | `/api/v1/sessions/{session_id}/messages/{message_id}/entities` | sessions.use | yes | Entities of an answer found in its sources. `404 message_not_found` likewise. |
 
 ### Tools
 
@@ -460,7 +785,7 @@ and `number`), null when it is not known. `effect_unknown` is the status of a wr
 is not known: it is never made again without a person.
 
 A call also says its `source` (`nik`, `builtin` or another source; null: there is no such tool)
-and, for Nik, its `operation` (`method`, `path`) and `result_view`: the result structured, for
+and, for Nik, its `http` (`method`, `path`) and `result_view`: the result structured, for
 people only, never given to the model. `result_view` is null wherever `result` is, and is one of
 
 - `{"kind": "table", "columns": [str], "rows": [[str]], "total", "shown"}`: at most 30 columns,
@@ -576,38 +901,36 @@ saved from the session and the `tlp` of a run have the one the incident has at t
 | GET | `/api/v1/notifications` | signed in | yes | One's notifications. |
 | GET | `/api/v1/notifications/stream` | signed in | yes | Changes of one's notifications (SSE). |
 | GET | `/api/v1/notifications/preferences` | signed in | yes | Notification switches. |
-| PUT | `/api/v1/notifications/preferences` | signed in | no | Change them. |
+| PATCH | `/api/v1/notifications/preferences` | signed in | no | Change the switches sent. |
 | GET | `/api/v1/notifications/preferences/email` | signed in | yes | E-mail switches. |
-| PUT | `/api/v1/notifications/preferences/email` | signed in | no | Change them. |
+| PATCH | `/api/v1/notifications/preferences/email` | signed in | no | Change the switches sent. |
 | POST | `/api/v1/notifications/read-all` | signed in | no | Mark all read. |
 | POST | `/api/v1/notifications/{notification_id}/read` | signed in | no | Mark one read. |
 | DELETE | `/api/v1/notifications/{notification_id}` | signed in | no | Delete one. |
 
 #### E-mail switches
 
-Both routes answer one entry for every notification kind, plus `mail_enabled`:
+Both routes answer:
 
 ```json
-{"session.invited": {"email": false, "email_available": true},
- "comment.reply": {"email": false, "email_available": false},
- "mail_enabled": true}
+{"mail_enabled": true, "kinds": {"session.invited": false, "api_key.expiring": true}}
 ```
 
 `mail_enabled` is true when mail is enabled with a host and a sender and `MAGI_PUBLIC_URL`
-is set, that is when alert mails can go out.
+is set, that is when alert mails can go out. `kinds` holds the kinds that can be mailed, each
+`false` until switched on; a kind that is not there is not mailed. These are
+`run.confirmation_wanted`, `run.answer_wanted`, `session.invited`, `api_key.expiring`,
+`document.review_due`, `share_request.created`, `provider.down`, `budget.warning`,
+`user_restore.requested`, `user_restore.rule_changed`.
 
-`email_available` is true for `run.confirmation_wanted`, `run.answer_wanted`,
-`session.invited`, `api_key.expiring`, `document.review_due`, `share_request.created`,
-`provider.down`, `budget.warning`, `user_restore.requested`,
-`user_restore.rule_changed`. `email` is false until switched on.
-
-`PUT` takes a partial map of kind to boolean, for instance `{"session.invited": true}`; nothing
+`PATCH` takes the same shape with the kinds to change, for instance
+`{"kinds": {"session.invited": true}}` (a `mail_enabled` sent back is ignored); nothing
 changes on `422 unknown_kind` or `422 email_not_available` (`true` for a kind that is not
 mailed). The switches of `/notifications/preferences` are separate and unchanged: an e-mail
 goes out only for a notification that is also received in the application.
 
 `user_restore.rule_changed` is a security notice, always received in the application: its
-switch reads `true`, and `false` in `PUT /notifications/preferences` answers `422
+switch reads `true`, and `false` in `PATCH /notifications/preferences` answers `422
 notification_always_on` and changes nothing.
 
 ### Collections and folders
@@ -675,8 +998,8 @@ accepted, the remaining ones are `refused` with that code (`permission_denied`,
 | POST | `/api/v1/documents/{doc_id}/share-requests` | documents.share_own | yes | Ask to share a personal document. |
 | GET | `/api/v1/share-requests` | documents.share_own or documents.review | yes | Requests. |
 | GET | `/api/v1/share-requests/{request_id}` | documents.share_own or documents.review | yes | One request. |
-| POST | `/api/v1/share-requests/{request_id}/approve` | documents.review | yes | Approve. |
-| POST | `/api/v1/share-requests/{request_id}/reject` | documents.review | yes | Reject. |
+| POST | `/api/v1/share-requests/{request_id}/approve` | documents.review | no | Approve. |
+| POST | `/api/v1/share-requests/{request_id}/reject` | documents.review | no | Reject. |
 | POST | `/api/v1/share-requests/{request_id}/withdraw` | documents.share_own or documents.write_own | yes | Withdraw. |
 
 ### Search and entities
@@ -714,10 +1037,9 @@ accepted, the remaining ones are `refused` with that code (`permission_denied`,
 | DELETE | `/api/v1/providers/{provider_id}/models/{model_id}` | providers.manage | no | Remove a model added by hand. |
 
 A model has `vision`, `reasoning` and `tools` (`null`: not declared), and `*_override` for each
-when an administrator set it. A session's `reasoning` is `off`, `low`, `medium` or `high`
-(`on` is accepted as `high`); above `off` it needs a model that reasons
-(`422 model_without_reasoning`). An answer whose model does not call tools has
-`tools: "unsupported"`.
+when an administrator set it. A session's `reasoning` is `off`, `low`, `medium` or `high`;
+above `off` it needs a model that reasons (`422 model_without_reasoning`). An answer whose
+model does not call tools has `tools: "unsupported"`.
 
 ### Feedback and evaluation
 

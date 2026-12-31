@@ -102,7 +102,7 @@ async def surfaces(c: AsyncClient, sid: str, events: list[tuple[str, Any]]) -> s
     parts.append((await c.get(f"{API}/sessions/{sid}/summary")).text)
     for m in messages:
         if m["role"] == "assistant":
-            parts.append((await c.get(f"{API}/messages/{m['id']}/context")).text)
+            parts.append((await c.get(f"{API}/sessions/{sid}/messages/{m['id']}/context")).text)
     return "\n".join(parts)
 
 
@@ -242,11 +242,11 @@ async def test_excluded_collections_are_listed_only_to_who_may_list_them(scene: 
     assert "Hidden cloud" not in json.dumps(events)
 
     # A shared session read by someone else lists the same subset.
-    share = await scene.author.patch(f"{API}/sessions/{own}", json={"visibility": "shared"})
+    share = await scene.author.patch(f"{API}/sessions/{own}", json={"team_access": "read"})
     assert share.status_code == 200, share.text
     messages = (await scene.other.get(f"{API}/sessions/{own}/messages")).json()["items"]
     mid = next(m["id"] for m in messages if m["role"] == "assistant")
-    seen = (await scene.other.get(f"{API}/messages/{mid}/context")).json()
+    seen = (await scene.other.get(f"{API}/sessions/{own}/messages/{mid}/context")).json()
     assert {e["name"] for e in seen["at_field_excluded"]} == {"Cloud only"}
     assert "HIDDENCANARY" not in json.dumps(seen) and "Hidden cloud" not in json.dumps(seen)
 
@@ -288,7 +288,7 @@ async def test_blocked_dispatch_sends_nothing_and_is_recorded(
 
     monkeypatch.setattr(pipeline, "second_barrier", changed_in_between)
     events = await ask(scene.author, sid, TOPIC)
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "at_field"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "at_field"
     assert scene.fake.requests == [] and scene.fake.streams_opened == 0
     assert await contexts(scene.db, sid) == []
     rows = (

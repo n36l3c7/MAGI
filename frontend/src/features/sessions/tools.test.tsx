@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -252,7 +253,7 @@ describe('the live run', () => {
     const step: Partial<Step> = makeStep([]);
     delete step.calls;
     told = feed(told, 'step', { step });
-    told = feed(told, 'limit', { step: 1, limit: 'steps' });
+    told = feed(told, 'limit_reached', { step: 1, limit: 'steps' });
 
     const snapshot = feed(INITIAL_LIVE_STATE, 'snapshot', {
       phase: 'tools',
@@ -776,15 +777,17 @@ describe('session settings', () => {
     let revoked = '';
     server.use(
       http.get('/api/v1/sessions/:id/tool-approvals', () =>
-        HttpResponse.json([
-          {
-            tool: 'close_ticket',
-            title: 'Close a ticket',
-            approved_by: { id: ME.id, display_name: 'Alice Rossi', deleted: false },
-            approved_at: '2026-12-20T10:00:00Z',
-            active: true,
-          },
-        ]),
+        HttpResponse.json(
+          listing([
+            {
+              tool: 'close_ticket',
+              title: 'Close a ticket',
+              approved_by: { id: ME.id, display_name: 'Alice Rossi', deleted: false },
+              approved_at: '2026-12-20T10:00:00Z',
+              active: true,
+            },
+          ]),
+        ),
       ),
       http.delete('/api/v1/sessions/:id/tool-approvals/:tool', ({ params }) => {
         revoked = String(params['tool']);

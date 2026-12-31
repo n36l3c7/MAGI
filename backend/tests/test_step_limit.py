@@ -13,6 +13,7 @@ from magi.orchestrator import tool_runner
 from magi.orchestrator.tools import ToolOutput
 from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
+from tests.helpers import settings_patch
 from tests.test_orchestrator_api import new_session
 from tests.test_participant_asking import ask_ok, invite
 from tests.test_runs import WRITER, audited, code, looping
@@ -160,9 +161,9 @@ async def test_an_administrator_stores_a_higher_default(
     make_user: MakeUser, client_for: ClientFor
 ) -> None:
     c = await client_for(await make_user("boss", permissions=["settings.manage"]))
-    r = await c.put(f"{API}/settings", json={"tool_steps_default": 300})
+    r = await c.patch(f"{API}/settings", json=settings_patch({"tool_steps_default": 300}))
     assert r.status_code == 200, r.text
     (found,) = [e for e in r.json()["editable"] if e["key"] == "tool_steps_default"]
     assert (found["value"], found["max"]) == (300, 500)
-    r = await c.put(f"{API}/settings", json={"tool_steps_default": 501})
+    r = await c.patch(f"{API}/settings", json=settings_patch({"tool_steps_default": 501}))
     assert r.status_code == 422

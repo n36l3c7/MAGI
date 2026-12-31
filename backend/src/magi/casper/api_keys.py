@@ -65,8 +65,8 @@ _EXCLUDED_PATHS = re.compile(
 )
 
 
-# ``DELETE /users/{id}``.
-_USER_PATH = re.compile(r"/api/v1/users/[^/]+/?")
+# ``POST /users/{id}/delete``.
+_USER_DELETION_PATH = re.compile(r"/api/v1/users/[^/]+/delete/?")
 # Notifications are the owner's own state: a key reads them and changes nothing.
 # What a session or a tool may do without asking is changed by people, and so is a verdict.
 _READ_ONLY_PATHS = re.compile(
@@ -81,7 +81,7 @@ def looks_like_key(token: str) -> bool:
 def is_excluded(method: str, path: str) -> bool:
     if _EXCLUDED_PATHS.search(path) is not None:
         return True
-    if method.upper() == "DELETE" and _USER_PATH.fullmatch(path) is not None:
+    if _USER_DELETION_PATH.fullmatch(path) is not None:
         return True
     return method.upper() not in ("GET", "HEAD") and _READ_ONLY_PATHS.search(path) is not None
 

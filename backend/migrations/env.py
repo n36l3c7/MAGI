@@ -12,8 +12,13 @@ import magi.integrations.models  # noqa: F401
 import magi.melchior.eval_models  # noqa: F401
 import magi.melchior.models  # noqa: F401
 import magi.orchestrator.models  # noqa: F401
+from magi.backup import guard
 from magi.config import get_settings
 from magi.db import Base, make_engine
+
+# With Compose this runs before the API. A database migrated past its archive could not be
+# restored again, which is what an unfinished restore needs.
+guard.refuse_unfinished()
 
 config = context.config
 if config.config_file_name is not None:

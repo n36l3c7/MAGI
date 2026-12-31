@@ -372,7 +372,7 @@ class BulkResult(BaseModel):
     message: str | None = None
 
 
-class BulkOut(BaseModel):
+class DocumentBulkOut(BaseModel):
     results: list[BulkResult]
     done: int
     # Refused or not found.
@@ -1090,7 +1090,7 @@ async def _caller_again(request: Request, db: DbSession, clock: ClockDep) -> Aut
 @router.post("/bulk", response_model_exclude_none=True)
 async def bulk_documents(
     body: BulkBody, request: Request, ctx: Editor, db: DbSession, clock: ClockDep
-) -> BulkOut:
+) -> DocumentBulkOut:
     """One action on several documents. Each is handled as its single route would, in its
     own transaction: one that fails is left untouched and the others go on. A document the
     caller cannot see is ``not_found``, like one that does not exist. The caller is checked
@@ -1132,7 +1132,7 @@ async def bulk_documents(
             r.status == "done" for r in results
         ):
             live.hub.recheck_answers()
-    return BulkOut(
+    return DocumentBulkOut(
         results=results,
         done=sum(r.status == "done" for r in results),
         failed=sum(r.status in ("refused", "not_found") for r in results),
@@ -1497,7 +1497,18 @@ async def reindex_document(doc_id: uuid.UUID, ctx: Editor, db: DbSession) -> Doc
     return await document_out(db, ctx, doc.id)
 
 
-@router.get("/{doc_id}/original")
+@router.get(
+    "/{doc_id}/original",
+    response_class=FileResponse,
+    responses={
+        200: {
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "description": "The file as it was imported",
+        }
+    },
+)
 async def download_original(doc_id: uuid.UUID, ctx: Reader, db: DbSession) -> FileResponse:
     doc = await _load(db, ctx, doc_id, trash=True)
     if doc.original_path is None or doc.original_mime is None:

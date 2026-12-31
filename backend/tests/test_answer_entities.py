@@ -1,6 +1,6 @@
-"""``GET /messages/{id}/entities``: entities of an answer that a cited, readable document
-holds. Negative cases: an entity only an unreadable, deleted, AT-Field-excluded or uncited
-document holds; a withheld answer; an answer of a session the caller cannot read."""
+"""``GET /sessions/{sid}/messages/{mid}/entities``: entities of an answer that a cited, readable
+document holds. Negative cases: an entity only an unreadable, deleted, AT-Field-excluded or
+uncited document holds; a withheld answer; an answer of a session the caller cannot read."""
 
 import uuid
 from typing import Any
@@ -31,8 +31,8 @@ async def alice(make_user: MakeUser, client_for: ClientFor, fake_embedder: Any) 
     return await client_for(await make_user("alice", role="admin"))
 
 
-async def found(c: AsyncClient, mid: str) -> list[tuple[str, str]]:
-    r = await c.get(f"{API}/messages/{mid}/entities")
+async def found(c: AsyncClient, sid: str, mid: str) -> list[tuple[str, str]]:
+    r = await c.get(f"{API}/sessions/{sid}/messages/{mid}/entities")
     assert r.status_code == 200, r.text
     assert r.json()["message_id"] == mid
     return [(i["type"], i["value"]) for i in r.json()["items"]]
@@ -74,8 +74,8 @@ async def test_only_entities_of_cited_readable_documents(
 ) -> None:
     sid, mid, did = await scene(alice, make_user, client_for, fake_provider, general_id)
     expected = [("ip", KNOWN), ("cve", KNOWN_CVE)]
-    assert await found(alice, mid) == expected
-    items = (await alice.get(f"{API}/messages/{mid}/entities")).json()["items"]
+    assert await found(alice, sid, mid) == expected
+    items = (await alice.get(f"{API}/sessions/{sid}/messages/{mid}/entities")).json()["items"]
     stored = await db_session.execute(
         text("SELECT id FROM entities WHERE type = 'ip' AND value = :v"), {"v": KNOWN}
     )
@@ -84,20 +84,20 @@ async def test_only_entities_of_cited_readable_documents(
     # Not even for the author of the personal document that holds one of the others:
     # the answer did not cite it.
     bob = await client_for_user(make_user, client_for, "carol", role="reader")
-    assert await found(bob, mid) == expected
+    assert await found(bob, sid, mid) == expected
 
     # A question has none; a correction that removes the entity removes the link.
     messages = (await alice.get(f"{API}/sessions/{sid}/messages")).json()["items"]
-    assert await found(alice, messages[0]["id"]) == []
+    assert await found(alice, sid, messages[0]["id"]) == []
     r = await alice.post(
         f"{API}/documents/{did}/entities/overrides",
         json={"type": "ip", "value": KNOWN, "action": "remove"},
     )
     assert r.status_code == 201, r.text
-    assert await found(alice, mid) == [("cve", KNOWN_CVE)]
+    assert await found(alice, sid, mid) == [("cve", KNOWN_CVE)]
     # Deleted: its entity pages are gone, so are the links.
     assert (await alice.delete(f"{API}/documents/{did}")).status_code == 204
-    assert await found(alice, mid) == []
+    assert await found(alice, sid, mid) == []
 
 
 async def client_for_user(
@@ -116,23 +116,23 @@ async def test_nothing_from_what_the_caller_may_not_read(
 ) -> None:
     sid, mid, did = await scene(alice, make_user, client_for, fake_provider, general_id)
     reader = await client_for_user(make_user, client_for, "rita", role="reader")
-    assert len(await found(reader, mid)) == 2
+    assert len(await found(reader, sid, mid)) == 2
     # Withheld: a reader who may not read shared documents.
     blind = await client_for_user(make_user, client_for, "blind", permissions=["sessions.use"])
-    assert await found(blind, mid) == []
+    assert await found(blind, sid, mid) == []
     # The cited document becomes its author's alone: acknowledged or not, no entity of it.
     await db_session.execute(
         text("UPDATE documents SET visibility = 'personal' WHERE id = :d"), {"d": did}
     )
     await db_session.commit()
-    assert await found(reader, mid) == []
-    assert len(await found(alice, mid)) == 2
+    assert await found(reader, sid, mid) == []
+    assert len(await found(alice, sid, mid)) == 2
     # The session is private again: the same 404 as for a message that never existed.
     r = await alice.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
     assert r.status_code == 200, r.text
-    hidden = await reader.get(f"{API}/messages/{mid}/entities")
-    missing = await reader.get(f"{API}/messages/{uuid.uuid4()}/entities")
+    hidden = await reader.get(f"{API}/sessions/{sid}/messages/{mid}/entities")
+    missing = await reader.get(f"{API}/sessions/{sid}/messages/{uuid.uuid4()}/entities")
     assert hidden.status_code == missing.status_code == 404
     assert hidden.json() == missing.json()
     no_use = await client_for_user(make_user, client_for, "np", permissions=["audit.read"])
-    assert (await no_use.get(f"{API}/messages/{mid}/entities")).status_code == 403
+    assert (await no_use.get(f"{API}/sessions/{sid}/messages/{mid}/entities")).status_code == 403

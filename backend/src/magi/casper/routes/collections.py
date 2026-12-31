@@ -21,7 +21,10 @@ from magi.casper import audit, live, permissions, session_access
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require, require_any
 from magi.casper.models import ChatSession, User
-from magi.casper.schemas import StrictModel
+from magi.casper.schemas import (
+    Listing,
+    StrictModel,
+)
 from magi.melchior import access, folders, review, service
 from magi.melchior.models import Collection, Document
 from magi.orchestrator.models import SessionCollection
@@ -211,7 +214,7 @@ async def _count(db: DbSession, ctx: AuthContext, collection_id: uuid.UUID) -> i
 
 
 @router.get("")
-async def list_collections(ctx: Member, db: DbSession) -> list[CollectionOut]:
+async def list_collections(ctx: Member, db: DbSession) -> Listing[CollectionOut]:
     include_shared = ctx.has(permissions.DOCUMENTS_READ_SHARED)
     count_rows = await db.execute(
         select(Document.collection_id, func.count())
@@ -220,7 +223,7 @@ async def list_collections(ctx: Member, db: DbSession) -> list[CollectionOut]:
     )
     counts: dict[uuid.UUID, int] = {row[0]: row[1] for row in count_rows.all()}
     rows = (await db.execute(select(Collection).order_by(Collection.name))).scalars().all()
-    return [_out(r, counts.get(r.id, 0)) for r in rows]
+    return Listing.of([_out(r, counts.get(r.id, 0)) for r in rows])
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

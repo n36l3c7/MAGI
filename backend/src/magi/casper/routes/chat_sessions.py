@@ -48,6 +48,7 @@ from magi.casper.schemas import (
     ChatSessionOut,
     ChatSessionUpdate,
     IncidentBadge,
+    Listing,
     MemberCandidateOut,
     OwnerlessSessionOut,
     Page,
@@ -697,18 +698,10 @@ async def update_session(
                 "Only who manages the settings may set more steps than the instance allows",
             )
 
-    # Sharing wanted after this request. ``visibility`` is the legacy switch.
+    # Sharing wanted after this request.
     team_access = chat.team_access
-    clear_members = False
     if "team_access" in fields and body.team_access is not None:
         team_access = body.team_access
-    elif "visibility" in fields and body.visibility is not None:
-        if body.visibility == SessionVisibility.SHARED.value:
-            if team_access == TeamAccess.NONE.value:
-                team_access = TeamAccess.READ.value
-        else:
-            team_access = TeamAccess.NONE.value
-            clear_members = True
     acknowledged = False
     if chat.visibility == SessionVisibility.PRIVATE.value and team_access != TeamAccess.NONE.value:
         await _check_first_share(db, ctx, chat, body.acknowledge_personal_sources)
@@ -803,7 +796,7 @@ async def update_session(
             personal=private(chat),
         )
 
-    sharing_changed = team_access != chat.team_access or clear_members
+    sharing_changed = team_access != chat.team_access
     if team_access != chat.team_access:
         _audit_membership(
             db,
@@ -817,22 +810,6 @@ async def update_session(
         if opened:
             await notify.session_team_shared(
                 db, session_id=chat.id, actor_id=ctx.user.id, level=team_access
-            )
-    if clear_members:
-        removed = (
-            await db.execute(
-                delete(SessionMember)
-                .where(SessionMember.session_id == chat.id)
-                .returning(SessionMember.user_id, SessionMember.level)
-            )
-        ).all()
-        for user_id, level in sorted(removed, key=lambda r: str(r[0])):
-            _audit_membership(
-                db,
-                ctx,
-                chat,
-                AuditAction.SESSION_MEMBER_REMOVED,
-                {"user_id": str(user_id), "level": level},
             )
     if sharing_changed:
         await live.drop_lost_drafts(db, chat)
@@ -904,7 +881,9 @@ async def delete_session(session_id: uuid.UUID, ctx: Member, db: DbSession) -> R
 
 
 @router.get("/{session_id}/members")
-async def list_members(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list[SessionMemberOut]:
+async def list_members(
+    session_id: uuid.UUID, ctx: Member, db: DbSession
+) -> Listing[SessionMemberOut]:
     chat = (await session_access.load(db, ctx, session_id)).chat
     require_owner(chat, ctx)
     rows = (
@@ -915,7 +894,7 @@ async def list_members(session_id: uuid.UUID, ctx: Member, db: DbSession) -> lis
             .order_by(func.lower(User.display_name), User.id)
         )
     ).all()
-    return [
+    found = [
         SessionMemberOut(
             user_id=m.user_id,
             display_name=name,
@@ -925,6 +904,7 @@ async def list_members(session_id: uuid.UUID, ctx: Member, db: DbSession) -> lis
         )
         for m, name, gone in rows
     ]
+    return Listing.of(found)
 
 
 @router.put("/{session_id}/members/{user_id}")

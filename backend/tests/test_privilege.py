@@ -192,8 +192,13 @@ def _api_routes(router: Any) -> list[tuple[Any, APIRoute]]:
 
 
 # Routes that need a full login session and no permission: the caller's own API keys are
-# listed and revoked even by an owner whose role lost ``api_keys.use``.
-OWN_ONLY = {("GET", "list_own_keys"), ("DELETE", "revoke_own_key")}
+# listed and revoked even by an owner whose role lost ``api_keys.use``. The description of
+# the API says the same to everybody, so it asks for a signed-in caller only.
+OWN_ONLY = {
+    ("GET", "list_own_keys"),
+    ("DELETE", "revoke_own_key"),
+    ("GET", "get_openapi_document"),
+}
 
 
 def test_every_management_route_requires_a_permission() -> None:

@@ -16,14 +16,14 @@ does not exist for anyone else, administrators included.
   audited.
 - `GET` / `PUT /sessions/{id}/collections` with `{"collection_ids": [...]}`: the
   collections searched in the session; an empty list means all of them.
-- `GET /messages/{id}/context`: the exact context of one answer: token composition,
+- `GET /sessions/{sid}/messages/{mid}/context`: the exact context of one answer: token composition,
   collections left out by the AT Field, and each item (label, origin, document, version,
   title, heading, the text sent, reasons, scores, cited). The exact system prompt and
   user turn are returned to the session owner only, and only while the owner can still
   read every source of that answer; otherwise both are `null` and `prompt_withheld` is
   `true`. `GET /sessions/{id}/messages` also returns each answer's `citations` (label,
   document, version, title, heading path) and a `redacted` flag.
-- `GET /messages/{id}/entities`: the entities written in an answer that a document it
+- `GET /sessions/{sid}/messages/{mid}/entities`: the entities written in an answer that a document it
   cites, readable by you now, also holds. Nothing for an answer withheld from you.
 - `GET /sessions/{id}/sources/{document_id}/versions/{n}`: the text of a version the
   session actually used, also when the document was deleted since (`deleted: true`).

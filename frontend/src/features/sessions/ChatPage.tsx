@@ -671,7 +671,11 @@ function ChatView({ sessionId }: { sessionId: string }) {
         session={settingsOpen ? data : null}
         onClose={() => setSettingsOpen(false)}
       />
-      <ContextView messageId={contextFor} onClose={() => setContextFor(null)} />
+      <ContextView
+        sessionId={sessionId}
+        messageId={contextFor}
+        onClose={() => setContextFor(null)}
+      />
       <SaveAsResearchDialog session={data} open={saving} onClose={() => setSaving(false)} />
     </div>
   );

@@ -1,3 +1,4 @@
+import { listing } from '../test/listing';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { errorBody } from '../test/fixtures';
@@ -38,7 +39,7 @@ describe('request', () => {
       http.get('/api/v1/collections', ({ request }) => {
         csrf = request.headers.get('X-MAGI-CSRF');
         credentials = request.credentials;
-        return HttpResponse.json([]);
+        return HttpResponse.json(listing([]));
       }),
     );
     await api.get('/collections');

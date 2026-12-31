@@ -42,9 +42,9 @@ export interface MailTest {
 export const mailApi = {
   get: (o?: { signal?: AbortSignal }) =>
     api.get<MailSettings>('/settings/mail', undefined, o?.signal ? { signal: o.signal } : {}),
-  update: (body: MailPatch & MailIdentity) => api.put<MailSettings>('/settings/mail', body),
+  update: (body: MailPatch & MailIdentity) => api.patch<MailSettings>('/settings/mail', body),
   removePassword: (identity: MailIdentity) =>
-    api.delete('/settings/mail/password', undefined, { body: identity }),
+    api.post<void>('/settings/mail/password/clear', identity),
   test: (to: string, identity: MailIdentity) =>
     api.post<MailTest>('/settings/mail/test', { to, ...identity }),
 };
