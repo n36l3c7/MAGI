@@ -207,7 +207,7 @@ async def build_world(
         if share:
             r = await a.patch(
                 f"{API}/sessions/{sid}",
-                json={"visibility": "shared", "acknowledge_personal_sources": True},
+                json={"team_access": "read", "acknowledge_personal_sources": True},
             )
             assert r.status_code == 200, r.text
     for name in LOGGED_IN:

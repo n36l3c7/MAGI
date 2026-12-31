@@ -123,6 +123,8 @@ export interface Operation {
   loosened: string[];
   /** What Nik says its key needs for it (one of these). */
   nik_permission: string[];
+  /** Of all that Nik publishes of it: sent back to allow what was shown, and nothing else. */
+  definition: string | null;
 }
 
 export interface OperationList extends Page<Operation> {
@@ -132,6 +134,8 @@ export interface OperationList extends Page<Operation> {
   available: number;
   needs_review: number;
   excluded: number;
+  /** Of all the operations together, for `bulk`. */
+  definition: string | null;
 }
 
 export interface OperationParams {
@@ -173,9 +177,21 @@ export const nikApi = {
   refresh: () => api.post<RefreshResult>(`${BASE}/refresh`),
   operations: (params: OperationParams, o?: Signal) =>
     api.get<OperationList>(`${BASE}/operations`, { ...params }, withSignal(o)),
-  setOperation: (name: string, enabled: boolean) =>
-    api.patch<Operation>(`${BASE}/operations/${encodeURIComponent(name)}`, { enabled }),
-  bulk: (body: { enabled: boolean; tag?: string; kind?: OperationKind }) =>
+  /** `definition` as it was shown: `409 operation_changed` when it is another one now. */
+  enableOperation: (name: string, definition: string | null) =>
+    api.patch<Operation>(`${BASE}/operations/${encodeURIComponent(name)}`, {
+      enabled: true,
+      definition,
+    }),
+  disableOperation: (name: string) =>
+    api.patch<Operation>(`${BASE}/operations/${encodeURIComponent(name)}`, { enabled: false }),
+  /** To enable, with the `definition` of the list. */
+  bulk: (body: {
+    enabled: boolean;
+    tag?: string;
+    kind?: OperationKind;
+    definition?: string | null;
+  }) =>
     api.post<{ matched: number; changed: number; needs_review: number }>(
       `${BASE}/operations/bulk`,
       body,

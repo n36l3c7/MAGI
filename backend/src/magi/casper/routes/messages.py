@@ -56,6 +56,7 @@ from magi.casper.schemas import (
     CitationOut,
     CompareBody,
     FeedbackSummaryOut,
+    Listing,
     MessageCreate,
     MessageEdit,
     MessageOut,
@@ -314,7 +315,7 @@ def _message_not_found() -> Exception:
 @router.get("/{session_id}/messages/{message_id}/variants")
 async def list_variants(
     session_id: uuid.UUID, message_id: uuid.UUID, ctx: Member, db: DbSession
-) -> list[MessageOut]:
+) -> Listing[MessageOut]:
     """Every question and answer of the turn of ``message_id``, oldest first, under the
     same rules as the message list."""
     chat = (await session_access.load(db, ctx, session_id)).chat
@@ -341,7 +342,7 @@ async def list_variants(
         .where(Message.session_id == session_id, first.in_([own_first, other_first]))
         .order_by(Message.seq)
     )
-    return await _rendered(db, ctx, chat, list(rows.scalars()))
+    return Listing.of(await _rendered(db, ctx, chat, list(rows.scalars())))
 
 
 STREAM: dict[int | str, dict[str, Any]] = {
@@ -457,7 +458,7 @@ async def continue_answer(
 @router.post("/{session_id}/messages/{message_id}/activate")
 async def activate_answer(
     session_id: uuid.UUID, message_id: uuid.UUID, ctx: Member, db: DbSession, clock: ClockDep
-) -> list[MessageOut]:
+) -> Listing[MessageOut]:
     """Go on from another variant of the last turn. Returns the turn, like ``variants``."""
     found = await session_access.load(db, ctx, session_id, lock=True)
     session_access.require_write(found)
@@ -488,7 +489,7 @@ async def activate_answer(
         live.hub.session_changed(chat.id, members=False)
         for message in turn.messages:
             await db.refresh(message)
-    return await _rendered(db, ctx, chat, turn.messages)
+    return Listing.of(await _rendered(db, ctx, chat, turn.messages))
 
 
 def _stream_in_progress() -> Exception:

@@ -103,7 +103,7 @@ async def test_stream_and_persist(
         "citations": [],
         "attachments": [],
         "grounding": "none",
-        "steps": 1,
+        "step_count": 1,
         "tools": "available",
         "limit_reached": None,
         "context": {
@@ -188,7 +188,7 @@ async def test_provider_error_mid_stream_keeps_partial_text(
     assert r.status_code == 200
     events = parse_sse(r.content)
     assert [e for e, _ in events] == ["phase", "phase", "phase", "delta", "delta", "error"]
-    assert events[-1][1]["kind"] == "auth"
+    assert events[-1][1]["code"] == "auth"
     assert SECRET not in r.text
     answer = (await messages(db_session, sid))[1]
     assert (answer.status, answer.content, answer.error_kind) == ("error", "Hello, ", "auth")
@@ -207,7 +207,7 @@ async def test_unexpected_provider_exception_is_masked(
     events = parse_sse(r.content)
     assert events[-1] == (
         "error",
-        {"kind": "unknown", "message": "The provider request failed"},
+        {"code": "unknown", "message": "The provider request failed"},
     )
     assert SECRET not in r.text
     answer = (await messages(db_session, sid))[1]
@@ -233,7 +233,7 @@ async def test_at_field_violation_blocks_the_provider(
     monkeypatch.setattr(at_field, "check", deny)
     status, events = await say(c, sid)
     assert status == 200
-    assert events[-1][1]["kind"] == "at_field"
+    assert events[-1][1]["code"] == "at_field"
     assert seen == ["local"]
     assert fake_provider.streams_opened == 0
     assert fake_provider.requests == []
@@ -329,7 +329,7 @@ async def test_stop_cancels_provider_and_saves_partial(
     assert not fake_provider.release.is_set()
     assert fake_provider.streams_closed == 1
     # The asker's stream ends with the stop.
-    assert call.events[-1] == ("error", {"kind": "cancelled", "message": "The answer was stopped"})
+    assert call.events[-1] == ("error", {"code": "cancelled", "message": "The answer was stopped"})
     rows = await messages(db_session, sid)
     assert len(rows) == 2
     assert (rows[1].status, rows[1].content) == ("cancelled", "Hello")
@@ -585,7 +585,7 @@ async def test_shared_session_readable_but_read_level_cannot_post(
     c = await client_for(owner)
     sid = await new_session(c)
     await say(c, sid, "shared question")
-    await c.patch(f"/api/v1/sessions/{sid}", json={"visibility": "shared"})
+    await c.patch(f"/api/v1/sessions/{sid}", json={"team_access": "read"})
     peer = await client_for(await make_user("peer"))
     r = await peer.get(f"/api/v1/sessions/{sid}/messages")
     assert r.status_code == 200 and r.json()["total"] == 2
@@ -713,9 +713,9 @@ async def test_peer_loses_access_when_the_session_is_unshared(
     await say(c, sid, "q")
     peer = await client_for(await make_user("peer"))
     assert (await peer.get(f"/api/v1/sessions/{sid}/messages")).status_code == 404
-    await c.patch(f"/api/v1/sessions/{sid}", json={"visibility": "shared"})
+    await c.patch(f"/api/v1/sessions/{sid}", json={"team_access": "read"})
     assert (await peer.get(f"/api/v1/sessions/{sid}/messages")).status_code == 200
-    await c.patch(f"/api/v1/sessions/{sid}", json={"visibility": "private"})
+    await c.patch(f"/api/v1/sessions/{sid}", json={"team_access": "none"})
     r = await peer.get(f"/api/v1/sessions/{sid}/messages")
     assert r.status_code == 404
     assert "q" not in r.text.replace("session", "")  # nothing of the content

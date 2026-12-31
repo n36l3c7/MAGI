@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -123,10 +124,12 @@ function mockQuality(data: Data = {}) {
       return HttpResponse.json({ items, total: items.length });
     }),
     http.get('/api/v1/feedback/summary', () =>
-      HttpResponse.json([
-        { provider: 'claude', model: 'claude-test', up: 7, down: 2 },
-        { provider: 'local', model: 'llama', up: 1, down: 4 },
-      ]),
+      HttpResponse.json(
+        listing([
+          { provider: 'claude', model: 'claude-test', up: 7, down: 2 },
+          { provider: 'local', model: 'llama', up: 1, down: 4 },
+        ]),
+      ),
     ),
     http.post('/api/v1/evaluation/cases/from-feedback', async ({ request }) => {
       calls.fromFeedback.push(await request.json());
@@ -175,21 +178,25 @@ function mockQuality(data: Data = {}) {
         : HttpResponse.json(errorBody('not_found'), { status: 404 });
     }),
     http.get('/api/v1/providers', () =>
-      HttpResponse.json([makeProvider(), makeProvider({ id: 'local', display_name: 'Local' })]),
+      HttpResponse.json(
+        listing([makeProvider(), makeProvider({ id: 'local', display_name: 'Local' })]),
+      ),
     ),
     http.get('/api/v1/collections', () =>
-      HttpResponse.json([
-        {
-          id: 'col1',
-          name: 'Procedure',
-          description: '',
-          allowed_providers: ['claude'],
-          document_count: 1,
-          archived_at: null,
-          created_at: '2026-01-01T00:00:00Z',
-          updated_at: '2026-01-01T00:00:00Z',
-        },
-      ]),
+      HttpResponse.json(
+        listing([
+          {
+            id: 'col1',
+            name: 'Procedure',
+            description: '',
+            allowed_providers: ['claude'],
+            document_count: 1,
+            archived_at: null,
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+        ]),
+      ),
     ),
     http.get('/api/v1/documents/:id', ({ params }) =>
       HttpResponse.json({ id: params['id'], title: `Documento ${String(params['id'])}` }),

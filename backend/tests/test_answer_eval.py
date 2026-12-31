@@ -20,7 +20,11 @@ from magi.orchestrator import answer_eval, calls
 from magi.orchestrator.answer_eval import parse_verdict
 from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events, set_locality
+from tests.helpers import (
+    audit_events,
+    set_locality,
+    settings_patch,
+)
 from tests.test_evaluation_run import CASES, RUNS, case, run, run_cli, shared
 from tests.test_orchestrator_api import KERBEROS, collection
 from tests.test_search import make_doc
@@ -106,9 +110,9 @@ async def boss(make_user: MakeUser, client_for: ClientFor, fake_embedder: Any) -
 
 @pytest.fixture
 async def judge(boss: AsyncClient, models: "Models") -> None:
-    r = await boss.put(
+    r = await boss.patch(
         f"{API}/settings",
-        json={"eval_judge_provider": "claude", "eval_judge_model": "judge-1"},
+        json=settings_patch({"eval_judge_provider": "claude", "eval_judge_model": "judge-1"}),
     )
     assert r.status_code == 200, r.text
 
@@ -196,8 +200,9 @@ async def test_what_an_answer_run_needs(
 
     assert (await boss.get(RUNS)).json()["judge"] is None
     await refused(boss, 409, "judge_not_configured", **ANSWER_RUN)
-    await boss.put(
-        f"{API}/settings", json={"eval_judge_provider": "claude", "eval_judge_model": "judge-1"}
+    await boss.patch(
+        f"{API}/settings",
+        json=settings_patch({"eval_judge_provider": "claude", "eval_judge_model": "judge-1"}),
     )
     await refused(boss, 422, "answer_model_required", mode="answer", provider_id="local")
     await refused(boss, 422, "answer_model_required", mode="answer", model="m")
@@ -206,7 +211,7 @@ async def test_what_an_answer_run_needs(
     # A provider that is switched off, answering or judging.
     r = await boss.post(RUNS, json={**ANSWER_RUN, "provider_id": "openai"})
     assert r.status_code == 422
-    r = await boss.put(f"{API}/settings", json={"eval_judge_provider": "openai"})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"eval_judge_provider": "openai"}))
     assert r.status_code == 422
     reader = await client_for(await make_user("reader", permissions=sorted(EDITOR_PERMISSIONS)))
     assert (await reader.post(RUNS, json=ANSWER_RUN)).status_code == 403
@@ -484,8 +489,9 @@ async def test_the_command_line_needs_a_judge_too(
     done = await run_cli(*args)
     assert done.returncode == 1 and "No judge" in done.stderr
     # What the web app saved counts here: now it is the model that is missing.
-    await boss.put(
-        f"{API}/settings", json={"eval_judge_provider": "claude", "eval_judge_model": "judge-1"}
+    await boss.patch(
+        f"{API}/settings",
+        json=settings_patch({"eval_judge_provider": "claude", "eval_judge_model": "judge-1"}),
     )
     done = await run_cli(*args[:-2])
     assert done.returncode == 1 and "provider and model" in done.stderr

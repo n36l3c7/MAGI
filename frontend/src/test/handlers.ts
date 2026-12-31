@@ -1,3 +1,4 @@
+import { listing } from './listing';
 import { http, HttpResponse } from 'msw';
 import { errorBody, makeStatus } from './fixtures';
 
@@ -21,7 +22,7 @@ export const handlers = [
   http.get('/health/ready', () => HttpResponse.json({ status: 'ready' })),
   http.get('/api/v1/settings/mail', () => HttpResponse.json(mailSettings)),
   http.get('/api/v1/notifications/preferences/email', () =>
-    HttpResponse.json({ mail_enabled: true }),
+    HttpResponse.json({ mail_enabled: true, kinds: {} }),
   ),
   // Read by the sign-in page.
   http.get('/health', () => HttpResponse.json({ status: 'ok', version: '0.18.0' })),
@@ -37,7 +38,7 @@ export const handlers = [
     HttpResponse.json(errorBody('not_found'), { status: 404 }),
   ),
   // Read by finished answers that cite documents, and by the Stato page with details.
-  http.get('/api/v1/messages/:id/entities', ({ params }) =>
+  http.get('/api/v1/sessions/:sessionId/messages/:id/entities', ({ params }) =>
     HttpResponse.json({ message_id: params['id'], items: [] }),
   ),
   http.get('/api/v1/status/history', () => HttpResponse.json({ items: [], total: 0 })),
@@ -50,13 +51,13 @@ export const handlers = [
   http.get('/api/v1/documents/review-counts', () =>
     HttpResponse.json({ due: 0, overdue: 0, none: 0 }),
   ),
-  http.get('/api/v1/session-labels', () => HttpResponse.json([])),
+  http.get('/api/v1/session-labels', () => HttpResponse.json(listing([]))),
   // Wave 21: the badges of the sidebar, the verdict stamp and the approvals of a session.
   http.get('/api/v1/tool-calls/pending', () => HttpResponse.json({ items: [] })),
   http.get('/api/v1/sessions/:id/verdict', () =>
     HttpResponse.json({ current: null, history: [], withheld: false }),
   ),
-  http.get('/api/v1/sessions/:id/tool-approvals', () => HttpResponse.json([])),
+  http.get('/api/v1/sessions/:id/tool-approvals', () => HttpResponse.json(listing([]))),
   http.get('/api/v1/session-templates', () =>
     HttpResponse.json({ items: [], total: 0, limit: 50, offset: 0 }),
   ),

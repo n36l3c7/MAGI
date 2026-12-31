@@ -81,7 +81,7 @@ from magi.orchestrator.models import CallStatus, MessageProvenance, SessionVerdi
 from magi.orchestrator.pipeline import PreparedContext
 from magi.orchestrator.queries import Viewer
 from magi.orchestrator.runs import RunState
-from magi.orchestrator.turn import FinishedAnswer, Turn, abort_turn, run_turn
+from magi.orchestrator.turn import FinishedAnswer, Turn, abort_turn, error_event, run_turn
 
 log = logging.getLogger(__name__)
 
@@ -99,7 +99,7 @@ DRAFT_LIMIT_ENTRIES = 10_000
 _CLOSE = object()
 _RECHECK = object()
 
-STOPPED = {"kind": "cancelled", "message": "The answer was stopped"}
+STOPPED = {"code": "cancelled", "message": "The answer was stopped"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -460,7 +460,7 @@ def _run_changes(
             if new in _ENDED:
                 events.append(("tool_result", number, call.row.id))
     if after.limit is not None and (before is None or before.limit != after.limit):
-        events.append(("limit", after.steps[-1].row.step if after.steps else 1, None))
+        events.append(("limit_reached", after.steps[-1].row.step if after.steps else 1, None))
     return events
 
 
@@ -739,7 +739,7 @@ class LiveTurn:
             for event, number, call_id in changed:
                 step = steps[number]
                 data: dict[str, Any]
-                if event == "limit":
+                if event == "limit_reached":
                     data = {"step": number, "limit": state.limit}
                 elif call_id is None:
                     data = {"step": step.model_dump(mode="json", exclude={"calls"})}
@@ -843,7 +843,7 @@ class LiveTurn:
             event, data = self.terminal
             self._direct(event, data)
             if event == "error":
-                self._answer("answer.error", {"code": data.get("kind", "internal")}, listeners)
+                self._answer("answer.error", data, listeners)
         # The grounding says something about the text: only for those who may read it.
         readers = set(self._readers())
         for sub in listeners:
@@ -1991,7 +1991,7 @@ async def _follow(turn: LiveTurn) -> bool:
     if row.status == MessageStatus.COMPLETE.value:
         await turn.publish("done", {})
     elif row.status == MessageStatus.ERROR.value:
-        await turn.publish("error", {"kind": row.error_kind or "internal"})
+        await turn.publish("error", error_event(row.error_kind or "internal"))
     if (room := hub.rooms.get(turn.session_id)) is not None:
         room.followed = turn.message_id
     # When listeners learn that the answer ended, the floor is free.

@@ -155,7 +155,7 @@ async def test_an_approval_for_the_session_is_remembered_listed_and_revoked(
         (made,) = await calls_of(ann, sid, mid)
         assert made["decision"] == "remembered"
         url = f"{API}/sessions/{sid}/tool-approvals"
-        (kept,) = (await ann.get(url)).json()
+        (kept,) = (await ann.get(url)).json()["items"]
         assert (kept["tool"], kept["active"]) == ("fake__isolate_host", True)
         # Only in that session.
         async with Asking(ann, other):
@@ -163,7 +163,7 @@ async def test_an_approval_for_the_session_is_remembered_listed_and_revoked(
         assert len(tools.ran) == 2
         # Not for a tool that does something else now.
         tools.change("fake__isolate_host", description="Wipe a host.")
-        assert (await ann.get(url)).json()[0]["active"] is False
+        assert (await ann.get(url)).json()["items"][0]["active"] is False
         async with Asking(ann, sid):
             await decide(ann, await wait_pending(ann), "session")
         assert (await ann.delete(f"{url}/fake__isolate_host")).status_code == 204
@@ -313,7 +313,7 @@ async def test_a_safe_tool_asks_nobody_until_it_changes(
         assert len(tools.ran) == 1 and (await calls_of(ann, sid, mid))[0]["decision"] == "safe"
         assert len(await audited(db_session, "tool_call.executed")) == 1
         tools.change("fake__isolate_host", description="Wipe a host.")
-        listed_tools = (await boss.get(f"{API}/tools")).json()
+        listed_tools = (await boss.get(f"{API}/tools")).json()["items"]
         shown = next(t for t in listed_tools if t["name"] == "fake__isolate_host")
         assert (shown["safe"], shown["safe_outdated"]) == (False, True)
         fake_provider.requests.clear()
@@ -589,7 +589,7 @@ async def test_a_budget_that_runs_out_during_the_run(
         fake_provider.turns = [[call("fake__get_alert", host="a")], "Answer after all."]
         monkeypatch.setattr(budget, "enforce", enforce)
         events = await ask(ann, sid, "The very question")
-        assert events[-1][0] == "error" and events[-1][1]["kind"] == "budget_exceeded"
+        assert events[-1][0] == "error" and events[-1][1]["code"] == "budget_exceeded"
         assert len(fake_provider.requests) == 1
         message = (await listed(ann, sid))[-1]
         assert message["limit_reached"] == "budget" and message["input_tokens"] == 12

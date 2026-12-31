@@ -12,7 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.casper import instance_settings
 from magi.casper.models import InstanceSetting
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 from tests.matrix_helpers import shape
 from tests.test_search import make_doc
 
@@ -31,7 +34,7 @@ async def ann(make_user: MakeUser, client_for: ClientFor) -> AsyncClient:
 @pytest.fixture
 async def boss(make_user: MakeUser, client_for: ClientFor) -> AsyncClient:
     c = await client_for(await make_user("boss", role="admin"))
-    r = await c.put(f"{API}/settings", json={"sharing_review_required": True})
+    r = await c.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
     assert r.status_code == 200, r.text
     return c
 
@@ -110,7 +113,7 @@ async def test_nothing_else_opens_to_the_reviewer(
     for path in ("/documents", "/collections", "/documents/review-counts", "/audit"):
         body = (await boss.get(API + path)).text
         assert TITLE not in body and did not in body and other not in body, path
-    colls = (await boss.get(f"{API}/collections")).json()
+    colls = (await boss.get(f"{API}/collections")).json()["items"]
     assert all(c["document_count"] == 0 for c in colls)
     r = await boss.post(f"{API}/search", json={"query": SECRET, "group_by_document": True})
     assert r.json()["items"] == []
@@ -207,7 +210,7 @@ async def test_the_reviewer_knows_what_else_opens(
     for text in ("second", "third"):
         assert (await ann.put(f"{doc}/content", json={"content": text})).status_code == 200
     # Once shared, commented by somebody else, and personal again with a private note.
-    await boss.put(f"{API}/settings", json={"sharing_review_required": False})
+    await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": False}))
     await ann.patch(doc, json={"visibility": "shared"})
     peer = await client_for(await make_user(role="reader"))
     for _ in range(2):
@@ -216,7 +219,7 @@ async def test_the_reviewer_knows_what_else_opens(
     assert (await peer.delete(f"{API}/comments/{gone}")).status_code == 204
     await ann.patch(doc, json={"visibility": "personal"})
     assert (await ann.post(f"{doc}/comments", json={"body": "note"})).status_code == 201
-    await boss.put(f"{API}/settings", json={"sharing_review_required": True})
+    await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
     asked = (await ann.post(f"{doc}/share-requests", json={})).json()["id"]
     seen = (await boss.get(f"{API}/share-requests/{asked}")).json()
     assert [seen[k] for k in keys] == [True, True, 2, 2]
@@ -255,9 +258,9 @@ async def test_no_more_reviews_ends_every_request(
     asked = [await submit(ann, general_id) for _ in range(2)]
     setting = f"{API}/settings"
     if how == "put":
-        r = await boss.put(setting, json={"sharing_review_required": False})
+        r = await boss.patch(setting, json={"settings": {"sharing_review_required": False}})
     else:
-        r = await boss.delete(f"{setting}/sharing_review_required")
+        r = await boss.post(f"{setting}/sharing_review_required/reset")
     assert r.is_success, r.text
     for did, url in asked:
         for r in (await boss.get(url), await boss.post(f"{url}/approve")):
@@ -272,10 +275,10 @@ async def test_no_more_reviews_ends_every_request(
     ] * 2
     assert (await audited(db_session)).count("share_request.withdrawn") == 2
     # Needed again: the old ones stay closed, and turning it on closes nothing.
-    await boss.put(setting, json={"sharing_review_required": True})
+    await boss.patch(setting, json={"settings": {"sharing_review_required": True}})
     assert (await boss.get(f"{API}/share-requests")).json()["total"] == 0
     _, url = await submit(ann, general_id)
-    await boss.put(setting, json={"sharing_review_required": True})
+    await boss.patch(setting, json={"settings": {"sharing_review_required": True}})
     assert (await boss.get(url)).status_code == 200
 
 
@@ -325,7 +328,7 @@ async def test_every_ending_closes_the_reviewers_access(
         # Restoring the document does not bring the request back.
         assert (await ann.post(f"{doc}/restore")).status_code == 200
     else:
-        await boss.put(f"{API}/settings", json={"sharing_review_required": False})
+        await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": False}))
         for visibility in ("shared", "personal"):
             assert (await ann.patch(doc, json={"visibility": visibility})).status_code == 200
     gone = await boss.get(url)
@@ -403,7 +406,7 @@ async def test_no_direct_way_around_the_review(
     r = await boss.post(f"{API}/documents", json=body, headers=headers)
     assert r.status_code == 403 and code(r) == "sharing_review_required"
     # Switched off: as it always was.
-    await boss.put(f"{API}/settings", json={"sharing_review_required": False})
+    await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": False}))
     assert all(r.is_success for r in await attempts(ann))
     did = await make_doc(ann, general_id, "x", visibility="personal")
     r = await ann.post(f"{API}/documents/{did}/share-requests", json={})
@@ -414,7 +417,9 @@ async def test_everybody_is_told_whether_sharing_needs_a_review(
     ann: AsyncClient, boss: AsyncClient
 ) -> None:
     for required in (True, False):
-        await boss.put(f"{API}/settings", json={"sharing_review_required": required})
+        await boss.patch(
+            f"{API}/settings", json=settings_patch({"sharing_review_required": required})
+        )
         for c in (ann, boss):
             me = (await c.get(f"{API}/auth/me")).json()
             assert me["sharing_review_required"] is required

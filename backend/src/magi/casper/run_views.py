@@ -105,8 +105,6 @@ class ToolCallOut(BaseModel):
     http: HttpTargetOut | None = None
     # Who offers the tool: ``nik``, ``builtin`` or another source. None: there is no such tool.
     source: str | None = None
-    # The request to Nik, for its calls. Omitted like the arguments.
-    operation: HttpTargetOut | None = None
     # The result structured, for the calls of Nik that have one. Omitted exactly when
     # ``result`` is.
     result_view: ResultView | None = None
@@ -254,7 +252,6 @@ def _call(
             "truncated": row.truncated,
             "web_url": row.web_url,
             "http": http,
-            "operation": http if out.source == NIK else None,
             "result_view": None if view is None else _VIEW.validate_python(view),
             "tlp": _strictest([row.result_tlp, *(d.tlp for d in shown)]),
         }

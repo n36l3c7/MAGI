@@ -10,22 +10,25 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 from sqlalchemy.pool import NullPool
 
 import magi
 from magi.backup.errors import BackupError
+from magi.casper import mail_outbox, recovery, run_recovery, user_deletion
 from magi.config import get_settings
-from magi.db import make_engine
+from magi.db import APPLICATION_NAME, make_engine
 from magi.melchior.storage import REMOVALS_LOCK
 
 # Variables of this process that the client programs have no business receiving.
@@ -35,6 +38,11 @@ _WITHHELD = (
     "DATABASE_URL",
     "MAGI_ADMIN_PASSWORD",
 )
+
+# Why something was closed by a restore, in the audit log and in the mail queue.
+RESTORED = "restored_from_backup"
+# How long connections being closed may still show before they count as somebody's.
+CLOSING_SECONDS = 3.0
 
 
 def find_program(name: str, given: str | None) -> str:
@@ -243,6 +251,40 @@ def is_empty() -> bool:
     return _query(_work)
 
 
+def refuse_other_clients() -> None:
+    """A restore replaces everything under who uses the database: an API that runs would go on
+    with what was restored. Raises when anybody else is connected to it."""
+
+    async def _work(conn: AsyncConnection) -> dict[str, int]:
+        # Without the rights to see it, ``backend_type`` is null; only sessions have a user.
+        rows = await conn.execute(
+            text(
+                "SELECT coalesce(nullif(application_name, ''), 'unnamed'), count(*) "
+                "FROM pg_stat_activity WHERE datname = current_database() "
+                "AND pid <> pg_backend_pid() AND usesysid IS NOT NULL "
+                "AND coalesce(backend_type, 'client backend') = 'client backend' "
+                "GROUP BY 1 ORDER BY 1"
+            )
+        )
+        return {name: count for name, count in rows.all()}
+
+    # The server takes a moment to forget the connections this command has just closed.
+    until = time.monotonic() + CLOSING_SECONDS
+    while others := _query(_work):
+        if time.monotonic() >= until:
+            break
+        time.sleep(0.2)
+    if not others:
+        return
+    named = ", ".join(f"{name} ({count})" for name, count in others.items())
+    hint = f" {APPLICATION_NAME!r} is MAGI itself." if APPLICATION_NAME in others else ""
+    raise BackupError(
+        f"Other clients are connected to the target database: {named}.{hint} Stop the API and "
+        "every other MAGI process (with Compose: docker compose stop web api), close the other "
+        "clients, then run the restore again. --force does not skip this"
+    )
+
+
 async def _columns(conn: AsyncConnection, table: str) -> set[str]:
     """The columns of a table, none when an older schema does not have it."""
     rows = await conn.execute(
@@ -266,7 +308,9 @@ def has_users() -> bool:
     return _query(_work)
 
 
-async def insert_event(conn: AsyncConnection, action: str, details: Mapping[str, Any]) -> None:
+async def insert_event(
+    conn: AsyncConnection, action: str, details: Mapping[str, Any], *, actor: str = "cli"
+) -> None:
     """An audit event of the command line, in plain SQL: the schema may be older
     than this code."""
     columns = await _columns(conn, "audit_events")
@@ -275,9 +319,9 @@ async def insert_event(conn: AsyncConnection, action: str, details: Mapping[str,
     await conn.execute(
         text(
             "INSERT INTO audit_events (actor_username, action, target_type, details) "
-            "VALUES ('cli', :action, 'backup', CAST(:details AS jsonb))"
+            "VALUES (:actor, :action, 'backup', CAST(:details AS jsonb))"
         ),
-        {"action": action, "details": json.dumps(dict(details))},
+        {"actor": actor, "action": action, "details": json.dumps(dict(details))},
     )
 
 
@@ -307,15 +351,54 @@ def record_event(action: str, details: Mapping[str, Any]) -> None:
     _query(lambda conn: insert_event(conn, action, details), write=True)
 
 
-def revoke_and_record(action: str, details: Mapping[str, Any]) -> dict[str, int]:
-    """After a restore: revoke credentials, drop what the archive leaves out and record it,
-    in one transaction."""
+async def close_pending(conn: AsyncConnection, action: str) -> dict[str, int]:
+    """What was under way when the archive was made does not go on by itself: it may have been
+    done since. Answers are left as interrupted, writes that people had allowed ask again,
+    mails are not sent, recovery links do not work, and nothing of a deleted user is purged at
+    once. Returns how many of each, for what the schema of the archive has; each has its audit
+    event.
 
-    async def _work(conn: AsyncConnection) -> dict[str, int]:
+    The functions of the application are used on a schema that may be older than this code:
+    ``test_restore_pending`` runs them on every revision that has these tables."""
+    now = datetime.now(UTC)
+    closed: dict[str, int] = {}
+    # Never commits: the transaction is the one of ``conn``.
+    async with AsyncSession(bind=conn, expire_on_commit=False) as db:
+        if await _columns(conn, "message_runs"):
+            closed["answers"] = await run_recovery.park_all(db, now)
+        if await _columns(conn, "session_tool_approvals"):
+            calls, sessions = await run_recovery.withdraw_approvals(db)
+            closed["approved_calls"], closed["session_approvals"] = calls, sessions
+        if await _columns(conn, "mail_outbox"):
+            closed["mails"] = await mail_outbox.discard_unsent(db, now, RESTORED)
+        if await _columns(conn, "password_recoveries"):
+            closed["recovery_links"] = await recovery.invalidate_all(db, now)
+        if await _columns(conn, "user_deletions"):
+            closed["purges_postponed"] = await user_deletion.postpone_purges(db, now)
+        await db.flush()
+    for what, count in closed.items():
+        details = {"reason": RESTORED, "closed": what, "count": count}
+        await insert_event(conn, action, details, actor="system")
+    return closed
+
+
+@dataclass(frozen=True)
+class Finished:
+    revoked: dict[str, int]
+    closed: dict[str, int] = field(default_factory=dict)
+
+
+def revoke_and_record(
+    action: str, details: Mapping[str, Any], *, keep_pending: bool = False
+) -> Finished:
+    """After a restore: revoke credentials, drop what the archive leaves out, close what was
+    under way (unless ``keep_pending``) and record it, in one transaction."""
+
+    async def _work(conn: AsyncConnection) -> Finished:
         revoked = await revoke_credentials(conn)
         await forget_unsent_attachments(conn)
-        await insert_event(conn, action, details)
-        return revoked
+        await insert_event(conn, action, {**details, "keep_pending": keep_pending})
+        return Finished(revoked, {} if keep_pending else await close_pending(conn, action))
 
     return _query(_work, write=True)
 

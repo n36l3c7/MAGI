@@ -14,7 +14,7 @@ Usage::
     python -m magi.cli eval import <file>
     python -m magi.cli backup <out> [--passphrase-file <file>] [--force]
     python -m magi.cli backup-verify <in> [--passphrase-file <file>]
-    python -m magi.cli restore <in> [--passphrase-file <file>] [--force]
+    python -m magi.cli restore <in> [--passphrase-file <file>] [--force] [--keep-pending]
 """
 
 import argparse
@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from magi.backup import cli as backup_cli
+from magi.backup import guard
 from magi.balthasar.adapters import register_all
 from magi.balthasar.registry import registry
 from magi.casper import audit, auth_service, bootstrap, instance_settings, key_rotation
@@ -500,6 +501,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         get_settings()  # fail fast on invalid configuration
+        if args.command not in backup_cli.COMMANDS:
+            guard.refuse_unfinished()
         if args.command == "create-admin":
             password = _read_password()
             asyncio.run(
@@ -546,6 +549,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return backup_cli.run(args)
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except guard.RestoreUnfinished:  # logged, with what to do
         return 1
     except ConfigurationError as exc:
         print(f"error: {exc}", file=sys.stderr)

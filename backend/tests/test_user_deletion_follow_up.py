@@ -40,7 +40,10 @@ from magi.melchior import service, storage
 from magi.orchestrator import store
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 from tests.live_helpers import API, live, of, wait_for
 from tests.test_live_channel import answer_id, ask, invite, named, new_session
 from tests.test_orchestrator_api import KERBEROS, collection
@@ -153,7 +156,7 @@ async def test_a_request_that_crosses_the_deletion_leaves_nothing(
 ) -> None:
     """The account is deleted after the request was let in, right before it writes."""
     boss = await client_for(await make_user("boss", role="admin"))
-    r = await boss.put(f"{API}/settings", json={"sharing_review_required": True})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
     assert r.status_code == 200, r.text
     ann_user = await make_user("ann", role="editor")
     ann, bob = await client_for(ann_user), await client_for(await make_user("bob"))
@@ -282,7 +285,7 @@ async def test_the_sweep_clears_what_came_late_and_only_that(
     found = storage.resolve(path)
     assert found is None or not Path(found).exists()  # noqa: ASYNC240
     assert (await bob.get(f"{API}/sessions/{theirs}")).json()["visibility"] == "private"
-    assert (await bob.get(f"{API}/sessions/{theirs}/members")).json() == []
+    assert (await bob.get(f"{API}/sessions/{theirs}/members")).json()["items"] == []
     for doc in (kept, bobs):
         assert (await bob.get(f"{API}/documents/{doc}")).status_code == 200
     assert await user_deletion.sweep() == 0
@@ -292,7 +295,7 @@ async def test_a_pending_share_request_goes_with_its_document(
     make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession, general_id: str
 ) -> None:
     boss = await client_for(await make_user("boss", role="admin"))
-    await boss.put(f"{API}/settings", json={"sharing_review_required": True})
+    await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
     ann_user = await make_user("ann", role="editor")
     ann = await client_for(ann_user)
     did = await make_doc(ann, general_id, SECRET, title=SECRET)
@@ -490,7 +493,7 @@ async def test_a_shared_session_passes_to_its_oldest_writer(
     assert shown["owned"] and shown["owner_id"] == str(dan_user.id)
     assert shown["owner_transferred_at"] and not shown["owner_deleted"]
     assert shown["archived_at"] is None and shown["visibility"] == "shared"
-    members = (await dan.get(f"{API}/sessions/{sid}/members")).json()
+    members = (await dan.get(f"{API}/sessions/{sid}/members")).json()["items"]
     assert {m["user_id"] for m in members} == {str(u.id) for u in (readers, off, alone, cid_user)}
     assert not any(m["deleted"] for m in members)
     seen = (await cid.get(f"{API}/sessions/{sid}")).json()
@@ -552,7 +555,7 @@ async def places(c: AsyncClient, db: AsyncSession, sid: str, mid: uuid.UUID) -> 
         "messages": await c.get(f"{API}/sessions/{sid}/messages"),
         "export": await c.get(f"{API}/sessions/{sid}/export", params={"format": "markdown"}),
         "summary": await c.get(f"{API}/sessions/{sid}/summary"),
-        "context": await c.get(f"{API}/messages/{mid}/context"),
+        "context": await c.get(f"{API}/sessions/{sid}/messages/{mid}/context"),
         "sources": await c.get(f"{API}/sessions/{sid}/sources"),
     }
     assert all(r.status_code == 200 for r in found.values()), {
@@ -566,7 +569,7 @@ async def places(c: AsyncClient, db: AsyncSession, sid: str, mid: uuid.UUID) -> 
     assert r.status_code == 200, r.text
     if any(s["session_id"] == sid for s in r.json()["sessions"]):
         seen.add("entities")
-    r = await c.get(f"{API}/messages/{mid}/entities")
+    r = await c.get(f"{API}/sessions/{sid}/messages/{mid}/entities")
     if r.status_code == 200 and r.json()["items"]:
         seen.add("answer entities")
     return seen
@@ -624,7 +627,7 @@ async def test_answers_built_on_the_deleted_owners_documents_are_withheld_from_e
     r = await dan.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert r.status_code == 200, r.text
     assert await places(tim, db_session, sid, mid) == set()
-    r = await dan.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+    r = await dan.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
     assert r.status_code == 200, r.text
     body = {"team_access": "read", "acknowledge_personal_sources": True}
     r = await dan.patch(f"{API}/sessions/{sid}", json=body)
@@ -1127,9 +1130,6 @@ async def test_a_draft_goes_with_the_floor_and_with_its_author(
     await bob_types()
     await invite(ann, sid, bob_user, "read")
     assert await one(db_session, rows) == 0
-    await bob_types()
-    r = await ann.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
-    assert r.status_code == 200 and await one(db_session, rows) == 0
     # The owner's own is not lost with a member.
     await invite(ann, sid, bob_user, "write")
     await run_sql(db_session, typed, s=sid, u=ann_user.id)
@@ -1223,8 +1223,8 @@ async def test_nobody_joins_late_a_session_just_made_private(
         post = room.post(sid, await auth_headers(owner_user), "a question")
         with anyio.fail_after(5):
             await post.first_delta.wait()
-        r = await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
-        assert r.status_code == 200, r.text
+        r = await owner.delete(f"{API}/sessions/{sid}/members/{bob_user.id}")
+        assert r.status_code == 204, r.text
         late = await room.open(sid, await auth_headers(bob_user))
         assert late.status == 404 and b"LATECANARY" not in bytes(late.body)
         mine = await room.open(sid, await auth_headers(owner_user))

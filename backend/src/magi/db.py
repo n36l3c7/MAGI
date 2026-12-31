@@ -48,10 +48,19 @@ def _hide_values(context: ExceptionContext) -> None:
         )
 
 
+# How the connections of MAGI (the API, its commands) show in ``pg_stat_activity``.
+APPLICATION_NAME = "magi"
+
+
 def make_engine(**options: Any) -> AsyncEngine:
     """An engine on the configured database. Every engine is made here: the values of a
     statement (questions, drafts, documents) never appear in an error message or a log."""
-    engine = create_async_engine(get_settings().async_database_url, hide_parameters=True, **options)
+    engine = create_async_engine(
+        get_settings().async_database_url,
+        hide_parameters=True,
+        connect_args={"server_settings": {"application_name": APPLICATION_NAME}},
+        **options,
+    )
     event.listen(engine.sync_engine, "handle_error", _hide_values)
     return engine
 

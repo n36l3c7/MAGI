@@ -3,7 +3,8 @@
  * only way to report progress; the file is handed to the browser as it is and is never read
  * into memory here.
  */
-import { api, API_BASE, baseHeaders, failureFromResponse, buildUrl } from './client';
+import { api, API_BASE, baseHeaders, failureFromResponse, buildUrl, itemsIn } from './client';
+import type { Listing } from './client';
 import { ApiError, ErrorCode, errorFromBody, networkError } from './errors';
 import { notifyApiError } from './events';
 import type { Attachment, DocumentSummary, SaveAttachmentBody, Tlp, Uuid } from './types';
@@ -13,7 +14,9 @@ const base = (sessionId: Uuid) => `/sessions/${encodeURIComponent(sessionId)}/at
 export const attachmentsApi = {
   /** The caller's own files not sent yet, oldest first. */
   unsent: (sessionId: Uuid, o?: { signal?: AbortSignal }) =>
-    api.get<Attachment[]>(base(sessionId), undefined, o?.signal ? { signal: o.signal } : {}),
+    api
+      .get<Listing<Attachment>>(base(sessionId), undefined, o?.signal ? { signal: o.signal } : {})
+      .then(itemsIn<Attachment>),
   /** An unsent file is deleted; a sent one leaves a tombstone. */
   remove: (sessionId: Uuid, id: Uuid) => api.delete(`${base(sessionId)}/${id}`),
   /** Only for the caller's own unsent files. */

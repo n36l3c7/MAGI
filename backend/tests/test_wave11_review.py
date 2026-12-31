@@ -67,7 +67,7 @@ async def test_feedback_audit_of_a_private_session_is_for_its_actor_only(
 
     # Once the session is shared, its feedback events are for every auditor.
     assert (
-        await actor.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+        await actor.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     ).status_code == 200
     assert (await put(actor, sid, mid, rating="up")).status_code == 200
     seen = await audit_actions(auditor, "feedback.")
@@ -89,9 +89,13 @@ async def test_summary_leaves_out_private_sessions_and_withheld_answers(
     assert (await put(w.alice, private, pid, rating="down")).status_code == 200
     row = {"provider": "local", "model": "llama3"}
     for c in (w.rita, w.boss):  # the second answer is withheld, the private one unreadable
-        assert (await c.get(f"{API}/feedback/summary")).json() == [{**row, "up": 1, "down": 1}]
-    assert (await w.alice.get(f"{API}/feedback/summary")).json() == [{**row, "up": 2, "down": 3}]
-    assert (await w.narrow.get(f"{API}/feedback/summary")).json() == []
+        assert (await c.get(f"{API}/feedback/summary")).json()["items"] == [
+            {**row, "up": 1, "down": 1}
+        ]
+    assert (await w.alice.get(f"{API}/feedback/summary")).json()["items"] == [
+        {**row, "up": 2, "down": 3}
+    ]
+    assert (await w.narrow.get(f"{API}/feedback/summary")).json()["items"] == []
 
 
 # --- 3. evaluation also needs documents.read_shared ---------------------------------------

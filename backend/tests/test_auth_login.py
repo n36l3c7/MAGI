@@ -401,7 +401,8 @@ async def test_password_change_rejections(
         headers=headers,
         json={"current_password": current, "new_password": new},
     )
-    assert r.status_code == 400 and r.json()["detail"]["code"] == code
+    expected = 403 if code == "invalid_password" else 400
+    assert r.status_code == expected and r.json()["detail"]["code"] == code
 
 
 async def test_password_change_revokes_other_sessions(

@@ -342,7 +342,7 @@ async def test_changing_ones_address(
     c = await client_for(user)
     body = {"email": "new@example.org", "current_password": "wrong"}
     r = await c.patch(f"{AUTH}/me", json=body)
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "invalid_password"
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "invalid_password"
     assert (await c.patch(f"{AUTH}/me", json={"email": "x@example.org"})).status_code == 422
     r = await c.patch(f"{AUTH}/me", json=body | {"current_password": DEFAULT_PASSWORD})
     assert r.status_code == 200 and r.json()["email"] == "new@example.org"
@@ -447,7 +447,7 @@ async def test_deletion_ends_links_and_queued_mail_and_restore_brings_none_back(
     await db_session.commit()
     admin = await client_for(await make_user("boss", role="admin"))
     proof = {"current_password": DEFAULT_PASSWORD}
-    r = await admin.request("DELETE", f"/api/v1/users/{user.id}", json=proof)
+    r = await admin.post(f"/api/v1/users/{user.id}/delete", json=proof)
     assert r.status_code == 204, r.text
     mine = select(MailOutbox).where(MailOutbox.user_id == user.id)
     assert (await db_session.execute(mine)).all() == []
@@ -521,7 +521,7 @@ async def test_the_old_password_opens_nothing_once_it_is_replaced(
 
 
 @pytest.mark.parametrize(
-    ("statement", "status"), [(CHANGE_HASH, 400), (REVOKE, 401)], ids=["hash", "session"]
+    ("statement", "status"), [(CHANGE_HASH, 403), (REVOKE, 401)], ids=["hash", "session"]
 )
 @pytest.mark.parametrize("route", ["password", "me"])
 async def test_a_self_service_change_checks_again_under_the_lock(

@@ -655,6 +655,7 @@ async def change_own_password(
         now,
         code="invalid_password",
         message="Current password is not correct",
+        status_code=403,
         login_session=login_session,
     )
     await set_password(user, new_password, must_change=False)
@@ -703,6 +704,7 @@ async def start_mfa_enrollment(
         now,
         code="invalid_password",
         message="Password is not correct",
+        status_code=403,
         login_session=login_session,
     )
     if user.mfa_enabled:
@@ -749,9 +751,6 @@ def _clear_mfa(user: User) -> None:
     user.totp_last_step = None
 
 
-_BAD_PASSWORD_OR_CODE = "Password or code is not correct"  # noqa: S105
-
-
 async def _check_password_and_factor(
     db: AsyncSession,
     user: User,
@@ -762,21 +761,26 @@ async def _check_password_and_factor(
     recovery_code: str | None,
     login_session: LoginSession | None = None,
 ) -> None:
-    """Wrong password counts toward the lockout; a wrong code alone does not."""
+    """A wrong password or a wrong code counts toward the lockout (as in
+    ``require_fresh_totp``); if the account locks, its login sessions are revoked."""
     await verify_current_password(
         db,
         user,
         password,
         now,
-        code="invalid_credentials",
-        message=_BAD_PASSWORD_OR_CODE,
+        code="invalid_password",
+        message="Password is not correct",
+        status_code=403,
         login_session=login_session,
     )
     if not user.mfa_enabled:
         raise AuthServiceError(409, "mfa_not_enabled", "MFA is not enabled")
     method = await verify_second_factor(db, user, now, code=code, recovery_code=recovery_code)
     if method is None:
-        raise AuthServiceError(400, "invalid_credentials", _BAD_PASSWORD_OR_CODE)
+        _register_failure(db, user, now, "invalid_mfa_code", ip=None)
+        if is_locked(user, now):
+            await revoke_user_sessions(db, user.id, now)
+        raise AuthServiceError(403, "invalid_mfa_code", "The code is not valid", persist=True)
 
 
 async def disable_mfa(

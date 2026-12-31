@@ -4,7 +4,7 @@ import { apiErrorMessage } from '../../lib/errorText';
 
 export const MODEL_ERROR_CODES: Record<string, StringKey> = {
   [ErrorCode.invalidSettings]: 'models.errors.invalidSettings',
-  [ErrorCode.invalidCredentials]: 'models.errors.invalidCredentials',
+  [ErrorCode.invalidProviderCredentials]: 'models.errors.invalidCredentials',
   [ErrorCode.permissionDenied]: 'models.errors.destination',
   [ErrorCode.network]: 'common.networkError',
   provider_not_found: 'models.errors.notFound',

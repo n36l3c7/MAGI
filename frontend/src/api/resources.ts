@@ -3,7 +3,8 @@
  * ApiError; caching and invalidation are left to the caller (see `queryKeys`).
  */
 import { allPages } from './allPages';
-import { api, baseHeaders, buildUrl, failureFromResponse, request } from './client';
+import { api, baseHeaders, buildUrl, failureFromResponse, itemsIn } from './client';
+import type { Listing } from './client';
 import { ApiError, ErrorCode, networkError } from './errors';
 import type {
   AuditCatalogue,
@@ -102,13 +103,16 @@ const withSignal = (o?: Signal) => (o?.signal ? { signal: o.signal } : {});
 
 // --- providers --------------------------------------------------------------------------
 export const providersApi = {
-  list: (o?: Signal) => api.get<Provider[]>('/providers', undefined, withSignal(o)),
+  list: (o?: Signal) =>
+    api.get<Listing<Provider>>('/providers', undefined, withSignal(o)).then(itemsIn<Provider>),
   models: (id: string, o?: Signal) =>
-    api.get<ProviderModel[]>(
-      `/providers/${encodeURIComponent(id)}/models`,
-      undefined,
-      withSignal(o),
-    ),
+    api
+      .get<Listing<ProviderModel>>(
+        `/providers/${encodeURIComponent(id)}/models`,
+        undefined,
+        withSignal(o),
+      )
+      .then(itemsIn<ProviderModel>),
   update: (id: string, body: ProviderPatch) =>
     api.patch<Provider>(`/providers/${encodeURIComponent(id)}`, body),
   test: (id: string) => api.post<ProviderTestResult>(`/providers/${encodeURIComponent(id)}/test`),
@@ -128,7 +132,10 @@ export const providerModelsApi = {
 
 // --- personal labels and pins -----------------------------------------------------------
 export const labelsApi = {
-  list: (o?: Signal) => api.get<SessionLabel[]>('/session-labels', undefined, withSignal(o)),
+  list: (o?: Signal) =>
+    api
+      .get<Listing<SessionLabel>>('/session-labels', undefined, withSignal(o))
+      .then(itemsIn<SessionLabel>),
   create: (name: string) => api.post<SessionLabel>('/session-labels', { name }),
   rename: (id: Uuid, name: string) => api.patch<SessionLabel>(`/session-labels/${id}`, { name }),
   remove: (id: Uuid) => api.delete(`/session-labels/${id}`),
@@ -139,7 +146,10 @@ export const labelsApi = {
 
 // --- collections ------------------------------------------------------------------------
 export const collectionsApi = {
-  list: (o?: Signal) => api.get<Collection[]>('/collections', undefined, withSignal(o)),
+  list: (o?: Signal) =>
+    api
+      .get<Listing<Collection>>('/collections', undefined, withSignal(o))
+      .then(itemsIn<Collection>),
   create: (body: CollectionCreate) => api.post<Collection>('/collections', body),
   update: (id: Uuid, body: CollectionPatch) => api.patch<Collection>(`/collections/${id}`, body),
   remove: (id: Uuid) => api.delete(`/collections/${id}`),
@@ -203,7 +213,10 @@ export const entitiesApi = {
     api.post<EntityOverride>(`/documents/${id}/entities/overrides`, body),
   clearOverride: (id: Uuid, type: EntityType, value: string) =>
     api.delete(`/documents/${id}/entities/overrides`, { type, value }),
-  types: (o?: Signal) => api.get<EntityTypeCount[]>('/entities/types', undefined, withSignal(o)),
+  types: (o?: Signal) =>
+    api
+      .get<Listing<EntityTypeCount>>('/entities/types', undefined, withSignal(o))
+      .then(itemsIn<EntityTypeCount>),
   search: (params: EntitySearchParams = {}, o?: Signal) =>
     api.get<EntitySearchPage>('/entities/search', { ...params }, withSignal(o)),
   /** The value travels in the query string: it may contain slashes. */
@@ -239,15 +252,21 @@ export const sessionsApi = {
   messages: (id: Uuid, params: PageParams = {}, o?: Signal) =>
     api.get<Page<Message>>(`/sessions/${id}/messages`, { ...params }, withSignal(o)),
   sources: (id: Uuid, o?: Signal) =>
-    api.get<SessionSource[]>(`/sessions/${id}/sources`, undefined, withSignal(o)),
+    api
+      .get<Listing<SessionSource>>(`/sessions/${id}/sources`, undefined, withSignal(o))
+      .then(itemsIn<SessionSource>),
   setSource: (id: Uuid, documentId: Uuid, state: SourceState | 'none') =>
     api.put<SourceStateOut>(`/sessions/${id}/sources/${documentId}`, { state }),
   collections: (id: Uuid, o?: Signal) =>
     api.get<CollectionSelection>(`/sessions/${id}/collections`, undefined, withSignal(o)),
   setCollections: (id: Uuid, collectionIds: Uuid[]) =>
     api.put<CollectionSelection>(`/sessions/${id}/collections`, { collection_ids: collectionIds }),
-  messageContext: (messageId: Uuid, o?: Signal) =>
-    api.get<MessageContext>(`/messages/${messageId}/context`, undefined, withSignal(o)),
+  messageContext: (id: Uuid, messageId: Uuid, o?: Signal) =>
+    api.get<MessageContext>(
+      `/sessions/${id}/messages/${messageId}/context`,
+      undefined,
+      withSignal(o),
+    ),
   summary: (id: Uuid, o?: Signal) =>
     api.get<{ summary: SessionSummary | null }>(
       `/sessions/${id}/summary`,
@@ -262,14 +281,24 @@ export const sessionsApi = {
     ),
   /** Every question and answer of the turn of a message, oldest first. */
   variants: (id: Uuid, messageId: Uuid, o?: Signal) =>
-    api.get<Message[]>(`/sessions/${id}/messages/${messageId}/variants`, undefined, withSignal(o)),
+    api
+      .get<Listing<Message>>(
+        `/sessions/${id}/messages/${messageId}/variants`,
+        undefined,
+        withSignal(o),
+      )
+      .then(itemsIn<Message>),
   activate: (id: Uuid, answerId: Uuid) =>
-    api.post<Message[]>(`/sessions/${id}/messages/${answerId}/activate`),
+    api
+      .post<Listing<Message>>(`/sessions/${id}/messages/${answerId}/activate`)
+      .then(itemsIn<Message>),
   saveAsDocument: (id: Uuid, body: SaveAsDocumentBody) =>
     api.post<DocumentSummary>(`/sessions/${id}/save-as-document`, body),
   // Collaboration: members, draft, floor, stop.
   members: (id: Uuid, o?: Signal) =>
-    api.get<SessionMember[]>(`/sessions/${id}/members`, undefined, withSignal(o)),
+    api
+      .get<Listing<SessionMember>>(`/sessions/${id}/members`, undefined, withSignal(o))
+      .then(itemsIn<SessionMember>),
   putMember: (
     id: Uuid,
     userId: Uuid,
@@ -303,8 +332,7 @@ export const usersApi = {
     api.post<User>(`/users/${id}/reset-mfa`, proof),
   deletionPreview: (id: Uuid, o?: Signal) =>
     api.get<DeletionPreview>(`/users/${id}/deletion-preview`, undefined, withSignal(o)),
-  remove: (id: Uuid, body: IdentityConfirmation) =>
-    request<void>(`/users/${id}`, { method: 'DELETE', body }),
+  remove: (id: Uuid, body: IdentityConfirmation) => api.post<void>(`/users/${id}/delete`, body),
   /** Deleted accounts whose personal material is still kept. */
   deletions: (params: PageParams = {}, o?: Signal) =>
     api.get<Page<UserDeletion>>('/users/deletions', { ...params }, withSignal(o)),
@@ -320,7 +348,7 @@ export const usersApi = {
     api.post<void>(`/users/deletions/${id}/restore-request/reject`, body),
   withdrawRestore: (id: Uuid) => api.delete(`/users/deletions/${id}/restore-request`),
   purge: (id: Uuid, body: IdentityConfirmation) =>
-    request<void>(`/users/deletions/${id}`, { method: 'DELETE', body }),
+    api.post<void>(`/users/deletions/${id}/purge`, body),
 };
 
 export const rolesApi = {
@@ -359,7 +387,9 @@ export const feedbackApi = {
   list: (params: FeedbackListParams = {}, o?: Signal) =>
     api.get<{ items: FeedbackItem[]; total: number }>('/feedback', { ...params }, withSignal(o)),
   summary: (params: { from?: string; to?: string } = {}, o?: Signal) =>
-    api.get<FeedbackSummaryRow[]>('/feedback/summary', { ...params }, withSignal(o)),
+    api
+      .get<Listing<FeedbackSummaryRow>>('/feedback/summary', { ...params }, withSignal(o))
+      .then(itemsIn<FeedbackSummaryRow>),
 };
 
 // --- evaluation -------------------------------------------------------------------------

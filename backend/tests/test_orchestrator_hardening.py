@@ -60,7 +60,7 @@ async def boss(make_user: MakeUser, client_for: ClientFor) -> AsyncClient:
 
 
 async def set_visibility(c: AsyncClient, sid: str, visibility: str, ack: bool = False) -> Any:
-    body: dict[str, Any] = {"visibility": visibility}
+    body: dict[str, Any] = {"team_access": "read" if visibility == "shared" else "none"}
     if visibility == "shared":
         body["acknowledge_personal_sources"] = ack
     return await c.patch(f"{API}/sessions/{sid}", json=body)
@@ -208,7 +208,7 @@ async def test_second_barrier_catches_a_session_shared_after_retrieval(
 
     monkeypatch.setattr(pipeline, "second_barrier", shared_in_between)
     events = await ask(oc, sid, "kerberoasting detection")
-    assert events[-1][1]["kind"] == "at_field"
+    assert events[-1][1]["code"] == "at_field"
     assert fake_provider.requests == []
 
 
@@ -361,7 +361,7 @@ async def test_lost_context_never_leaves_a_complete_answer(
     events = await ask(oc, sid, "kerberoasting detection")
     assert events[-1] == (
         "error",
-        {"kind": "internal", "message": "The answer could not be completed"},
+        {"code": "internal", "message": "The answer could not be completed"},
     )
     row = (
         await db_session.execute(
@@ -513,13 +513,13 @@ async def test_system_prompt_and_user_turn_are_stored_for_the_owner_only(
     (ctx,) = await contexts(db_session, sid)
     assert ctx.system_prompt == request.system
     assert ctx.user_turn == request.messages[-1].content
-    mine = (await oc.get(f"{API}/messages/{ctx.message_id}/context")).json()
+    mine = (await oc.get(f"{API}/sessions/{sid}/messages/{ctx.message_id}/context")).json()
     assert mine["system_prompt"] == request.system
     assert mine["user_turn"] == request.messages[-1].content
 
     assert (await set_visibility(oc, sid, "shared")).status_code == 200
     reader = await client_for(await make_user("reader1", role="reader"))
-    theirs = (await reader.get(f"{API}/messages/{ctx.message_id}/context")).json()
+    theirs = (await reader.get(f"{API}/sessions/{sid}/messages/{ctx.message_id}/context")).json()
     assert theirs["system_prompt"] is None and theirs["user_turn"] is None
     assert theirs["items"]  # the shared source itself is readable
 

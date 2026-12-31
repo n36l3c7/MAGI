@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -23,6 +24,7 @@ const tool = (overrides: Partial<Tool>): Tool => ({
   enabled: true,
   safe: false,
   safe_outdated: false,
+  definition: null,
   updated_at: null,
   updated_by: null,
   ...overrides,
@@ -33,18 +35,20 @@ function open(permissions: string[]) {
   mockAuthServer(makeMe({ permissions }));
   server.use(
     http.get('/api/v1/tools', () =>
-      HttpResponse.json([
-        tool({}),
-        tool({ name: 'close_ticket', title: 'Close a ticket', kind: 'write' }),
-        tool({
-          name: 'wipe',
-          kind: 'write',
-          source: 'ticketing',
-          enabled: false,
-          destructive: true,
-          declared_destructive: true,
-        }),
-      ]),
+      HttpResponse.json(
+        listing([
+          tool({}),
+          tool({ name: 'close_ticket', title: 'Close a ticket', kind: 'write' }),
+          tool({
+            name: 'wipe',
+            kind: 'write',
+            source: 'ticketing',
+            enabled: false,
+            destructive: true,
+            declared_destructive: true,
+          }),
+        ]),
+      ),
     ),
     http.patch('/api/v1/tools/:name', async ({ params, request }) => {
       patches.push([params['name'], await request.json()]);
@@ -104,7 +108,7 @@ describe('tools administration', () => {
     server.use(
       http.patch('/api/v1/tools/sources/:source', async ({ params, request }) => {
         bodies.push([params['source'], await request.json()]);
-        return HttpResponse.json([]);
+        return HttpResponse.json(listing([]));
       }),
     );
     await user.click(
@@ -130,7 +134,9 @@ describe('tools of Nik', () => {
     open([...ALL_PERMISSIONS, 'integrations.manage']);
     server.use(
       http.get('/api/v1/tools', () =>
-        HttpResponse.json([tool({}), tool({ name: 'nik__x', source: 'nik', kind: 'write' })]),
+        HttpResponse.json(
+          listing([tool({}), tool({ name: 'nik__x', source: 'nik', kind: 'write' })]),
+        ),
       ),
       http.get('/api/v1/integrations/nik', () =>
         HttpResponse.json({ catalogue: { operations: 212 } }),

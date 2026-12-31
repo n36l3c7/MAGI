@@ -307,6 +307,7 @@ async def update_me(body: MeUpdate, ctx: CurrentUser, db: DbSession) -> UserOut:
             ctx.now,
             code="invalid_password",
             message="Current password is not correct",
+            status_code=status.HTTP_403_FORBIDDEN,
             login_session=ctx.login_session,
         )
     except AuthServiceError as exc:

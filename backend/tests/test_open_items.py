@@ -27,6 +27,7 @@ from magi.orchestrator.export import untrusted_markdown
 from magi.orchestrator.prompt import strip_invisible_keeping_emoji
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
+from tests.helpers import settings_patch
 from tests.live_helpers import live, of, wait_for
 from tests.test_answer_eval import ANSWER_RUN, Models, kerb_case
 from tests.test_documents_api import upload
@@ -255,10 +256,18 @@ async def test_limits_and_their_metadata(make_user: MakeUser, client_for: Client
     assert shown["ocr_max_pages"]["off_value"] is None
     for key in ("context_retrieved_limit", "context_pinned_chunks"):
         assert shown[key]["max"] == 200
-        assert (await c.put(f"{API}/settings", json={key: 200})).status_code == 200
-        assert (await c.put(f"{API}/settings", json={key: 201})).status_code == 422
-    assert (await c.put(f"{API}/settings", json={"ocr_memory_mb": 0})).status_code == 200
-    assert (await c.put(f"{API}/settings", json={"ocr_memory_mb": 100})).status_code == 422
+        assert (
+            await c.patch(f"{API}/settings", json=settings_patch({key: 200}))
+        ).status_code == 200
+        assert (
+            await c.patch(f"{API}/settings", json=settings_patch({key: 201}))
+        ).status_code == 422
+    assert (
+        await c.patch(f"{API}/settings", json=settings_patch({"ocr_memory_mb": 0}))
+    ).status_code == 200
+    assert (
+        await c.patch(f"{API}/settings", json=settings_patch({"ocr_memory_mb": 100}))
+    ).status_code == 422
     assert rerank.candidates(200) == 200
 
 
@@ -269,7 +278,7 @@ async def test_the_judge_is_checked_when_saved(
     c = await client_for(await make_user("boss", role="admin"))
 
     async def save(**body: str) -> tuple[int, str | None]:
-        r = await c.put(f"{API}/settings", json=body)
+        r = await c.patch(f"{API}/settings", json=settings_patch(body))
         return r.status_code, None if r.status_code == 200 else r.json()["detail"]["code"]
 
     assert await save(eval_judge_provider="claude") == (422, "judge_incomplete")
@@ -304,7 +313,7 @@ async def test_a_run_reports_its_steps_and_outcome(
         ("save", "done", 1, 1),
     ]
     saved = {"eval_judge_provider": "claude", "eval_judge_model": "judge-1"}
-    assert (await c.put(f"{API}/settings", json=saved)).status_code == 200
+    assert (await c.patch(f"{API}/settings", json=settings_patch(saved))).status_code == 200
     got = await run(c, **ANSWER_RUN)
     assert [(s["key"], s["status"], s["done"]) for s in got["steps"]] == [
         ("search", "done", 2),

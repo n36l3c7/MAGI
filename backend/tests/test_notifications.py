@@ -169,7 +169,7 @@ async def test_sharing_with_the_team_invites_everybody_who_can_open_it(
     p.clients["blocked"] = await client_for(blocked)
     await make_user("gone", is_active=False)
     for name, kind in (("carol", "session.team_shared"), ("narrow", "session.invited")):
-        r = await p[name].put(f"{NOTES}/preferences", json={kind: False})
+        r = await p[name].patch(f"{NOTES}/preferences", json={kind: False})
         assert r.status_code == 200 and r.json()[kind] is False
     sid = await titled_session(p["alice"])
     boss = p.users["boss"]
@@ -211,16 +211,16 @@ async def test_preferences_suppress_and_validate(
     bob = p.users["bob"]
     r = await p["bob"].get(f"{NOTES}/preferences")
     assert r.status_code == 200 and r.json() == DEFAULTS
-    r = await p["bob"].put(f"{NOTES}/preferences", json={"session.invited": False})
+    r = await p["bob"].patch(f"{NOTES}/preferences", json={"session.invited": False})
     assert r.status_code == 200
     assert r.json() == {**DEFAULTS, "session.invited": False}
     # Full map, and an unknown kind changes nothing.
     full = {**DEFAULTS, "session.invited": False, "provider.down": False}
-    assert (await p["bob"].put(f"{NOTES}/preferences", json=full)).json() == full
-    r = await p["bob"].put(f"{NOTES}/preferences", json={"session.invited": True, "spam": True})
+    assert (await p["bob"].patch(f"{NOTES}/preferences", json=full)).json() == full
+    r = await p["bob"].patch(f"{NOTES}/preferences", json={"session.invited": True, "spam": True})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "unknown_kind"
     assert (await p["bob"].get(f"{NOTES}/preferences")).json() == full
-    r = await p["bob"].put(f"{NOTES}/preferences", json={"session.invited": "maybe"})
+    r = await p["bob"].patch(f"{NOTES}/preferences", json={"session.invited": "maybe"})
     assert r.status_code == 422
     # Another user's switches are their own.
     assert (await p["alice"].get(f"{NOTES}/preferences")).json() == DEFAULTS

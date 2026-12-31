@@ -26,7 +26,7 @@ from magi.casper.routes import settings as settings_routes
 from magi.casper.routes import users as users_routes
 from magi.config import get_settings
 from tests.conftest import DEFAULT_PASSWORD, TEST_DATABASE_URL, ClientFor, MakeUser
-from tests.helpers import audit_events, role_id
+from tests.helpers import audit_events, role_id, settings_patch
 from tests.live_helpers import API
 from tests.mail_helpers import PUBLIC_URL, set_up_mail, smtp_server
 from tests.test_api_keys import KeyClient, with_key  # noqa: F401  (a fixture)
@@ -465,7 +465,7 @@ async def _set_active(scene: Scene, user: User, *, active: bool) -> None:
 
 async def test_one_person_restores_when_the_rule_is_off(scene: Scene) -> None:
     request = await scene.asked()
-    r = await scene.other.put(SETTINGS, json={RULE: False} | PASSWORD)
+    r = await scene.other.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
     assert r.status_code == 200, r.text
     r = await scene.ask(scene.other, current_password="wrong")  # noqa: S106
     assert (r.status_code, code(r)) == (403, "invalid_password")
@@ -487,21 +487,25 @@ async def test_who_may_change_the_rule(scene: Scene) -> None:
     lesser = await scene.client_for(await scene.make_user(permissions=almost))
     outsider = await scene.client_for(await scene.make_user(role="editor"))
     body = {RULE: False}
-    r = await lesser.put(SETTINGS, json=body | PASSWORD)
+    r = await lesser.patch(SETTINGS, json=settings_patch(body | PASSWORD))
     assert (r.status_code, code(r)) == (403, "insufficient_privilege")
-    r = await outsider.put(SETTINGS, json=body | PASSWORD)
+    r = await outsider.patch(SETTINGS, json=settings_patch(body | PASSWORD))
     assert (r.status_code, code(r)) == (403, "permission_denied")
     for proof in ({}, {"current_password": "wrong"}):
-        r = await scene.other.put(SETTINGS, json=body | {"currency": "USD"} | proof)
+        r = await scene.other.patch(
+            SETTINGS, json=settings_patch(body | {"currency": "USD"} | proof)
+        )
         assert (r.status_code, code(r)) == (403, "invalid_password")
-    r = await scene.other.put(SETTINGS, json=body | {"current_password": 5})
+    r = await scene.other.patch(SETTINGS, json=settings_patch(body | {"current_password": 5}))
     assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "current_password"]
     # Pinning the value it has is a change too: the environment would not count any more.
-    r = await lesser.put(SETTINGS, json={RULE: True} | PASSWORD)
+    r = await lesser.patch(SETTINGS, json=settings_patch({RULE: True} | PASSWORD))
     assert (r.status_code, code(r)) == (403, "insufficient_privilege")
     # All or nothing, and the others settings need nothing more than before.
     assert await one(scene.db, "SELECT count(*) FROM instance_settings WHERE key = :k", k=RULE) == 0
-    assert (await lesser.put(SETTINGS, json={"currency": "USD"})).status_code == 200
+    assert (
+        await lesser.patch(SETTINGS, json=settings_patch({"currency": "USD"}))
+    ).status_code == 200
     assert not [
         e for e in await audit_events(scene.db, "settings.updated") if RULE in str(e.details)
     ]
@@ -512,7 +516,9 @@ async def test_who_may_change_the_rule(scene: Scene) -> None:
 async def test_a_change_of_the_rule_is_recorded_and_told(scene: Scene) -> None:
     desk = await scene.client_for(await scene.make_user(permissions=["users.manage"]))
     reader = await scene.client_for(await scene.make_user(permissions=["settings.manage"]))
-    assert (await scene.other.put(SETTINGS, json={RULE: False} | PASSWORD)).status_code == 200
+    assert (
+        await scene.other.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
+    ).status_code == 200
     (event,) = await audit_events(scene.db, "settings.updated")
     assert event.actor_username == "other"
     assert event.details == {"changes": [{"key": RULE, "before": True, "after": False}]}
@@ -524,14 +530,14 @@ async def test_a_change_of_the_rule_is_recorded_and_told(scene: Scene) -> None:
     assert await scene.told(scene.other) == [] and await scene.told(reader) == []
 
     # As it is already: whoever manages the settings may send it along.
-    assert (await reader.put(SETTINGS, json={RULE: False})).status_code == 200
+    assert (await reader.patch(SETTINGS, json=settings_patch({RULE: False}))).status_code == 200
     # Back to the environment: guarded all the same.
-    url = f"{SETTINGS}/{RULE}"
-    r = await reader.request("DELETE", url, json=PASSWORD)
+    url = f"{SETTINGS}/{RULE}/reset"
+    r = await reader.post(url, json=PASSWORD)
     assert (r.status_code, code(r)) == (403, "insufficient_privilege")
-    r = await scene.other.delete(url)
+    r = await scene.other.post(url)
     assert (r.status_code, code(r)) == (403, "invalid_password")
-    r = await scene.other.request("DELETE", url, json=PASSWORD)
+    r = await scene.other.post(url, json=PASSWORD)
     assert r.status_code == 204, r.text
     assert [n["params"]["status"] for n in await scene.told(desk)] == ["on", "off"]
     assert len(await audit_events(scene.db, "settings.reset")) == 1
@@ -539,7 +545,9 @@ async def test_a_change_of_the_rule_is_recorded_and_told(scene: Scene) -> None:
 
 async def test_a_stale_cache_does_not_lift_the_rule(scene: Scene) -> None:
     """Another process just switched it on; this one has not heard yet."""
-    assert (await scene.other.put(SETTINGS, json={RULE: False} | PASSWORD)).status_code == 200
+    assert (
+        await scene.other.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
+    ).status_code == 200
     await scene.sql("UPDATE instance_settings SET value = 'true' WHERE key = :k", k=RULE)
     assert instance_settings.effective().user_restore_second_approver is False
     assert (await scene.ask()).status_code == 202
@@ -557,7 +565,7 @@ async def test_the_mail_names_nobody(scene: Scene, monkeypatch: pytest.MonkeyPat
     )
     await scene.sql("UPDATE user_deletions SET display_name = 'CANARY-A'")
     prefs = f"{API}/notifications/preferences/email"
-    r = await scene.other.put(prefs, json={"user_restore.requested": True})
+    r = await scene.other.patch(prefs, json={"kinds": {"user_restore.requested": True}})
     assert r.status_code == 200, r.text
     async with smtp_server() as inbox:
         await set_up_mail(scene.db, inbox.port)
@@ -624,7 +632,7 @@ async def test_a_request_ends_once(scene: Scene, rival: str, approval_first: boo
             case "withdraw":
                 return scene.withdraw()
             case "purge":
-                return third.request("DELETE", scene.url, json=PASSWORD)
+                return third.post(f"{scene.url}/purge", json=PASSWORD)
             case _:
                 return user_deletion.sweep(now=scene.clock.now() + timedelta(hours=72))
 
@@ -676,7 +684,7 @@ async def test_who_asked_is_deactivated_as_it_is_approved(scene: Scene) -> None:
 async def test_a_purge_ends_the_request(scene: Scene) -> None:
     """One person is enough for it: nobody gains anything."""
     await scene.asked()
-    r = await scene.other.request("DELETE", scene.url, json=PASSWORD)
+    r = await scene.other.post(f"{scene.url}/purge", json=PASSWORD)
     assert r.status_code == 204, r.text
     ((action, actor, details),) = await scene.ended()
     assert (action, actor, details["reason"]) == ("user.restore_voided", "other", "purged")
@@ -703,7 +711,7 @@ async def test_a_change_and_a_reset_of_one_user_do_not_wait_for_each_other(
     changing = (
         changer.patch(url, json={"display_name": "Changed"})
         if change == "edit"
-        else changer.request("DELETE", url, json=PASSWORD)
+        else changer.post(f"{url}/delete", json=PASSWORD)
     )
     reset = resetter.post(f"{url}/reset-password", json={"password": "a temporary phrase"})
     a, b = await _in_turn(changing, reset, blocked=last.id)
@@ -738,7 +746,9 @@ async def test_the_rule_is_not_changed_with_lost_permissions(
     scene: Scene, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
     if method == "DELETE":
-        assert (await scene.asker.put(SETTINGS, json={RULE: False} | PASSWORD)).status_code == 200
+        assert (
+            await scene.asker.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
+        ).status_code == 200
     stored = "SELECT count(*) FROM instance_settings WHERE key = :k"
     before = await one(scene.db, stored, k=RULE)
     # Still manages settings and users, but no longer everything.
@@ -746,9 +756,9 @@ async def test_the_rule_is_not_changed_with_lost_permissions(
     lesser = (await scene.make_user(permissions=almost)).role_id
     _demoted_before_the_lock(scene, monkeypatch, settings_routes, lesser)
     if method == "PUT":
-        r = await scene.other.put(SETTINGS, json={RULE: False} | PASSWORD)
+        r = await scene.other.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
     else:
-        r = await scene.other.request("DELETE", f"{SETTINGS}/{RULE}", json=PASSWORD)
+        r = await scene.other.post(f"{SETTINGS}/{RULE}/reset", json=PASSWORD)
     assert (r.status_code, code(r)) == (403, "insufficient_privilege")
     assert await one(scene.db, stored, k=RULE) == before
 
@@ -758,7 +768,7 @@ async def test_no_purge_with_lost_permissions(
 ) -> None:
     lesser = (await scene.make_user(permissions=["users.manage"])).role_id
     _demoted_before_the_lock(scene, monkeypatch, users_routes, lesser)
-    r = await scene.other.request("DELETE", scene.url, json=PASSWORD)
+    r = await scene.other.post(f"{scene.url}/purge", json=PASSWORD)
     assert (r.status_code, code(r)) == (403, "insufficient_privilege")
     assert await one(scene.db, "SELECT count(*) FROM user_deletions") == 1
     assert await audit_events(scene.db, "user.purged") == []
@@ -809,7 +819,7 @@ async def test_what_the_rule_was_is_read_under_the_lock(
         return await original(*args)
 
     monkeypatch.setattr(settings_routes, "hold_managers", hold)
-    r = await scene.other.put(SETTINGS, json={RULE: True} | PASSWORD)
+    r = await scene.other.patch(SETTINGS, json=settings_patch({RULE: True} | PASSWORD))
     assert r.status_code == 200, r.text
     (event,) = await audit_events(scene.db, "settings.updated")
     assert event.details == {"changes": [{"key": RULE, "before": False, "after": True}]}
@@ -820,7 +830,9 @@ async def test_a_value_that_stopped_being_the_stored_one_needs_the_proof(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Sent as it was, it needed none; meanwhile the rule was switched on again."""
-    assert (await scene.other.put(SETTINGS, json={RULE: False} | PASSWORD)).status_code == 200
+    assert (
+        await scene.other.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
+    ).status_code == 200
     original = deps.hold_account
 
     async def hold(*args: Any) -> Any:
@@ -829,9 +841,11 @@ async def test_a_value_that_stopped_being_the_stored_one_needs_the_proof(
 
     monkeypatch.setattr(settings_routes, "hold_account", hold)
     reader = await scene.client_for(await scene.make_user(permissions=["settings.manage"]))
-    r = await reader.put(SETTINGS, json={RULE: False, "currency": "USD"} | PASSWORD)
+    r = await reader.patch(
+        SETTINGS, json=settings_patch({RULE: False, "currency": "USD"} | PASSWORD)
+    )
     assert (r.status_code, code(r)) == (403, "insufficient_privilege")
-    r = await scene.other.put(SETTINGS, json={RULE: False, "currency": "USD"})
+    r = await scene.other.patch(SETTINGS, json=settings_patch({RULE: False, "currency": "USD"}))
     assert (r.status_code, code(r)) == (403, "invalid_password")
     value = "SELECT value FROM instance_settings WHERE key = :k"
     assert await one(scene.db, value, k=RULE) is True
@@ -875,15 +889,17 @@ async def test_who_lost_the_rights_still_withdraws(scene: Scene) -> None:
 async def test_the_notice_of_a_change_cannot_be_switched_off(scene: Scene) -> None:
     kind = "user_restore.rule_changed"
     prefs = f"{API}/notifications/preferences"
-    r = await scene.asker.put(prefs, json={kind: False, "provider.down": False})
+    r = await scene.asker.patch(prefs, json={kind: False, "provider.down": False})
     assert (r.status_code, code(r)) == (422, "notification_always_on")
     assert (await scene.asker.get(prefs)).json()["provider.down"] is True
     # The whole map, as the page sends it, is fine.
-    assert (await scene.asker.put(prefs, json={kind: True})).status_code == 200
+    assert (await scene.asker.patch(prefs, json={kind: True})).status_code == 200
     # Not even by a switch stored before.
     await scene.sql("UPDATE notification_preferences SET enabled = false")
     assert (await scene.asker.get(prefs)).json()[kind] is True
-    assert (await scene.other.put(SETTINGS, json={RULE: False} | PASSWORD)).status_code == 200
+    assert (
+        await scene.other.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
+    ).status_code == 200
     assert [n["kind"] for n in await scene.told(scene.asker)] == [kind]
 
 
@@ -893,11 +909,11 @@ async def test_the_notice_can_be_mailed_without_names(
     monkeypatch.setattr(get_settings(), "public_url", PUBLIC_URL)
     await scene.sql("UPDATE users SET email = username || '@example.org', display_name = 'CANARY'")
     prefs = f"{API}/notifications/preferences/email"
-    r = await scene.asker.put(prefs, json={"user_restore.rule_changed": True})
+    r = await scene.asker.patch(prefs, json={"kinds": {"user_restore.rule_changed": True}})
     assert r.status_code == 200, r.text
     async with smtp_server() as inbox:
         await set_up_mail(scene.db, inbox.port)
-        r = await scene.other.put(SETTINGS, json={RULE: False} | PASSWORD)
+        r = await scene.other.patch(SETTINGS, json=settings_patch({RULE: False} | PASSWORD))
         assert r.status_code == 200, r.text
         assert await mail_outbox.deliver() == 1
         (got,) = inbox.mails
@@ -905,7 +921,7 @@ async def test_the_notice_can_be_mailed_without_names(
         assert "CANARY" not in f"{got.subject}{got.body}"
         # Who does not manage users any more is told nothing.
         assert (
-            await scene.other.request("DELETE", f"{SETTINGS}/{RULE}", json=PASSWORD)
+            await scene.other.post(f"{SETTINGS}/{RULE}/reset", json=PASSWORD)
         ).status_code == 204
         scene.clock.advance(timedelta(hours=1))
         await _demoted(scene)

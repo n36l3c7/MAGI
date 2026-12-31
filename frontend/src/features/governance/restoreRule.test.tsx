@@ -38,15 +38,15 @@ function open(source: 'environment' | 'database' = 'environment', failure: strin
       HttpResponse.json(errorBody('not_found'), { status: 404 }),
     ),
     http.get('*/api/v1/settings', () => HttpResponse.json(answer())),
-    http.put('*/api/v1/settings', async ({ request }) => {
-      calls.push({ method: 'PUT', body: await request.json() });
+    http.patch('*/api/v1/settings', async ({ request }) => {
+      calls.push({ method: 'PATCH', body: await request.json() });
       const refused = refuse();
       if (refused) return refused;
       value = !value;
       return HttpResponse.json(answer());
     }),
-    http.delete('*/api/v1/settings/user_restore_second_approver', async ({ request }) => {
-      calls.push({ method: 'DELETE', body: await request.json() });
+    http.post('*/api/v1/settings/user_restore_second_approver/reset', async ({ request }) => {
+      calls.push({ method: 'POST', body: await request.json() });
       value = true;
       return new HttpResponse(null, { status: 204 });
     }),
@@ -74,7 +74,10 @@ describe('Settings: the approval of restores', () => {
     await app.user.click(confirm);
     await screen.findByText('Settings saved.');
     expect(app.calls).toEqual([
-      { method: 'PUT', body: { user_restore_second_approver: false, current_password: 'mine' } },
+      {
+        method: 'PATCH',
+        body: { settings: { user_restore_second_approver: false }, current_password: 'mine' },
+      },
     ]);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
@@ -100,7 +103,7 @@ describe('Settings: the approval of restores', () => {
     await app.user.type(dialog.getByLabelText(/current password/i, password), 'mine');
     await app.user.click(dialog.getByRole('button', { name: 'Confirm' }));
     await waitFor(() =>
-      expect(app.calls).toEqual([{ method: 'DELETE', body: { current_password: 'mine' } }]),
+      expect(app.calls).toEqual([{ method: 'POST', body: { current_password: 'mine' } }]),
     );
   });
 });

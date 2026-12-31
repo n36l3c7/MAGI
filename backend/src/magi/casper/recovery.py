@@ -162,6 +162,18 @@ def _failed(db: AsyncSession, user: User | None, ip: str | None, now: datetime) 
     )
 
 
+async def invalidate_all(db: AsyncSession, now: datetime) -> int:
+    """No link made so far works any more, whoever it is of. Returns how many; the caller
+    commits."""
+    done = await db.execute(
+        update(PasswordRecovery)
+        .where(PasswordRecovery.used_at.is_(None))
+        .values(used_at=now)
+        .returning(PasswordRecovery.id)
+    )
+    return len(done.all())
+
+
 async def lookup(db: AsyncSession, token: str, ip: str | None, now: datetime) -> User:
     """The account a link that still works belongs to. Raises ``recovery_invalid``, the
     same for an unknown, used or expired link; the caller commits."""

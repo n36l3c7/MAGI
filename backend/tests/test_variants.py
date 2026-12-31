@@ -111,7 +111,7 @@ async def test_regenerate_edit_and_go_on(
     # All of them can still be read.
     for message_id in (first, question["id"], done["message_id"]):
         r = await ann.get(f"{API}/sessions/{sid}/messages/{message_id}/variants")
-        assert [m["content"] for m in r.json()] == [
+        assert [m["content"] for m in r.json()["items"]] == [
             "two",
             "A2",
             "two",
@@ -139,7 +139,7 @@ async def test_compare_stays_beside_until_activated(
         ("other", False),
     ]
     r = await ann.post(f"{API}/sessions/{sid}/messages/{second}/activate")
-    assert [(m["content"], m["active"]) for m in r.json()] == [
+    assert [(m["content"], m["active"]) for m in r.json()["items"]] == [
         ("one", False),
         ("A1", False),
         ("one", True),
@@ -227,8 +227,8 @@ async def test_only_the_active_variant_counts(
     await variant(ann, sid, first, "regenerate")
 
     assert (await boss.get(f"{API}/feedback")).json()["total"] == 0
-    assert (await boss.get(f"{API}/feedback/summary")).json() == []
-    (source,) = (await ann.get(f"{API}/sessions/{sid}/sources")).json()
+    assert (await boss.get(f"{API}/feedback/summary")).json()["items"] == []
+    (source,) = (await ann.get(f"{API}/sessions/{sid}/sources")).json()["items"]
     assert (source["times_retrieved"], source["times_cited"]) == (1, 1)
     exported = (await ann.get(f"{API}/sessions/{sid}/export")).text
     assert "NEWCANARY" in exported and "OLDCANARY" not in exported
@@ -347,7 +347,7 @@ async def test_a_variant_shows_nobody_more(
     ]
     r = await guest.get(f"{API}/sessions/{sid}/messages/{first}/variants")
     assert "HIDDENCANARY" not in r.text
-    assert [m["redacted"] for m in r.json()] == [False, True, False, False]
+    assert [m["redacted"] for m in r.json()["items"]] == [False, True, False, False]
     r = await guest.post(f"{API}/sessions/{sid}/messages/{first}/activate")
     assert r.status_code == 200 and "HIDDENCANARY" not in r.text
     assert (await listed(guest, sid))[1]["redacted"] is True
@@ -370,7 +370,7 @@ async def test_each_variant_has_its_own_at_field(
     ]
     request = fake_provider.requests[-1]
     assert "4769" not in "".join(m.content for m in request.messages)
-    saved = (await ann.get(f"{API}/messages/{second}/context")).json()
+    saved = (await ann.get(f"{API}/sessions/{sid}/messages/{second}/context")).json()
     assert (saved["provider"], saved["items"]) == ("claude", [])
     assert [e["id"] for e in saved["at_field_excluded"]] == [closed]
 

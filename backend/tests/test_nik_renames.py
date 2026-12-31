@@ -20,7 +20,7 @@ from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.mock_nik import MockNik, served
 from tests.mock_nik import openapi as document
-from tests.nik_helpers import API, NIK, nik_ready, ok, set_up
+from tests.nik_helpers import API, NIK, definition, loosen, nik_ready, ok, set_up, switch_on
 from tests.test_orchestrator_api import new_session
 from tests.test_runs import Asking, audited
 from tests.tool_helpers import call, decide, wait_pending
@@ -72,7 +72,7 @@ async def test_the_settings_follow_when_all_names_change(
 ) -> None:
     with served(MockNik()) as mock:
         await set_up(boss, operations=["add_note"])
-        await ok(await boss.patch(f"{API}/tools/nik__add_note", json={"safe": True}))
+        await loosen(boss, "nik__add_note", safe=True)
         await ok(await boss.patch(f"{API}/tools/nik__get_ioc", json={"force_write": True}))
         before = await operations(boss)
         rename_all(mock)
@@ -98,7 +98,7 @@ async def test_the_settings_follow_when_all_names_change(
 async def test_a_rename_with_another_definition_is_reviewed(boss: AsyncClient) -> None:
     with served(MockNik()) as mock:
         await set_up(boss, operations=["quiet_read", "add_note"])
-        await ok(await boss.patch(f"{API}/tools/nik__quiet_read", json={"safe": True}))
+        await loosen(boss, "nik__quiet_read", safe=True)
         await ok(await boss.patch(f"{API}/tools/nik__get_ioc", json={"force_write": True}))
         await ok(
             await boss.patch(f"{NIK}/operations/nik__list_sigma_rules", json={"enabled": False})
@@ -166,7 +166,7 @@ async def test_approvals_and_waiting_calls_follow_the_rename(
         # The approval for the session followed: nobody was asked.
         assert len(mock.writes) == 2
         listed = await ok(await ann.get(f"{API}/sessions/{sid}/tool-approvals"))
-        assert [(a["tool"], a["active"]) for a in listed] == [(name, True)]
+        assert [(a["tool"], a["active"]) for a in listed["items"]] == [(name, True)]
 
 
 def test_more_than_one_candidate_carries_nothing() -> None:
@@ -272,9 +272,10 @@ async def test_a_tool_of_nik_is_set_only_under_a_current_name_and_between_refres
         assert (r.status_code, r.json()["detail"]["code"]) == (404, "tool_not_found")
 
         answered: list[int] = []
+        body = {"enabled": True, "definition": await definition(boss, "nik__v2_get_ioc")}
 
         async def switch() -> None:
-            r = await boss.patch(f"{API}/tools/nik__v2_get_ioc", json={"enabled": True})
+            r = await boss.patch(f"{API}/tools/nik__v2_get_ioc", json=body)
             answered.append(r.status_code)
 
         # As a refresh holds it.
@@ -331,9 +332,9 @@ async def test_an_approval_does_not_follow_a_rename_that_changes_the_arguments(
         )
         await ok(await boss.post(f"{NIK}/refresh"))
         name = "nik__v2_add_note"
-        await ok(await boss.patch(f"{NIK}/operations/{name}", json={"enabled": True}))
+        await switch_on(boss, name)
         listed = await ok(await ann.get(f"{API}/sessions/{sid}/tool-approvals"))
-        assert [(a["tool"], a["active"]) for a in listed] == [(name, False)]
+        assert [(a["tool"], a["active"]) for a in listed["items"]] == [(name, False)]
         async with Asking(ann, sid):
             await ok(await decide(ann, await wait_pending(ann), "deny"))
         assert len(mock.writes) == 1
@@ -344,7 +345,7 @@ async def test_a_call_of_unknown_outcome_is_still_asked_about_after_a_rename(
 ) -> None:
     note = {"incident_id": "inc-1", "body": {"text": "x"}}
     async with nik_ready(boss, operations=["add_note"]) as mock:
-        await ok(await boss.patch(f"{API}/tools/nik__add_note", json={"safe": True}))
+        await loosen(boss, "nik__add_note", safe=True)
         sid = await new_session(ann)
         name = "nik__add_note"
         fake_provider.script = lambda r: (

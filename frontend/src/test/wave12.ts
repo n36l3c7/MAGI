@@ -111,7 +111,7 @@ export function mockNotifications(items: NotificationItem[] = []): Notifications
       await record(request);
       return HttpResponse.json(state.preferences);
     }),
-    http.put(`${BASE}/notifications/preferences`, async ({ request }) => {
+    http.patch(`${BASE}/notifications/preferences`, async ({ request }) => {
       const { body } = await record(request);
       state.preferences = body as Partial<NotificationPreferences>;
       return HttpResponse.json(state.preferences);

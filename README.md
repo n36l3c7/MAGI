@@ -63,3 +63,8 @@ Web application checks, from `frontend/`: `npm run lint`, `npm run typecheck`,
 ## Releases
 
 Changes are listed in the [changelog](CHANGELOG.md).
+
+## Licence
+
+[PolyForm Shield 1.0.0](LICENSE): you may use, change and share MAGI for free, in a company
+too, but not to offer a product or service that competes with it.

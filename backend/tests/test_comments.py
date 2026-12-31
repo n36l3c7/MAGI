@@ -12,7 +12,10 @@ from magi.casper.models import User
 from magi.melchior.models import DocumentComment
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 from tests.matrix_helpers import shape
 from tests.test_orchestrator_api import KERBEROS, ask, new_session
 from tests.test_search import make_doc
@@ -265,7 +268,7 @@ async def test_a_private_note_stays_private_after_sharing(
     if how == "direct":
         r = await ann.patch(url, json={"visibility": "shared"})
     else:
-        await boss.put(f"{API}/settings", json={"sharing_review_required": True})
+        await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
         request = (await ann.post(f"{url}/share-requests", json={})).json()["id"]
         seen = await boss.get(f"{API}/share-requests/{request}")
         assert seen.json()["comments_becoming_visible"] == 0 and CANARY not in seen.text
@@ -460,7 +463,7 @@ async def test_one_notification_per_comment(
     assert [n["kind"] for n in await told(ann)] == ["comment.mention", "comment.on_my_document"]
     assert [n["kind"] for n in await told(bob)] == ["comment.reply"]
     # Switched off: not told that way.
-    r = await bob.put(f"{API}/notifications/preferences", json={"comment.reply": False})
+    r = await bob.patch(f"{API}/notifications/preferences", json={"comment.reply": False})
     assert r.status_code == 200
     await say(boss, did, "again", parent_id=first["id"])
     assert len(await told(bob)) == 1

@@ -29,7 +29,10 @@ from magi.casper.permissions import (
 from magi.orchestrator import pipeline
 from tests.conftest import DEFAULT_PASSWORD, AuthHeaders, ClientFor, MakeUser, alembic_config
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 from tests.live_helpers import live, names, of, wait_closed, wait_for
 from tests.sse_driver import parse_sse
 from tests.test_auth_mfa import code_for, secret_of
@@ -408,7 +411,7 @@ async def test_the_second_barrier_reads_the_key_again(
     r = await c.post(f"{SESSIONS}/{sid}/messages", json={"content": "kerberoasting detection"})
     last = parse_sse(r.content)[-1]
     assert last[0] == "error"
-    assert last[1]["kind"] == ("access_revoked" if change == "revoke" else "at_field")
+    assert last[1]["code"] == ("access_revoked" if change == "revoke" else "at_field")
     assert fake_provider.requests == []
     if change == "narrow":
         # Written outside the request, and still naming the key.
@@ -519,7 +522,7 @@ async def test_a_narrow_key_does_not_read_the_owners_answers_from_shared_documen
     assert parse_sse(r.content)[-1][0] == "done"
     messages = f"{SESSIONS}/{sid}/messages"
     mid = (await session.get(messages)).json()["items"][1]["id"]
-    context = f"{API}/messages/{mid}/context"
+    context = f"{API}/sessions/{sid}/messages/{mid}/context"
     export = f"{SESSIONS}/{sid}/export"
     find = f"{SESSIONS}/search"
     narrow = with_key((await new_key(session, scopes=["sessions.use"]))["key"])
@@ -589,7 +592,7 @@ async def test_a_key_reads_notifications_and_changes_nothing(
         await c.post(f"{notes}/read-all"),
         await c.post(f"{notes}/{item['id']}/read"),
         await c.delete(f"{notes}/{item['id']}"),
-        await c.put(f"{notes}/preferences", json={"api_key.expiring": False}),
+        await c.patch(f"{notes}/preferences", json={"api_key.expiring": False}),
     ):
         assert r.status_code == 403 and code(r) == "not_allowed_with_api_key"
     after = (await session.get(notes)).json()
@@ -709,7 +712,7 @@ async def test_the_longest_life_is_the_instance_setting(
     make_user: MakeUser, client_for: ClientFor
 ) -> None:
     session = await client_for(await make_user(role="admin"))
-    r = await session.put(f"{API}/settings", json={"api_key_max_days": 10})
+    r = await session.patch(f"{API}/settings", json=settings_patch({"api_key_max_days": 10}))
     assert r.status_code == 200, r.text
     assert (await session.get(KEYS)).json()["max_days"] == 10
     r = await session.post(KEYS, json={"name": "n", "expires_in_days": 11})
@@ -1039,7 +1042,7 @@ async def test_changing_the_own_password_revokes_every_key(
     session = await client_for(user)
     created = await new_key(session)
     body = {"current_password": "wrong", "new_password": "a different long passphrase"}
-    assert (await session.post(f"{API}/auth/password", json=body)).status_code == 400
+    assert (await session.post(f"{API}/auth/password", json=body)).status_code == 403
     assert (await with_key(created["key"]).get(SESSIONS)).status_code == 200
     body["current_password"] = DEFAULT_PASSWORD
     assert (await session.post(f"{API}/auth/password", json=body)).status_code == 200

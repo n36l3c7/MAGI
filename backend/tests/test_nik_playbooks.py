@@ -4,11 +4,12 @@ retry that would ask twice, content the service user cannot read, confirmations.
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 import anyio
 import httpx2
 import pytest
+from fastapi.routing import APIRoute
 from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,11 +20,12 @@ from magi.casper.routes import nik as routes
 from magi.config import get_settings
 from magi.integrations import nik, playbooks
 from magi.orchestrator import pipeline
+from magi.orchestrator.tools import fingerprint
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
 from tests.helpers import set_locality
 from tests.mock_nik import HOSTILE, KEY, URL, MockNik, served
-from tests.nik_helpers import API, NIK, ok, set_up
+from tests.nik_helpers import API, NIK, loosen, ok, set_up
 from tests.test_api_keys import new_key, with_key  # noqa: F401  (a fixture)
 from tests.test_orchestrator_api import new_session, shared_doc
 from tests.test_participant_asking import listed
@@ -204,6 +206,48 @@ async def test_a_retry_returns_the_same_run(scene: Scene) -> None:
     assert (r.status_code, code(r)) == (409, "request_conflict")
     await scene.until(asked["run_id"], "done")
     assert len(await listed(scene.service, first["session_id"])) == 4
+
+
+def test_an_optional_field_added_later_is_not_another_request() -> None:
+    class Later(routes.StartBody):
+        added: bool = False
+        note: str | None = None
+
+    def hashed(model: type[routes.StartBody], **more: Any) -> str:
+        sent = {"question": "q", "playbook_run_id": "r", "playbook_step_id": "s"}
+        body = model.model_validate({**sent, "incident_id": "inc-1", **more})
+        return fingerprint(body.model_dump(mode="json", exclude_defaults=True))
+
+    before = hashed(routes.StartBody)
+    assert hashed(Later) == before
+    # A default that is sent is the same request as one left out; anything else is not.
+    assert hashed(routes.StartBody, autonomy=False, title="", max_steps=None) == before
+    assert hashed(routes.StartBody, autonomy=True) != before
+    assert hashed(Later, added=True) != before
+
+
+async def test_a_retry_may_say_the_defaults(scene: Scene) -> None:
+    scene.fake.script = lambda _: "ok"
+    first = await scene.start()
+    said = {"autonomy": True, "collections": None, "max_steps": None, "tlp": None}
+    assert await scene.start(**said) == first | {"created": False}
+    stored = await scene.db.execute(text("SELECT request_hash FROM integration_runs"))
+    body = routes.StartBody.model_validate(scene.body())
+    assert stored.scalar_one() == fingerprint(body.model_dump(mode="json", exclude_defaults=True))
+
+
+def test_the_status_of_a_run_is_one_of_a_closed_set() -> None:
+    """Nik polls it: a value more, or less, breaks it."""
+    wanted = {"running", "waiting", "done", "failed", "stopped"}
+    assert set(get_args(routes.RunOut.model_fields["status"].annotation)) == wanted
+    returned = {
+        (r.path, r.response_model)
+        for r in routes.router.routes
+        if isinstance(r, APIRoute) and "/runs/" in r.path
+    }
+    assert returned == {
+        ("/integrations/nik/runs/{run_id}" + end, routes.RunOut) for end in ("", "/stop", "/answer")
+    }
 
 
 async def test_the_same_request_many_times_at_once_starts_one_session(scene: Scene) -> None:
@@ -652,7 +696,7 @@ async def test_an_approval_for_the_session_does_not_cover_what_a_playbook_asks(
     await ok(await decide(ann, await wait_pending(ann), "deny"))
     await scene.until(asked["run_id"], "done")
     # Unless an administrator said the tool is safe.
-    await ok(await scene.boss.patch(f"{API}/tools/nik__add_note", json={"safe": True}))
+    await loosen(scene.boss, "nik__add_note", safe=True)
     asked = await scene.ask(sid, "s3")
     await scene.until(asked["run_id"], "done")
     assert len(scene.mock.writes) == 3
@@ -945,8 +989,8 @@ async def test_what_a_deleted_user_leaves(scene: Scene, make_user: MakeUser) -> 
     url = f"{NIK}/accounts/{carla.id}"
     await ok(await scene.boss.put(url, json={"external_username": "carla.nik"}))
     for user in (carla, scene.user):
-        r = await scene.boss.request(
-            "DELETE", f"{API}/users/{user.id}", json={"current_password": DEFAULT_PASSWORD}
+        r = await scene.boss.post(
+            f"{API}/users/{user.id}/delete", json={"current_password": DEFAULT_PASSWORD}
         )
         assert r.status_code in (200, 204), r.text
     rows = await scene.db.execute(text("SELECT count(*) FROM integration_accounts"))

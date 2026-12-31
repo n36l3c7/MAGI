@@ -1,3 +1,4 @@
+import { listing } from '../listing';
 import { http, HttpResponse } from 'msw';
 import type {
   Attachment,
@@ -179,7 +180,7 @@ function answerEvents(
     else if (name === 'reset') events.push(['answer.reset', { message_id: messageId }]);
     else if (name === 'done') events.push(['answer.done', { message_id: messageId, status }]);
     else if (name === 'error')
-      events.push(['answer.error', { message_id: messageId, code: data['kind'] }]);
+      events.push(['answer.error', { message_id: messageId, code: data['code'] }]);
   }
   return events;
 }
@@ -306,7 +307,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       backend.sessions.push(created);
       return HttpResponse.json(created, { status: 201 });
     }),
-    http.get(`${BASE}/session-labels`, () => HttpResponse.json([])),
+    http.get(`${BASE}/session-labels`, () => HttpResponse.json(listing([]))),
     http.get(`${BASE}/sessions/:id/nik-activity`, () =>
       HttpResponse.json({ items: [], total: 0, limit: 200, offset: 0 }),
     ),
@@ -331,7 +332,9 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       backend.sessions = backend.sessions.filter((s) => s.id !== params['id']);
       return new HttpResponse(null, { status: 204 });
     }),
-    http.get(`${BASE}/sessions/:id/attachments`, () => HttpResponse.json(backend.attachments)),
+    http.get(`${BASE}/sessions/:id/attachments`, () =>
+      HttpResponse.json(listing(backend.attachments)),
+    ),
     http.get(`${BASE}/sessions/:id/export/meta`, () =>
       HttpResponse.json({ tlp: null, withheld: false }),
     ),
@@ -433,7 +436,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       return new HttpResponse(null, { status: 204 });
     }),
     http.get(`${BASE}/sessions/:id/members`, ({ params }) =>
-      HttpResponse.json(backend.members[String(params['id'])] ?? []),
+      HttpResponse.json(listing(backend.members[String(params['id'])] ?? [])),
     ),
     http.put(`${BASE}/sessions/:id/members/:user`, async ({ params, request }) => {
       const body = (await record(request)) as { level: SessionMember['level'] };
@@ -468,7 +471,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       return HttpResponse.json({ items, total: items.length, limit: 10, offset: 0 });
     }),
     http.get(`${BASE}/sessions/:id/sources`, ({ params }) =>
-      HttpResponse.json(backend.sources[String(params['id'])] ?? []),
+      HttpResponse.json(listing(backend.sources[String(params['id'])] ?? [])),
     ),
     http.put(`${BASE}/sessions/:id/sources/:doc`, async ({ params, request }) => {
       const body = (await record(request)) as { state: 'pinned' | 'excluded' | 'none' };
@@ -486,7 +489,7 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
       backend.sessionCollections[String(params['id'])] = body.collection_ids;
       return HttpResponse.json(body);
     }),
-    http.get(`${BASE}/messages/:id/context`, ({ params }) => {
+    http.get(`${BASE}/sessions/:sessionId/messages/:id/context`, ({ params }) => {
       const context = backend.contexts[String(params['id'])];
       return context
         ? HttpResponse.json(context)
@@ -505,11 +508,11 @@ export function mockSessionsBackend(initial: Partial<Backend> = {}) {
         { status: 201 },
       );
     }),
-    http.get(`${BASE}/providers`, () => HttpResponse.json(backend.providers)),
+    http.get(`${BASE}/providers`, () => HttpResponse.json(listing(backend.providers))),
     http.get(`${BASE}/providers/:id/models`, ({ params }) =>
-      HttpResponse.json(backend.models[String(params['id'])] ?? []),
+      HttpResponse.json(listing(backend.models[String(params['id'])] ?? [])),
     ),
-    http.get(`${BASE}/collections`, () => HttpResponse.json(backend.collections)),
+    http.get(`${BASE}/collections`, () => HttpResponse.json(listing(backend.collections))),
     http.get(`${BASE}/collections/:id/folders`, ({ params }) =>
       HttpResponse.json({
         collection_id: params['id'],

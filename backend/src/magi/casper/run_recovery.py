@@ -22,9 +22,9 @@ they always are (``orchestrator.turn``, ``orchestrator.tool_runner``).
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from magi.balthasar.registry import ProviderLease, ProviderUnavailable, registry
@@ -35,7 +35,15 @@ from magi.casper.models import ChatSession, Message, MessageStatus, SessionVisib
 from magi.db import get_sessionmaker
 from magi.integrations.models import IntegrationSession
 from magi.orchestrator import attachments, checkpoint, store
-from magi.orchestrator.models import MessageRun, StepStatus
+from magi.orchestrator.models import (
+    CallDecision,
+    CallStatus,
+    MessageRun,
+    SessionToolApproval,
+    StepStatus,
+    ToolCallRecord,
+    ToolKind,
+)
 from magi.orchestrator.pipeline import PastMessage, TurnInput
 from magi.orchestrator.turn import Turn, abort_turn
 
@@ -78,6 +86,51 @@ async def sweep(clock: Clock | None = None) -> int:
     for message_id, claim in claimed:
         await start(message_id, claim, clock)
     return len(claimed)
+
+
+async def park_all(db: AsyncSession, now: datetime) -> int:
+    """After a restore: the processes that wrote these answers are not of this database, and
+    what they did since is not known. Each one is left as interrupted, for who asked to continue
+    it, or as cancelled when it was being stopped: nothing goes on by itself. Only while no
+    process uses the database. Returns how many; the caller commits."""
+    rows = await db.execute(
+        select(Message.id, MessageRun.stop_requested_at.is_not(None))
+        .outerjoin(MessageRun, MessageRun.message_id == Message.id)
+        .where(Message.status == MessageStatus.STREAMING.value)
+        .order_by(Message.id)
+    )
+    found = rows.all()
+    for message_id, stopped in found:
+        if stopped:
+            await store.interrupt(db, message_id, now)
+            await store.finalize_as_is(db, message_id, MessageStatus.CANCELLED, now)
+            await store.close_run(db, [message_id], StepStatus.CANCELLED, now)
+        else:
+            resumable = await store.resumable(db, message_id)
+            await store.park(db, message_id, now, resumable=resumable)
+    return len(found)
+
+
+async def withdraw_approvals(db: AsyncSession) -> tuple[int, int]:
+    """After a restore: a write a person allowed may have been made since. One that did not
+    start is asked again when its answer is continued (``ToolRunner._take_up``), and nothing is
+    allowed for a whole session any more. What a tool marked as safe may do is a setting and
+    stays. Returns how many calls and how many approvals; the caller commits."""
+    calls = await db.execute(
+        # access: internal — takes back what allowed the calls; nothing of them is read
+        update(ToolCallRecord)
+        .where(
+            ToolCallRecord.status == CallStatus.APPROVED.value,
+            ToolCallRecord.kind == ToolKind.WRITE.value,
+            ToolCallRecord.decision != CallDecision.SAFE.value,
+        )
+        .values(decision=None, decided_by=None, decided_at=None, decision_note=None)
+        .returning(ToolCallRecord.id)
+    )
+    sessions = await db.execute(
+        delete(SessionToolApproval).returning(SessionToolApproval.session_id)
+    )
+    return len(calls.all()), len(sessions.all())
 
 
 @dataclass(frozen=True, slots=True)

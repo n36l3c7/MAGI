@@ -151,6 +151,8 @@ SPECS: dict[tuple[str, str], Spec] = {
     ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/stop"): Spec("stop", 409),
     ("POST", "/api/v1/sessions/{session_id}/messages/{message_id}/continue"): Spec("variant", 409),
     ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/steps"): Spec("read", 200),
+    ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/context"): Spec("read", 200),
+    ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/entities"): Spec("read", 200),
     ("GET", "/api/v1/sessions/{session_id}/nik-activity"): Spec("read", 200),
     ("GET", "/api/v1/sessions/{session_id}/messages/{message_id}/steps/{step}/context"): Spec(
         "step_context", 200
@@ -481,20 +483,22 @@ async def test_a_hidden_session_is_indistinguishable_from_a_missing_one(
         )
         assert (real.status_code, code(real)) == (absent.status_code, code(absent)), template
         assert real.status_code == 404, (method, template)
-    r = await client.get(f"{API}/messages/{scene.main.mid}/context")
-    assert r.status_code == 404 and code(r) == "message_not_found"
+    r = await client.get(f"{API}/sessions/{scene.main.sid}/messages/{scene.main.mid}/context")
+    assert r.status_code == 404 and code(r) == "session_not_found"
 
 
 @pytest.mark.parametrize("name", list(ACTORS))
 async def test_the_saved_context_of_an_answer_follows_the_same_levels(
     name: str, scene: Scene
 ) -> None:
-    r = await scene.clients[name].get(f"{API}/messages/{scene.sessions[name].mid}/context")
+    r = await scene.clients[name].get(
+        f"{API}/sessions/{scene.sessions[name].sid}/messages/{scene.sessions[name].mid}/context"
+    )
     level = ACTORS[name].level
     if level == "dead":
         assert r.status_code == 401
     elif level == "none":
-        assert r.status_code == 404 and code(r) == "message_not_found"
+        assert r.status_code == 404 and code(r) == "session_not_found"
     else:
         assert r.status_code == 200, r.text
         # The question was asked by the owner: nobody else gets the verbatim prompt.
@@ -509,9 +513,9 @@ async def test_refused_calls_change_nothing(scene: Scene) -> None:
     async def snapshot() -> Any:
         return (
             (await owner.get(f"{API}/sessions/{sid}")).json(),
-            (await owner.get(f"{API}/sessions/{sid}/members")).json(),
+            (await owner.get(f"{API}/sessions/{sid}/members")).json()["items"],
             (await owner.get(f"{API}/sessions/{sid}/messages")).json(),
-            (await owner.get(f"{API}/sessions/{sid}/sources")).json(),
+            (await owner.get(f"{API}/sessions/{sid}/sources")).json()["items"],
         )
 
     before = await snapshot()
@@ -662,7 +666,7 @@ async def test_a_participant_never_sees_the_owners_personal_documents(
             assert r.status_code == 200, (name, path, r.text)
             for item in forbidden:
                 assert item not in r.text, (name, path, item)
-    sources = (await room.b.get(f"{API}/sessions/{room.sid}/sources")).json()
+    sources = (await room.b.get(f"{API}/sessions/{room.sid}/sources")).json()["items"]
     assert {s["document_id"] for s in sources} <= {room.team}
     # Counts: two turns (the owner's and Alice's) retrieved the team document, and the
     # pinned personal document of the owner is not among the counted ones.
@@ -670,7 +674,7 @@ async def test_a_participant_never_sees_the_owners_personal_documents(
     mine = (await room.b.get(f"{API}/sessions/{room.sid}/messages")).json()
     assert {c["title"] for m in mine["items"] for c in m["citations"]} <= {"Team runbook"}
     answer = await answer_of(db_session, room.sid)
-    ctx = (await room.b.get(f"{API}/messages/{answer}/context")).json()
+    ctx = (await room.b.get(f"{API}/sessions/{room.sid}/messages/{answer}/context")).json()
     # The reduced composition carries no count of what was dropped (the pinned one).
     assert "pinned_personal" not in str(ctx["composition"])
     for item in forbidden:
@@ -703,10 +707,10 @@ async def test_the_context_of_an_answer_is_reduced_for_everybody_but_the_asker(
 ) -> None:
     await ask(room.a, room.sid, TOPIC)
     mid = await answer_of(db_session, room.sid)
-    full = (await room.a.get(f"{API}/messages/{mid}/context")).json()
+    full = (await room.a.get(f"{API}/sessions/{room.sid}/messages/{mid}/context")).json()
     assert full["system_prompt"] and full["user_turn"]
     for viewer in (room.b, room.owner):
-        r = await viewer.get(f"{API}/messages/{mid}/context")
+        r = await viewer.get(f"{API}/sessions/{room.sid}/messages/{mid}/context")
         assert r.status_code == 200, r.text
         view = r.json()
         assert view["system_prompt"] is None and view["user_turn"] is None

@@ -223,8 +223,8 @@ async def test_an_outsider_gets_404_on_every_session_route(
         r = await outsider.request(method, url, json=body)
         assert r.status_code == 404, (method, path, r.status_code, r.text)
         assert "secret question" not in r.text and "TITLECANARY" not in r.text
-    r = await outsider.get(f"{API}/messages/{answer}/context")
-    assert r.status_code == 404 and code(r) == "message_not_found"
+    r = await outsider.get(f"{API}/sessions/{sid}/messages/{answer}/context")
+    assert r.status_code == 404 and code(r) == "session_not_found"
     # Nothing changed.
     assert (await visibility(db_session, sid))[2] == 1
 
@@ -244,7 +244,6 @@ async def test_participants_manage_nothing(make_user: MakeUser, client_for: Clie
         put_member(member, sid, member_user, "write"),
         member.delete(f"{API}/sessions/{sid}/members/{member_user.id}"),
         member.patch(f"{API}/sessions/{sid}", json={"team_access": "none"}),
-        member.patch(f"{API}/sessions/{sid}", json={"visibility": "private"}),
         member.patch(f"{API}/sessions/{sid}", json={"title": "mine now"}),
         member.put(f"{API}/sessions/{sid}/collections", json={"collection_ids": []}),
         member.delete(f"{API}/sessions/{sid}"),
@@ -252,7 +251,7 @@ async def test_participants_manage_nothing(make_user: MakeUser, client_for: Clie
     for attempt in attempts:
         r = await attempt
         assert r.status_code == 403 and code(r) == "not_session_owner", r.text
-    members = (await owner.get(f"{API}/sessions/{sid}/members")).json()
+    members = (await owner.get(f"{API}/sessions/{sid}/members")).json()["items"]
     assert [(m["user_id"], m["level"]) for m in members] == [(str(member_user.id), "write")]
 
 
@@ -374,31 +373,18 @@ async def test_visibility_is_derived_and_every_transition_is_audited(
     assert changes == ["none>write", "write>none"]
 
 
-async def test_legacy_visibility_switch(
+async def test_visibility_is_answered_and_no_longer_taken(
     make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     owner = await client_for(await make_user("owner"))
-    a = await make_user("a")
     sid = await create(owner)
-    r = await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
-    assert (r.json()["visibility"], r.json()["team_access"]) == ("shared", "read")
-    # ``shared`` never lowers a wider team access.
-    await owner.patch(f"{API}/sessions/{sid}", json={"team_access": "write"})
-    r = await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
-    assert r.json()["team_access"] == "write"
-    await put_member(owner, sid, a, "write")
-    # ``private`` removes everything.
-    r = await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
-    assert (r.json()["visibility"], r.json()["team_access"]) == ("private", "none")
+    for sent in ("shared", "private"):
+        r = await owner.patch(f"{API}/sessions/{sid}", json={"visibility": sent})
+        assert r.status_code == 422, r.text
     assert await visibility(db_session, sid) == ("private", "none", 0)
-    removed = await audit_events(db_session, "session.member_removed")
-    assert [e.details["user_id"] for e in removed] == [str(a.id)]
-    # Members only, then ``shared``: the team gets read access too.
-    await put_member(owner, sid, a, "read")
-    r = await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
-    assert r.json()["team_access"] == "read"
-    # Shared at the start and when the member came back; already shared at the end.
-    assert len(await audit_events(db_session, "session.shared")) == 2
+    r = await owner.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
+    assert (r.json()["visibility"], r.json()["team_access"]) == ("shared", "read")
+    assert len(await audit_events(db_session, "session.shared")) == 1
 
 
 async def test_first_share_through_a_member_needs_the_acknowledgement(
@@ -500,9 +486,9 @@ async def test_members_list(make_user: MakeUser, client_for: ClientFor) -> None:
     owner = await client_for(await make_user("owner"))
     a = await make_user("a")
     sid = await create(owner)
-    assert (await owner.get(f"{API}/sessions/{sid}/members")).json() == []
+    assert (await owner.get(f"{API}/sessions/{sid}/members")).json()["items"] == []
     await put_member(owner, sid, a, "write")
-    (member,) = (await owner.get(f"{API}/sessions/{sid}/members")).json()
+    (member,) = (await owner.get(f"{API}/sessions/{sid}/members")).json()["items"]
     assert set(member) == {"user_id", "display_name", "deleted", "level", "added_at"}
     assert (member["user_id"], member["level"]) == (str(a.id), "write")
 

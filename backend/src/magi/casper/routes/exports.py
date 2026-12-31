@@ -40,8 +40,12 @@ CODE_UNSUPPORTED_FORMAT = "unsupported_format"
 Format = Annotated[str, Query(description="Only `markdown` is supported")]
 SessionFormat = Annotated[str, Query(description="`markdown` or `docx`")]
 _SUFFIXES = {"markdown": ".md", "docx": ".docx"}
+_BINARY: dict[str, Any] = {"schema": {"type": "string", "format": "binary"}}
 _FILES: dict[int | str, dict[str, Any]] = {
-    200: {"content": {"text/markdown": {}, docx.MEDIA_TYPE: {}}, "description": "The file"}
+    200: {
+        "content": {"text/markdown": _BINARY, docx.MEDIA_TYPE: _BINARY},
+        "description": "The file",
+    }
 }
 
 
@@ -191,7 +195,7 @@ async def export_session_meta(session_id: uuid.UUID, ctx: Member, db: DbSession)
 @router.get(
     "/documents/{doc_id}/export",
     response_class=Response,
-    responses={200: {"content": {"text/markdown": {}}, "description": "Markdown file"}},
+    responses={200: {"content": {"text/markdown": _BINARY}, "description": "Markdown file"}},
 )
 async def export_document(
     doc_id: uuid.UUID,

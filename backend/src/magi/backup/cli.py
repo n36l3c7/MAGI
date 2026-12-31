@@ -5,8 +5,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from magi.backup import archive, crypto, database, service
+from magi.backup import archive, crypto, database, guard, service
 from magi.backup.errors import BackupError
+from magi.casper import user_deletion
 from magi.config import get_settings
 
 COMMANDS = ("backup", "backup-verify", "restore")
@@ -23,6 +24,12 @@ def register(sub: "argparse._SubParsersAction[Any]") -> None:
     restore.add_argument("source", type=Path, metavar="IN")
     restore.add_argument(
         "--force", action="store_true", help="Replace a non-empty database and original files"
+    )
+    restore.add_argument(
+        "--keep-pending",
+        action="store_true",
+        help="Let answers, approvals, e-mails and recovery links under way go on: only to move an "
+        "instance that was stopped before the backup",
     )
     restore.add_argument("--pg-restore", help="Path of the pg_restore program")
     for parser in (backup, verify, restore):
@@ -63,7 +70,7 @@ def run(args: argparse.Namespace) -> int:
             None if args.passphrase_file is None else crypto.read_passphrase(args.passphrase_file)
         )
         if args.command == "backup":
-            if warning := service.interrupted_restore(get_settings().data_dir.resolve()):
+            if warning := guard.interrupted_restore(get_settings().data_dir.resolve()):
                 print(f"warning: {warning}", file=sys.stderr)
             manifest = service.create(
                 args.out, passphrase=passphrase, force=args.force, pg_dump=args.pg_dump
@@ -76,7 +83,11 @@ def run(args: argparse.Namespace) -> int:
             print(f"Archive is intact: {_summary(manifest)}.")
         else:
             done = service.restore(
-                args.source, passphrase=passphrase, force=args.force, pg_restore=args.pg_restore
+                args.source,
+                passphrase=passphrase,
+                force=args.force,
+                pg_restore=args.pg_restore,
+                keep_pending=args.keep_pending,
             )
             print(f"Restored: {_summary(done.manifest)}.")
             print(
@@ -84,8 +95,26 @@ def run(args: argparse.Namespace) -> int:
                 f"({done.manifest.created_at}). Everybody must sign in again: "
                 f"{done.revoked.get('login_sessions', 0)} session(s) and "
                 f"{done.revoked.get('api_keys', 0)} API key(s) were revoked. "
-                "Check for accounts disabled since that date."
+                "Check for accounts disabled since that date. Sharing, visibility and Nik "
+                "operations are as of then too: check what was unshared, made personal or "
+                "switched off since."
             )
+            if args.keep_pending:
+                print(
+                    "WARNING: answers, approvals, e-mails and recovery links that were under way "
+                    "go on when MAGI starts. What was done after the archive may be done again."
+                )
+            else:
+                print(
+                    f"Closed: {done.closed.get('answers', 0)} answer(s) under way, "
+                    f"{done.closed.get('approved_calls', 0)} approved change(s) not made, "
+                    f"{done.closed.get('session_approvals', 0)} approval(s) for a session, "
+                    f"{done.closed.get('mails', 0)} e-mail(s) not sent, "
+                    f"{done.closed.get('recovery_links', 0)} recovery link(s). "
+                    "Who asked can continue an answer. "
+                    f"{done.closed.get('purges_postponed', 0)} deleted user(s) due to be purged "
+                    f"are kept {user_deletion.KEPT_AFTER_RESTORE.days} more days."
+                )
             if done.leftover is not None:
                 print(
                     f"warning: delete the previous original files in {done.leftover}",

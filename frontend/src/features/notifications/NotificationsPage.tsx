@@ -238,7 +238,7 @@ function Preferences() {
   const mailOff = email.data?.mail_enabled === false;
   const emailChanges = Object.fromEntries(
     Object.entries(emailDraft).filter(
-      ([kind, on]) => email.data?.[kind as NotificationKind]?.email !== on,
+      ([kind, on]) => email.data?.kinds[kind as NotificationKind] !== on,
     ),
   ) as Partial<Record<NotificationKind, boolean>>;
   const emailDirty = Object.keys(emailChanges).length > 0;
@@ -300,7 +300,7 @@ function Preferences() {
             </div>
             {NOTIFICATION_KINDS.map((kind) => {
               const label = t(`notifications.kinds.${kind.replace('.', '_') as KindKey}`);
-              const entry = email.data?.[kind];
+              const mailed = email.data?.kinds[kind];
               return (
                 <div key={kind} className={styles.prefsRow}>
                   <Switch
@@ -314,7 +314,7 @@ function Preferences() {
                     checked={value[kind]}
                     onChange={(event) => setDraft({ ...value, [kind]: event.target.checked })}
                   />
-                  {entry?.email_available ? (
+                  {mailed !== undefined ? (
                     <Switch
                       label={
                         <VisuallyHidden>
@@ -322,7 +322,7 @@ function Preferences() {
                         </VisuallyHidden>
                       }
                       hint={value[kind] ? undefined : t('notifications.email.needsInApp')}
-                      checked={emailDraft[kind] ?? entry.email}
+                      checked={emailDraft[kind] ?? mailed}
                       disabled={noAddress || mailOff || !value[kind]}
                       onChange={(event) =>
                         setEmailDraft({ ...emailDraft, [kind]: event.target.checked })

@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -65,14 +66,16 @@ function install(permissions: string[], providers: Provider[], extra: Partial<Se
   Object.assign(setup, extra);
   mockAuthServer(makeMe({ permissions }));
   server.use(
-    http.get('/api/v1/providers', () => HttpResponse.json(setup.providers)),
+    http.get('/api/v1/providers', () => HttpResponse.json(listing(setup.providers))),
     http.get('/api/v1/usage/prices', () => HttpResponse.json({ items: [], currency: 'EUR' })),
     http.get('/api/v1/usage/budgets', () => HttpResponse.json({ items: [], currency: 'EUR' })),
     http.get('/api/v1/collections', () =>
-      HttpResponse.json([
-        collection('c1', 'Runbook SOC', ['claude']),
-        collection('c2', 'Incidenti', ['claude', 'local']),
-      ]),
+      HttpResponse.json(
+        listing([
+          collection('c1', 'Runbook SOC', ['claude']),
+          collection('c2', 'Incidenti', ['claude', 'local']),
+        ]),
+      ),
     ),
     http.get('/api/v1/providers/:id/models', ({ params, request }) => {
       setup.calls.push({
@@ -86,9 +89,9 @@ function install(permissions: string[], providers: Provider[], extra: Partial<Se
           status: setup.modelsStatus,
         });
       }
-      return HttpResponse.json([
-        { id: 'claude-test-1', display_name: 'Claude Test', context_window: 200000 },
-      ]);
+      return HttpResponse.json(
+        listing([{ id: 'claude-test-1', display_name: 'Claude Test', context_window: 200000 }]),
+      );
     }),
     http.patch('/api/v1/providers/:id', async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;
@@ -300,7 +303,7 @@ describe('Modelli: manager view', () => {
   });
 
   it('shows a refused key as a written message that does not quote it', async () => {
-    setup.patchStatus = { status: 422, code: 'invalid_credentials' };
+    setup.patchStatus = { status: 422, code: 'invalid_provider_credentials' };
     const { user } = renderApp('/models');
     const drawer = await openDrawer(user, 'Claude');
     await user.type(drawer.getByLabelText('New API key'), SECRET_KEY);

@@ -16,7 +16,11 @@ from sqlalchemy.exc import IntegrityError
 from magi.casper import permissions, session_access
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
 from magi.casper.models import SessionLabel, SessionLabelLink, SessionPin
-from magi.casper.schemas import SessionLabelBody, SessionLabelOut
+from magi.casper.schemas import (
+    Listing,
+    SessionLabelBody,
+    SessionLabelOut,
+)
 
 router = APIRouter(tags=["session labels"])
 
@@ -59,13 +63,13 @@ async def _commit(db: DbSession) -> None:
 
 
 @router.get("/session-labels")
-async def list_labels(ctx: Member, db: DbSession) -> list[SessionLabelOut]:
+async def list_labels(ctx: Member, db: DbSession) -> Listing[SessionLabelOut]:
     rows = await db.execute(
         select(SessionLabel)
         .where(SessionLabel.user_id == ctx.user.id)
         .order_by(func.lower(SessionLabel.name), SessionLabel.id)
     )
-    return [SessionLabelOut(id=label.id, name=label.name) for label in rows.scalars()]
+    return Listing.of([SessionLabelOut(id=label.id, name=label.name) for label in rows.scalars()])
 
 
 @router.post("/session-labels", status_code=status.HTTP_201_CREATED)

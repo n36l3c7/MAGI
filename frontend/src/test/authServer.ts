@@ -1,3 +1,4 @@
+import { listing } from './listing';
 import { http, HttpResponse } from 'msw';
 import type { Me, SessionRestriction } from '../api/types';
 import { errorBody, makeMe, makeProvider } from './fixtures';
@@ -122,7 +123,7 @@ export function mockAuthServer(initial: ServerSession = 'anonymous') {
     http.post('/api/v1/auth/password', async ({ request }) => {
       const body = await record(request);
       if (body?.['current_password'] !== api.validPassword) {
-        return HttpResponse.json(errorBody('invalid_current_password'), { status: 400 });
+        return HttpResponse.json(errorBody('invalid_password'), { status: 403 });
       }
       if (body?.['new_password'] === api.validPassword) {
         return HttpResponse.json(errorBody('password_policy'), { status: 400 });
@@ -135,7 +136,7 @@ export function mockAuthServer(initial: ServerSession = 'anonymous') {
     http.post('/api/v1/auth/mfa/enroll', async ({ request }) => {
       const body = await record(request);
       if (body?.['password'] !== api.validPassword) {
-        return HttpResponse.json(errorBody('invalid_password'), { status: 400 });
+        return HttpResponse.json(errorBody('invalid_password'), { status: 403 });
       }
       return HttpResponse.json({
         secret: 'JBSWY3DPEHPK3PXP',
@@ -159,7 +160,7 @@ export function mockAuthServer(initial: ServerSession = 'anonymous') {
       const body = await record(request);
       const factorOk = body?.['code'] === api.totp || body?.['recovery_code'] === api.recoveryCode;
       if (body?.['password'] !== api.validPassword || !factorOk) {
-        return HttpResponse.json(errorBody('invalid_credentials'), { status: 400 });
+        return HttpResponse.json(errorBody('invalid_password'), { status: 403 });
       }
       api.mfaEnabled = false;
       api.session = meFor(null);
@@ -169,15 +170,15 @@ export function mockAuthServer(initial: ServerSession = 'anonymous') {
     http.post('/api/v1/auth/mfa/recovery-codes', async ({ request }) => {
       const body = await record(request);
       if (body?.['password'] !== api.validPassword || body?.['code'] !== api.totp) {
-        return HttpResponse.json(errorBody('invalid_credentials'), { status: 400 });
+        return HttpResponse.json(errorBody('invalid_mfa_code'), { status: 403 });
       }
       return HttpResponse.json({ recovery_codes: ['new1-1111', 'new2-2222'] });
     }),
 
-    http.get('/api/v1/providers', () => HttpResponse.json([makeProvider()])),
+    http.get('/api/v1/providers', () => HttpResponse.json(listing([makeProvider()]))),
 
     // The sections the guards can land on load empty lists: these tests are about the session.
-    http.get('/api/v1/collections', () => HttpResponse.json([])),
+    http.get('/api/v1/collections', () => HttpResponse.json(listing([]))),
     http.get('/api/v1/documents', () =>
       HttpResponse.json({ items: [], total: 0, limit: 25, offset: 0 }),
     ),

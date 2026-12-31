@@ -94,7 +94,7 @@ async def test_archive_keeps_documents_readable_but_out_of_retrieval(
     assert (await boss.get(f"{API}/documents/{did}")).status_code == 200
     listed = (await boss.get(f"{API}/documents", params={"collection_id": old})).json()
     assert [d["id"] for d in listed["items"]] == [did]
-    by_id = {c["id"]: c for c in (await boss.get(f"{API}/collections")).json()}
+    by_id = {c["id"]: c for c in (await boss.get(f"{API}/collections")).json()["items"]}
     assert by_id[old]["archived_at"] is not None and by_id[old]["document_count"] == 1
 
     # Unarchived: back in search at once.
@@ -186,7 +186,7 @@ async def test_last_active_collection_and_deletion_rules(
     assert (await alice.delete(f"{API}/collections/{empty}")).status_code == 403
     assert (await boss.delete(f"{API}/collections/{empty}")).status_code == 204
     assert (await boss.delete(f"{API}/collections/{empty}")).status_code == 404
-    assert empty not in {c["id"] for c in (await boss.get(f"{API}/collections")).json()}
+    assert empty not in {c["id"] for c in (await boss.get(f"{API}/collections")).json()["items"]}
     (deleted,) = await audit_events(db_session, "collection.deleted")
     assert deleted.target_id == empty and deleted.details["allowed_providers"] == ["claude"]
     assert deleted.details["name"] == "Empty" and deleted.at is not None
@@ -294,11 +294,11 @@ async def test_unsharing_hides_the_document_from_others_sessions(
     # Bob's pin no longer has any effect and is invisible; past citations are hidden.
     await ask(bob, sid, "kerberoasting detection again")
     assert "ALICEMARKER" not in sent_turn(fake_provider)
-    assert (await bob.get(f"{API}/sessions/{sid}/sources")).json() == []
+    assert (await bob.get(f"{API}/sessions/{sid}/sources")).json()["items"] == []
     messages = (await bob.get(f"{API}/sessions/{sid}/messages")).json()["items"]
     answer = next(m for m in messages if m["id"] == mid)
     assert answer["citations"] == [] and "[S1]" in answer["content"]  # the text stays
-    ctx = (await bob.get(f"{API}/messages/{mid}/context")).json()
+    ctx = (await bob.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     assert ctx["items"] == []
     r = await bob.get(f"{API}/sessions/{sid}/sources/{did}/versions/1")
     assert r.status_code == 404
@@ -321,7 +321,7 @@ async def test_share_warning_counts_only_the_owners_personal_documents(
     await alice.patch(f"{API}/documents/{did}", json={"visibility": "personal"})
     bob_id = (await db_session.execute(select(User.id).where(User.username == "bob"))).scalar_one()
     assert await personal_source_count(db_session, uuid.UUID(sid), bob_id) == 0
-    r = await bob.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+    r = await bob.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert r.status_code == 200  # nothing of Bob's own is personal: no acknowledgement
 
 
@@ -350,7 +350,8 @@ async def test_soft_delete_leaves_everything_at_once_but_citations_stay(
         found = await viewer.get(f"{API}/entities", params={"type": "ip", "value": "198.51.100.23"})
         assert found.json()["total"] == 0
         counts = {
-            c["id"]: c["document_count"] for c in (await viewer.get(f"{API}/collections")).json()
+            c["id"]: c["document_count"]
+            for c in (await viewer.get(f"{API}/collections")).json()["items"]
         }
         assert counts[general_id] == 0
     await ask(bob, sid, "kerberoasting detection again")
@@ -359,7 +360,7 @@ async def test_soft_delete_leaves_everything_at_once_but_citations_stay(
     # Still readable where Bob's session cited it.
     used = await bob.get(f"{API}/sessions/{sid}/sources/{did}/versions/1")
     assert used.status_code == 200 and used.json()["deleted"] is True
-    sources = (await bob.get(f"{API}/sessions/{sid}/sources")).json()
+    sources = (await bob.get(f"{API}/sessions/{sid}/sources")).json()["items"]
     assert [(s["document_id"], s["deleted"]) for s in sources] == [(did, True)]
 
     # Bob (editor: edit_shared) may restore a shared document; Alice's trash shows it.

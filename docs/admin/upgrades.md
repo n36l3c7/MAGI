@@ -4,6 +4,57 @@ To upgrade, [back up](backup.md) first, `git pull`, then recreate the containers
 [install script](../get-started/install.md#https) again). The `migrate` service applies the
 [migrations](migrations.md) when the stack starts.
 
+## Upgrading from 0.20.0 or later
+
+**0.20.0 is the oldest version an upgrade is supported from.** The tests upgrade a database filled
+by it straight to the current version, without the versions between. Older ones are not covered.
+
+1. [Back up](backup.md), and check the archive with `backup-verify`.
+2. Get the new version and rebuild the containers. Keep `.env`, and above all the same
+   `MAGI_SECRET_KEY`: without it the stored keys and authenticators cannot be read. No variable of
+   0.20.0 was renamed or removed; the new ones have defaults.
+
+   ```sh
+   git pull
+   docker compose up -d --build
+   ```
+
+3. The `migrate` service applies the migrations before the API starts. If it fails the API does not
+   start: `docker compose logs migrate` says why.
+
+Accounts, passwords, MFA, sessions, documents and settings stay, nothing is indexed again, and
+nobody is signed out. An answer being written by a version before 0.28.0 is closed as interrupted.
+What was added since stays off until somebody sets it up (Nik, e-mail, autonomy of a session); the
+model may use the built-in [tools](../guide/tools.md) from the start.
+
+Breaking changes since 0.20.0, up to 0.30.0, all of [0.29.0](../changelog.md#0290-2026-12-30):
+
+- restoring a deleted user takes two people, and no password from who asks: the temporary one is
+  shown to the approver only (see [Deleting a user](governance.md#deleting-a-user));
+- creating or taking over an account that manages users asks for your password or MFA code;
+- the reasoning of a session is a level, `off`, `low`, `medium` or `high`, no more a flag. Sessions
+  that had it on are at `high`. API clients that send `true` or `false` have to change.
+
+[Migrations](migrations.md) tells what each version changes for operators, with the permissions
+that custom roles do not get by themselves.
+
+**Going back** means the old version with the backup made before the upgrade: see
+[Restore](backup.md#restore). `alembic downgrade` is not a way back for an instance in use: it drops
+what the newer tables hold, and is refused where that would lose or disclose something (the cases
+are in [Migrations](migrations.md)).
+
+## Upgrading to 1.0.0
+
+Back up first, then upgrade as usual. Three things to know:
+
+- **API clients** must read the 1.0.0 entries of the [changelog](../changelog.md): several
+  routes changed method, path or answer shape for the last time before the API was frozen. The
+  web application is updated with them.
+- **Nik integration**: open the integration page and refresh the operations once. Operations
+  whose definition was never compared in full go back to review; until the refresh, calls ask
+  for confirmation even where they did not before.
+- **Nik itself** needs no new version: the routes it calls did not change.
+
 ## Answers that survive a restart
 
 An answer being written survives a restart of the API: each step is saved when it ends, with

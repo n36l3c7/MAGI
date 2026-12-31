@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 
 import anyio.to_thread
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +24,10 @@ from magi.casper.deps import AuthContext, DbSession, api_error, require
 from magi.casper.models import ChatSession, Message, MessageStatus, SessionVisibility
 from magi.casper.routes.chat_sessions import incident_tlp, private
 from magi.casper.routes.documents import DocumentOut, Title, document_out
-from magi.casper.schemas import StrictModel
+from magi.casper.schemas import (
+    Listing,
+    StrictModel,
+)
 from magi.casper.session_access import require_owner
 from magi.melchior import access, entities, entity_queries, extraction, service
 from magi.melchior.models import (
@@ -233,13 +236,13 @@ def _personal(visibility: str) -> bool:
 
 
 @router.get("/sessions/{session_id}/sources")
-async def list_sources(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list[SourceOut]:
+async def list_sources(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Listing[SourceOut]:
     await session_access.load(db, ctx, session_id)
     viewer = _viewer(ctx)
     usage = await queries.session_sources(db, session_id, viewer)
     reviews = await queries.review_dates(db, [u.document_id for u in usage], viewer)
     today = ctx.now.date()
-    return [
+    found = [
         SourceOut(
             document_id=u.document_id,
             title=u.title,
@@ -252,6 +255,7 @@ async def list_sources(session_id: uuid.UUID, ctx: Member, db: DbSession) -> lis
         )
         for u in usage
     ]
+    return Listing.of(found)
 
 
 @router.put("/sessions/{session_id}/sources/{document_id}")
@@ -488,20 +492,18 @@ async def get_session_summary(
     return SessionSummaryOut(summary=_summary_out(await summary.readable(db, chat, _viewer(ctx))))
 
 
-@router.get("/messages/{message_id}/context")
+@router.get("/sessions/{session_id}/messages/{message_id}/context")
 async def get_message_context(
-    message_id: uuid.UUID, ctx: Member, db: DbSession
+    session_id: uuid.UUID, message_id: uuid.UUID, ctx: Member, db: DbSession
 ) -> MessageContextOut:
-    not_found = api_error(status.HTTP_404_NOT_FOUND, "message_not_found", "Message not found")
-    session_id = (
-        await db.execute(select(Message.session_id).where(Message.id == message_id))
+    chat = (await session_access.load(db, ctx, session_id)).chat
+    in_session = (
+        await db.execute(
+            select(Message.id).where(Message.id == message_id, Message.session_id == session_id)
+        )
     ).scalar_one_or_none()
-    if session_id is None:
-        raise not_found
-    try:
-        chat = (await session_access.load(db, ctx, session_id)).chat
-    except HTTPException:
-        raise not_found from None
+    if in_session is None:
+        raise api_error(status.HTTP_404_NOT_FOUND, "message_not_found", "Message not found")
     return (await message_context_out(db, ctx, chat, message_id))[0]
 
 
@@ -633,21 +635,17 @@ class AnswerEntitiesOut(BaseModel):
     items: list[AnswerEntityOut]
 
 
-@router.get("/messages/{message_id}/entities")
+@router.get("/sessions/{session_id}/messages/{message_id}/entities")
 async def get_message_entities(
-    message_id: uuid.UUID, ctx: Member, db: DbSession
+    session_id: uuid.UUID, message_id: uuid.UUID, ctx: Member, db: DbSession
 ) -> AnswerEntitiesOut:
     """Entities written in an answer that are also entities of a document it cites and
     the caller may read now. Nothing for a question or an answer withheld from them, and
     nothing about an entity only unreadable documents hold."""
-    not_found = api_error(status.HTTP_404_NOT_FOUND, "message_not_found", "Message not found")
+    found = await session_access.load(db, ctx, session_id)
     message = await db.get(Message, message_id)
-    if message is None:
-        raise not_found
-    try:
-        found = await session_access.load(db, ctx, message.session_id)
-    except HTTPException:
-        raise not_found from None
+    if message is None or message.session_id != session_id:
+        raise api_error(status.HTTP_404_NOT_FOUND, "message_not_found", "Message not found")
     viewer = _viewer(ctx)
     empty = AnswerEntitiesOut(message_id=message_id, items=[])
     if message.role != "assistant" or await queries.withheld_answers(

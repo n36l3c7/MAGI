@@ -512,7 +512,7 @@ async def withdraw_restore(user_id: uuid.UUID, ctx: Manager, db: DbSession) -> R
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.delete("/deletions/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/deletions/{user_id}/purge", status_code=status.HTTP_204_NO_CONTENT)
 async def purge_user(
     user_id: uuid.UUID, body: IdentityConfirmation, ctx: Manager, db: DbSession
 ) -> Response:
@@ -716,7 +716,7 @@ async def deletion_preview(user_id: uuid.UUID, ctx: Deleter, db: DbSession) -> D
     )
 
 
-@router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/{user_id}/delete", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
     user_id: uuid.UUID, body: IdentityConfirmation, ctx: Deleter, db: DbSession
 ) -> Response:

@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -69,6 +70,7 @@ const operation = (overrides: Partial<Operation> = {}): Operation => ({
   force_write: false,
   safe: false,
   safe_outdated: false,
+  definition: 'd-incident',
   ...overrides,
 });
 
@@ -83,6 +85,7 @@ const operations = [
     loosened: ['pattern'],
     nik_permission: ['write'],
     needs_review: true,
+    definition: 'd-note',
   }),
   operation({
     name: 'nik__upload',
@@ -166,6 +169,7 @@ function open({ integration = nik(), permissions = ADMIN }: Options = {}) {
         available: 2,
         needs_review: 1,
         excluded: 3,
+        definition: 'd-all',
       });
     }),
     http.patch(`${BASE}/operations/:name`, async ({ request, params }) => {
@@ -241,7 +245,7 @@ function open({ integration = nik(), permissions = ADMIN }: Options = {}) {
         red: 'local',
       }),
     ),
-    http.get('/api/v1/providers', () => HttpResponse.json([])),
+    http.get('/api/v1/providers', () => HttpResponse.json(listing([]))),
   );
   return { ...renderApp('/status/integrations'), calls };
 }
@@ -356,12 +360,67 @@ describe('Nik operations', () => {
     await user.click(screen.getByRole('button', { name: 'Enable the reads of group “incidents”' }));
     await waitFor(() =>
       expect(sent(calls, 'BULK')).toEqual([
-        { enabled: true, kind: 'read' },
+        { enabled: true, kind: 'read', definition: 'd-all' },
         { enabled: false, tag: 'incidents' },
-        { enabled: true, kind: 'read', tag: 'incidents' },
+        { enabled: true, kind: 'read', tag: 'incidents', definition: 'd-all' },
       ]),
     );
-    expect(sent(calls, 'PATCH nik__get_incident')).toEqual([{ enabled: true }]);
+    expect(sent(calls, 'PATCH nik__get_incident')).toEqual([
+      { enabled: true, definition: 'd-incident' },
+    ]);
+  });
+
+  it('shows the operations again when they changed since, and says so', async () => {
+    const { user, calls } = open();
+    const changed = () => HttpResponse.json(errorBody('operation_changed'), { status: 409 });
+    server.use(
+      http.patch(`${BASE}/operations/:name`, changed),
+      http.post(`${BASE}/operations/bulk`, changed),
+      http.patch('/api/v1/tools/:name', changed),
+    );
+    const text = /Nik changed the operations after they were shown/;
+    const one = await screen.findByRole('switch', { name: 'Enabled: nik__get_incident' });
+    let loaded = sent(calls, 'GET operations').length;
+    for (const act of [
+      () => user.click(one),
+      () => user.click(screen.getByRole('button', { name: 'Enable all reads' })),
+    ]) {
+      await act();
+      await waitFor(() => expect(sent(calls, 'GET operations').length).toBeGreaterThan(loaded));
+      expect((await screen.findAllByText(text)).length).toBeGreaterThan(0);
+      expect(one).not.toBeChecked();
+      loaded = sent(calls, 'GET operations').length;
+    }
+    await user.click(screen.getByRole('switch', { name: 'Safe (no confirmation): nik__add_note' }));
+    const dialog = await screen.findByRole('dialog', { name: /as safe/ });
+    await user.click(within(dialog).getByRole('button', { name: 'Mark as safe' }));
+    expect(await within(dialog).findByText(text)).toBeInTheDocument();
+    await waitFor(() => expect(sent(calls, 'GET operations').length).toBeGreaterThan(loaded));
+  });
+
+  it('switches off and tightens without a definition', async () => {
+    const { user, calls } = open();
+    server.use(
+      http.get(`${BASE}/operations`, () =>
+        HttpResponse.json({
+          ...page([operation({ enabled: true, kind: 'write', declared_kind: 'write' })]),
+          tags: [],
+          enabled: 1,
+          available: 1,
+          needs_review: 0,
+          excluded: 0,
+          definition: 'd-all',
+        }),
+      ),
+    );
+    await user.click(await screen.findByRole('switch', { name: 'Enabled: nik__get_incident' }));
+    await waitFor(() =>
+      expect(sent(calls, 'PATCH nik__get_incident')).toEqual([{ enabled: false }]),
+    );
+    await user.click(screen.getByRole('switch', { name: 'Destructive: nik__get_incident' }));
+    await waitFor(() =>
+      expect(sent(calls, 'TOOL nik__get_incident')).toEqual([{ destructive: true }]),
+    );
   });
 
   it('flags what Nik validates and what has to be looked at again', async () => {
@@ -390,6 +449,7 @@ describe('Nik operations', () => {
           available: 1,
           needs_review: 0,
           excluded: 0,
+          definition: 'd-all',
         }),
       ),
     );
@@ -405,7 +465,9 @@ describe('Nik operations', () => {
     );
     const dialog = await screen.findByRole('dialog', { name: /as safe/ });
     await user.click(within(dialog).getByRole('button', { name: 'Mark as safe' }));
-    await waitFor(() => expect(sent(calls, 'TOOL nik__add_note')).toEqual([{ safe: true }]));
+    await waitFor(() =>
+      expect(sent(calls, 'TOOL nik__add_note')).toEqual([{ safe: true, definition: 'd-note' }]),
+    );
   });
 
   it('shows what a refresh changed', async () => {

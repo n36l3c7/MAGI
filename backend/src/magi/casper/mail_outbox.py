@@ -198,6 +198,18 @@ async def _tidy(db: AsyncSession, now: datetime) -> None:
     await db.commit()
 
 
+async def discard_unsent(db: AsyncSession, now: datetime, reason: str) -> int:
+    """No mail queued so far is sent, one being sent included. Returns how many; the caller
+    commits."""
+    done = await db.execute(
+        update(MailOutbox)
+        .where(MailOutbox.sent_at.is_(None), MailOutbox.failed_at.is_(None))
+        .values(failed_at=now, last_error=reason, body="")
+        .returning(MailOutbox.id)
+    )
+    return len(done.all())
+
+
 async def _claim(db: AsyncSession, now: datetime) -> MailOutbox | None:
     due = (
         select(MailOutbox.id)

@@ -10,6 +10,9 @@ what it can: a limit it has no check for (``pattern``), a schema that contains i
 long is left out of the schema, the description says that Nik validates it, and the operation
 says what was left out (``loosened``). Unavailable, with the reason, is only what MAGI could not
 send: a file, a form, a header of Nik's own.
+
+What is offered is less than what Nik publishes, so whether an operation is still the one that was
+approved is told by ``definition``, a hash of all that Nik says of it (``_Definitions``).
 """
 
 import hashlib
@@ -32,6 +35,9 @@ MAX_OPERATIONS: Final = 1500
 MAX_NAME_CHARS = 64
 # Schemas met while one operation is resolved: a document can be small and unfold into a lot.
 MAX_NODES = 5_000
+# To tell a definition: the parts one operation refers to, and what is read for all operations.
+MAX_PARTS = 2_000
+MAX_DEFINED_CHARS = 4 * MAX_DOCUMENT_BYTES
 
 METHODS = ("get", "head", "post", "put", "patch", "delete")
 _SAFE_METHODS = ("get", "head")
@@ -124,6 +130,12 @@ class Operation:
     loosened: tuple[str, ...] = ()
     # What Nik says its key needs, one of them. Shown to administrators, never used to decide.
     nik_permission: tuple[str, ...] = ()
+    # Of all that Nik publishes of it. None: it cannot be told when it changes (``_Definitions``),
+    # and it is unavailable.
+    definition: str | None = None
+    # Something is not in the fields above: a limit that was left out, a schema or a text that
+    # was cut.
+    cut: bool = False
 
     @property
     def pinned(self) -> bool:
@@ -141,6 +153,8 @@ class Catalogue:
     routes: tuple[tuple[str, str], ...]
     excluded: int = 0
     by_name: Mapping[str, Operation] = field(default_factory=dict)
+    # Of the definitions of all the operations, by name.
+    definition: str = ""
 
     def offers(self, method: str, template: str) -> bool:
         return any(m == method and shape(t) == template for m, t in self.routes)
@@ -259,6 +273,106 @@ def kind_of(method: str, template: str, hint: Mapping[str, Any]) -> tuple[ToolKi
     if hint.get("changes_outside") not in (None, False) or hint.get("kind") not in (None, "read"):
         reads = False
     return (ToolKind.READ if reads and not destructive else ToolKind.WRITE), destructive
+
+
+# --- definitions -----------------------------------------------------------------------
+
+# They say nothing of what a call does.
+_NOT_DEFINING = frozenset({"operationId", "tags", "responses"})
+# What leads to another part. The last two are of JSON Schema and depend on who refers.
+_REFERENCES = ("$ref", "$dynamicRef", "$recursiveRef")
+
+
+class _Definitions:
+    """The hash of each operation as Nik publishes it: method, path, the operation, the parameters
+    of its path, and whatever they refer to, directly or not. Each part is read once and stands
+    for itself by its own hash, so parts that refer to each other end.
+
+    ``Unrepresentable`` when a change could go unseen: there is too much to read, or something it
+    refers to is not in the document."""
+
+    def __init__(self, document: Mapping[str, Any]) -> None:
+        self.document = document
+        self.left = MAX_DEFINED_CHARS
+        self.parts: dict[str, tuple[str, frozenset[str]]] = {}
+
+    def of(
+        self, method: str, template: str, item: Mapping[str, Any], operation: Mapping[str, Any]
+    ) -> str:
+        try:
+            own, wanted = self._read(
+                {
+                    "method": method,
+                    "path": template,
+                    "parameters": item.get("parameters"),
+                    "operation": {k: v for k, v in operation.items() if k not in _NOT_DEFINING},
+                }
+            )
+            found: dict[str, str] = {}
+            waiting = set(wanted)
+            while waiting:
+                reference = waiting.pop()
+                if len(found) >= MAX_PARTS:
+                    raise _TooLarge
+                if reference not in self.parts:
+                    self.parts[reference] = self._read(self._target(reference))
+                found[reference], more = self.parts[reference]
+                waiting |= more - found.keys()
+            return self._read([own, found])[0]
+        except (_TooLarge, RecursionError, TypeError, ValueError):
+            raise Unrepresentable(
+                "a definition that is too large to tell when it changes"
+            ) from None
+
+    def _read(self, value: Any) -> tuple[str, frozenset[str]]:
+        """(hash, references in it)."""
+        if self.left <= 0:
+            raise _TooLarge
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        self.left -= len(text)
+        if self.left <= 0:
+            raise _TooLarge
+        references: set[str] = set()
+        waiting = [value]
+        while waiting:
+            part = waiting.pop()
+            if isinstance(part, Mapping):
+                references.update(r for k in _REFERENCES if isinstance(r := part.get(k), str))
+                references.update(self._mapped(part.get("discriminator")))
+                waiting.extend(part.values())
+            elif isinstance(part, list):
+                waiting.extend(part)
+        return (
+            hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest(),
+            frozenset(references),
+        )
+
+    def _mapped(self, discriminator: Any) -> Iterator[str]:
+        """The schemas a discriminator names: by reference, or by their name alone."""
+        mapping = discriminator.get("mapping") if isinstance(discriminator, Mapping) else None
+        for named in mapping.values() if isinstance(mapping, Mapping) else ():
+            if isinstance(named, str):
+                bare = re.fullmatch(r"[A-Za-z0-9._-]+", named)
+                yield f"#/components/schemas/{named}" if bare else named
+
+    def _target(self, reference: str) -> Any:
+        """What is there. Only a place in this document can be followed."""
+        lost = Unrepresentable("a reference to something that is not in the description")
+        if not reference.startswith("#/"):
+            raise lost
+        found: Any = self.document
+        for part in reference[2:].split("/"):
+            key = part.replace("~1", "/").replace("~0", "~")
+            if isinstance(found, Mapping):
+                key = key if key in found else unquote(key)
+                if key not in found:
+                    raise lost
+                found = found[key]
+            elif isinstance(found, list) and key.isdecimal() and int(key) < len(found):
+                found = found[int(key)]
+            else:
+                raise lost
+        return found
 
 
 # --- schemas ---------------------------------------------------------------------------
@@ -471,6 +585,8 @@ class _Arguments:
     in_path: tuple[str, ...]
     in_query: tuple[tuple[str, str], ...]
     loosened: tuple[str, ...]
+    # Without its descriptions and defaults.
+    cut: bool
 
 
 # How much of a body is described, until it fits: (descriptions and defaults, levels).
@@ -583,7 +699,7 @@ def _arguments(
         )
         if (wrong := _wrong(parameters)) is None:
             loosened = tuple(sorted(resolver.loosened | body_resolver.loosened))
-            return _Arguments(parameters, tuple(path), tuple(query), loosened)
+            return _Arguments(parameters, tuple(path), tuple(query), loosened, not described)
         reason = wrong
     raise Unrepresentable(reason or "a schema that is too large")
 
@@ -618,10 +734,12 @@ def _described(
     template: str,
     hint: Mapping[str, Any],
     loosened: bool,
-) -> tuple[str, str]:
+) -> tuple[str, str, bool]:
+    """(title, description, whether something of them was cut)."""
     summary = operation.get("summary")
     text = operation.get("description")
-    title = clean_text(summary if isinstance(summary, str) else "", one_line=True)[:200]
+    stated = clean_text(summary if isinstance(summary, str) else "", one_line=True)
+    title = stated[:200]
     place = f"{method.upper()} {template}"
     # Last, and never cut.
     end = f"{place}\n{VALIDATED}" if loosened else place
@@ -629,10 +747,11 @@ def _described(
     if hint.get("changes_outside") not in (None, False):
         notes.append("Acts on other systems.")
     whole = "\n".join(n for n in [*notes, end] if n)
+    cut = len(stated) > len(title) or len(whole) > MAX_DESCRIPTION_CHARS
     if len(whole) > MAX_DESCRIPTION_CHARS:
         room = max(0, MAX_DESCRIPTION_CHARS - len(end) - 5)
         whole = f"{whole[:room]}...\n{end}"
-    return title or place[:200], whole[:MAX_DESCRIPTION_CHARS]
+    return title or place[:200], whole[:MAX_DESCRIPTION_CHARS], cut
 
 
 def _permissions(hint: Mapping[str, Any]) -> tuple[str, ...]:
@@ -677,6 +796,7 @@ def build(document: Mapping[str, Any]) -> Catalogue:
     version = clean_text(str(stated), one_line=True)
     found: list[Operation] = []
     excluded = 0
+    definitions = _Definitions(document)
     for method, template, item, operation in entries:
         raw = operation.get("tags")
         tags = tuple(
@@ -704,8 +824,13 @@ def build(document: Mapping[str, Any]) -> Catalogue:
             reason = clean_text(str(exc), one_line=True)[:200]
         except (AttributeError, TypeError, ValueError, RecursionError):
             reason = "a description that is not valid"
+        definition: str | None = None
+        try:
+            definition = definitions.of(method, template, item, operation)
+        except Unrepresentable as exc:
+            arguments, reason = None, reason or str(exc)
         loosened = () if arguments is None else arguments.loosened
-        title, description = _described(operation, method, template, hint, bool(loosened))
+        title, description, cut = _described(operation, method, template, hint, bool(loosened))
         found.append(
             Operation(
                 name=name,
@@ -722,6 +847,8 @@ def build(document: Mapping[str, Any]) -> Catalogue:
                 in_query=() if arguments is None else arguments.in_query,
                 loosened=loosened,
                 nik_permission=_permissions(hint),
+                definition=definition,
+                cut=cut or bool(loosened) or (arguments is not None and arguments.cut),
             )
         )
     names = Counter(o.name for o in found)
@@ -746,6 +873,7 @@ def build(document: Mapping[str, Any]) -> Catalogue:
         routes=tuple((m.upper(), t) for m, t, _, _ in entries),
         excluded=excluded,
         by_name={o.name: o for o in unique},
+        definition=digest({o.name: o.definition for o in unique}),
     )
 
 

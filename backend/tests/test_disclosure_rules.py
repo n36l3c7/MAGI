@@ -61,7 +61,7 @@ async def messages(c: AsyncClient, sid: str) -> list[dict[str, Any]]:
 async def share(c: AsyncClient, sid: str) -> None:
     r = await c.patch(
         f"{API}/sessions/{sid}",
-        json={"visibility": "shared", "acknowledge_personal_sources": True},
+        json={"team_access": "read", "acknowledge_personal_sources": True},
     )
     assert r.status_code == 200, r.text
 
@@ -169,18 +169,18 @@ async def test_saved_prompt_is_withheld_once_a_source_is_unreadable(
     fake_provider.deltas = ["Per [S1]."]
     await ask(alice, sid, "kerberoasting")
     mid = (await messages(alice, sid))[1]["id"]
-    body = (await alice.get(f"{API}/messages/{mid}/context")).json()
+    body = (await alice.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     assert body["prompt_withheld"] is False and "PROMPTCANARY" in body["user_turn"]
 
     await carol.patch(f"{API}/documents/{carols}", json={"visibility": "personal"})
-    body = (await alice.get(f"{API}/messages/{mid}/context")).json()
+    body = (await alice.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     assert body["prompt_withheld"] is True
     assert body["system_prompt"] is None and body["user_turn"] is None
     assert "PROMPTCANARY" not in str(body)
     # Someone else reading the shared session never gets the prompt, and is not told
     # whether one was withheld.
     await share(alice, sid)
-    other = (await bob.get(f"{API}/messages/{mid}/context")).json()
+    other = (await bob.get(f"{API}/sessions/{sid}/messages/{mid}/context")).json()
     assert other["user_turn"] is None and other["prompt_withheld"] is False
 
 
@@ -278,7 +278,7 @@ async def test_private_session_events_are_visible_to_their_actor_only(
     await share(alice, sid)
     await alice.patch(f"{API}/sessions/{sid}", json={"title": "Now public"})
     await pin(alice, sid, did, "none")
-    await alice.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+    await alice.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
     seen = await listed(boss)
     # Sharing, what happened while shared and unsharing are visible; nothing before.
     assert seen == {
@@ -325,7 +325,7 @@ async def test_history_from_an_archived_collection_is_dropped(
     sent = str(fake_provider.requests[-1])
     assert "ARCHIVEDANSWER" not in sent and "ARCHIVEDHISTORY" not in sent
     last = (await messages(boss, sid))[-1]["id"]
-    ctx = (await boss.get(f"{API}/messages/{last}/context")).json()
+    ctx = (await boss.get(f"{API}/sessions/{sid}/messages/{last}/context")).json()
     dropped = ctx["composition"]["dropped"]
     assert dropped["history_archived"] == 1 and dropped["history_at_field"] == 0
 
@@ -382,7 +382,7 @@ async def test_provider_list_change_counts_inheriting_documents(
     assert gone not in str(event.details)
     # A disabled provider keeps its place in the lists.
     await boss.patch(f"{API}/providers/claude", json={"enabled": False})
-    listed = (await boss.get(f"{API}/collections")).json()
+    listed = (await boss.get(f"{API}/collections")).json()["items"]
     assert [c["allowed_providers"] for c in listed if c["id"] == cid] == [["claude"]]
 
 
@@ -483,7 +483,7 @@ async def test_share_warning_count_has_a_stable_key(
     await pin(alice, sid, mine)
     fake_provider.deltas = ["ok [S1]"]
     await ask(alice, sid, "kerberoasting")
-    r = await alice.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+    r = await alice.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert r.status_code == 409
     detail = r.json()["detail"]
     assert detail["code"] == "personal_sources_require_acknowledgement"

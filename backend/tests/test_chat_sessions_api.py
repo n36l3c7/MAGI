@@ -141,14 +141,14 @@ async def test_shared_session_readable_not_writable_by_others(
     peer = await client_for(await make_user("peer"))
     sid = (await create(owner))["id"]
     assert (
-        await owner.patch(f"/api/v1/sessions/{sid}", json={"visibility": "shared"})
+        await owner.patch(f"/api/v1/sessions/{sid}", json={"team_access": "read"})
     ).status_code == 200
     r = await peer.get(f"/api/v1/sessions/{sid}")
     assert r.status_code == 200
     assert r.json()["owned"] is False
     attempts: list[tuple[str, dict[str, Any] | None]] = [
         ("PATCH", {"title": "hijack"}),
-        ("PATCH", {"visibility": "private"}),
+        ("PATCH", {"team_access": "none"}),
         ("PATCH", {"archived": True}),
         ("DELETE", None),
     ]
@@ -166,7 +166,7 @@ async def test_list_scopes(make_user: MakeUser, client_for: ClientFor) -> None:
     peer = await client_for(await make_user("peer"))
     mine_private = (await create(owner, title="a"))["id"]
     mine_shared = (await create(owner, title="b"))["id"]
-    await owner.patch(f"/api/v1/sessions/{mine_shared}", json={"visibility": "shared"})
+    await owner.patch(f"/api/v1/sessions/{mine_shared}", json={"team_access": "read"})
     peer_own = (await create(peer, title="c"))["id"]
 
     async def ids(c: AsyncClient, scope: str) -> set[str]:
@@ -212,9 +212,9 @@ async def test_share_and_unshare_are_audited(
     sid = (await create(c))["id"]
     await c.patch(f"/api/v1/sessions/{sid}", json={"title": "no visibility change"})
     assert await audit_events(db_session, "session.shared") == []
-    await c.patch(f"/api/v1/sessions/{sid}", json={"visibility": "shared"})
-    await c.patch(f"/api/v1/sessions/{sid}", json={"visibility": "shared"})  # no-op
-    await c.patch(f"/api/v1/sessions/{sid}", json={"visibility": "private"})
+    await c.patch(f"/api/v1/sessions/{sid}", json={"team_access": "read"})
+    await c.patch(f"/api/v1/sessions/{sid}", json={"team_access": "read"})  # no-op
+    await c.patch(f"/api/v1/sessions/{sid}", json={"team_access": "none"})
     shared = await audit_events(db_session, "session.shared")
     unshared = await audit_events(db_session, "session.unshared")
     assert len(shared) == len(unshared) == 1
@@ -228,9 +228,9 @@ async def test_unsharing_hides_session_again(make_user: MakeUser, client_for: Cl
     owner = await client_for(await make_user("owner"))
     peer = await client_for(await make_user("peer"))
     sid = (await create(owner))["id"]
-    await owner.patch(f"/api/v1/sessions/{sid}", json={"visibility": "shared"})
+    await owner.patch(f"/api/v1/sessions/{sid}", json={"team_access": "read"})
     assert (await peer.get(f"/api/v1/sessions/{sid}")).status_code == 200
-    await owner.patch(f"/api/v1/sessions/{sid}", json={"visibility": "private"})
+    await owner.patch(f"/api/v1/sessions/{sid}", json={"team_access": "none"})
     assert (await peer.get(f"/api/v1/sessions/{sid}")).status_code == 404
 
 

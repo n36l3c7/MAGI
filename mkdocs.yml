@@ -7,6 +7,7 @@ site_url: https://n36l3c7.github.io/MAGI/
 repo_url: https://github.com/n36l3c7/MAGI
 repo_name: n36l3c7/MAGI
 edit_uri: edit/main/docs/
+copyright: MAGI · PolyForm Shield 1.0.0
 docs_dir: docs
 strict: true
 

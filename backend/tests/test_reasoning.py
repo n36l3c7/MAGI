@@ -61,16 +61,16 @@ async def turn(c: AsyncClient, sid: str) -> dict[str, Any]:
 
 async def test_only_a_model_that_reasons_can_be_asked_to(c: AsyncClient) -> None:
     for model in ("llama3", "unsaid"):
-        r = await create(c, model, reasoning="on")
+        r = await create(c, model, reasoning="high")
         assert (r.status_code, r.json()["detail"]["code"]) == (422, "model_without_reasoning")
         sid = (await create(c, model)).json()["id"]
-        r = await c.patch(f"{API}/sessions/{sid}", json={"reasoning": "on"})
+        r = await c.patch(f"{API}/sessions/{sid}", json={"reasoning": "high"})
         assert (r.status_code, r.json()["detail"]["code"]) == (422, "model_without_reasoning")
 
-    session = (await create(c, "thinker", reasoning="on")).json()
+    session = (await create(c, "thinker", reasoning="high")).json()
     assert session["reasoning"] == "high"
     url = f"{API}/sessions/{session['id']}"
-    r = await c.patch(url, json={"model": "llama3", "reasoning": "on"})
+    r = await c.patch(url, json={"model": "llama3", "reasoning": "high"})
     assert r.status_code == 422
     # A change to a model without it switches it off.
     r = await c.patch(url, json={"model": "llama3"})
@@ -80,7 +80,7 @@ async def test_only_a_model_that_reasons_can_be_asked_to(c: AsyncClient) -> None
 async def test_an_admin_override_decides(c: AsyncClient, fake_provider: FakeProvider) -> None:
     url = f"{API}/providers/local/models/unsaid"
     assert (await c.patch(url, json={"reasoning": True})).status_code == 200
-    sid = (await create(c, "unsaid", reasoning="on")).json()["id"]
+    sid = (await create(c, "unsaid", reasoning="high")).json()["id"]
     await turn(c, sid)
     assert fake_provider.requests[-1].reasoning == "high"
     # Taken back after the session was set: the model is no longer asked.
@@ -94,7 +94,7 @@ async def test_the_level_is_stored_returned_and_asked_for(
 ) -> None:
     sid = (await create(c, "thinker")).json()["id"]
     url = f"{API}/sessions/{sid}"
-    for sent, kept in (("low", "low"), ("medium", "medium"), ("on", "high"), ("off", "off")):
+    for sent, kept in (("low", "low"), ("medium", "medium"), ("off", "off")):
         r = await c.patch(url, json={"reasoning": sent})
         assert (r.status_code, r.json()["reasoning"]) == (200, kept)
         await turn(c, sid)
@@ -108,7 +108,7 @@ async def test_the_level_is_stored_returned_and_asked_for(
 async def test_reasoning_tokens_are_counted_and_priced_as_output(
     c: AsyncClient, fake_provider: FakeProvider, db_session: AsyncSession
 ) -> None:
-    sid = (await create(c, "thinker", reasoning="on")).json()["id"]
+    sid = (await create(c, "thinker", reasoning="high")).json()["id"]
     done = await turn(c, sid)
     assert fake_provider.requests[-1].reasoning == "high"
     usage = done["usage"]

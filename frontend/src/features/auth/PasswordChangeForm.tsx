@@ -53,7 +53,7 @@ export function PasswordChangeForm({ onChanged, reset }: PasswordChangeFormProps
   let currentError = problems.current;
   let nextError = problems.next;
   if (error) {
-    if (isApiError(error) && error.code === ErrorCode.invalidCurrentPassword) {
+    if (isApiError(error) && error.code === ErrorCode.invalidPassword) {
       currentError = t('auth.password.wrongCurrent');
     } else if (isApiError(error) && error.code === ErrorCode.passwordPolicy) {
       nextError = t('auth.password.policy');

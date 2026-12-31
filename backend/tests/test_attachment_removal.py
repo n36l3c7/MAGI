@@ -112,7 +112,7 @@ async def test_a_removed_file_leaves_its_name_and_nothing_else(
         dump = "".join(rows.scalars())
         assert "BODYCANARY" not in dump and digest(b"BODYCANARY <b>") not in dump
         assert digest(b"second file") in dump
-    context = (await ann.get(f"{API}/messages/{first}/context")).json()
+    context = (await ann.get(f"{API}/sessions/{sid}/messages/{first}/context")).json()
     assert "read them" in context["user_turn"]
     assert {a["filename"] for a in context["attachments"]} == {"plan.txt", "note.txt"}
 
@@ -224,8 +224,8 @@ async def test_a_removed_file_and_the_deletion_of_its_author(
     await send_ok(ann, second, "first", [again])
     assert (await ann.delete(path_of(second, again))).status_code == 204
     assert (await ann.delete(f"{API}/sessions/{second}")).status_code == 204
-    r = await boss.request(
-        "DELETE", f"{API}/users/{ann_user.id}", json={"current_password": DEFAULT_PASSWORD}
+    r = await boss.post(
+        f"{API}/users/{ann_user.id}/delete", json={"current_password": DEFAULT_PASSWORD}
     )
     assert r.status_code == 204, r.text
 
@@ -273,7 +273,7 @@ async def test_the_files_that_sharing_shows_are_counted(
     assert (await bob.get(f"{path_of(sid, dropped)}/content")).status_code == 404
 
 
-@pytest.mark.parametrize("how", ["member", "private", "team"])
+@pytest.mark.parametrize("how", ["member", "team"])
 async def test_unsent_files_go_with_the_access_of_their_author(
     ann: AsyncClient,
     ann_user: User,
@@ -292,12 +292,10 @@ async def test_unsent_files_go_with_the_access_of_their_author(
     await attach(bob, sid, b"BOBUNSENT", "NAMECANARY.txt")
     await attach(bob, sid, b"BOBSECOND")
     await attach(ann, sid, b"ANNUNSENT")
-    if how == "member":
-        r = await ann.delete(f"{API}/sessions/{sid}/members/{bob_user.id}")
-    elif how == "private":
-        r = await ann.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
-    else:
+    if how == "team":
         r = await ann.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
+    else:
+        r = await ann.delete(f"{API}/sessions/{sid}/members/{bob_user.id}")
     assert r.status_code in (200, 204), r.text
     assert digest(b"BOBUNSENT") not in originals()
     assert {digest(b"BOBSENT"), digest(b"ANNUNSENT")} <= originals()
@@ -342,7 +340,7 @@ async def test_an_edit_takes_only_files_of_its_author_and_session(
         assert "CANARY" not in r.text
     assert len(fake_provider.requests) == before
     assert len(await listed(ann, sid)) == 2
-    assert len((await ann.get(f"{API}/sessions/{sid}/attachments")).json()) == 1
+    assert len((await ann.get(f"{API}/sessions/{sid}/attachments")).json()["items"]) == 1
 
 
 # --- withheld answers ----------------------------------------------------------------
@@ -364,11 +362,11 @@ async def test_a_withheld_answer_tells_nothing_of_its_files_and_makes_the_export
     await invite(ann, sid, bob_user, "read")
     assert (await listed(bob, sid))[1]["redacted"] is True
 
-    seen = (await bob.get(f"{API}/messages/{first}/context")).json()
+    seen = (await bob.get(f"{API}/sessions/{sid}/messages/{first}/context")).json()
     assert seen["attachments"] == [] and "note.txt" not in json.dumps(seen)
     assert [seen[k] for k in ("provider", "model", "budget_tokens")] == [None] * 3
     assert seen["personal_instructions"] is None
-    own = (await ann.get(f"{API}/messages/{first}/context")).json()
+    own = (await ann.get(f"{API}/sessions/{sid}/messages/{first}/context")).json()
     assert (own["provider"], own["model"]) == ("local", "llama3") and own["budget_tokens"] > 0
     assert own["personal_instructions"] is False
     assert [a["status"] for a in own["attachments"]] == ["sent"]
@@ -391,12 +389,12 @@ async def test_one_answer_exported_alone_has_the_tlp_of_its_history(
     sid = await new_session(ann)
     fake_provider.deltas = ["DERIVEDCANARY [S1]"]
     await send_ok(ann, sid, "kerberoasting detection", [])
-    used = (await ann.get(f"{API}/sessions/{sid}/sources")).json()[0]["document_id"]
+    used = (await ann.get(f"{API}/sessions/{sid}/sources")).json()["items"][0]["document_id"]
     r = await ann.put(f"{API}/sessions/{sid}/sources/{used}", json={"state": "excluded"})
     assert r.status_code < 300, r.text
     second = (await send_ok(ann, sid, "say it shorter", []))["message_id"]
     assert "DERIVEDCANARY" in everything(fake_provider)
-    assert (await ann.get(f"{API}/messages/{second}/context")).json()["items"] == []
+    assert (await ann.get(f"{API}/sessions/{sid}/messages/{second}/context")).json()["items"] == []
     out = await ann.get(f"{API}/sessions/{sid}/messages/{second}/export")
     assert "DERIVEDCANARY" in out.text and "- TLP: RED" in out.text
 
@@ -437,9 +435,11 @@ async def test_the_status_of_files_is_kept_and_reaches_the_others(
     body = {"content": "x", "attachment_ids": [small]}
     await variant(ann, sid, question["id"], "edit", body)
     r = await ann.get(f"{API}/sessions/{sid}/messages/{question['id']}/variants")
-    statuses = [[a["status"] for a in m["attachments"]] for m in r.json() if m["role"] == "user"]
+    statuses = [
+        [a["status"] for a in m["attachments"]] for m in r.json()["items"] if m["role"] == "user"
+    ]
     assert statuses == [["sent", "cut", "unreadable"], ["sent"]]
-    assert (await ann.get(f"{API}/sessions/{sid}/attachments")).json() == []
+    assert (await ann.get(f"{API}/sessions/{sid}/attachments")).json()["items"] == []
 
 
 async def test_a_file_of_a_failed_request_has_a_status_only_if_it_left(
@@ -528,11 +528,11 @@ async def test_the_question_stays_its_authors_and_the_answer_is_the_runners(
         "display_name": "WALT NAMED",
         "deleted": False,
     }
-    old = (await ann.get(f"{API}/sessions/{sid}/messages/{first}/variants")).json()[1]
+    old = (await ann.get(f"{API}/sessions/{sid}/messages/{first}/variants")).json()["items"][1]
     assert old["id"] == first and old["regenerated_by"] is None
 
     # The full record of the request, with his preferences, is his and not hers.
-    context = f"{API}/messages/{second}/context"
+    context = f"{API}/sessions/{sid}/messages/{second}/context"
     assert "WALTPREFERENCE" in (await walt.get(context)).json()["system_prompt"]
     hers = (await ann.get(context)).json()
     assert hers["system_prompt"] is None and "WALTPREFERENCE" not in json.dumps(hers)
@@ -548,7 +548,7 @@ async def test_the_question_stays_its_authors_and_the_answer_is_the_runners(
     # Compared is the same; edited, the question is a new one, of who wrote it.
     body = {"provider": "local", "model": "llama3"}
     third = (await variant(walt, sid, second, "compare", body))["message_id"]
-    turn = (await ann.get(f"{API}/sessions/{sid}/messages/{third}/variants")).json()
+    turn = (await ann.get(f"{API}/sessions/{sid}/messages/{third}/variants")).json()["items"]
     assert turn[-1]["regenerated_by"]["id"] == str(walt_user.id)
     assert turn[-1]["asked_by"]["id"] == str(ann_user.id)
     await variant(walt, sid, question["id"], "edit", {"content": "his own words"})
@@ -610,8 +610,8 @@ async def test_the_deletion_of_a_runner_erases_only_their_preferences(
     before = "".join((await db_session.execute(prompts)).scalars())
     assert "WALTPREFERENCE" in before and "EVEPREFERENCE" in before
     await db_session.commit()
-    r = await boss.request(
-        "DELETE", f"{API}/users/{walt_user.id}", json={"current_password": DEFAULT_PASSWORD}
+    r = await boss.post(
+        f"{API}/users/{walt_user.id}/delete", json={"current_password": DEFAULT_PASSWORD}
     )
     assert r.status_code == 204, r.text
     # His preferences go; hers, of her own answer, stay.
@@ -649,7 +649,7 @@ async def test_the_second_barrier_holds_for_a_comparison(
         json={"provider": "local", "model": "llama3"},
     )
     name, data = parse_sse(r.content)[-1]
-    assert (name, data["kind"]) == ("error", "at_field")
+    assert (name, data["code"]) == ("error", "at_field")
     assert len(fake_provider.requests) == before
     (blocked,) = await audit_events(db_session, "at_field.blocked")
     assert blocked.details["attachment_ids"] == [aid]

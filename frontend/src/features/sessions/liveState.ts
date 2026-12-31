@@ -230,7 +230,7 @@ function applyAnswerEvent(
       const calls = current.steps.find((s) => s.step === step.step)?.calls ?? [];
       return { ...state, live: { ...current, steps: putStep(current.steps, { ...step, calls }) } };
     }
-    case 'answer.limit': {
+    case 'answer.limit_reached': {
       const limit = str(data['limit']) as RunLimit | null;
       return { ...state, live: { ...current, limit } };
     }

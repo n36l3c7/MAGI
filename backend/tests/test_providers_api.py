@@ -93,7 +93,7 @@ async def test_reader_sees_state_but_no_configuration(
     c = await client_for(reader)
     r = await c.get(URL)
     assert r.status_code == 200
-    providers = by_id(r.json())
+    providers = by_id(r.json()["items"])
     assert set(providers) == {"claude", "local", "openai", "gemini"}
     for p in providers.values():
         assert set(p) == {
@@ -107,7 +107,7 @@ async def test_reader_sees_state_but_no_configuration(
     assert providers["local"]["health"]["status"] == "ok"
     assert providers["claude"]["configured"] is True
     assert providers["claude"]["key_source"] == "database"
-    assert_no_secrets(r.json(), SECRET, "ollama.internal")
+    assert_no_secrets(r.json()["items"], SECRET, "ollama.internal")
 
 
 async def test_manager_sees_base_url(
@@ -115,7 +115,7 @@ async def test_manager_sees_base_url(
 ) -> None:
     c = await client_for(admin)
     await c.patch(f"{URL}/local", json={"base_url": "http://ollama.internal:11434"})
-    local = by_id((await c.get(URL)).json())["local"]
+    local = by_id((await c.get(URL)).json()["items"])["local"]
     assert local["base_url"] == "http://ollama.internal:11434"
     assert local["configured"] is True
 
@@ -124,7 +124,7 @@ async def test_unconfigured_and_disabled_providers_are_not_probed(
     admin: User, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     c = await client_for(admin)
-    providers = by_id((await c.get(URL)).json())
+    providers = by_id((await c.get(URL)).json()["items"])
     assert providers["claude"]["enabled"] is True
     assert providers["claude"]["configured"] is False
     kinds = {
@@ -141,7 +141,7 @@ async def test_unconfigured_and_disabled_providers_are_not_probed(
     unknown = {"status": "unknown", "detail": "Not configured", "checked_at": None}
     assert providers["claude"]["health"] == unknown
     await c.patch(f"{URL}/claude", json={"enabled": False})
-    health = by_id((await c.get(URL)).json())["claude"]["health"]
+    health = by_id((await c.get(URL)).json()["items"])["claude"]["health"]
     assert health == {"status": "unknown", "detail": "Disabled", "checked_at": None}
 
 
@@ -162,7 +162,7 @@ async def test_listing_never_probes_a_provider(
     after_patch = calls
     assert after_patch == 1
     for _ in range(3):
-        local = by_id((await c.get(URL)).json())["local"]
+        local = by_id((await c.get(URL)).json()["items"])["local"]
         assert local["health"]["status"] == "ok" and local["health"]["checked_at"] is not None
     assert calls == after_patch
     await c.post(f"{URL}/local/test")  # an explicit test always probes
@@ -176,7 +176,7 @@ async def test_health_not_checked_yet(
         text("UPDATE providers SET base_url = 'http://x:1', health_status = NULL WHERE id='local'")
     )
     await db_session.commit()
-    local = by_id((await (await client_for(admin)).get(URL)).json())["local"]
+    local = by_id((await (await client_for(admin)).get(URL)).json()["items"])["local"]
     assert local["health"] == {"status": "unknown", "detail": "Not checked yet", "checked_at": None}
 
 
@@ -194,7 +194,7 @@ async def test_models_listing(
     c = await client_for(reader)
     r = await c.get(f"{URL}/local/models")
     assert r.status_code == 200
-    assert r.json() == [
+    assert r.json()["items"] == [
         {
             "id": "m1",
             "display_name": "Model 1",
@@ -261,7 +261,7 @@ async def test_set_and_clear_the_key(
 ) -> None:
     c = await client_for(admin)
     async with registry.override_kind("claude", fake_provider.factory, requires_key=True):
-        assert by_id((await c.get(URL)).json())["claude"]["configured"] is False
+        assert by_id((await c.get(URL)).json()["items"])["claude"]["configured"] is False
 
         r = await c.patch(f"{URL}/claude", json={"api_key": SECRET})
         assert r.status_code == 200
@@ -289,7 +289,7 @@ async def test_environment_key_is_a_fallback_the_database_overrides(
 ) -> None:
     c = await client_for(admin)
     async with registry.override_kind("claude", fake_provider.factory, requires_key=True):
-        claude_state = by_id((await c.get(URL)).json())["claude"]
+        claude_state = by_id((await c.get(URL)).json()["items"])["claude"]
         assert claude_state["configured"] is True
         assert claude_state["key_source"] == "environment"
         assert_no_secrets(claude_state, "FROM-ENV")
@@ -480,7 +480,7 @@ async def test_chat_through_the_claude_adapter_with_a_key_set_by_the_api(
         assert r.status_code == 422  # no key yet
         assert (await c.patch(f"{URL}/claude", json={"api_key": SECRET})).status_code == 200
         models = await c.get(f"{URL}/claude/models")
-        assert models.json() == [
+        assert models.json()["items"] == [
             {
                 "id": "claude-x",
                 "display_name": "Claude X",
@@ -533,7 +533,7 @@ async def test_provider_failure_surfaces_as_a_safe_error_event(
         r = await c.post(f"/api/v1/sessions/{sid}/messages", json={"content": "Hello"})
     events = parse_sse(r.content)
     assert events[-1][0] == "error"
-    assert events[-1][1]["kind"] == "auth"
+    assert events[-1][1]["code"] == "auth"
     assert "internal-detail" not in r.text
 
 
@@ -581,7 +581,7 @@ async def test_stored_base_url_without_its_own_key_never_gets_the_environment_ke
         "claude", claude.factory(mock_transport(handle)), requires_key=True
     ):
         c = await client_for(admin)
-        state = by_id((await c.get(URL)).json())["claude"]
+        state = by_id((await c.get(URL)).json()["items"])["claude"]
         assert state["configured"] is False and state["key_source"] is None
         assert (await c.get(f"{URL}/claude/models")).status_code == 409
     assert seen == []
@@ -641,11 +641,11 @@ async def test_credentials_in_a_base_url_are_never_returned(
     get_settings.cache_clear()
     try:
         r = await (await client_for(admin)).get(URL)
-        assert by_id(r.json())["local"]["base_url"] == "http://ollama.env:11434"
-        assert_no_secrets(r.json(), "s3cret-pass", "svc-user")
+        assert by_id(r.json()["items"])["local"]["base_url"] == "http://ollama.env:11434"
+        assert_no_secrets(r.json()["items"], "s3cret-pass", "svc-user")
         r = await (await client_for(reader)).get(URL)
-        assert by_id(r.json())["local"]["base_url"] is None
-        assert_no_secrets(r.json(), "s3cret-pass", "svc-user", "ollama.env")
+        assert by_id(r.json()["items"])["local"]["base_url"] is None
+        assert_no_secrets(r.json()["items"], "s3cret-pass", "svc-user", "ollama.env")
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
@@ -698,10 +698,10 @@ async def test_key_unreadable_is_reported_to_managers_only(
         text("UPDATE providers SET api_key_encrypted = :v WHERE id = 'claude'"), {"v": foreign}
     )
     await db_session.commit()
-    managers_view = by_id((await (await client_for(admin)).get(URL)).json())
+    managers_view = by_id((await (await client_for(admin)).get(URL)).json()["items"])
     assert managers_view["claude"]["key_unreadable"] is True
     assert managers_view["claude"]["configured"] is False
     assert managers_view["local"]["key_unreadable"] is False
-    readers_view = by_id((await (await client_for(reader)).get(URL)).json())
+    readers_view = by_id((await (await client_for(reader)).get(URL)).json()["items"])
     assert readers_view["claude"]["key_unreadable"] is None
     assert_no_secrets(managers_view, foreign)

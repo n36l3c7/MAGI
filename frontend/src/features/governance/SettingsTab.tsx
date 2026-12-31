@@ -378,7 +378,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
       return;
     }
     const store = async (identity?: IdentityConfirmation) => {
-      const saved = await instanceSettingsApi.put(body, identity);
+      const saved = await instanceSettingsApi.update(body, identity);
       client.setQueryData(queryKeys.instanceSettings, saved);
       dropDraft(changed.map((s) => s.key));
       toast.show(t('governance.settings.saved'));
@@ -392,7 +392,7 @@ function SettingsForm({ data }: { data: InstanceSettings }) {
       await store();
     } catch (error) {
       const fields = isApiError(error) ? (error.fields ?? {}) : {};
-      const flagged = changed.filter((s) => s.key in fields);
+      const flagged = changed.filter((s) => `settings.${s.key}` in fields);
       if (flagged.length > 0) {
         setErrors((current) => ({
           ...current,
