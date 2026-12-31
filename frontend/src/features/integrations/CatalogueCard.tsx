@@ -10,6 +10,7 @@ import {
   type OperationParams,
   type RefreshResult,
 } from '../../api/integrations';
+import { isApiError } from '../../api/errors';
 import { queryKeys } from '../../api/keys';
 import {
   Badge,
@@ -47,6 +48,16 @@ interface Filters {
 }
 const NO_FILTERS: Filters = { tag: '', kind: '', enabled: '', available: '', review: '' };
 
+/** What was shown is no longer what is there: show it again, and still say why nothing was done. */
+async function reloadIfChanged(action: () => Promise<void>, reload: () => Promise<unknown>) {
+  try {
+    await action();
+  } catch (error) {
+    if (isApiError(error) && error.code === 'operation_changed') await reload();
+    throw error;
+  }
+}
+
 /** The operations of Nik as tools: filtered and paginated by the server, grouped by tag. */
 export function CatalogueCard({ nik }: { nik: NikIntegration }) {
   const client = useQueryClient();
@@ -79,18 +90,22 @@ export function CatalogueCard({ nik }: { nik: NikIntegration }) {
       client.invalidateQueries({ queryKey: queryKeys.nikOperations }),
       client.invalidateQueries({ queryKey: queryKeys.tools }),
     ]);
-  const bulk = useSubmit(async (body: Parameters<typeof nikApi.bulk>[0]) => {
-    const done = await nikApi.bulk(body);
-    toast.show(
-      done.needs_review
-        ? t('integrations.catalogue.leftForReview', {
-            changed: done.changed,
-            review: done.needs_review,
-          })
-        : t('integrations.catalogue.changedCount', { changed: done.changed }),
-    );
-    await changed();
-  });
+  const bulk = useSubmit((body: BulkBody) =>
+    reloadIfChanged(async () => {
+      const done = await nikApi.bulk(
+        body.enabled ? { ...body, definition: list.data?.definition ?? null } : body,
+      );
+      toast.show(
+        done.needs_review
+          ? t('integrations.catalogue.leftForReview', {
+              changed: done.changed,
+              review: done.needs_review,
+            })
+          : t('integrations.catalogue.changedCount', { changed: done.changed }),
+      );
+      await changed();
+    }, changed),
+  );
   const refresh = useSubmit(async () => {
     setResult(null);
     try {
@@ -146,7 +161,7 @@ export function CatalogueCard({ nik }: { nik: NikIntegration }) {
             {t('integrations.catalogue.refresh')}
           </Button>
           <Button
-            disabled={!state}
+            disabled={!state || !data}
             loading={bulk.pending}
             onClick={() => void bulk.run({ enabled: true, kind: 'read' })}
           >
@@ -309,7 +324,7 @@ function Renames({ renamed }: { renamed: RefreshResult['renamed'] }) {
 }
 
 type TagCount = OperationList['tags'][number];
-type BulkBody = Parameters<typeof nikApi.bulk>[0];
+type BulkBody = Omit<Parameters<typeof nikApi.bulk>[0], 'definition'>;
 
 function Groups({
   data,
@@ -330,10 +345,14 @@ function Groups({
   const copy = useCopy();
   const rowMenu = useContextMenu<Operation>();
   const groupMenu = useContextMenu<TagCount>();
-  const toggle = useSubmit(async (name: string, enabled: boolean) => {
-    await nikApi.setOperation(name, enabled);
-    await onChanged();
-  });
+  const toggle = useSubmit((o: Operation, enabled: boolean) =>
+    reloadIfChanged(async () => {
+      await (enabled
+        ? nikApi.enableOperation(o.name, o.definition)
+        : nikApi.disableOperation(o.name));
+      await onChanged();
+    }, onChanged),
+  );
   const failure = toggle.error ?? marks.update.error;
 
   const groups = new Map<string, Operation[]>();
@@ -396,7 +415,7 @@ function Groups({
             label={<span className="sr-only">{t('tools.admin.enabledFor', { name: o.name })}</span>}
             checked={o.enabled}
             disabled={!o.available}
-            onChange={(event) => void toggle.run(o.name, event.target.checked)}
+            onChange={(event) => void toggle.run(o, event.target.checked)}
           />
           {o.needs_review ? <Badge>{t('integrations.catalogue.toReview')}</Badge> : null}
         </>
@@ -424,7 +443,7 @@ function Groups({
       id: 'enabled',
       label: t(operation.enabled ? 'tools.admin.disable' : 'tools.admin.enable'),
       disabled: !operation.available,
-      onSelect: () => void toggle.run(operation.name, !operation.enabled),
+      onSelect: () => void toggle.run(operation, !operation.enabled),
     },
     ...(operation.available ? marks.menuItems(operation) : []),
     {

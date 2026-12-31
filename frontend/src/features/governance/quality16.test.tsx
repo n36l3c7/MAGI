@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -41,7 +42,7 @@ describe('usage by purpose', () => {
         });
       }),
       http.get('/api/v1/usage/budgets', () => HttpResponse.json({ items: [], currency: 'EUR' })),
-      http.get('/api/v1/providers', () => HttpResponse.json([])),
+      http.get('/api/v1/providers', () => HttpResponse.json(listing([]))),
     );
     const { user } = renderApp('/status/usage');
     await user.click(await screen.findByRole('button', { name: 'Purpose' }));
@@ -64,13 +65,17 @@ describe('judge settings', () => {
     mockAuthServer(makeMe({ permissions: ['sessions.use', 'settings.manage'] }));
     server.use(
       http.get('/api/v1/settings', () => HttpResponse.json({ editable, readonly: [] })),
-      http.put('/api/v1/settings', async ({ request }) => {
+      http.patch('/api/v1/settings', async ({ request }) => {
         puts.push(await request.json());
         return HttpResponse.json({ editable, readonly: [] });
       }),
-      http.get('/api/v1/providers', () => HttpResponse.json([makeProvider({ id: 'claude' })])),
+      http.get('/api/v1/providers', () =>
+        HttpResponse.json(listing([makeProvider({ id: 'claude' })])),
+      ),
       http.get('/api/v1/providers/:id/models', () =>
-        HttpResponse.json([{ id: 'claude-test', display_name: 'Claude Test', context_window: 1 }]),
+        HttpResponse.json(
+          listing([{ id: 'claude-test', display_name: 'Claude Test', context_window: 1 }]),
+        ),
       ),
     );
     const { user } = renderApp('/status/settings');
@@ -89,7 +94,9 @@ describe('judge settings', () => {
     await chooseOption(user, model, 'claude-test');
     await user.click(save);
     await waitFor(() =>
-      expect(puts).toEqual([{ eval_judge_provider: 'claude', eval_judge_model: 'claude-test' }]),
+      expect(puts).toEqual([
+        { settings: { eval_judge_provider: 'claude', eval_judge_model: 'claude-test' } },
+      ]),
     );
   });
 });

@@ -1,3 +1,4 @@
+import { listing } from '../listing';
 import { http, HttpResponse } from 'msw';
 import { vi } from 'vitest';
 import type { Attachment, Message } from '../../api/types';
@@ -154,11 +155,11 @@ export function mockTurnEndpoints(backend: Backend, options: TurnOptions = {}) {
     ),
     http.post(`${BASE}/sessions/:id/messages/:message/activate`, async ({ request }) => {
       await record(request);
-      return HttpResponse.json(variants);
+      return HttpResponse.json(listing(variants));
     }),
     http.get(`${BASE}/sessions/:id/messages/:message/variants`, async ({ request }) => {
       await record(request);
-      return HttpResponse.json(variants);
+      return HttpResponse.json(listing(variants));
     }),
     http.delete(`${BASE}/sessions/:id/attachments/:attachment`, async ({ request, params }) => {
       await record(request);

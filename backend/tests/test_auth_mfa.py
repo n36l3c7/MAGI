@@ -340,12 +340,12 @@ async def test_disable_mfa_rules(
     r = await api_client.post(
         url, headers=headers, json={"password": "wrong password!!", "code": code_for(secret, clock)}
     )
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "invalid_credentials"
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "invalid_password"
     wrong = "000000" if code_for(secret, clock) != "000000" else "111111"
     r = await api_client.post(
         url, headers=headers, json={"password": DEFAULT_PASSWORD, "code": wrong}
     )
-    assert r.status_code == 400
+    assert r.status_code == 403
 
     # Forbidden while policy requires MFA.
     setting = InstanceSetting(key=auth_service.SETTING_MFA_REQUIRED_FOR_ALL, value=True)
@@ -389,6 +389,39 @@ async def test_disable_with_recovery_code(
     assert r.status_code == 200
 
 
+@pytest.mark.parametrize("route", ["disable", "recovery-codes"])
+async def test_wrong_codes_given_as_proof_lock_the_account(
+    route: str,
+    api_client: AsyncClient,
+    make_user: MakeUser,
+    clock: FakeClock,
+    db_session: AsyncSession,
+) -> None:
+    user = await make_user("alice")
+    headers = await auth_headers_for(api_client, "alice")
+    secret, _ = await enroll_and_confirm(api_client, headers, clock)
+    url = f"/api/v1/auth/mfa/{route}"
+    clock.advance(timedelta(seconds=30))
+    wrong = "000000" if code_for(secret, clock) != "000000" else "111111"
+    body = {"password": DEFAULT_PASSWORD, "code": wrong}
+    for _ in range(auth_service.LOCKOUT_THRESHOLD):
+        r = await api_client.post(url, headers=headers, json=body)
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "invalid_mfa_code"
+    await db_session.refresh(user)
+    assert user.locked_until is not None and user.totp_enabled_at is not None
+    # The session is gone, and the right code opens nothing: not even a new login.
+    r = await api_client.post(
+        url, headers=headers, json={"password": DEFAULT_PASSWORD, "code": code_for(secret, clock)}
+    )
+    assert r.status_code == 401
+    r = await api_client.post(
+        "/api/v1/auth/login", json={"username": "alice", "password": DEFAULT_PASSWORD}
+    )
+    assert r.status_code == 401
+    actions = [e.action for e in await all_audit(db_session)]
+    assert actions.count("login.locked") == 1
+
+
 async def test_regenerate_recovery_codes(
     api_client: AsyncClient, make_user: MakeUser, clock: FakeClock
 ) -> None:
@@ -401,7 +434,7 @@ async def test_regenerate_recovery_codes(
     r = await api_client.post(
         url, headers=headers, json={"password": "wrong password!!", "code": code_for(secret, clock)}
     )
-    assert r.status_code == 400
+    assert r.status_code == 403
     r = await api_client.post(
         url, headers=headers, json={"password": DEFAULT_PASSWORD, "code": code_for(secret, clock)}
     )

@@ -24,7 +24,10 @@ from magi.config import get_settings
 from magi.melchior import storage
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 from tests.live_helpers import API
 from tests.test_documents_visibility import probe
 from tests.test_live_channel import answer_id, ask, invite, new_session
@@ -40,7 +43,7 @@ DAYS = timedelta(days=30)
 
 
 async def purge(c: AsyncClient, user: User, body: Any = PASSWORD) -> Any:
-    return await c.request("DELETE", f"{DELETIONS}/{user.id}", json=body)
+    return await c.post(f"{DELETIONS}/{user.id}/purge", json=body)
 
 
 async def restore(c: AsyncClient, user: User, **body: Any) -> Any:
@@ -132,7 +135,9 @@ async def test_what_is_kept_shows_nowhere_to_nobody(
             r = await c.get(f"{API}/sessions/{made['session']}{path}")
             assert r.status_code == 404, path
         assert (await c.delete(f"{API}/sessions/{made['session']}")).status_code == 404
-        assert (await c.get(f"{API}/messages/{mid}/context")).status_code == 404
+        assert (
+            await c.get(f"{API}/sessions/{made['session']}/messages/{mid}/context")
+        ).status_code == 404
         assert SECRET not in repr(await search(c, SECRET))
         assert not [i for i in await search(c, IP) if i["document_id"] != shared]
         for path, params in (
@@ -150,14 +155,17 @@ async def test_what_is_kept_shows_nowhere_to_nobody(
             assert SECRET not in found.text and made["document"] not in found.text, path
             assert withdrawn not in found.text, path
         if c is bob:
-            for path in (f"messages/{built}/context", f"sessions/{theirs}/sources"):
+            for path in (
+                f"sessions/{theirs}/messages/{built}/context",
+                f"sessions/{theirs}/sources",
+            ):
                 found = await c.get(f"{API}/{path}")
                 assert found.status_code == 200 and SECRET not in found.text, path
                 assert withdrawn not in found.text, path
         tree = (await c.get(f"{API}/collections/{general_id}/folders")).json()
         assert tree["root_document_count"] == total
         (general,) = [
-            x for x in (await c.get(f"{API}/collections")).json() if x["id"] == general_id
+            x for x in (await c.get(f"{API}/collections")).json()["items"] if x["id"] == general_id
         ]
         assert general["document_count"] == total
     for path in ("sessions/ownerless", "share-requests", "audit", "users", "usage", "feedback"):
@@ -241,7 +249,7 @@ async def test_who_manages_users_sees_what_is_kept_and_never_what_it_says(
         assert (r.status_code, code(r)) == (404, "user_deletion_not_found")
         r = await boss.post(f"{DELETIONS}/{user_id}/restore", json=PASSWORD)
         assert (r.status_code, code(r)) == (404, "user_deletion_not_found")
-        r = await boss.request("DELETE", f"{DELETIONS}/{user_id}", json=PASSWORD)
+        r = await boss.post(f"{DELETIONS}/{user_id}/purge", json=PASSWORD)
         assert (r.status_code, code(r)) == (404, "user_deletion_not_found")
     assert await one(db_session, "SELECT is_active FROM users WHERE id = :u", u=bob_user.id)
 
@@ -580,7 +588,7 @@ async def test_a_request_to_share_ends_with_the_account(
     boss = await client_for(await make_user("boss", role="admin"))
     ann_user = await make_user("ann", role="editor")
     ann = await client_for(ann_user)
-    r = await boss.put(f"{API}/settings", json={"sharing_review_required": True})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
     assert r.status_code == 200, r.text
     did = await make_doc(ann, general_id, f"{SECRET} text", title=f"{SECRET} doc")
     r = await ann.post(f"{API}/documents/{did}/share-requests", json={"note": SECRET})

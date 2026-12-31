@@ -16,7 +16,10 @@ from magi.orchestrator.context import summary_cost
 from magi.orchestrator.history import Pair
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import set_locality
+from tests.helpers import (
+    set_locality,
+    settings_patch,
+)
 from tests.live_helpers import live, wait_for
 from tests.test_api_keys import new_key
 from tests.test_disclosure_rules import messages, pin, share
@@ -64,7 +67,7 @@ def model(fake_provider: FakeProvider) -> Model:
 @pytest.fixture
 async def boss(make_user: MakeUser, client_for: ClientFor, fake_embedder: Any) -> AsyncClient:
     c = await client_for(await make_user("boss", role="admin"))
-    r = await c.put(f"{API}/settings", json={"chat_history_token_budget": 700})
+    r = await c.patch(f"{API}/settings", json=settings_patch({"chat_history_token_budget": 700}))
     assert r.status_code == 200, r.text
     return c
 
@@ -91,8 +94,8 @@ async def current(c: AsyncClient, sid: str) -> dict[str, Any] | None:
     return None if found is None else dict(found)
 
 
-async def context_of(c: AsyncClient, message_id: str) -> dict[str, Any]:
-    r = await c.get(f"{API}/messages/{message_id}/context")
+async def context_of(c: AsyncClient, sid: str, message_id: str) -> dict[str, Any]:
+    r = await c.get(f"{API}/sessions/{sid}/messages/{message_id}/context")
     assert r.status_code == 200, r.text
     return dict(r.json())
 
@@ -136,7 +139,7 @@ async def test_older_turns_are_replaced_by_a_stored_summary(
     assert any("QUESTION3" in m.content for m in final.messages[:-1])  # the newest stay
 
     answers = [m for m in await messages(alice, sid) if m["role"] == "assistant"]
-    ctx = await context_of(alice, answers[3]["id"])
+    ctx = await context_of(alice, sid, answers[3]["id"])
     parts = ctx["composition"]
     assert parts["summary"] == summary_cost(SUMMARY) and parts["history_pairs"] == 1
     assert parts["dropped"]["history_budget"] == 0
@@ -151,7 +154,7 @@ async def test_older_turns_are_replaced_by_a_stored_summary(
     assert shown["sources"] == [{"document_id": doc, "version": 1, "title": "Kerb"}]
     assert (shown["provider"], shown["model"]) == ("local", "llama3")
     assert await current(alice, sid) == shown
-    assert (await context_of(alice, answers[0]["id"]))["summary"] is None
+    assert (await context_of(alice, sid, answers[0]["id"]))["summary"] is None
 
     # Counted, with its purpose; never saved as a document.
     purposes = (
@@ -200,7 +203,7 @@ async def test_without_a_summary_older_turns_are_dropped_as_before(
     assert model.summaries and await current(alice, sid) is None
     assert "conversation_summary" not in model.last_turn
     answers = [m for m in await messages(alice, sid) if m["role"] == "assistant"]
-    parts = (await context_of(alice, answers[-1]["id"]))["composition"]
+    parts = (await context_of(alice, sid, answers[-1]["id"]))["composition"]
     assert parts["summary"] == 0 and parts["dropped"]["history_budget"] > 0
 
 
@@ -250,7 +253,7 @@ async def test_an_exhausted_budget_writes_no_summary(
     assert checks == 2 and model.summaries == [] and await current(alice, sid) is None
     answers = [m for m in await messages(alice, sid) if m["role"] == "assistant"]
     assert [m["status"] for m in answers] == ["complete"] * 4
-    parts = (await context_of(alice, answers[-1]["id"]))["composition"]
+    parts = (await context_of(alice, sid, answers[-1]["id"]))["composition"]
     assert parts["summary"] == 0 and parts["dropped"]["history_budget"] > 0
 
 
@@ -261,19 +264,21 @@ async def test_switched_off_nothing_is_written_or_sent(
     sid = await new_session(alice)
     await talk(alice, sid, 4)
     assert len(model.summaries) == 1
-    r = await boss.put(f"{API}/settings", json={"history_summary_enabled": False})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"history_summary_enabled": False}))
     assert r.status_code == 200, r.text
     before = len(model.fake.requests)
     await talk(alice, sid, 2, start=5)
     assert len(model.summaries) == 1
     assert "SUMMARYTEXT" not in str(model.fake.requests[before:])
     answers = [m for m in await messages(alice, sid) if m["role"] == "assistant"]
-    parts = (await context_of(alice, answers[-1]["id"]))["composition"]
+    parts = (await context_of(alice, sid, answers[-1]["id"]))["composition"]
     assert parts["summary"] == 0 and parts["history_pairs"] == 2
 
 
 async def history_budget(boss: AsyncClient, tokens: int) -> None:
-    r = await boss.put(f"{API}/settings", json={"chat_history_token_budget": tokens})
+    r = await boss.patch(
+        f"{API}/settings", json=settings_patch({"chat_history_token_budget": tokens})
+    )
     assert r.status_code == 200, r.text
 
 
@@ -329,7 +334,7 @@ async def test_a_reader_with_one_withheld_answer_never_sees_the_summary(
     hidden = [m["redacted"] for m in shown if m["role"] == "assistant"]
     assert hidden == [False, False, False, True, True, True]
     for answer in answers:
-        got = await bob.get(f"{API}/messages/{answer['id']}/context")
+        got = await bob.get(f"{API}/sessions/{sid}/messages/{answer['id']}/context")
         assert "SUMMARYTEXT" not in got.text and "CarolTitle" not in got.text
         assert not got.json().get("summary")
         if answer in answers[3:]:
@@ -480,7 +485,7 @@ async def test_the_second_barrier_covers_the_documents_behind_the_summary(
     sent = model.fake.requests[before:]
     # The later answers had the first one in their history, so without the summary the
     # answer is stopped as well: nothing goes out after the collection closed.
-    assert events[-1][0] == "error" and events[-1][1]["kind"] == "at_field"
+    assert events[-1][0] == "error" and events[-1][1]["code"] == "at_field"
     assert [is_summary(r) for r in sent] == ([] if when == "before the summary" else [True])
 
 
@@ -571,7 +576,7 @@ async def test_a_narrow_key_of_the_owner_does_not_read_it(
             headers={"Authorization": f"Bearer {key}"},
         ) as c:
             assert (await current(c, sid) is not None) is reads
-            ctx = await context_of(c, answer)
+            ctx = await context_of(c, sid, answer)
             assert (ctx["summary"] is not None) is reads
             assert (ctx["composition"]["summary"] > 0) is reads
 

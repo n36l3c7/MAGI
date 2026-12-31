@@ -120,7 +120,7 @@ async def test_the_content_decides_what_a_file_is(c: AsyncClient) -> None:
     assert pdf["text_status"] == "ready"
     page = (await upload(c, sid, b"<script>alert(1)</script>", "x.html")).json()
     assert (page["media_type"], page["kind"]) == ("text/plain", "file")
-    unsent = (await c.get(f"{API}/sessions/{sid}/attachments")).json()
+    unsent = (await c.get(f"{API}/sessions/{sid}/attachments")).json()["items"]
     assert {a["id"] for a in unsent} == {image["id"], pdf["id"], page["id"]}
 
 
@@ -308,7 +308,7 @@ async def test_delete_until_sent(c: AsyncClient, fake_provider: FakeProvider) ->
     r = await c.delete(f"{API}/sessions/{sid}/attachments/{kept}")
     assert r.status_code == 204, r.text
     assert (await listed(c, sid))[0]["attachments"][0]["removed"] is True
-    assert (await c.get(f"{API}/sessions/{sid}/attachments")).json() == []
+    assert (await c.get(f"{API}/sessions/{sid}/attachments")).json()["items"] == []
 
 
 async def test_an_interrupted_upload_is_cleaned_later(
@@ -350,7 +350,7 @@ async def test_text_and_images_reach_the_model(
     question, answer = await listed(c, sid)
     assert [a["id"] for a in question["attachments"]] == [pic, note]
     assert answer["attachments"] == []
-    saved = (await c.get(f"{API}/messages/{answer['id']}/context")).json()
+    saved = (await c.get(f"{API}/sessions/{sid}/messages/{answer['id']}/context")).json()
     assert saved["prompt_version"] == "10"
     assert saved["composition"]["attachments"] > 0
     parts = saved["composition"]
@@ -453,7 +453,7 @@ async def test_models_say_what_they_can_do(c: AsyncClient, fake_provider: FakePr
         ModelInfo("a", "A", 1000, vision=True, reasoning=False),
         ModelInfo("b", "B"),
     ]
-    found = (await c.get(f"{API}/providers/local/models")).json()
+    found = (await c.get(f"{API}/providers/local/models")).json()["items"]
     assert [(m["vision"], m["reasoning"]) for m in found] == [(True, False), (None, None)]
 
 

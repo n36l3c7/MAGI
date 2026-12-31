@@ -55,8 +55,8 @@ class Probe:
 PROBES = [
     Probe("get", "GET", "/sessions/{sid}", reads=True),
     Probe("rename", "PATCH", "/sessions/{sid}", {"title": "renamed by someone else"}),
-    Probe("share", "PATCH", "/sessions/{sid}", {"visibility": "shared"}),
-    Probe("unshare", "PATCH", "/sessions/{sid}", {"visibility": "private"}),
+    Probe("share", "PATCH", "/sessions/{sid}", {"team_access": "read"}),
+    Probe("unshare", "PATCH", "/sessions/{sid}", {"team_access": "none"}),
     Probe("archive", "PATCH", "/sessions/{sid}", {"archived": True}),
     Probe("change_model", "PATCH", "/sessions/{sid}", {"provider": "claude", "model": "m1"}),
     Probe("delete", "DELETE", "/sessions/{sid}"),
@@ -69,7 +69,7 @@ PROBES = [
     Probe("clear", "PUT", "/sessions/{sid}/sources/{doc}", {"state": "none"}),
     Probe("get_collections", "GET", "/sessions/{sid}/collections", reads=True),
     Probe("set_collections", "PUT", "/sessions/{sid}/collections", {"collection_ids": []}),
-    Probe("context", "GET", "/messages/{mid}/context", reads=True),
+    Probe("context", "GET", "/sessions/{sid}/messages/{mid}/context", reads=True),
     Probe("cited_version", "GET", "/sessions/{sid}/sources/{doc}/versions/1", reads=True),
     Probe(
         "save_as_research",
@@ -95,7 +95,7 @@ async def state_of(w: World, sid: str) -> dict[str, Any]:
     a = w.author.client
     session = (await a.get(f"{API}/sessions/{sid}")).json()
     messages = (await a.get(f"{API}/sessions/{sid}/messages")).json()
-    sources = (await a.get(f"{API}/sessions/{sid}/sources")).json()
+    sources = (await a.get(f"{API}/sessions/{sid}/sources")).json()["items"]
     collections = (await a.get(f"{API}/sessions/{sid}/collections")).json()
     return {
         "session": session,
@@ -171,7 +171,7 @@ async def test_unsharing_closes_the_session_at_once_and_sharing_reopens_it(world
     for name in LOGGED_IN:
         assert (await aim(w, w.actors[name], reads[0], sid=sid, mid=mid)).status_code == 200
 
-    r = await a.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+    r = await a.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
     assert r.status_code == 200
     failures: list[str] = []
     for probe in PROBES:
@@ -185,12 +185,12 @@ async def test_unsharing_closes_the_session_at_once_and_sharing_reopens_it(world
     assert (await a.get(f"{API}/sessions/{sid}/messages")).json()["total"] == 2
 
     # Sharing again needs the acknowledgement about personal sources, then reopens it.
-    refused = await a.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+    refused = await a.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "personal_sources_require_acknowledgement"
     r = await a.patch(
         f"{API}/sessions/{sid}",
-        json={"visibility": "shared", "acknowledge_personal_sources": True},
+        json={"team_access": "read", "acknowledge_personal_sources": True},
     )
     assert r.status_code == 200
     for probe in reads:
@@ -223,9 +223,9 @@ async def test_new_sessions_start_private_and_sharing_needs_the_owner(
     for c in others:
         assert (await c.get(f"{API}/sessions/{sid}")).status_code == 404
     assert (
-        await owner.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"})
+        await owner.patch(f"{API}/sessions/{sid}", json={"team_access": "read"})
     ).status_code == 200
     for c in others:
         assert (await c.get(f"{API}/sessions/{sid}")).status_code == 200
-        r = await c.patch(f"{API}/sessions/{sid}", json={"visibility": "private"})
+        r = await c.patch(f"{API}/sessions/{sid}", json={"team_access": "none"})
         assert r.status_code == 403

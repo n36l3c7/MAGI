@@ -1,3 +1,4 @@
+import { listing } from '../listing';
 import { http, HttpResponse } from 'msw';
 import type {
   DocumentDetail,
@@ -126,13 +127,13 @@ export function mockResourcesServer(permissions: string[] = EDITOR_PERMISSIONS) 
   };
 
   server.use(
-    http.get(`${BASE}/providers`, () => HttpResponse.json(providers)),
+    http.get(`${BASE}/providers`, () => HttpResponse.json(listing(providers))),
 
     // --- collections ---------------------------------------------------------------
     http.get(`${BASE}/collections`, async ({ request }) => {
       await record(request);
       return HttpResponse.json(
-        state.collections.map((c) => ({ ...c, document_count: countFor(c.id) })),
+        listing(state.collections.map((c) => ({ ...c, document_count: countFor(c.id) }))),
       );
     }),
     http.post(`${BASE}/collections`, async ({ request }) => {

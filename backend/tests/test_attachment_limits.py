@@ -87,7 +87,7 @@ async def test_a_marking_raises_the_level_and_never_lowers_it(
     assert r.status_code == 201, r.text
     found = r.json()
     assert (found["tlp"], found["tlp_marked"], found["tlp_raised"]) == (tlp, marked, raised)
-    (kept,) = (await ann.get(f"{API}/sessions/{sid}/attachments")).json()
+    (kept,) = (await ann.get(f"{API}/sessions/{sid}/attachments")).json()["items"]
     assert kept == found
 
 

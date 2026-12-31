@@ -242,7 +242,7 @@ describe('chat streaming', () => {
         frames: [
           ...PHASES,
           frame('delta', { text: 'Prima parte' }),
-          frame('error', { kind: 'rate_limit', message: 'The provider is rate limiting' }),
+          frame('error', { code: 'rate_limit', message: 'The provider is rate limiting' }),
         ],
         saved: { content: 'Prima parte', status: 'error', error_kind: 'rate_limit' },
       }),

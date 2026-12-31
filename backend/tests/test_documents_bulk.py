@@ -15,7 +15,10 @@ from magi.casper import live
 from magi.casper.models import AuditEvent, LoginSession, Role
 from magi.casper.routes import documents
 from tests.conftest import ClientFor, MakeUser
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -209,7 +212,7 @@ async def test_permissions_and_sharing_rules(
     assert (await doc(writer, own))["visibility"] == "personal"
 
     assert (
-        await admin.put(f"{API}/settings", json={"sharing_review_required": True})
+        await admin.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
     ).status_code == 200
     editor = await client_for(await make_user(role="editor"))
     draft = await create(editor, general_id)

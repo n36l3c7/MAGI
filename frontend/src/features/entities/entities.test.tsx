@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
@@ -43,11 +44,13 @@ const searchItems = [
 function mockEntities(calls: string[] = []) {
   server.use(
     http.get('/api/v1/entities/types', () =>
-      HttpResponse.json([
-        { type: 'ip', count: 1 },
-        { type: 'domain', count: 1 },
-        { type: 'url', count: 1 },
-      ]),
+      HttpResponse.json(
+        listing([
+          { type: 'ip', count: 1 },
+          { type: 'domain', count: 1 },
+          { type: 'url', count: 1 },
+        ]),
+      ),
     ),
     http.get('/api/v1/entities/search', ({ request }) => {
       calls.push(new URL(request.url).search);

@@ -213,10 +213,10 @@ export async function streamTurn(
         finish(() => onDone?.(payload as DoneEvent));
         break;
       case 'error': {
-        const { kind, message } = payload as Partial<StreamError>;
+        const { code, message } = payload as Partial<StreamError>;
         finish(() =>
           onError?.({
-            kind: typeof kind === 'string' ? kind : 'internal',
+            code: typeof code === 'string' ? code : 'internal',
             message: typeof message === 'string' ? message : '',
           }),
         );
@@ -241,14 +241,14 @@ export async function streamTurn(
     if (signal?.aborted) return;
     if (!finished) {
       finished = true;
-      onError?.({ kind: 'interrupted', message: cause instanceof Error ? cause.message : '' });
+      onError?.({ code: 'interrupted', message: cause instanceof Error ? cause.message : '' });
     }
     return;
   } finally {
     reader.releaseLock();
   }
   if (!finished && !signal?.aborted) {
-    onError?.({ kind: 'interrupted', message: '' });
+    onError?.({ code: 'interrupted', message: '' });
   }
 }
 

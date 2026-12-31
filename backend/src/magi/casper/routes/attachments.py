@@ -41,7 +41,11 @@ from magi.casper.models import Attachment, AttachmentKind, ChatSession, Message
 from magi.casper.routes import documents
 from magi.casper.routes.chat_sessions import private
 from magi.casper.routes.documents import DocTypeName, ImportOut, Title, TlpName, VisibilityName
-from magi.casper.schemas import AttachmentOut, StrictModel
+from magi.casper.schemas import (
+    AttachmentOut,
+    Listing,
+    StrictModel,
+)
 from magi.casper.upload_limit import MULTIPART_OVERHEAD
 from magi.melchior import storage
 from magi.melchior.extraction import FILE_EXTENSION_FOR_MIME, IMAGE_MIMES, MIME_PDF
@@ -230,7 +234,7 @@ async def _receive_and_store(
 
 
 @router.get("/{session_id}/attachments")
-async def list_unsent(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list[AttachmentOut]:
+async def list_unsent(session_id: uuid.UUID, ctx: Member, db: DbSession) -> Listing[AttachmentOut]:
     """The caller's own attachments not sent yet, oldest first. Those sent are listed with
     their questions."""
     await session_access.load(db, ctx, session_id)
@@ -243,7 +247,7 @@ async def list_unsent(session_id: uuid.UUID, ctx: Member, db: DbSession) -> list
         )
         .order_by(Attachment.created_at, Attachment.id)
     )
-    return [AttachmentOut.model_validate(a) for a in rows.scalars()]
+    return Listing.of([AttachmentOut.model_validate(a) for a in rows.scalars()])
 
 
 class AttachmentPatch(StrictModel):
@@ -349,7 +353,14 @@ async def delete_attachment(
 @router.get(
     "/{session_id}/attachments/{attachment_id}/content",
     response_class=FileResponse,
-    responses={200: {"content": {"application/octet-stream": {}}, "description": "The file"}},
+    responses={
+        200: {
+            "content": {
+                "application/octet-stream": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "description": "The file",
+        }
+    },
 )
 async def attachment_content(
     session_id: uuid.UUID, attachment_id: uuid.UUID, ctx: Member, db: DbSession

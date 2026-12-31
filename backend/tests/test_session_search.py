@@ -157,7 +157,7 @@ async def test_shared_session_matches_and_owner_filter(
 async def test_unshared_session_stops_matching(w: World, db_session: AsyncSession) -> None:
     await add_message(db_session, w.sid, "user", "UNSHARETOKEN question")
     assert (await search(w.bob, "UNSHARETOKEN"))["total"] == 1
-    r = await w.alice.patch(f"{API}/sessions/{w.sid}", json={"visibility": "private"})
+    r = await w.alice.patch(f"{API}/sessions/{w.sid}", json={"team_access": "none"})
     assert r.status_code == 200, r.text
     assert (await search(w.bob, "UNSHARETOKEN"))["total"] == 0
     assert (await search(w.alice, "UNSHARETOKEN"))["total"] == 1

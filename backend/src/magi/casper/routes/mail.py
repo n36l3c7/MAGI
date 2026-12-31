@@ -97,16 +97,16 @@ class TestIn(IdentityConfirmation):
     to: Email
 
 
-class CheckOut(BaseModel):
+class MailCheckOut(BaseModel):
     name: str
     ok: bool
     error: str | None
     reply: str | None
 
 
-class TestOut(BaseModel):
+class MailTestOut(BaseModel):
     ok: bool
-    checks: list[CheckOut]
+    checks: list[MailCheckOut]
     recovery_available: bool
 
 
@@ -192,8 +192,10 @@ async def get_mail_settings(_: Manager, db: DbSession) -> MailSettingsOut:
     return _out(await mail.load(db) or _defaults())
 
 
-@router.put("")
-async def put_mail_settings(body: MailSettingsIn, ctx: Manager, db: DbSession) -> MailSettingsOut:
+@router.patch("")
+async def update_mail_settings(
+    body: MailSettingsIn, ctx: Manager, db: DbSession
+) -> MailSettingsOut:
     # The account first (locks are taken in that order), so look at the settings unlocked.
     confirmed = _guarded_change(body, await mail.load(db) or _defaults())
     if confirmed:
@@ -264,8 +266,8 @@ async def put_mail_settings(body: MailSettingsIn, ctx: Manager, db: DbSession) -
     return _out(row)
 
 
-@router.delete("/password", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_mail_password(body: IdentityConfirmation, ctx: Manager, db: DbSession) -> Response:
+@router.post("/password/clear", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_mail_password(body: IdentityConfirmation, ctx: Manager, db: DbSession) -> Response:
     _may_redirect_mail(ctx)
     await _confirm(db, ctx, body)
     row = await mail.load(db, lock=True)
@@ -280,7 +282,7 @@ async def delete_mail_password(body: IdentityConfirmation, ctx: Manager, db: DbS
 
 
 @router.post("/test")
-async def test_mail(body: TestIn, ctx: Manager, db: DbSession) -> TestOut:
+async def test_mail(body: TestIn, ctx: Manager, db: DbSession) -> MailTestOut:
     """Send a fixed message now, with the stored settings, switched on or not."""
     _may_redirect_mail(ctx)
     row = await mail.load(db)
@@ -319,8 +321,8 @@ async def test_mail(body: TestIn, ctx: Manager, db: DbSession) -> TestOut:
         {"to": body.to, "ok": ok, "error": checks[-1].error}, at=ctx.now,
     )  # fmt: skip
     await db.commit()
-    return TestOut(
+    return MailTestOut(
         ok=ok,
-        checks=[CheckOut(name=c.name, ok=c.ok, error=c.error, reply=c.reply) for c in checks],
+        checks=[MailCheckOut(name=c.name, ok=c.ok, error=c.error, reply=c.reply) for c in checks],
         recovery_available=available,
     )

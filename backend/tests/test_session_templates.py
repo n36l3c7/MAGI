@@ -10,7 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from magi.orchestrator import context, prompt
 from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 from tests.matrix_helpers import shape
 from tests.test_orchestrator_api import KERBEROS, ask, collection, new_session
 from tests.test_search import make_doc
@@ -96,7 +99,7 @@ async def test_a_session_from_a_template(
     sid = s["id"]
     chosen = (await bob.get(f"{API}/sessions/{sid}/collections")).json()
     assert chosen["collection_ids"] == [general_id]
-    sources = (await bob.get(f"{API}/sessions/{sid}/sources")).json()
+    sources = (await bob.get(f"{API}/sessions/{sid}/sources")).json()["items"]
     assert [(x["document_id"], x["state"]) for x in sources] == [(did, "pinned")]
 
     # What the request says wins; later changes of the template do not reach the session.
@@ -113,7 +116,9 @@ async def test_a_session_from_a_template(
     sent = fake_provider.requests[-1]
     assert RULES in str(sent.system) and RULES not in str(sent.messages)
     assert str(sent.system).index("untrusted data") < str(sent.system).index(RULES)
-    ctx = (await bob.get(f"{API}/messages/{await assistant_id(bob, sid)}/context")).json()
+    ctx = (
+        await bob.get(f"{API}/sessions/{sid}/messages/{await assistant_id(bob, sid)}/context")
+    ).json()
     parts = ctx["composition"]
     assert parts["template_instructions"] > 0
     assert parts["total"] == sum(
@@ -210,7 +215,7 @@ async def test_what_the_user_cannot_use_is_dropped_and_only_counted(
         assert (taken["pins_unavailable"], taken["pins_not_allowed"]) == (2, 2)
         for secret in ("HIDDENTITLE", "GONETITLE", hidden, deleted):
             assert secret not in r.text
-        sources = (await c.get(f"{API}/sessions/{r.json()['id']}/sources")).json()
+        sources = (await c.get(f"{API}/sessions/{r.json()['id']}/sources")).json()["items"]
         assert [s["document_id"] for s in sources] == [kept]
     reader = await bob.get(f"{TEMPLATES}/{t['id']}")
     assert "HIDDENTITLE" not in reader.text and hidden not in reader.text
@@ -235,7 +240,7 @@ async def test_a_user_without_shared_documents_gets_none(
     assert seen.json()["pinned_documents"] == [] and did not in seen.text
     s = await start(blind, t["id"])
     assert s["template"]["pins_unavailable"] == 1
-    assert (await blind.get(f"{API}/sessions/{s['id']}/sources")).json() == []
+    assert (await blind.get(f"{API}/sessions/{s['id']}/sources")).json()["items"] == []
 
 
 async def test_a_shared_template_holds_no_personal_document(
@@ -338,7 +343,7 @@ async def test_pins_beyond_the_limit_are_left_out(
 ) -> None:
     dids = [await make_doc(ann, general_id, f"d{i}", visibility="shared") for i in range(3)]
     t = await template(ann, visibility="shared", pinned_document_ids=dids, **MODEL)
-    r = await boss.put(f"{API}/settings", json={"session_max_pinned": 2})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"session_max_pinned": 2}))
     assert r.status_code == 200, r.text
     s = await start(ann, t["id"])
     assert s["template"]["pins_over_limit"] == 1

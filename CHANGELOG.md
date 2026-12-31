@@ -5,6 +5,64 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc.1] - 2026-12-31
+
+The API under `/api/v1` is frozen from 1.0.0: paths, fields, documented error codes and
+documented stream events stay compatible until a 2.0.0. This release makes the last
+incompatible changes; the web application is updated with them, so they matter only to who
+calls the API with a key. See [Stability](https://n36l3c7.github.io/MAGI/api/#stability).
+
+### Changed
+
+- **Breaking: lists answer `{"items": [...], "total": n}` instead of a bare array**: collections,
+  providers, provider models, session labels, entity types, feedback summary, tools, session
+  members, attachments, sources, tool approvals, message variants, activating a variant, and
+  changing the tools of a source.
+- **Breaking: no `DELETE` takes a body.** `DELETE /users/{id}` is `POST /users/{id}/delete`,
+  `DELETE /users/deletions/{id}` is `POST /users/deletions/{id}/purge`,
+  `DELETE /settings/mail/password` is `POST /settings/mail/password/clear` and
+  `DELETE /settings/{key}` is `POST /settings/{key}/reset`.
+- **Breaking: settings that merge use `PATCH`, not `PUT`**: `/settings`, `/settings/mail`,
+  `/notifications/preferences` and `/notifications/preferences/email`. `/settings` takes
+  `{"settings": {...}}` with the proof of identity beside it.
+- **Breaking: a wrong proof of identity while signed in answers 403** (`invalid_password`,
+  `invalid_mfa_code`) on every route, where some answered 400. A bad provider credential answers
+  422 `invalid_provider_credentials`.
+- **Breaking: stream events** `error` and `answer.error` carry `code` and `message`; the event
+  `limit` is `limit_reached`; in `done`, `steps` is `step_count`.
+- **Breaking: e-mail preferences** are `{"mail_enabled": ..., "kinds": {...}}`.
+- **Breaking: sign-in and password requests refuse unknown fields** (422).
+- **Breaking: old aliases are gone.** Changing a session no longer accepts `visibility` (use
+  `team_access`), and `reasoning` accepts only `off`, `low`, `medium` or `high`.
+- **Breaking: the context and the entities of a message** are under
+  `/sessions/{id}/messages/{id}/context` and `.../entities`; tool calls no longer carry
+  `operation` (read `http`).
+- The OpenAPI document is served at `/api/v1/openapi.json`, with every error answer declared and
+  stable operation names.
+- After upgrading, refresh the Nik integration once: operations whose definition was never
+  compared in full go back to review, and until the refresh calls ask for confirmation.
+
+### Added
+
+- A restore is safe by itself: answers that were under way wait for the person who asked,
+  unsent mail is discarded, password recovery links stop working, and writes that were approved
+  ask again. `--keep-pending` keeps them, for moving a stopped instance to another host.
+- MAGI does not start while a restore is unfinished, and says which command completes it.
+- Upgrading from 0.20.0 or later is tested at every change.
+- Every error code is documented with its status, and the API is compared at every change with
+  the version that was frozen.
+- A licence: PolyForm Shield 1.0.0.
+
+### Security
+
+- An approval given to a Nik operation no longer survives a change of its definition that the
+  summary did not show: the whole definition is compared, and enabling or loosening an operation
+  is refused when it changed since the administrator saw it.
+- The OpenAPI document is served only to signed-in callers.
+- Wrong MFA codes given to disable MFA or renew recovery codes count toward the account lockout.
+- A restore refuses to run while MAGI is still connected to the database, and postpones by seven
+  days the permanent deletion of users whose retention ended while the archive was stored.
+
 ## [0.30.0] - 2026-12-30
 
 ### Added

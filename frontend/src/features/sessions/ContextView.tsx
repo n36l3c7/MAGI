@@ -29,12 +29,13 @@ import {
 import styles from './ContextView.module.css';
 
 interface Props {
+  sessionId: string;
   messageId: string | null;
   onClose: () => void;
 }
 
 /** "Contesto": exactly what was sent to the model for one answer. */
-export function ContextView({ messageId, onClose }: Props) {
+export function ContextView({ sessionId, messageId, onClose }: Props) {
   return (
     <Dialog
       open={messageId !== null}
@@ -43,16 +44,16 @@ export function ContextView({ messageId, onClose }: Props) {
       title={t('sessions.context.title')}
     >
       <PanelBoundary name={t('sessions.context.title')}>
-        {messageId ? <ContextBody messageId={messageId} /> : null}
+        {messageId ? <ContextBody sessionId={sessionId} messageId={messageId} /> : null}
       </PanelBoundary>
     </Dialog>
   );
 }
 
-function ContextBody({ messageId }: { messageId: string }) {
+function ContextBody({ sessionId, messageId }: { sessionId: string; messageId: string }) {
   const query = useQuery({
     queryKey: queryKeys.messageContext(messageId),
-    queryFn: ({ signal }) => sessionsApi.messageContext(messageId, { signal }),
+    queryFn: ({ signal }) => sessionsApi.messageContext(sessionId, messageId, { signal }),
     retry: false,
   });
   if (query.isPending) {

@@ -33,6 +33,7 @@ from magi.casper.schemas import (
     FeedbackRatingName,
     FeedbackReasonName,
     GroundingName,
+    Listing,
     MyFeedbackOut,
     StrictModel,
 )
@@ -253,10 +254,12 @@ async def feedback_summary(
     db: DbSession,
     from_: Annotated[str | None, Query(alias="from", max_length=40)] = None,
     to: Annotated[str | None, Query(max_length=40)] = None,
-) -> list[FeedbackSummaryRowOut]:
+) -> Listing[FeedbackSummaryRowOut]:
     """Counts per provider and model over the answers the caller may read."""
     viewer = Viewer(ctx.user.id, ctx.has(permissions.DOCUMENTS_READ_SHARED), ctx.narrowed)
     rows = await feedback_queries.summary(
         db, viewer, since=_bound(from_, upper=False), until=_bound(to, upper=True)
     )
-    return [FeedbackSummaryRowOut(provider=p, model=m, up=u, down=d) for p, m, u, d in rows]
+    return Listing.of(
+        [FeedbackSummaryRowOut(provider=p, model=m, up=u, down=d) for p, m, u, d in rows]
+    )

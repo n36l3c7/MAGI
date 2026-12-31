@@ -353,7 +353,9 @@ async def test_without_read_shared_only_own_documents_count(
     out = (await solo.get(f"{API}/entities/ip/detail", params={"value": X_IP})).json()
     assert [i["document_id"] for i in out["items"]] == [own]
     assert (await solo.get(f"{API}/documents/{own}/related")).json()["items"] == []
-    types = {i["type"]: i["count"] for i in (await solo.get(f"{API}/entities/types")).json()}
+    types = {
+        i["type"]: i["count"] for i in (await solo.get(f"{API}/entities/types")).json()["items"]
+    }
     assert types["ip"] == 1
     items = (await solo.get(f"{API}/documents/{own}/entities")).json()["items"]
     assert [i["seen_elsewhere"] for i in items] == [0]
@@ -423,7 +425,7 @@ async def test_owner_exception_matches_the_message_list(
     await ask(bob, sid, "kerberoasting detection")
     r = await bob.patch(
         f"{API}/sessions/{sid}",
-        json={"visibility": "shared", "acknowledge_personal_sources": True},
+        json={"team_access": "read", "acknowledge_personal_sources": True},
     )
     assert r.status_code == 200, r.text
     for name, c in (("alice", alice), ("boss", boss), ("rita", rita), ("bob", bob)):

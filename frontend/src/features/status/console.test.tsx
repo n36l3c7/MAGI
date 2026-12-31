@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,7 +33,7 @@ const TLP = { clear: 'any', green: 'any', amber: 'trusted', amber_strict: 'local
 beforeEach(() => {
   viewport(1920, 1000);
   server.use(
-    http.get('/api/v1/collections', () => HttpResponse.json([])),
+    http.get('/api/v1/collections', () => HttpResponse.json(listing([]))),
     http.get('/api/v1/tlp-policy', () => HttpResponse.json(TLP)),
   );
 });
@@ -142,15 +143,17 @@ describe('Console view: layout and data', () => {
     serve(makeStatus(), [...MEMBER, 'usage.read', 'audit.read']);
     server.use(
       http.get('/api/v1/collections', () =>
-        HttpResponse.json([
-          {
-            id: 'c1',
-            name: 'Runbook',
-            allowed_providers: [],
-            document_count: 7,
-            archived_at: null,
-          },
-        ]),
+        HttpResponse.json(
+          listing([
+            {
+              id: 'c1',
+              name: 'Runbook',
+              allowed_providers: [],
+              document_count: 7,
+              archived_at: null,
+            },
+          ]),
+        ),
       ),
       http.get('/api/v1/usage', () =>
         HttpResponse.json({
@@ -243,14 +246,16 @@ describe('Console view: layout and data', () => {
     server.use(
       http.get('/api/v1/status', () => HttpResponse.json(makeStatus())),
       http.get('/api/v1/providers', () =>
-        HttpResponse.json([
-          makeProvider({ id: 'claude', display_name: 'Claude' }),
-          makeProvider({
-            id: 'local',
-            display_name: 'Locale',
-            health: { status: 'down', detail: 'timeout' },
-          }),
-        ]),
+        HttpResponse.json(
+          listing([
+            makeProvider({ id: 'claude', display_name: 'Claude' }),
+            makeProvider({
+              id: 'local',
+              display_name: 'Locale',
+              health: { status: 'down', detail: 'timeout' },
+            }),
+          ]),
+        ),
       ),
     );
     renderApp('/status/console');

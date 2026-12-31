@@ -8,7 +8,6 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     AfterValidator,
     BaseModel,
-    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
@@ -55,7 +54,11 @@ class RoleRef(BaseModel):
     name: str
 
 
-class LoginRequest(BaseModel):
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LoginRequest(StrictModel):
     username: str = Field(min_length=1, max_length=150)
     password: Password
     # "bearer": the token is returned in the body. "cookie": it is set as an
@@ -69,7 +72,7 @@ class LoginResponse(BaseModel):
     expires_at: datetime
 
 
-class SecondFactor(BaseModel):
+class SecondFactor(StrictModel):
     """Exactly one of a TOTP code or a recovery code."""
 
     code: TotpCode | None = None
@@ -158,7 +161,7 @@ class MeResponse(BaseModel):
     nik_origin: str | None
 
 
-class PasswordChangeRequest(BaseModel):
+class PasswordChangeRequest(StrictModel):
     current_password: Password
     new_password: Password
 
@@ -173,11 +176,11 @@ class MfaEnrollResponse(BaseModel):
     otpauth_uri: str
 
 
-class MfaEnrollRequest(BaseModel):
+class MfaEnrollRequest(StrictModel):
     password: Password
 
 
-class MfaConfirmRequest(BaseModel):
+class MfaConfirmRequest(StrictModel):
     code: TotpCode
 
 
@@ -189,7 +192,7 @@ class MfaDisableRequest(SecondFactor):
     password: Password
 
 
-class RecoveryCodesRequest(BaseModel):
+class RecoveryCodesRequest(StrictModel):
     password: Password
     code: TotpCode
 
@@ -206,6 +209,17 @@ class Page[T](BaseModel):
     offset: int
 
 
+class Listing[T](BaseModel):
+    """A list that is not paged: ``total`` is the number of ``items``."""
+
+    items: list[T]
+    total: int
+
+    @classmethod
+    def of(cls, items: Collection[T]) -> Self:
+        return cls(items=list(items), total=len(items))
+
+
 # --- users ---------------------------------------------------------------------------
 
 Username = Annotated[
@@ -220,10 +234,6 @@ Email = Annotated[
     str,
     StringConstraints(strip_whitespace=True, max_length=320, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
 ]
-
-
-class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
 
 class IdentityConfirmation(StrictModel):
@@ -403,8 +413,6 @@ ModelName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 AnswerLanguage = Literal["auto", "it", "en"]
 ReasoningMode = ReasoningLevel
-# ``on`` was the only level there was: it is still accepted, and means ``high``.
-ReasoningInput = Annotated[ReasoningLevel, BeforeValidator(lambda v: "high" if v == "on" else v)]
 
 LABEL_NAME_MAX = 50
 LabelName = Annotated[
@@ -465,7 +473,7 @@ class ChatSessionCreate(StrictModel):
     # instance setting.
     answer_language: AnswerLanguage | None = None
     # Ask the model to reason before it answers; only for a model that can.
-    reasoning: ReasoningInput | None = None
+    reasoning: ReasoningMode | None = None
 
     @model_validator(mode="after")
     def _complete(self) -> Self:
@@ -482,16 +490,13 @@ class ChatSessionUpdate(StrictModel):
     title: SessionTitle | None = None
     provider: ProviderName | None = None
     model: ModelName | None = None
-    # Legacy switch: ``shared`` opens the session to the team for reading (if it was not
-    # open already), ``private`` removes team access and every member.
-    visibility: Literal["private", "shared"] | None = None
     team_access: Literal["none", "read", "write"] | None = None
     archived: bool | None = None
     model_knowledge: bool | None = None
     suggestions_enabled: bool | None = None
     # Null: back to each asker's preference, then the instance setting.
     answer_language: AnswerLanguage | None = None
-    reasoning: ReasoningInput | None = None
+    reasoning: ReasoningMode | None = None
     # Answers may go on by themselves for more steps. Needs ``sessions.autonomy``.
     autonomy: bool | None = None
     # The steps of an autonomous answer here. Null: the instance's values. Needs
@@ -505,8 +510,6 @@ class ChatSessionUpdate(StrictModel):
         for name in self.model_fields_set - {"answer_language", "step_limit"}:
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
-        if {"visibility", "team_access"} <= self.model_fields_set:
-            raise ValueError("visibility and team_access cannot be changed together")
         return self
 
 

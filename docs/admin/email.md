@@ -10,7 +10,7 @@ Following the link needs a login.
 
 **Setup.** Set `MAGI_PUBLIC_URL` (without it there is no recovery and no alert). Then, as an
 administrator holding every permission (who says where mail goes can read recovery links),
-confirming with your password or MFA code, set the SMTP server (`PUT /api/v1/settings/mail`): host, port, security
+confirming with your password or MFA code, set the SMTP server (`PATCH /api/v1/settings/mail`): host, port, security
 (`starttls`, `tls`, or `none` for a server on the same machine unless `allow_insecure` is
 set), optional username and password, sender. TLS certificates are always verified. Send a
 test message (`POST /api/v1/settings/mail/test`), then enable. The password is stored

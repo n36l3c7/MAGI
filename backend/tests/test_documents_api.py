@@ -307,7 +307,7 @@ async def test_document_allowed_providers_must_narrow_the_collection(
     ] is None
 
     # Moving to a collection that does not allow the document's providers fails.
-    other = (await c.get(f"{API}/collections")).json()
+    other = (await c.get(f"{API}/collections")).json()["items"]
     assert len(other) == 1
     admin = await client_for(await make_user(role="admin"))
     r = await admin.post(

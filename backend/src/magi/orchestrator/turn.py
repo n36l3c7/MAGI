@@ -99,7 +99,14 @@ ERROR_MESSAGES: dict[str, str] = {
     "internal": "The answer could not be completed",
     "budget_exceeded": "The monthly budget of this provider is exhausted",
     "no_answer": "The model ended without an answer",
+    "interrupted": "The answer was interrupted",
 }
+
+
+def error_event(code: str) -> dict[str, str]:
+    """The data of an ``error`` event, the same as that of ``answer.error``."""
+    return {"code": code, "message": ERROR_MESSAGES.get(code, ERROR_MESSAGES["internal"])}
+
 
 # Less room than this for tool results closes the run.
 MIN_RESULTS_TOKENS = 500
@@ -922,7 +929,7 @@ def _done_payload(turn: Turn, progress: _Progress) -> dict[str, object]:
             else []
         ),
         "grounding": progress.grounding,
-        "steps": progress.step,
+        "step_count": progress.step,
         "tools": progress.tools,
         "limit_reached": None if progress.limit is None else progress.limit.value,
         "context": {
@@ -1060,13 +1067,12 @@ async def run_turn(turn: Turn, sink: TurnSink) -> None:
                 await _read_sources(turn, progress)
                 await send("done", _done_payload(turn, progress))
             else:
-                await send("error", {"kind": "internal", "message": ERROR_MESSAGES["internal"]})
+                await send("error", error_event("internal"))
         else:
             failure = failure or "internal"
             await _finalize(turn, progress, MessageStatus.ERROR, error_kind=failure)
             await _announce_closed(send, progress)
-            message = ERROR_MESSAGES.get(failure, ERROR_MESSAGES["internal"])
-            await send("error", {"kind": failure, "message": message})
+            await send("error", error_event(failure))
     except anyio.get_cancelled_exc_class():
         with anyio.CancelScope(shield=True):
             progress.cited = []

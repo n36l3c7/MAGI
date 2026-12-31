@@ -24,7 +24,17 @@ from tests.fake_provider import FakeProvider
 from tests.helpers import set_locality
 from tests.mock_nik import HOSTILE, KEY, URL, MockNik, served, with_lookup
 from tests.mock_nik import openapi as document
-from tests.nik_helpers import API, NIK, nik_ready, ok, set_up
+from tests.nik_helpers import (
+    API,
+    NIK,
+    definition,
+    loosen,
+    nik_ready,
+    ok,
+    set_up,
+    switch_on,
+    switch_reads_on,
+)
 from tests.test_api_keys import new_key, with_key  # noqa: F401  (a fixture)
 from tests.test_orchestrator_api import ask, new_session
 from tests.test_participant_asking import ask_ok, invite
@@ -287,9 +297,9 @@ async def test_new_operations_are_off_and_are_switched_on_one_by_one_or_in_group
         assert by_name["nik__delete_incident"]["destructive"] is True
 
         url = f"{NIK}/operations"
-        got = await ok(await boss.patch(f"{url}/nik__add_note", json={"enabled": True}))
+        got = await switch_on(boss, "nik__add_note")
         assert (got["enabled"], got["kind"]) == (True, "write")
-        done = await ok(await boss.post(f"{url}/bulk", json={"enabled": True, "kind": "read"}))
+        done = await switch_reads_on(boss)
         assert done["matched"] == done["changed"] > 10
         shown = await ok(await boss.get(f"{url}?enabled=true&limit=200"))
         assert {o["name"] for o in shown["items"] if o["kind"] == "write"} == {"nik__add_note"}
@@ -301,7 +311,7 @@ async def test_new_operations_are_off_and_are_switched_on_one_by_one_or_in_group
             assert r.status_code == 422, group
         iocs = {"kind": "read", "tag": "iocs"}
         some = await ok(await boss.post(f"{url}/bulk", json={"enabled": False, **iocs}))
-        again = await ok(await boss.post(f"{url}/bulk", json={"enabled": True, **iocs}))
+        again = await switch_reads_on(boss, tag="iocs")
         assert again["changed"] == some["changed"] > 0
         await ok(await boss.post(f"{url}/bulk", json={"enabled": False}))
         assert (await ok(await boss.get(url)))["enabled"] == 0
@@ -339,7 +349,7 @@ async def test_operations_come_tag_by_tag_and_say_what_nik_says_of_them(boss: As
 async def test_the_tools_of_nik_are_not_among_the_others(boss: AsyncClient) -> None:
     with served(MockNik()):
         await set_up(boss, operations=["add_note"])
-        listed = await ok(await boss.get(f"{API}/tools"))
+        listed = (await ok(await boss.get(f"{API}/tools")))["items"]
         assert listed and {t["source"] for t in listed} == {"builtin"}
         for enabled in (True, False):
             r = await boss.patch(f"{API}/tools/sources/nik", json={"enabled": enabled})
@@ -407,7 +417,7 @@ async def test_an_operation_that_a_refresh_loosens_is_off_until_somebody_looks(
     url = f"{NIK}/operations"
     with served(MockNik()) as mock:
         await set_up(boss, operations=["quiet_read", "add_note"])
-        await ok(await boss.patch(f"{API}/tools/nik__quiet_read", json={"safe": True}))
+        await loosen(boss, "nik__quiet_read", safe=True)
         await ok(await boss.patch(f"{API}/tools/nik__get_ioc", json={"force_write": True}))
         paths = mock.document["paths"]
         del paths["/api/hints/quiet"]["get"]["x-nik-tool"]
@@ -429,9 +439,9 @@ async def test_an_operation_that_a_refresh_loosens_is_off_until_somebody_looks(
         assert mock.requests == []
 
         # Not by switching on many at once.
-        done = await ok(await boss.post(f"{url}/bulk", json={"enabled": True, "kind": "read"}))
+        done = await switch_reads_on(boss)
         assert (done["changed"], done["needs_review"]) == (0, 1)
-        got = await ok(await boss.patch(f"{url}/nik__quiet_read", json={"enabled": True}))
+        got = await switch_on(boss, "nik__quiet_read")
         assert (got["enabled"], got["needs_review"]) == (True, False)
         # Once more changes nothing.
         out = await ok(await boss.post(f"{NIK}/refresh"))
@@ -448,8 +458,10 @@ async def test_who_manages_only_the_settings_does_not_reach_the_tools_of_nik(
     integrations = await client_for(await make_user("i", permissions=["integrations.manage"]))
     with served(MockNik()):
         await set_up(boss, operations=["add_note"])
+        note = await definition(boss, "nik__add_note")
         for path, body in (
-            *(("nik__add_note", {"safe": True}), ("nik__add_note", {"enabled": False})),
+            ("nik__add_note", {"safe": True, "definition": note}),
+            ("nik__add_note", {"enabled": False}),
             *(("nik__get_ioc", {"force_write": True}), ("nik__nothing", {"enabled": True})),
         ):
             r = await settings.patch(f"{API}/tools/{path}", json=body)

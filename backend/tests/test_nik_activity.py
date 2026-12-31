@@ -115,7 +115,7 @@ async def test_a_query_ends_with_its_view_stored_and_the_model_text_unchanged(
         "meta": [{"name": "command", "value": COMMAND}, {"name": "status", "value": "done"}],
     }
     assert made["result_view"] == view and made["source"] == "nik"
-    assert made["operation"] == {"method": "POST", "path": "/api/playground/query"}
+    assert made["http"] == {"method": "POST", "path": "/api/playground/query"}
     stored = (await db_session.execute(text("SELECT result_view FROM tool_calls"))).scalar_one()
     await db_session.commit()
     assert stored == view

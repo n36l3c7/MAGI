@@ -49,6 +49,7 @@ Reader = Annotated[AuthContext, Depends(require(permissions.EVALUATION_READ))]
 Manager = Annotated[AuthContext, Depends(require(permissions.EVALUATION_MANAGE))]
 
 YAML_TYPE = "application/yaml"
+_BINARY: dict[str, Any] = {"schema": {"type": "string", "format": "binary"}}
 CODE_FEEDBACK_NOT_FOUND = "feedback_not_found"
 CODE_INCIDENT_SESSION = "incident_session"
 CODE_UNSUPPORTED_MEDIA = "unsupported_media_type"
@@ -157,14 +158,14 @@ class ResultOut(BaseModel):
     coverage_reason: str | None = None
 
 
-class StepOut(BaseModel):
+class EvalStepOut(BaseModel):
     key: Literal["search", "answer", "judge", "save"]
     status: evaluation.StepStatus
     done: int
     total: int
 
 
-class RunOut(BaseModel):
+class EvalRunOut(BaseModel):
     id: uuid.UUID
     label: str | None
     status: str
@@ -180,7 +181,7 @@ class RunOut(BaseModel):
     settings: dict[str, Any]
     metrics: dict[str, Any] | None
     error: str | None
-    steps: list[StepOut]
+    steps: list[EvalStepOut]
     results: list[ResultOut] | None = None
 
 
@@ -190,7 +191,7 @@ class JudgeOut(BaseModel):
 
 
 class RunList(BaseModel):
-    items: list[RunOut]
+    items: list[EvalRunOut]
     total: int
     # The configured judge; None: answer runs are not available.
     judge: JudgeOut | None
@@ -236,7 +237,11 @@ async def list_cases(ctx: Reader, db: DbSession, page: ListPagination) -> CaseLi
     return CaseList(items=await _case_out(db, rows), total=total)
 
 
-@router.get("/cases/export")
+@router.get(
+    "/cases/export",
+    response_class=Response,
+    responses={200: {"content": {YAML_TYPE: _BINARY}, "description": "The cases"}},
+)
 async def export_cases(ctx: Reader, db: DbSession) -> Response:
     rows = list(
         (await db.execute(select(EvalCase).order_by(EvalCase.created_at, EvalCase.id))).scalars()
@@ -263,7 +268,10 @@ async def export_cases(ctx: Reader, db: DbSession) -> Response:
     )
 
 
-@router.post("/cases/import")
+@router.post(
+    "/cases/import",
+    openapi_extra={"requestBody": {"required": True, "content": {YAML_TYPE: _BINARY}}},
+)
 async def import_cases(request: Request, ctx: Manager, db: DbSession, clock: ClockDep) -> Imported:
     """A YAML file as the raw body (``Content-Type: application/yaml``, at most 1 MiB),
     validated whole: one invalid entry refuses everything."""
@@ -494,7 +502,7 @@ def _answer_out(result: EvalResult, live: Set[uuid.UUID]) -> dict[str, Any]:
 
 async def _run_out(
     db: AsyncSession, rows: list[tuple[EvalRun, str | None, bool]], *, with_results: bool
-) -> list[RunOut]:
+) -> list[EvalRunOut]:
     results: dict[uuid.UUID, list[EvalResult]] = {}
     titles: dict[uuid.UUID, str] = {}
     if with_results and rows:
@@ -527,7 +535,7 @@ async def _run_out(
                     )
                 ).all()
             }
-    out: list[RunOut] = []
+    out: list[EvalRunOut] = []
     for run, starter, starter_deleted in rows:
         items: list[ResultOut] | None = None
         if with_results:
@@ -554,7 +562,7 @@ async def _run_out(
                 for r in results.get(run.id, [])
             ]
         out.append(
-            RunOut(
+            EvalRunOut(
                 id=run.id,
                 label=run.label,
                 status=run.status,
@@ -571,7 +579,7 @@ async def _run_out(
                 metrics=run.metrics,
                 error=run.error,
                 steps=[
-                    StepOut.model_validate(s, from_attributes=True)
+                    EvalStepOut.model_validate(s, from_attributes=True)
                     for s in evaluation.run_steps(run)
                 ],
                 results=items,
@@ -587,7 +595,7 @@ def _runs_select() -> Any:
 
 
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED)
-async def create_run(body: RunCreate, ctx: Manager, db: DbSession, clock: ClockDep) -> RunOut:
+async def create_run(body: RunCreate, ctx: Manager, db: DbSession, clock: ClockDep) -> EvalRunOut:
     """Save the run and evaluate it in the background: poll ``GET /evaluation/runs/{id}``."""
     try:
         run, case_ids = await evaluation.create_run(
@@ -641,7 +649,7 @@ async def list_runs(ctx: Reader, db: DbSession, page: Pagination) -> RunList:
 
 
 @router.get("/runs/{run_id}")
-async def get_run(run_id: uuid.UUID, ctx: Reader, db: DbSession) -> RunOut:
+async def get_run(run_id: uuid.UUID, ctx: Reader, db: DbSession) -> EvalRunOut:
     row = (await db.execute(_runs_select().where(EvalRun.id == run_id))).one_or_none()
     if row is None:
         raise api_error(status.HTTP_404_NOT_FOUND, "eval_run_not_found", "Run not found")

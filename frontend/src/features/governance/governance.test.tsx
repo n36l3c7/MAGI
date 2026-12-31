@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -207,16 +208,16 @@ function governanceHandlers() {
       await record(request);
       return HttpResponse.json(state.settings);
     }),
-    http.put('/api/v1/settings', async ({ request }) => {
-      const body = (await record(request)) as Record<string, number>;
+    http.patch('/api/v1/settings', async ({ request }) => {
+      const body = (await record(request)) as { settings: Record<string, number> };
       if (state.putSettings) return state.putSettings();
-      for (const [key, value] of Object.entries(body)) {
+      for (const [key, value] of Object.entries(body.settings)) {
         const found = state.settings.editable.find((s) => s.key === key);
         if (found) Object.assign(found, { value, source: 'database' });
       }
       return HttpResponse.json(state.settings);
     }),
-    http.delete('/api/v1/settings/:key', async ({ request, params }) => {
+    http.post('/api/v1/settings/:key/reset', async ({ request, params }) => {
       await record(request);
       const found = state.settings.editable.find((s) => s.key === params['key']);
       if (found) Object.assign(found, { value: found.default, source: 'environment' });
@@ -279,15 +280,17 @@ function install(permissions: string[]) {
   mockAuthServer(makeMe({ permissions }));
   server.use(
     ...governanceHandlers(),
-    http.get('/api/v1/providers', () => HttpResponse.json(state.providers)),
+    http.get('/api/v1/providers', () => HttpResponse.json(listing(state.providers))),
     http.get('/api/v1/providers/:id/models', ({ params }) =>
       HttpResponse.json(
-        params['id'] === 'claude'
-          ? [
-              { id: 'claude-test', display_name: 'Claude Test', context_window: 1000 },
-              { id: 'claude-mini', display_name: 'Claude Mini', context_window: 1000 },
-            ]
-          : [],
+        listing(
+          params['id'] === 'claude'
+            ? [
+                { id: 'claude-test', display_name: 'Claude Test', context_window: 1000 },
+                { id: 'claude-mini', display_name: 'Claude Mini', context_window: 1000 },
+              ]
+            : [],
+        ),
       ),
     ),
     http.patch('/api/v1/providers/:id', async ({ request, params }) => {
@@ -302,7 +305,7 @@ function install(permissions: string[]) {
       Object.assign(found, body);
       return HttpResponse.json(found);
     }),
-    http.get('/api/v1/collections', () => HttpResponse.json([])),
+    http.get('/api/v1/collections', () => HttpResponse.json(listing([]))),
   );
 }
 
@@ -554,9 +557,9 @@ describe('Settings', () => {
     await user.click(screen.getByRole('switch', { name: /Text recognition/ }));
     await user.click(saveContext());
     await screen.findByText('Settings saved.');
-    const put = callsTo('PUT', '/settings');
+    const put = callsTo('PATCH', '/settings');
     expect(put).toHaveLength(1);
-    expect(put[0]!.body).toEqual({ context_token_budget: 20000 });
+    expect(put[0]!.body).toEqual({ settings: { context_token_budget: 20000 } });
     // The other group's draft is still unsaved.
     expect(screen.getByRole('switch', { name: /Text recognition/ })).not.toBeChecked();
   });
@@ -566,7 +569,9 @@ describe('Settings', () => {
     state.putSettings = () =>
       HttpResponse.json(
         {
-          detail: [{ loc: ['body', 'context_token_budget'], msg: 'Input should be <= 100000' }],
+          detail: [
+            { loc: ['body', 'settings', 'context_token_budget'], msg: 'Input should be <= 100000' },
+          ],
         },
         { status: 422 },
       );
@@ -589,10 +594,10 @@ describe('Settings', () => {
     await user.clear(input);
     await user.click(saveContext());
     expect(await screen.findByText('Enter a number.')).toBeInTheDocument();
-    expect(callsTo('PUT', '/settings')).toHaveLength(0);
+    expect(callsTo('PATCH', '/settings')).toHaveLength(0);
   });
 
-  it('puts a setting back to its default with DELETE', async () => {
+  it('puts a setting back to its default with a reset', async () => {
     install(ADMIN);
     const { user } = renderApp('/status/settings');
     await user.click(
@@ -601,7 +606,7 @@ describe('Settings', () => {
       }),
     );
     await screen.findByText('Setting reset.');
-    expect(callsTo('DELETE', '/settings/context_token_budget')).toHaveLength(1);
+    expect(callsTo('POST', '/settings/context_token_budget/reset')).toHaveLength(1);
     await waitFor(async () => expect(await field('Context token budget')).toHaveValue(8000));
     expect(screen.queryByRole('button', { name: /^Reset .* to default/ })).toBeNull();
   });
@@ -657,7 +662,7 @@ describe('Settings', () => {
     expect(itemLabels(menu)).toEqual(['Reset to default', 'Copy key']);
     await user.click(within(menu).getByRole('menuitem', { name: /Reset to default/ }));
     await waitFor(() =>
-      expect(callsTo('DELETE', '/settings/context_token_budget')).toHaveLength(1),
+      expect(callsTo('POST', '/settings/context_token_budget/reset')).toHaveLength(1),
     );
   });
 });
@@ -825,7 +830,7 @@ describe('AT FIELD exclusion reasons', () => {
       newState();
       server.use(
         ...governanceHandlers(),
-        http.get('/api/v1/providers', () => HttpResponse.json(state.providers)),
+        http.get('/api/v1/providers', () => HttpResponse.json(listing(state.providers))),
       );
     });
     const atField = await screen.findByRole('region', { name: 'AT FIELD' });
@@ -840,7 +845,7 @@ describe('AT FIELD exclusion reasons', () => {
       state.policy.amber = 'any';
       server.use(
         ...governanceHandlers(),
-        http.get('/api/v1/providers', () => HttpResponse.json(state.providers)),
+        http.get('/api/v1/providers', () => HttpResponse.json(listing(state.providers))),
       );
     });
     const atField = await screen.findByRole('region', { name: 'AT FIELD' });
@@ -1008,7 +1013,7 @@ describe('wave 13 server shapes', () => {
       });
       server.use(
         ...governanceHandlers(),
-        http.get('/api/v1/providers', () => HttpResponse.json(state.providers)),
+        http.get('/api/v1/providers', () => HttpResponse.json(listing(state.providers))),
       );
     });
     const atField = await screen.findByRole('region', { name: 'AT FIELD' });
@@ -1047,7 +1052,7 @@ describe('wave 13 server shapes', () => {
     expect(
       await screen.findByText('Invalid value: it must be greater than 0.'),
     ).toBeInTheDocument();
-    expect(callsTo('PUT', '/settings')).toHaveLength(0);
+    expect(callsTo('PATCH', '/settings')).toHaveLength(0);
   });
 
   it('wants three capital letters for the currency', async () => {
@@ -1064,7 +1069,7 @@ describe('wave 13 server shapes', () => {
     await user.type(input, 'USD');
     await user.click(screen.getByRole('button', { name: /Save the changes of group Governance/ }));
     await screen.findByText('Settings saved.');
-    expect(callsTo('PUT', '/settings')[0]!.body).toEqual({ currency: 'USD' });
+    expect(callsTo('PATCH', '/settings')[0]!.body).toEqual({ settings: { currency: 'USD' } });
   });
 
   it('refreshes from the PUT answer without asking again, and explains unknown_setting', async () => {

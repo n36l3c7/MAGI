@@ -107,6 +107,14 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   return parsed as T;
 }
 
+/** A list that is not paged, as the API answers it. */
+export interface Listing<T> {
+  items: T[];
+  total: number;
+}
+
+export const itemsIn = <T>(body: Listing<T>): T[] => body.items;
+
 export const api = {
   get: <T>(path: string, query?: QueryParams, options: RequestOptions = {}) =>
     request<T>(path, { ...options, method: 'GET', ...(query ? { query } : {}) }),

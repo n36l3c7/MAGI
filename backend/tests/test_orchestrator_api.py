@@ -588,7 +588,7 @@ async def test_second_barrier_blocks_changes_after_retrieval(
     events = await ask(ac, sid, "kerberoasting detection")
     assert events[-1] == (
         "error",
-        {"kind": "at_field", "message": "Some material may not be sent to this provider"},
+        {"code": "at_field", "message": "Some material may not be sent to this provider"},
     )
     assert fake_provider.requests == [] and fake_provider.streams_opened == 0
     assert await contexts(db_session, sid) == []  # nothing was sent, nothing recorded as sent

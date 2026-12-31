@@ -17,6 +17,7 @@ from magi.melchior.rerank import FakeScorer, OnnxCrossEncoder, RerankUnavailable
 from magi.melchior.search import SearchHit
 from tests.conftest import ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
+from tests.helpers import settings_patch
 from tests.test_orchestrator_api import KERBEROS, ask, new_session, shared_doc
 
 API = "/api/v1"
@@ -183,7 +184,7 @@ async def boss(make_user: MakeUser, client_for: ClientFor, fake_embedder: Any) -
 
 
 async def enable(c: AsyncClient, **more: Any) -> None:
-    r = await c.put(f"{API}/settings", json={"rerank_enabled": True, **more})
+    r = await c.patch(f"{API}/settings", json=settings_patch({"rerank_enabled": True, **more}))
     assert r.status_code == 200, r.text
 
 
@@ -280,7 +281,7 @@ async def test_an_answer_uses_the_new_order_and_records_the_score(
     sid = await new_session(boss)
     await ask(boss, sid, "how do I detect kerberoasting in general")
     answer = (await boss.get(f"{API}/sessions/{sid}/messages")).json()["items"][1]
-    ctx = (await boss.get(f"{API}/messages/{answer['id']}/context")).json()
+    ctx = (await boss.get(f"{API}/sessions/{sid}/messages/{answer['id']}/context")).json()
     assert ctx["items"][0]["document_id"] == fav and ctx["items"][0]["label"] == "S1"
     assert ctx["items"][0]["scores"]["rerank_score"] == 0.9
 

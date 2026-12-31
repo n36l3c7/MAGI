@@ -16,6 +16,7 @@ export const GOVERNANCE_ERROR_CODES: Record<string, StringKey> = {
   not_a_read_tool: 'tools.errors.notReadTool',
   destructive_tool: 'tools.errors.destructiveTool',
   declared_destructive: 'tools.errors.declaredDestructive',
+  operation_changed: 'integrations.codes.operation_changed',
   source_not_found: 'tools.errors.sourceNotFound',
   invalid_model: 'sessions.errors.invalidModel',
   unknown_model: 'sessions.errors.unknownModel',

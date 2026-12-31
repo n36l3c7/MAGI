@@ -15,6 +15,7 @@ from magi.orchestrator import prompt
 from magi.orchestrator.models import MessageContext
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
+from tests.helpers import settings_patch
 from tests.test_orchestrator_api import ask, new_session
 
 pytestmark = pytest.mark.integration
@@ -83,7 +84,7 @@ async def test_the_session_wins_over_the_user_who_wins_over_the_instance(
     sid = await new_session(alice)
     assert language(await system_of(alice, sid, fake_provider)) is None
 
-    r = await boss.put(f"{API}/settings", json={"answer_language": "it"})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"answer_language": "it"}))
     assert r.status_code == 200, r.text
     assert language(await system_of(alice, sid, fake_provider)) == "Italian"
 
@@ -109,7 +110,7 @@ async def test_the_setting_is_described_and_checked(boss: AsyncClient) -> None:
     listed = (await boss.get(f"{API}/settings")).json()["editable"]
     spec = next(s for s in listed if s["key"] == "answer_language")
     assert (spec["type"], spec["choices"]) == ("string", ["auto", "it", "en"])
-    r = await boss.put(f"{API}/settings", json={"answer_language": "de"})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"answer_language": "de"}))
     assert r.status_code == 422
 
 
@@ -147,7 +148,7 @@ async def test_nobody_else_reads_the_text(
     await instruct(bob, PREFERENCE)
     await ask(bob, sid, "a question")
     answer = (await alice.get(f"{API}/sessions/{sid}/messages")).json()["items"][-1]["id"]
-    url = f"{API}/messages/{answer}/context"
+    url = f"{API}/sessions/{sid}/messages/{answer}/context"
 
     own = (await bob.get(url)).json()
     assert PREFERENCE in own["system_prompt"] and own["personal_instructions"] is True
@@ -184,8 +185,8 @@ async def test_deleting_the_user_removes_the_text_from_saved_prompts(
     await join(alice, sid, bob_user)
     await instruct(bob, PREFERENCE)
     await ask(bob, sid, "a question")
-    r = await boss.request(
-        "DELETE", f"{API}/users/{bob_user.id}", json={"current_password": DEFAULT_PASSWORD}
+    r = await boss.post(
+        f"{API}/users/{bob_user.id}/delete", json={"current_password": DEFAULT_PASSWORD}
     )
     assert r.status_code < 300, r.text
     saved = (

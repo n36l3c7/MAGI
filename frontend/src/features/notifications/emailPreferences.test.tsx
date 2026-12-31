@@ -8,10 +8,8 @@ import { server } from '../../test/server';
 import { mockNotifications } from '../../test/wave12';
 
 const API = '/api/v1';
-const SWITCHES = {
-  'session.invited': { email: false, email_available: true },
-  'comment.reply': { email: false, email_available: false },
-};
+// A kind that is not listed is not mailed.
+const KINDS = { 'session.invited': false };
 
 function setup({ enabled = true, email = 'alice@example.test' as string | null } = {}) {
   const me = makeMe();
@@ -20,14 +18,11 @@ function setup({ enabled = true, email = 'alice@example.test' as string | null }
   const puts: unknown[] = [];
   server.use(
     http.get(`${API}/notifications/preferences/email`, () =>
-      HttpResponse.json({ ...SWITCHES, mail_enabled: enabled }),
+      HttpResponse.json({ mail_enabled: enabled, kinds: KINDS }),
     ),
-    http.put(`${API}/notifications/preferences/email`, async ({ request }) => {
+    http.patch(`${API}/notifications/preferences/email`, async ({ request }) => {
       puts.push(await request.json());
-      return HttpResponse.json({
-        ...SWITCHES,
-        'session.invited': { email: true, email_available: true },
-      });
+      return HttpResponse.json({ mail_enabled: enabled, kinds: { 'session.invited': true } });
     }),
   );
   return { ...renderApp('/notifications'), state, puts };
@@ -42,7 +37,7 @@ describe('e-mail notification switches', () => {
     expect(screen.getByText('Not sent by e-mail: Replies to your threads')).toBeInTheDocument();
     expect(screen.getByText(/never the content/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save preferences' }));
-    await waitFor(() => expect(puts).toEqual([{ 'session.invited': true }]));
+    await waitFor(() => expect(puts).toEqual([{ kinds: { 'session.invited': true } }]));
     expect(state.calls.some((c) => c.method === 'PUT')).toBe(false);
   });
 

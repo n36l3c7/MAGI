@@ -199,12 +199,12 @@ async def test_representative_flow_is_fully_audited_without_content_or_secrets(
     await step(
         "author",
         "session.shared",
-        author.patch(f"{API}/sessions/{sid}", json={"visibility": "shared"}),
+        author.patch(f"{API}/sessions/{sid}", json={"team_access": "read"}),
     )
     await step(
         "author",
         "session.unshared",
-        author.patch(f"{API}/sessions/{sid}", json={"visibility": "private"}),
+        author.patch(f"{API}/sessions/{sid}", json={"team_access": "none"}),
     )
     await step("author", "session.deleted", author.delete(f"{API}/sessions/{sid}"))
 

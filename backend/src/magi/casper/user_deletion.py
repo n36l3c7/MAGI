@@ -157,6 +157,8 @@ from magi.orchestrator.store import count_user_streaming
 log = logging.getLogger(__name__)
 
 DISPLAY_NAME = "Deleted user"
+# The least time what is kept of a deleted account stays after a backup was restored.
+KEPT_AFTER_RESTORE = timedelta(days=7)
 # Longer than a turn: a summary begun before a deletion is saved within this time.
 LATE_SUMMARIES = timedelta(hours=1)
 CODE_ANSWER_RUNNING = "answer_in_progress"
@@ -556,6 +558,20 @@ def _announce(done: Purged) -> None:
     for session_id in done.changed_sessions:
         live.hub.session_changed(session_id, members=True)
     live.hub.recheck_answers()
+
+
+async def postpone_purges(db: AsyncSession, now: datetime) -> int:
+    """After a restore: what is kept of a deleted account whose time is over, or almost, would
+    be erased as soon as the API starts, before anybody can look at what came back. It stays
+    ``KEPT_AFTER_RESTORE`` at least. Returns how many; the caller commits."""
+    least = now + KEPT_AFTER_RESTORE
+    done = await db.execute(
+        update(UserDeletion)
+        .where(UserDeletion.purge_at < least)
+        .values(purge_at=least)
+        .returning(UserDeletion.user_id)
+    )
+    return len(done.all())
 
 
 async def sweep(user_id: uuid.UUID | None = None, now: datetime | None = None) -> int:

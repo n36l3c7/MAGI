@@ -61,13 +61,13 @@ async def test_wrong_current_password_locks_and_revokes(
     body = _wrong_password_request(path, user, clock)
 
     r = await api_client.post(path, headers=headers, json=body)
-    assert r.status_code == 400
+    assert r.status_code == 403
     await db_session.refresh(user)
     assert user.failed_logins == 1
 
     for _ in range(4):
         r = await api_client.post(path, headers=headers, json=body)
-        assert r.status_code == 400
+        assert r.status_code == 403
     await db_session.refresh(user)
     assert user.locked_until is not None
 
@@ -87,7 +87,7 @@ async def test_wrong_current_password_locks_and_revokes(
 
 
 @pytest.mark.integration
-async def test_wrong_code_alone_does_not_count(
+async def test_wrong_code_alone_counts_toward_the_lockout(
     api_client: AsyncClient,
     make_user: MakeUser,
     auth_headers: AuthHeaders,
@@ -102,9 +102,9 @@ async def test_wrong_code_alone_does_not_count(
         headers=headers,
         json={"password": DEFAULT_PASSWORD, "code": wrong},
     )
-    assert r.status_code == 400
+    assert r.status_code == 403
     await db_session.refresh(user)
-    assert user.failed_logins == 0
+    assert user.failed_logins == 1
 
 
 # --- enrolment needs the password -----------------------------------------------------
@@ -121,7 +121,7 @@ async def test_enroll_requires_current_password(
     headers = await auth_headers(user)
     assert (await api_client.post("/api/v1/auth/mfa/enroll", headers=headers)).status_code == 422
     r = await api_client.post("/api/v1/auth/mfa/enroll", headers=headers, json={"password": WRONG})
-    assert r.status_code == 400 and r.json()["detail"]["code"] == "invalid_password"
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "invalid_password"
     await db_session.refresh(user)
     assert user.totp_secret_encrypted is None
     r = await api_client.post(

@@ -89,7 +89,7 @@ async def w(
     fake_provider.deltas = ["SECONDANSWER [S1]."]
     await ask(alice, sid, "second question kerberoasting")
     r = await alice.patch(
-        f"{API}/sessions/{sid}", json={"visibility": "shared", "acknowledge_personal_sources": True}
+        f"{API}/sessions/{sid}", json={"team_access": "read", "acknowledge_personal_sources": True}
     )
     assert r.status_code == 200, r.text
     r = await carol.patch(f"{API}/documents/{carols}", json={"visibility": "personal"})
@@ -277,11 +277,11 @@ async def test_a_private_session_never_shows_its_feedback_to_a_reviewer(
         assert (await listing(c, provider="local"))["total"] == 0
     # Sharing opens it; making it private again closes it.
     assert (
-        await w.alice.patch(f"{API}/sessions/{private}", json={"visibility": "shared"})
+        await w.alice.patch(f"{API}/sessions/{private}", json={"team_access": "read"})
     ).status_code == 200
     assert (await listing(w.rita))["total"] == 1
     assert (
-        await w.alice.patch(f"{API}/sessions/{private}", json={"visibility": "private"})
+        await w.alice.patch(f"{API}/sessions/{private}", json={"team_access": "none"})
     ).status_code == 200
     assert (await listing(w.rita))["total"] == 0
 
@@ -327,12 +327,12 @@ async def test_summary_is_counts_only(w: World) -> None:
     r = await w.rita.get(f"{API}/feedback/summary")
     assert r.status_code == 200
     # Rita cannot read the second answer: only the first one is counted for her.
-    assert r.json() == [{"provider": "local", "model": "llama3", "up": 1, "down": 1}]
+    assert r.json()["items"] == [{"provider": "local", "model": "llama3", "up": 1, "down": 1}]
     own = await w.alice.get(f"{API}/feedback/summary")
-    assert own.json() == [{"provider": "local", "model": "llama3", "up": 2, "down": 2}]
+    assert own.json()["items"] == [{"provider": "local", "model": "llama3", "up": 2, "down": 2}]
     assert w.second not in r.text and "NOTE" not in r.text and w.sid not in r.text
     r = await w.rita.get(f"{API}/feedback/summary", params={"from": "2999-01-01"})
-    assert r.json() == []
+    assert r.json()["items"] == []
     assert (await w.bob.get(f"{API}/feedback/summary")).status_code == 403
     assert (await w.bob.get(f"{API}/feedback")).status_code == 403
 

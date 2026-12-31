@@ -83,7 +83,8 @@ What to know:
 - **Confirmations.** Every write waits for a person, as above; what deletes, archives, merges or
   works in bulk is confirmed each time. Who confirms sees the method and address that will
   be called next to the title Nik gives it. An operation whose definition changed is off, and
-  marked as to be reviewed, until an administrator switches it on again. In a session of a
+  marked as to be reviewed, until an administrator switches it on again (see "What an approval is
+  for" below). In a session of a
   playbook an approval "for this session" does not count for its runs: each write waits for a
   person, unless an administrator marked it as safe.
 - **Playbooks.** The session belongs to the service user. The assignee of the incident (by the
@@ -119,6 +120,33 @@ What to know:
 - **Operations left out.** One that takes a file or anything else that is not JSON, or needs a
   header or cookie of its own, is listed with the reason and cannot be switched on.
 
+**What an approval is for.** MAGI keeps a SHA-256 of everything Nik publishes of an operation: its
+method and path, the operation itself, the parameters of its path and every schema it refers to,
+directly or not. Only `operationId`, `tags` and `responses` are left out. Whatever else changes, also
+in a part MAGI does not show or check (a pattern, a field deep in a large body, the end of a long
+text), makes it another definition: the operation goes off to be reviewed, and "safe" marks,
+approvals of sessions and calls not started yet no longer hold. An operation with too much behind it
+to be hashed, or that refers to something outside the API description (another address, an anchor, a
+schema that is not there), cannot be switched on: a change of that would go unseen.
+
+The list of operations gives that hash as `definition`, for each operation and for all of them
+together. Whoever switches an operation on, or makes it less strict (`safe: true`,
+`force_write: false`, `destructive: false`), sends back the one that was shown, so that nothing is
+allowed that nobody looked at: `PATCH /api/v1/integrations/nik/operations/{name}` and
+`PATCH /api/v1/tools/{name}` take that of the operation,
+`POST /api/v1/integrations/nik/operations/bulk` that of the whole list. If Nik changed it meanwhile
+the answer is `409 operation_changed` and nothing is written; for the bulk route a change of any
+operation is enough. Switching off, or making stricter, needs no `definition`.
+
+*Upgrading MAGI from 0.30 or earlier.* Those versions compared only what MAGI shows of an operation.
+At the first refresh after the upgrade, the operations of which nothing was cut or left out stay as
+they are, with their "safe" marks and approvals; the others that were on (those marked "validated by
+Nik", and those with texts or arguments that were cut) go off once, to be reviewed. The audit entry of
+the refresh lists each one under `reviewed`, with the reason: `not_compared` for these, `changed` for
+a definition that changed. Between the upgrade and that refresh "safe" marks and approvals of
+sessions do not count: the calls ask for a confirmation. Refresh the operations right after the
+upgrade.
+
 **When Nik is upgraded and names change.** The tool name of an operation comes from its
 `operationId`. On a refresh, an operation whose name went and one whose name is new, with the same
 HTTP method and path template, are taken as the same operation renamed (where there is more than
@@ -126,8 +154,36 @@ one candidate, nothing is carried over). What an administrator set follows it: o
 `force_write`, `destructive`, the review mark, and the "safe" marks and session approvals that
 still hold. Calls waiting for a confirmation follow too, and are asked again. The rule for a
 changed definition applies as to any operation: one that was on and differs in more than its name
-(kind, arguments, title, description) is off and marked to be reviewed. A change of the API
+(anything its `definition` covers) is off and marked to be reviewed. A change of the API
 version makes "safe" marks and approvals lapse, renamed or not. The answer of the refresh and its
 audit entry list the renames. The history of past calls keeps the old names.
+
+**For who writes the playbook block.** `GET /api/v1/integrations/nik/runs/{run_id}`, and the `stop`
+and `answer` routes of a run, return its `status`, one of a closed set:
+
+| `status` | Meaning |
+|---|---|
+| `running` | It is going on. |
+| `waiting` | It waits for one of `pending`: a person who confirms, or a reply. |
+| `done` | It ended, and `answer` holds the answer (unless `withheld`). |
+| `failed` | It ended with an error, named in `error`. |
+| `stopped` | Somebody stopped it. |
+
+Ask again until it is `done`, `failed` or `stopped`. A new value would be a breaking change of the
+API, and is not added within a major version.
+
+Codes of the errors (`detail.code`) of the Nik routes:
+
+| Code | Status | Meaning |
+|---|---|---|
+| `integration_disabled` | 409 | The integration is off, or was changed while the session was being started. |
+| `run_not_found` | 404 | No playbook of this integration started a run with this id. |
+| `no_question` | 409 | No question of the run, or not the one named, waits for a reply; or more than one does and `call_id` does not say which. |
+| `already_asked` | 409 | The question of this run and step was already asked by another request. |
+| `operation_changed` | 409 | For administrators: Nik changed the operation after it was shown. Nothing was written: read the list again. |
+| `definition_required` | 422 | For administrators: switching on, or making less strict, without the `definition` that was shown. |
+
+A retry with the same `playbook_run_id` and `playbook_step_id` is the same request when it asks the
+same; an optional field left out and one sent with its default value are the same.
 
 The Nik tab of a session is described under [Working with Nik](../guide/nik.md).

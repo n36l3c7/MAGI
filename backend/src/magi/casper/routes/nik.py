@@ -390,7 +390,7 @@ async def start_session(
     await _count_question(db, caller)
     row = caller.row
     key = playbooks.request_key(body.playbook_run_id, body.playbook_step_id)
-    request_hash = fingerprint(body.model_dump(mode="json"))
+    request_hash = fingerprint(body.model_dump(mode="json", exclude_defaults=True))
     run = await playbooks.find_start(db, row.id, key)
     if run is None:
         run = await _create(body, caller, db, key, request_hash)
@@ -588,7 +588,7 @@ async def ask_question(
     await db.commit()
     tlp = await nik.tlp_of_session(session_id) or results.STRICTEST
     key = playbooks.request_key(body.playbook_run_id, body.playbook_step_id)
-    request_hash = fingerprint(body.model_dump(mode="json"))
+    request_hash = fingerprint(body.model_dump(mode="json", exclude_defaults=True))
     asked = await playbooks.find_question(db, session_id, key)
     if asked is None or asked.message_id is None:
         await _checked_tools(db, provider, model)

@@ -35,8 +35,8 @@ row there; set the same on a PostgreSQL server of your own.
 
 **Settings editable in the web app.** `GET /api/v1/settings` (`settings.manage`) lists
 the settings an administrator can change at run time, each with its bounds, its
-default and where the value comes from; `PUT /api/v1/settings` changes several at once
-(all or none), `DELETE /api/v1/settings/{key}` goes back to the environment value. They
+default and where the value comes from; `PATCH /api/v1/settings` changes several at once
+(all or none), `POST /api/v1/settings/{key}/reset` goes back to the environment value. They
 are stored in the database, audited with before and after, and take effect within a few
 seconds on every worker. Editable: context budgets and limits (`MAGI_CONTEXT_*`,
 `MAGI_SESSION_MAX_PINNED`, `MAGI_CHAT_HISTORY_TOKEN_BUDGET`), search weights, thresholds

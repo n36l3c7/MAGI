@@ -114,7 +114,7 @@ async def test_non_owner_cannot_probe_models_through_patch(
     peer = await client_for(await make_user("peer"))
     r = await peer.patch(f"/api/v1/sessions/{sid}", json={"model": "x"})
     assert r.status_code == 404
-    await owner.patch(f"/api/v1/sessions/{sid}", json={"visibility": "shared"})
+    await owner.patch(f"/api/v1/sessions/{sid}", json={"team_access": "read"})
     r = await peer.patch(f"/api/v1/sessions/{sid}", json={"model": "x"})
     assert r.status_code == 403 and r.json()["detail"]["code"] == "not_session_owner"
 

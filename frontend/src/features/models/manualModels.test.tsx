@@ -1,3 +1,4 @@
+import { listing } from '../../test/listing';
 import { screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -61,11 +62,11 @@ function open(permissions: string[], failure?: { status: number; code: string })
       : HttpResponse.json(models[0], { status });
   };
   server.use(
-    http.get('/api/v1/providers', () => HttpResponse.json([makeProvider()])),
+    http.get('/api/v1/providers', () => HttpResponse.json(listing([makeProvider()]))),
     http.get('/api/v1/usage/prices', () => HttpResponse.json({ items: [], currency: 'EUR' })),
     http.get('/api/v1/usage/budgets', () => HttpResponse.json({ items: [], currency: 'EUR' })),
-    http.get('/api/v1/collections', () => HttpResponse.json([])),
-    http.get('/api/v1/providers/:id/models', () => HttpResponse.json(models)),
+    http.get('/api/v1/collections', () => HttpResponse.json(listing([]))),
+    http.get('/api/v1/providers/:id/models', () => HttpResponse.json(listing(models))),
     http.post('/api/v1/providers/:id/models', ({ request }) => answer(request, 201)),
     http.patch('/api/v1/providers/:id/models/:model', ({ request }) => answer(request, 200)),
     http.delete('/api/v1/providers/:id/models/:model', ({ request }) => answer(request, 204)),

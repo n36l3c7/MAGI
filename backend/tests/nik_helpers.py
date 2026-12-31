@@ -17,6 +17,28 @@ async def ok(response: Any, status: int = 200) -> Any:
     return response.json() if response.content else None
 
 
+async def definition(boss: AsyncClient, name: str) -> Any:
+    """What an operation is shown as now."""
+    listed = await ok(await boss.get(f"{NIK}/operations", params={"q": name, "limit": 200}))
+    return next(o["definition"] for o in listed["items"] if o["name"] == name)
+
+
+async def switch_on(boss: AsyncClient, name: str) -> Any:
+    body = {"enabled": True, "definition": await definition(boss, name)}
+    return await ok(await boss.patch(f"{NIK}/operations/{name}", json=body))
+
+
+async def loosen(boss: AsyncClient, name: str, **marks: bool) -> Any:
+    body = {**marks, "definition": await definition(boss, name)}
+    return await ok(await boss.patch(f"{API}/tools/{name}", json=body))
+
+
+async def switch_reads_on(boss: AsyncClient, **more: Any) -> Any:
+    shown = (await ok(await boss.get(f"{NIK}/operations?limit=1")))["definition"]
+    body = {"enabled": True, "kind": "read", "definition": shown, **more}
+    return await ok(await boss.post(f"{NIK}/operations/bulk", json=body))
+
+
 async def set_up(
     boss: AsyncClient,
     *,
@@ -30,9 +52,9 @@ async def set_up(
     out = await ok(await boss.patch(NIK, json=body))
     await ok(await boss.post(f"{NIK}/refresh"))
     if reads:
-        await ok(await boss.post(f"{NIK}/operations/bulk", json={"enabled": True, "kind": "read"}))
+        await switch_reads_on(boss)
     for name in operations:
-        await ok(await boss.patch(f"{NIK}/operations/nik__{name}", json={"enabled": True}))
+        await switch_on(boss, f"nik__{name}")
     return dict(out)
 
 

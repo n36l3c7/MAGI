@@ -112,8 +112,8 @@ function open(
       entries = [{ ...first, restore_request: null }];
       return new HttpResponse(null, { status: 204 });
     }),
-    http.delete(`${BASE}/users/deletions/u-gone`, async ({ request }) => {
-      calls.push({ method: 'DELETE', path: 'purge', body: await request.json() });
+    http.post(`${BASE}/users/deletions/u-gone/purge`, async ({ request }) => {
+      calls.push({ method: 'POST', path: 'purge', body: await request.json() });
       entries = [];
       return new HttpResponse(null, { status: 204 });
     }),

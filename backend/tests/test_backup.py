@@ -8,6 +8,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,8 +17,8 @@ from typing import Any
 
 import pytest
 
-from magi import cli
-from magi.backup import archive, crypto, database, service
+from magi import cli, main
+from magi.backup import archive, crypto, database, guard, service
 from magi.backup.errors import BackupError
 from magi.config import get_settings
 
@@ -52,6 +53,7 @@ class FakeDatabase:
     empty: bool = True
     restored: bytes | None = None
     clean: bool | None = None
+    keep_pending: bool | None = None
     events: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
 
@@ -68,13 +70,24 @@ def fake_db(monkeypatch: pytest.MonkeyPatch) -> FakeDatabase:
     monkeypatch.setattr(database, "is_empty", lambda: fake.empty)
     monkeypatch.setattr(database, "dump", lambda program, target: target.write_bytes(DUMP))
     monkeypatch.setattr(database, "restore", _restore)
+    monkeypatch.setattr(database, "refuse_other_clients", lambda: None)
 
     def _record(action: str, details: dict[str, Any]) -> None:
         fake.events.append((action, dict(details)))
 
-    def _revoke(action: str, details: dict[str, Any]) -> dict[str, int]:
+    def _revoke(action: str, details: dict[str, Any], *, keep_pending: bool) -> database.Finished:
         _record(action, details)
-        return {"login_sessions": 2, "api_keys": 1}
+        fake.keep_pending = keep_pending
+        closed = {
+            "answers": 4,
+            "approved_calls": 2,
+            "session_approvals": 3,
+            "mails": 5,
+            "recovery_links": 6,
+            "purges_postponed": 7,
+        }
+        closed = {} if keep_pending else closed
+        return database.Finished({"login_sessions": 2, "api_keys": 1}, closed)
 
     monkeypatch.setattr(database, "record_event", _record)
     monkeypatch.setattr(database, "revoke_and_record", _revoke)
@@ -386,7 +399,25 @@ def test_command_line(
     assert cli.main(["backup-verify", out]) == 1
     captured = capsys.readouterr()
     assert "already exists" in captured.err and "alembic upgrade head" in captured.out
+    assert fake_db.keep_pending is False
+    closed = (
+        "4 answer(s) under way, 2 approved change(s) not made, 3 approval(s) for a session, "
+        "5 e-mail(s) not sent, 6 recovery link(s)"
+    )
+    assert "7 deleted user(s) due to be purged are kept 7 more days" in captured.out
+    assert "Sharing, visibility and Nik operations" in captured.out
+    assert closed in captured.out and "go on when MAGI starts" not in captured.out
     assert PASSPHRASE.decode() not in captured.out + captured.err
+
+
+def test_pending_work_is_kept_only_when_asked(
+    tmp_path: Path, data_dir: Path, fake_db: FakeDatabase, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = str(make(tmp_path, None))
+    assert cli.main(["restore", out, "--force", "--keep-pending"]) == 0
+    assert fake_db.keep_pending is True
+    printed = capsys.readouterr().out
+    assert "go on when MAGI starts" in printed and "Closed:" not in printed
 
 
 def _fail_restore(*args: object, **kwargs: object) -> None:
@@ -454,7 +485,7 @@ def test_files_that_cannot_be_put_back_are_named(
         service.restore(out, passphrase=None, force=True)
     previous = next(data_dir.glob(".originals-previous-*"))
     assert str(previous) in str(failure.value)
-    assert (data_dir / service.MARKER).exists()
+    assert (data_dir / guard.MARKER).exists()
 
 
 def test_killed_restore_is_reported(
@@ -464,16 +495,38 @@ def test_killed_restore_is_reported(
     seen: list[dict[str, Any]] = []
 
     def _look(*args: object, **kwargs: object) -> None:
-        seen.append(json.loads((data_dir / service.MARKER).read_text(encoding="utf-8")))
+        seen.append(json.loads((data_dir / guard.MARKER).read_text(encoding="utf-8")))
 
     monkeypatch.setattr(database, "restore", _look)
     service.restore(out, passphrase=None, force=True)
-    assert seen[0]["step"] == "database" and not (data_dir / service.MARKER).exists()
+    assert seen[0]["step"] == "database" and not (data_dir / guard.MARKER).exists()
 
-    (data_dir / service.MARKER).write_text(json.dumps(seen[0]), encoding="utf-8")
+    # Killed there: its folders and its marker are left.
+    left = [Path(seen[0][k]) for k in ("previous", "staging")]
+    for folder in left:
+        folder.mkdir()
+        (folder / "file").write_bytes(b"x")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    state = {**seen[0], "left": [str(elsewhere)]}
+    (data_dir / guard.MARKER).write_text(json.dumps(state), encoding="utf-8")
     with pytest.raises(BackupError, match="did not finish") as failure:
-        service.restore(out, passphrase=None, force=True)
-    assert seen[0]["previous"] in str(failure.value)
+        service.restore(out, passphrase=None)
+    assert seen[0]["previous"] in str(failure.value) and guard.AGAIN in str(failure.value)
+
+    # Again, and it fails: MAGI still may not start.
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "restore", _fail_restore)
+        with pytest.raises(BackupError, match="nothing was changed"):
+            service.restore(out, passphrase=None, force=True)
+    assert json.loads((data_dir / guard.MARKER).read_text(encoding="utf-8")) == state
+    assert all(folder.exists() for folder in left)
+
+    # Again, to the end: nothing is left but what is not of a restore.
+    service.restore(out, passphrase=None, force=True)
+    assert_untouched(data_dir, FILES)
+    guard.refuse_unfinished()
+    assert elsewhere.exists()
 
 
 def test_revocation_and_audit(
@@ -487,13 +540,18 @@ def test_revocation_and_audit(
     assert action == "backup.restored"
     assert set(details) == {"archive_created_at", "archive_alembic_head", "archive_app_version"}
 
-    def _fail(*args: object) -> None:
+    def _fail(*args: object, **kwargs: object) -> None:
         raise BackupError("no connection")
 
     monkeypatch.setattr(database, "revoke_and_record", _fail)
     with pytest.raises(BackupError, match="could NOT be revoked") as failure:
         service.restore(out, passphrase=None, force=True)
-    assert str(next(data_dir.glob(".originals-previous-*"))) in str(failure.value)
+    previous = str(next(data_dir.glob(".originals-previous-*")))
+    assert previous in str(failure.value)
+    # The data is there and nothing was closed: MAGI does not start.
+    with pytest.raises(guard.RestoreUnfinished, match="not closed") as refused:
+        guard.refuse_unfinished()
+    assert previous in str(refused.value) and guard.AGAIN in str(refused.value)
 
 
 def test_no_archive_without_its_audit_event(
@@ -506,6 +564,124 @@ def test_no_archive_without_its_audit_event(
     with pytest.raises(BackupError, match="audit refused"):
         service.create(tmp_path / "b.tar", passphrase=None)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["data"]
+
+
+def test_an_interrupted_command_leaves_the_guard(
+    tmp_path: Path, data_dir: Path, fake_db: FakeDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = make(tmp_path, None)
+
+    def _interrupt(*args: object, **kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    for step in ("restore", "revoke_and_record"):
+        with monkeypatch.context() as patch:
+            patch.setattr(database, step, _interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                service.restore(out, passphrase=None, force=True)
+        with pytest.raises(guard.RestoreUnfinished):
+            guard.refuse_unfinished()
+    service.restore(out, passphrase=None, force=True)
+    guard.refuse_unfinished()
+    assert_untouched(data_dir, FILES)
+
+
+def test_nothing_is_restored_without_a_marker(
+    tmp_path: Path, data_dir: Path, fake_db: FakeDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = make(tmp_path, None)
+    before = originals_of(data_dir)
+
+    def _refused(*args: object) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(service, "_write_marker", _refused)
+    with pytest.raises(BackupError, match="Permission denied"):
+        service.restore(out, passphrase=None, force=True)
+    assert fake_db.restored is None
+    assert_untouched(data_dir, before)
+
+
+def test_a_marker_that_cannot_be_read_counts(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    guard.refuse_unfinished()
+    marker = data_dir / guard.MARKER
+    for content in ("", "[]", "{}", "null"):
+        marker.write_text(content, encoding="utf-8")
+        with pytest.raises(guard.RestoreUnfinished, match="cannot be read"):
+            guard.refuse_unfinished()
+    marker.unlink()
+
+    def _refused(self: Path, *args: object, **kwargs: object) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", _refused)
+        with pytest.raises(guard.RestoreUnfinished, match="PermissionError"):
+            guard.refuse_unfinished()
+    # A directory that is not there holds no marker, but it is said.
+    monkeypatch.setattr(guard.log, "disabled", False)  # the migrations of the tests do
+    monkeypatch.setattr(get_settings(), "data_dir", data_dir / "missing")
+    guard.refuse_unfinished()
+    assert "does not exist" in caplog.text
+
+
+@pytest.mark.parametrize("program", ["api", "migrations", "unlock", "eval"])
+def test_nothing_starts_after_an_unfinished_restore(data_dir: Path, program: str) -> None:
+    """The real processes, as Compose starts them; no database is needed to refuse."""
+    marker = data_dir / guard.MARKER
+    state = {"started": "now", "previous": None, "staging": "s", "step": "revoke"}
+    marker.write_text(json.dumps(state), encoding="utf-8")
+    command = {
+        "api": ["uvicorn", "magi.main:app", "--host", "127.0.0.1", "--port", "0"],
+        "migrations": ["alembic", "upgrade", "head"],
+        "unlock": ["magi.cli", "unlock", "--username", "ann"],
+        "eval": ["magi.cli", "eval", "export", str(data_dir / "cases.yaml")],
+    }[program]
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", *command],
+        cwd=Path(__file__).parents[1],
+        env={
+            **os.environ,
+            "MAGI_DATA_DIR": str(data_dir),
+            "DATABASE_URL": "postgresql://nobody:x@127.0.0.1:1/magi_test",
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode not in (0, None)
+    assert "MAGI does not start" in done.stderr and guard.AGAIN in done.stderr
+    assert "Uvicorn running" not in done.stderr
+
+
+def test_a_client_that_connects_during_the_load_stops_the_closing_step(
+    tmp_path: Path, data_dir: Path, fake_db: FakeDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = make(tmp_path, None)
+
+    def _look() -> None:
+        if fake_db.restored is not None:
+            raise BackupError("Other clients are connected")
+
+    monkeypatch.setattr(database, "refuse_other_clients", _look)
+    with pytest.raises(BackupError, match=r"Other clients.*does not start"):
+        service.restore(out, passphrase=None, force=True)
+    assert [a for a, _ in fake_db.events] == ["backup.created"]
+    with pytest.raises(guard.RestoreUnfinished):
+        guard.refuse_unfinished()
+
+
+async def test_the_start_up_checks_before_anything_else(
+    data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (data_dir / guard.MARKER).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(main, "close_stale_streams", lambda: pytest.fail("the database was used"))
+    with pytest.raises(guard.RestoreUnfinished):
+        async with main.lifespan(main.app):
+            pytest.fail("started")
 
 
 class _FakeConnection:

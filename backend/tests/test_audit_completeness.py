@@ -34,7 +34,10 @@ from magi.orchestrator.models import MessageRun, MessageStep, SessionToolApprova
 from magi.orchestrator.tools import fingerprint
 from tests.conftest import DEFAULT_PASSWORD, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import role_id
+from tests.helpers import (
+    role_id,
+    settings_patch,
+)
 from tests.mock_nik import MockNik, served
 from tests.nik_helpers import set_up
 from tests.test_auth_mfa import code_for
@@ -63,8 +66,8 @@ NOT_AUDITED: dict[str, str] = {
     "POST /api/v1/notifications/read-all": "the caller's own notification state",
     "POST /api/v1/notifications/{notification_id}/read": "the caller's own notification state",
     "DELETE /api/v1/notifications/{notification_id}": "the caller's own notification state",
-    "PUT /api/v1/notifications/preferences": "the caller's own notification switches",
-    "PUT /api/v1/notifications/preferences/email": "the caller's own notification switches",
+    "PATCH /api/v1/notifications/preferences": "the caller's own notification switches",
+    "PATCH /api/v1/notifications/preferences/email": "the caller's own notification switches",
     "POST /api/v1/auth/recovery/check": (
         "a read with a body; a link that does not work is audited (test_recovery)"
     ),
@@ -133,12 +136,14 @@ async def _tlp_policy(e: Env) -> httpx.Response:
 
 
 async def _put_settings(e: Env) -> httpx.Response:
-    return await e.c.put(f"{API}/settings", json={"context_retrieved_limit": 12})
+    return await e.c.patch(f"{API}/settings", json=settings_patch({"context_retrieved_limit": 12}))
 
 
 async def _reset_setting(e: Env) -> httpx.Response:
-    await e.ok(await e.c.put(f"{API}/settings", json={"context_retrieved_limit": 12}))
-    return await e.c.delete(f"{API}/settings/context_retrieved_limit")
+    await e.ok(
+        await e.c.patch(f"{API}/settings", json=settings_patch({"context_retrieved_limit": 12}))
+    )
+    return await e.c.post(f"{API}/settings/context_retrieved_limit/reset")
 
 
 async def _put_prices(e: Env) -> httpx.Response:
@@ -172,17 +177,17 @@ _MAIL = {"host": "127.0.0.1", "port": 1, "security": "none", "from_address": "ma
 
 
 async def _mail_settings(e: Env) -> httpx.Response:
-    return await e.c.put(f"{API}/settings/mail", json=_MAIL | _PROOF)
+    return await e.c.patch(f"{API}/settings/mail", json=_MAIL | _PROOF)
 
 
 async def _mail_password(e: Env) -> httpx.Response:
     body = _MAIL | _PROOF | {"password": "a passphrase"}
-    await e.ok(await e.c.put(f"{API}/settings/mail", json=body))
-    return await e.c.request("DELETE", f"{API}/settings/mail/password", json=_PROOF)
+    await e.ok(await e.c.patch(f"{API}/settings/mail", json=body))
+    return await e.c.post(f"{API}/settings/mail/password/clear", json=_PROOF)
 
 
 async def _mail_test(e: Env) -> httpx.Response:
-    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | _PROOF))
+    await e.ok(await e.c.patch(f"{API}/settings/mail", json=_MAIL | _PROOF))
     body = {"to": "a@example.org"} | _PROOF
     return await e.c.post(f"{API}/settings/mail/test", json=body)
 
@@ -191,7 +196,7 @@ async def _recoverable(e: Env) -> None:
     e.admin.email = "boss@example.org"
     await e.db.merge(e.admin)
     await e.db.commit()
-    await e.ok(await e.c.put(f"{API}/settings/mail", json=_MAIL | _PROOF | {"enabled": True}))
+    await e.ok(await e.c.patch(f"{API}/settings/mail", json=_MAIL | _PROOF | {"enabled": True}))
 
 
 async def _recovery_request(e: Env) -> httpx.Response:
@@ -251,13 +256,13 @@ async def _reset_password(e: Env) -> httpx.Response:
 async def _delete_user(e: Env) -> httpx.Response:
     user = await e.make_user()
     body = {"current_password": DEFAULT_PASSWORD}
-    return await e.c.request("DELETE", f"{API}/users/{user.id}", json=body)
+    return await e.c.post(f"{API}/users/{user.id}/delete", json=body)
 
 
 async def _deleted_user(e: Env) -> uuid.UUID:
     user = await e.make_user()
     body = {"current_password": DEFAULT_PASSWORD}
-    await e.ok(await e.c.request("DELETE", f"{API}/users/{user.id}", json=body))
+    await e.ok(await e.c.post(f"{API}/users/{user.id}/delete", json=body))
     return user.id
 
 
@@ -285,8 +290,8 @@ async def _withdraw_restore(e: Env) -> httpx.Response:
 
 
 async def _purge_user(e: Env) -> httpx.Response:
-    path = f"{API}/users/deletions/{await _deleted_user(e)}"
-    return await e.c.request("DELETE", path, json={"current_password": DEFAULT_PASSWORD})
+    path = f"{API}/users/deletions/{await _deleted_user(e)}/purge"
+    return await e.c.post(path, json={"current_password": DEFAULT_PASSWORD})
 
 
 async def _reset_mfa(e: Env) -> httpx.Response:
@@ -615,7 +620,9 @@ async def _reviewed(e: Env) -> httpx.Response:
 
 
 async def _require_review(e: Env) -> None:
-    await e.ok(await e.c.put(f"{API}/settings", json={"sharing_review_required": True}))
+    await e.ok(
+        await e.c.patch(f"{API}/settings", json=settings_patch({"sharing_review_required": True}))
+    )
 
 
 async def _ask_to_share(e: Env) -> httpx.Response:
@@ -817,12 +824,19 @@ async def _nik(e: Env) -> None:
     await set_up(e.c, reads=False, default_model="llama3", **body)
 
 
-def _nik_recipe(method: str, path: str, body: Any = None) -> Recipe:
+def _nik_recipe(method: str, path: str, body: Any = None, *, shown: bool = False) -> Recipe:
+    """``shown``: with the definition of the operations the request is about."""
+
     async def recipe(e: Env) -> httpx.Response:
         with served(MockNik()):
             await _nik(e)
+            sent = body
+            if shown:
+                listed = (await e.c.get(f"{NIK}/operations?limit=200")).json()
+                one = [o for o in listed["items"] if path.endswith("/" + o["name"])]
+                sent = {**body, "definition": (one or [listed])[0]["definition"]}
             url = NIK + path.format(user=e.admin.id)
-            return await e.c.request(method, url, json=body)
+            return await e.c.request(method, url, json=sent)
 
     return recipe
 
@@ -902,10 +916,10 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/integrations/nik/test": _nik_recipe("POST", "/test"),
     "POST /api/v1/integrations/nik/refresh": _nik_recipe("POST", "/refresh"),
     "PATCH /api/v1/integrations/nik/operations/{name}": _nik_recipe(
-        "PATCH", "/operations/nik__search", {"enabled": True}
+        "PATCH", "/operations/nik__search", {"enabled": True}, shown=True
     ),
     "POST /api/v1/integrations/nik/operations/bulk": _nik_recipe(
-        "POST", "/operations/bulk", {"enabled": True, "kind": "read"}
+        "POST", "/operations/bulk", {"enabled": True, "kind": "read"}, shown=True
     ),
     "PUT /api/v1/integrations/nik/accounts/{user_id}": _nik_recipe(
         "PUT", "/accounts/{user}", {"external_username": "x"}
@@ -967,8 +981,8 @@ RECIPES: dict[str, Recipe] = {
     "PATCH /api/v1/auth/me": _own_email,
     "POST /api/v1/auth/recovery": _recovery_request,
     "POST /api/v1/auth/recovery/complete": _recovery_complete,
-    "PUT /api/v1/settings/mail": _mail_settings,
-    "DELETE /api/v1/settings/mail/password": _mail_password,
+    "PATCH /api/v1/settings/mail": _mail_settings,
+    "POST /api/v1/settings/mail/password/clear": _mail_password,
     "POST /api/v1/settings/mail/test": _mail_test,
     "POST /api/v1/auth/mfa/confirm": _mfa_confirm,
     "POST /api/v1/auth/mfa/disable": _mfa_disable,
@@ -976,10 +990,10 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/users": _create_user,
     "PATCH /api/v1/users/{user_id}": _update_user,
     "POST /api/v1/users/{user_id}/reset-password": _reset_password,
-    "DELETE /api/v1/users/{user_id}": _delete_user,
+    "POST /api/v1/users/{user_id}/delete": _delete_user,
     "POST /api/v1/users/{user_id}/reset-mfa": _reset_mfa,
     "POST /api/v1/users/deletions/{user_id}/restore": _restore_user,
-    "DELETE /api/v1/users/deletions/{user_id}": _purge_user,
+    "POST /api/v1/users/deletions/{user_id}/purge": _purge_user,
     "DELETE /api/v1/users/deletions/{user_id}/restore-request": _withdraw_restore,
     "POST /api/v1/users/deletions/{user_id}/restore-request/approve": _restore_decision("approve"),
     "POST /api/v1/users/deletions/{user_id}/restore-request/reject": _restore_decision("reject"),
@@ -997,8 +1011,8 @@ RECIPES: dict[str, Recipe] = {
     "POST /api/v1/sessions/{session_id}/save-as-document": _save_as_document,
     "PATCH /api/v1/providers/{provider_id}": _update_provider,
     "PUT /api/v1/tlp-policy": _tlp_policy,
-    "PUT /api/v1/settings": _put_settings,
-    "DELETE /api/v1/settings/{key}": _reset_setting,
+    "PATCH /api/v1/settings": _put_settings,
+    "POST /api/v1/settings/{key}/reset": _reset_setting,
     "PUT /api/v1/usage/prices": _put_prices,
     "PUT /api/v1/usage/budgets": _put_budgets,
     "POST /api/v1/providers/{provider_id}/test": _test_provider,

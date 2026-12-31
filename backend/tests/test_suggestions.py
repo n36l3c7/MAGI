@@ -16,7 +16,10 @@ from magi.casper.models import User
 from magi.orchestrator import pipeline, suggestions
 from tests.conftest import AuthHeaders, ClientFor, MakeUser
 from tests.fake_provider import FakeProvider
-from tests.helpers import audit_events
+from tests.helpers import (
+    audit_events,
+    settings_patch,
+)
 from tests.live_helpers import live, of, wait_for
 from tests.test_disclosure_rules import messages, pin, share
 from tests.test_orchestrator_api import KERBEROS, ask, collection, new_session, shared_doc
@@ -61,7 +64,7 @@ async def boss(make_user: MakeUser, client_for: ClientFor, fake_embedder: Any) -
 
 @pytest.fixture
 async def on(boss: AsyncClient) -> None:
-    r = await boss.put(f"{API}/settings", json={"suggestions_enabled": True})
+    r = await boss.patch(f"{API}/settings", json=settings_patch({"suggestions_enabled": True}))
     assert r.status_code == 200, r.text
 
 
@@ -118,7 +121,7 @@ async def test_off_by_default_and_per_session(
     assert (await boss.get(f"{API}/auth/me")).json()["suggestions_enabled"] is False
     await ask(boss, sid, QUESTION)
     await settled()
-    await boss.put(f"{API}/settings", json={"suggestions_enabled": True})
+    await boss.patch(f"{API}/settings", json=settings_patch({"suggestions_enabled": True}))
     assert (await boss.get(f"{API}/auth/me")).json()["suggestions_enabled"] is True
     assert (await boss.get(f"{API}/sessions/{sid}")).json()["suggestions_enabled"] is True
     r = await boss.patch(f"{API}/sessions/{sid}", json={"suggestions_enabled": False})

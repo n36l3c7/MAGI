@@ -37,7 +37,7 @@ async def boss(
 
 
 async def shown(c: AsyncClient) -> tuple[Any, Any]:
-    (model,) = [m for m in (await c.get(URL)).json() if m["id"] == "llama3"]
+    (model,) = [m for m in (await c.get(URL)).json()["items"] if m["id"] == "llama3"]
     return model["tools"], model["tools_override"]
 
 

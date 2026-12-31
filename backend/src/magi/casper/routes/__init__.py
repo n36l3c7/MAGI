@@ -23,6 +23,7 @@ from magi.casper.routes import (
     messages,
     nik,
     notifications,
+    openapi,
     providers,
     roles,
     runs,
@@ -71,3 +72,4 @@ api_router.include_router(audit.router)
 api_router.include_router(status.router)
 api_router.include_router(integrations.router)
 api_router.include_router(nik.router)
+api_router.include_router(openapi.router)

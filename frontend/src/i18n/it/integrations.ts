@@ -127,7 +127,8 @@ export const integrationsStrings: Translation<typeof en> = {
     toReview: 'da rivedere',
     reviewCount: '{count} da rivedere',
     nikValidated: 'validata da Nik',
-    needsReview: 'Spenta perché Nik l’ha modificata: controllala e riattivala.',
+    needsReview:
+      'Spenta perché Nik l’ha modificata, o potrebbe averlo fatto prima che questa versione di MAGI se ne accorgesse: controllala e riattivala.',
     refreshed: 'Catalogo aggiornato: {operations} operazioni.',
     added: 'Aggiunte ({count})',
     removed: 'Rimosse ({count})',
@@ -228,6 +229,8 @@ export const integrationsStrings: Translation<typeof en> = {
     user_not_found: 'L’utente scelto non esiste o non è attivo.',
     integration_not_found: 'Nik non è configurato.',
     operation_not_found: 'L’operazione non esiste più.',
+    operation_changed:
+      'Nik ha cambiato le operazioni dopo che erano state mostrate. Non è stato fatto nulla: ricontrollale e ripeti.',
     operation_unavailable: 'MAGI non può controllare gli argomenti di questa operazione.',
     not_an_operation: 'Imposta le operazioni a cui porta.',
     unknown_operation: 'Operazione di Nik sconosciuta o non attiva.',

@@ -7,6 +7,7 @@ import { useEntityMenu } from '../entities/useEntityMenu';
 import { AnswerMarkdown } from './AnswerMarkdown';
 
 type Props = Omit<ComponentProps<typeof AnswerMarkdown>, 'entities' | 'bindEntity'> & {
+  sessionId: Uuid;
   messageId: Uuid;
 };
 
@@ -31,12 +32,12 @@ function useSeen() {
  * linked to their pages. They are asked for once, when the answer comes on screen; without
  * them (none, or the request failed) the text is shown as it is.
  */
-export function AnswerBody({ messageId, ...markdown }: Props) {
+export function AnswerBody({ sessionId, messageId, ...markdown }: Props) {
   const [ref, seen] = useSeen();
   const cites = (markdown.citations?.length ?? 0) > 0;
   const found = useQuery({
     queryKey: queryKeys.messageEntities(messageId),
-    queryFn: ({ signal }) => answerEntitiesApi.get(messageId, { signal }),
+    queryFn: ({ signal }) => answerEntitiesApi.get(sessionId, messageId, { signal }),
     enabled: seen && cites,
     staleTime: Infinity,
     retry: false,

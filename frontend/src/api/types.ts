@@ -1507,9 +1507,9 @@ export interface DoneEvent {
   attachments?: AttachmentStatus[];
 }
 
-/** Error kinds the backend sends in an `error` event, plus client-side ones. */
+/** Error codes the backend sends in an `error` event, plus client-side ones. */
 export interface StreamError {
-  kind: string;
+  code: string;
   message: string;
 }
 

@@ -123,7 +123,9 @@ async def test_locality_is_shown_and_changed_with_providers_manage(
     make_user: MakeUser, client_for: ClientFor, db_session: AsyncSession
 ) -> None:
     reader = await client_for(await make_user(role="reader"))
-    listed = {p["id"]: p["locality"] for p in (await reader.get(f"{API}/providers")).json()}
+    listed = {
+        p["id"]: p["locality"] for p in (await reader.get(f"{API}/providers")).json()["items"]
+    }
     assert listed["local"] == "local"
     assert listed["claude"] == listed["openai"] == listed["gemini"] == "external"
 

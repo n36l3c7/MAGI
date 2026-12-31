@@ -339,7 +339,7 @@ async def test_a_personal_structured_import_is_invisible_to_others(
     assert await entity_documents(bob, "ip", LIST_IP) is None
     found = (await bob.get(f"{API}/entities/search", params={"q": LIST_IP})).json()
     assert found["items"] == [] and found["total"] == 0
-    types = (await bob.get(f"{API}/entities/types")).json()
+    types = (await bob.get(f"{API}/entities/types")).json()["items"]
     assert all(t["count"] == 0 for t in types)
     assert (await bob.get(f"{API}/documents/{mine['id']}")).status_code == 404
 

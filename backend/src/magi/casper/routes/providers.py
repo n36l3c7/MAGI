@@ -31,7 +31,11 @@ from magi.casper import audit, budget, permissions
 from magi.casper.audit import AuditAction, AuditTarget
 from magi.casper.bus import bus
 from magi.casper.deps import AuthContext, DbSession, api_error, hold_account, require
-from magi.casper.schemas import StrictModel, no_nul
+from magi.casper.schemas import (
+    Listing,
+    StrictModel,
+    no_nul,
+)
 from magi.casper.shared_limits import SlidingWindow
 from magi.melchior import access
 from magi.melchior.models import Collection, Document
@@ -328,11 +332,11 @@ async def _load(db: DbSession, provider_id: str) -> ResolvedProvider:
 
 
 @router.get("")
-async def list_providers(ctx: Member, db: DbSession) -> list[ProviderOut]:
+async def list_providers(ctx: Member, db: DbSession) -> Listing[ProviderOut]:
     configs = await registry.load_all(db)
     await db.commit()
     manager = ctx.has(permissions.PROVIDERS_MANAGE)
-    return [_out(c, manager=manager) for c in configs]
+    return Listing.of([_out(c, manager=manager) for c in configs])
 
 
 async def _usable(db: DbSession, provider_id: str) -> ResolvedProvider:
@@ -360,9 +364,9 @@ async def _models(config: ResolvedProvider) -> list[catalog.Model]:
 
 
 @router.get("/{provider_id}/models")
-async def list_provider_models(provider_id: str, _: Member, db: DbSession) -> list[ModelOut]:
+async def list_provider_models(provider_id: str, _: Member, db: DbSession) -> Listing[ModelOut]:
     config = await _usable(db, provider_id)
-    return [_model_out(m) for m in await _models(config)]
+    return Listing.of([_model_out(m) for m in await _models(config)])
 
 
 async def _no_documents() -> list[ContextItem]:
@@ -561,7 +565,7 @@ async def update_provider(
             new_key = provider_settings.validate_credentials(row.kind, body.api_key)
         except provider_settings.InvalidCredentials as exc:
             raise api_error(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_credentials", str(exc)
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_provider_credentials", str(exc)
             ) from None
 
     if "enabled" in fields and body.enabled is not None and body.enabled != row.enabled:
