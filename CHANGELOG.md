@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-31
+
+The first stable version. It is 1.0.0-rc.1 with nothing changed: the release candidate was
+installed over 0.29.0 on a running instance, the Nik catalogue was refreshed and an alert was
+analysed through Nik from start to verdict.
+
+From this version the API under `/api/v1` keeps its paths, fields, documented error codes and
+documented stream events until a 2.0.0. Upgrading from 0.20.0 or later is supported; read
+[Upgrading to 1.0.0](https://n36l3c7.github.io/MAGI/admin/upgrades/#upgrading-to-100) first.
+
 ## [1.0.0-rc.1] - 2026-12-31
 
 The API under `/api/v1` is frozen from 1.0.0: paths, fields, documented error codes and
