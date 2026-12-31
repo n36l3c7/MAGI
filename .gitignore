@@ -27,3 +27,5 @@ backups/
 
 # Documentation site build
 site/
+# Test data is part of the repository.
+!backend/tests/data/
