@@ -204,33 +204,42 @@ function RequestView({ request }: { request: ShareRequestDetail }) {
 
   return (
     <PageLayout width="wide">
-      <PageHeader
-        title={request.document.title}
-        description={`${t('teamwork.sharing.from', { name: personName(request.requested_by_name, request.requested_by_deleted) })} · ${formatDateTime(request.created_at)}`}
-        actions={
-          <>
-            {request.can_decide ? (
-              <>
-                <Button variant="primary" disabled={stale} onClick={() => setAction('approve')}>
-                  {t('teamwork.sharing.approve')}
+      <div
+        role="group"
+        aria-label={request.document.title}
+        tabIndex={items().length > 0 ? 0 : -1}
+        {...menu.bind(request)}
+      >
+        <PageHeader
+          title={request.document.title}
+          description={`${t('teamwork.sharing.from', { name: personName(request.requested_by_name, request.requested_by_deleted) })} · ${formatDateTime(request.created_at)}`}
+          actions={
+            <>
+              {request.can_decide ? (
+                <>
+                  <Button variant="primary" disabled={stale} onClick={() => setAction('approve')}>
+                    {t('teamwork.sharing.approve')}
+                  </Button>
+                  <Button onClick={() => setAction('reject')}>
+                    {t('teamwork.sharing.reject')}
+                  </Button>
+                </>
+              ) : null}
+              {request.own && pending ? (
+                <Button onClick={() => setAction('withdraw')}>
+                  {t('teamwork.sharing.withdraw')}
                 </Button>
-                <Button onClick={() => setAction('reject')}>{t('teamwork.sharing.reject')}</Button>
-              </>
-            ) : null}
-            {request.own && pending ? (
-              <Button onClick={() => setAction('withdraw')}>
-                {t('teamwork.sharing.withdraw')}
-              </Button>
-            ) : null}
-            {renewable ? (
-              <Button variant="primary" onClick={() => setAction('renew')}>
-                {t('teamwork.sharing.renew')}
-              </Button>
-            ) : null}
-            <LinkButton to={resourcePaths.reviews}>{t('teamwork.sharing.back')}</LinkButton>
-          </>
-        }
-      />
+              ) : null}
+              {renewable ? (
+                <Button variant="primary" onClick={() => setAction('renew')}>
+                  {t('teamwork.sharing.renew')}
+                </Button>
+              ) : null}
+              <LinkButton to={resourcePaths.reviews}>{t('teamwork.sharing.back')}</LinkButton>
+            </>
+          }
+        />
+      </div>
       <p>
         <Badge mono>{t(`teamwork.sharing.status.${request.status}`)}</Badge>{' '}
         <Badge mono>{t('teamwork.sharing.version', { number: request.version_number })}</Badge>

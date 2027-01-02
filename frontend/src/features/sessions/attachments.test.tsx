@@ -467,6 +467,21 @@ describe('attachments in the thread', () => {
     await user.click(screen.getByRole('button', { name: 'Download report.pdf' }));
     expect((await screen.findAllByText(/no longer available/)).length).toBeGreaterThan(0);
   });
+
+  it('has a context menu on the image shown full screen', async () => {
+    const { user } = await thread();
+    await user.click(screen.getByRole('button', { name: 'Open schermata.png' }));
+    const viewer = await screen.findByRole('dialog', { name: 'Attached image' });
+    await user.pointer({ keys: '[MouseRight]', target: viewer });
+    const menu = await screen.findByRole('menu', { name: 'Attachment actions' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Previous image', 'Next image', 'Download', 'Remove attachment']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Next image' }));
+    expect(await within(viewer).findByRole('heading', { name: 'seconda.png' })).toBeInTheDocument();
+  });
 });
 
 describe('what became of the files', () => {
@@ -655,5 +670,21 @@ describe('files in the edit box', () => {
     expect(uploads[1]!.name).toBe('drop.log');
     const box = edit.closest<HTMLElement>('[data-edit]')!;
     expect(within(box).getByText('drop.log')).toBeInTheDocument();
+  });
+
+  it('has a context menu on a kept attachment', async () => {
+    const { user } = await open({
+      messages: {
+        s1: [
+          makeMessage({ id: 'u1', content: 'Question', attachments: [makeAttachment()] }),
+          makeMessage({ id: 'm2', seq: 2, role: 'assistant', content: 'Risposta.' }),
+        ],
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const kept = screen.getByRole('list', { name: 'Question attachments' });
+    await user.pointer({ keys: '[MouseRight]', target: within(kept).getByRole('listitem') });
+    await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    expect(screen.queryByRole('list', { name: 'Question attachments' })).not.toBeInTheDocument();
   });
 });

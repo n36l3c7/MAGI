@@ -124,12 +124,25 @@ function flatOf(args: Record<string, unknown>): Pair[] | null {
   return entries.map(([key, value]) => [key, written(value)]);
 }
 
-function Arguments({ args }: { args: Record<string, unknown> }) {
+/** The command box the arguments are shown with, if any. */
+function boxedCommand(args: Record<string, unknown>): string | null {
+  return lineOf(args)?.line ?? (flatOf(args) ? null : commandOf(args));
+}
+
+function Arguments({
+  args,
+  wrap,
+  onWrap,
+}: {
+  args: Record<string, unknown>;
+  wrap: boolean;
+  onWrap: (wrap: boolean) => void;
+}) {
   const query = lineOf(args);
   if (query) {
     return (
       <>
-        <CommandBox text={query.line} />
+        <CommandBox text={query.line} wrap={wrap} onWrap={onWrap} />
         {query.others.length ? <Pairs pairs={query.others} /> : null}
       </>
     );
@@ -137,7 +150,7 @@ function Arguments({ args }: { args: Record<string, unknown> }) {
   const flat = flatOf(args);
   if (flat) return <Pairs pairs={flat} />;
   const command = commandOf(args);
-  if (command !== null) return <CommandBox text={command} />;
+  if (command !== null) return <CommandBox text={command} wrap={wrap} onWrap={onWrap} />;
   return (
     <pre className={styles.pre} aria-label={t('tools.steps.arguments')}>
       {JSON.stringify(args)}
@@ -150,6 +163,7 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
   const menu = useContextMenu<NikCall>();
   const ref = useRef<HTMLElement>(null);
   const [full, setFull] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const name = toolLabel(call.tool, call.title);
   const nikLink = useNikLink(call.withheld ? null : call.web_url);
   const view = call.withheld ? null : call.result_view;
@@ -185,6 +199,15 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
       ? [{ id: 'command', label: t('tools.nik.copyCommand'), onSelect: () => copy(line) }]
       : []),
     ...(copyCsv ? [{ id: 'csv', label: t('tools.nik.copyCsv'), onSelect: copyCsv }] : []),
+    ...(!call.withheld && boxedCommand(call.arguments) !== null
+      ? [
+          {
+            id: 'wrap',
+            label: t(wrap ? 'tools.nik.noWrap' : 'tools.nik.wrap'),
+            onSelect: () => setWrap(!wrap),
+          },
+        ]
+      : []),
     ...(nikLink
       ? [
           {
@@ -220,7 +243,7 @@ function NikItem({ call, focused }: { call: NikCall; focused: boolean }) {
         {call.withheld ? (
           <p className={styles.muted}>{t('tools.steps.withheld')}</p>
         ) : (
-          <Arguments args={call.arguments} />
+          <Arguments args={call.arguments} wrap={wrap} onWrap={setWrap} />
         )}
         {call.summary ? <p className={styles.muted}>{call.summary}</p> : null}
         {call.error ? <p className={styles.muted}>{callErrorLabel(call.error)}</p> : null}

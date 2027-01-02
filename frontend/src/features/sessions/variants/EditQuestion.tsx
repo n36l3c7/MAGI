@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Attachment, Message, Uuid } from '../../../api/types';
-import { Button, IconButton } from '../../../components';
+import { Button, ContextMenu, IconButton, useContextMenu } from '../../../components';
 import { t } from '../../../i18n';
 import { metaLine } from '../attachments/shared';
 import { AttachmentStrip } from '../attachments/AttachmentStrip';
@@ -38,6 +38,8 @@ export function EditQuestion({
   const original: readonly Attachment[] = (question.attachments ?? []).filter((a) => !a.removed);
   const [dropped, setDropped] = useState<ReadonlySet<Uuid>>(new Set());
   const kept = original.filter((a) => !dropped.has(a.id));
+  const menu = useContextMenu<Uuid>();
+  const drop = (id: Uuid) => setDropped((known) => new Set(known).add(id));
   const added = attachments.items.filter((i) => i.scope === 'edit');
   const ready = added.every((i) => i.status === 'ready' && !i.saving);
   const disabled = busy || !ready || text.trim() === '' || text.length > MESSAGE_MAX_LENGTH;
@@ -81,19 +83,33 @@ export function EditQuestion({
       {kept.length > 0 ? (
         <ul className={styles.kept} aria-label={t('sessions.variants.editAttachments')}>
           {kept.map((a) => (
-            <li key={a.id}>
+            // Focusable, so that the keyboard can open its menu.
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+            <li key={a.id} tabIndex={0} {...menu.bind(a.id)}>
               <span>
                 {a.filename} <small>{metaLine(a)}</small>
               </span>
               <IconButton
                 icon="close"
                 label={t('sessions.attachments.remove', { name: a.filename })}
-                onClick={() => setDropped((known) => new Set(known).add(a.id))}
+                onClick={() => drop(a.id)}
               />
             </li>
           ))}
         </ul>
       ) : null}
+      <ContextMenu
+        menu={menu}
+        label={t('sessions.attachments.menu')}
+        items={(id) => [
+          {
+            id: 'remove',
+            label: t('sessions.attachments.removeShort'),
+            danger: true,
+            onSelect: () => drop(id),
+          },
+        ]}
+      />
       <AttachmentStrip
         sessionId={sessionId}
         items={added}

@@ -46,6 +46,7 @@ export const teamworkStrings = {
     tooManyMentions: 'You can mention at most {max} people.',
   },
   sharing: {
+    openDocument: 'Open document',
     ask: 'Ask for a review to share',
     askTitle: 'Ask for a review?',
     askBody:

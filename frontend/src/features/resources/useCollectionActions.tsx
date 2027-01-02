@@ -66,6 +66,7 @@ export function useCollectionActions(): CollectionActions {
       {
         id: 'archive',
         label: t(archived ? 'resources.collections.unarchive' : 'resources.collections.archive'),
+        disabled: archive.isPending,
         onSelect: () => archive.mutate(collection),
       },
       {

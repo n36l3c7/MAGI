@@ -128,7 +128,7 @@ describe('collections in the sidebar', () => {
     expect(within(nav).getByRole('link', { name: 'Trash' })).toBeInTheDocument();
   });
 
-  it('opens the collection menu for a manager and hides it from others', async () => {
+  it('opens the collection menu for a manager and offers others only open', async () => {
     const { user, unmount } = renderResources('/resources', MANAGER_PERMISSIONS);
     const nav = await screen.findByRole('navigation', { name: 'Collections' });
     await user.pointer({
@@ -140,7 +140,7 @@ describe('collections in the sidebar', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((i) => i.textContent),
-    ).toEqual(['Edit', 'Archive', 'Delete']);
+    ).toEqual(['Open', 'Edit', 'Archive', 'Delete']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Edit' }));
     expect(await screen.findByRole('dialog', { name: 'Edit collection' })).toBeInTheDocument();
     unmount();
@@ -151,7 +151,7 @@ describe('collections in the sidebar', () => {
       keys: '[MouseRight]',
       target: await within(nav2).findByRole('link', { name: /Incident response/ }),
     });
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Open']);
   });
 });
 

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import type { ShareRequest, ShareRequestDetail } from '../../api/types';
@@ -372,5 +372,20 @@ describe('team work notifications', () => {
     expect(notificationText({ ...item, kind: 'comment.mention', params: {}, link: null })).toBe(
       'This item is no longer available',
     );
+  });
+});
+
+describe('review request header menu', () => {
+  it('offers the decision actions on right click on the title', async () => {
+    serveRequests();
+    renderResources('/resources/reviews/r1', REVIEWER);
+    fireEvent.contextMenu(
+      await screen.findByRole('heading', { name: 'Titolo riservato', level: 1 }),
+    );
+    await screen.findByRole('menu', { name: 'Request actions' });
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Approve and share',
+      'Reject',
+    ]);
   });
 });

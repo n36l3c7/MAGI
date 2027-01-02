@@ -49,6 +49,7 @@ export const teamworkStrings: Translation<typeof en> = {
     tooManyMentions: 'Puoi nominare al massimo {max} persone.',
   },
   sharing: {
+    openDocument: 'Apri il documento',
     ask: 'Chiedi la revisione per condividere',
     askTitle: 'Chiedere la revisione?',
     askBody:

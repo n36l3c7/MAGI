@@ -99,7 +99,11 @@ export function FolderTree({
     const hasChildren = folder !== null && childrenOf(folders, folder.id).length > 0;
     const expanded = folder ? (hasChildren ? !collapsed.has(folder.id) : undefined) : true;
     const name = folder?.name ?? collection.name;
-    const bound = actions.bind({ id }, 'tree');
+    const expansion =
+      folder && hasChildren
+        ? { expanded: Boolean(expanded), toggle: () => setOpen(folder.id, !expanded) }
+        : undefined;
+    const bound = actions.bind({ id, ...(expansion ? { expansion } : {}) }, 'tree');
     const renaming =
       folder !== null && actions.renaming?.id === folder.id && actions.renaming.place === 'tree';
     return (

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import type { SessionTemplate } from '../../api/types';
@@ -148,5 +148,28 @@ describe('session templates', () => {
     expect(
       within(await screen.findByRole('dialog')).getByText('Rispondi per punti'),
     ).toBeInTheDocument();
+  });
+});
+
+describe('template dialog menus', () => {
+  it('offers remove on a pinned document', async () => {
+    server.use(
+      http.get('/api/v1/session-templates', () =>
+        HttpResponse.json({
+          items: [{ ...template, pinned_documents: [{ document_id: 'd1', title: 'Guida VPN' }] }],
+          total: 1,
+          limit: 50,
+          offset: 0,
+        }),
+      ),
+    );
+    const { user } = renderSessions('/sessions/templates', { backend: backend() });
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const pin = await screen.findByRole('button', { name: 'Remove “Guida VPN”' });
+    fireEvent.contextMenu(pin);
+    await screen.findByRole('menu');
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Remove “Guida VPN”',
+    ]);
   });
 });

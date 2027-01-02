@@ -82,6 +82,16 @@ export function NikCard({ nik }: { nik: NikIntegration | null }) {
       label: t(target.enabled ? 'integrations.nik.disable' : 'integrations.nik.enable'),
       onSelect: () => void toggle.run(!target.enabled),
     },
+    ...(target.has_api_key
+      ? [
+          {
+            id: 'remove-key',
+            label: t('integrations.nik.removeKey'),
+            separated: true,
+            onSelect: () => setDialog('key'),
+          },
+        ]
+      : []),
     {
       id: 'remove',
       label: t('integrations.nik.remove'),

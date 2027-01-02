@@ -1,5 +1,5 @@
 import { useState, type HTMLAttributes, type ReactNode } from 'react';
-import { Button, cx } from '../../../components';
+import { Button, ContextMenu, cx, useContextMenu } from '../../../components';
 import { t } from '../../../i18n';
 import styles from './NikActivity.module.css';
 
@@ -18,8 +18,19 @@ export function Pairs({ pairs, label }: { pairs: Pair[]; label?: string }) {
 }
 
 /** A command line: wrapped, or on its own lines with a horizontal scroll. */
-export function CommandBox({ text }: { text: string }) {
-  const [wrap, setWrap] = useState(true);
+export function CommandBox({
+  text,
+  wrap: given,
+  onWrap,
+}: {
+  text: string;
+  /** Given with `onWrap` when a menu outside the box switches it too. */
+  wrap?: boolean;
+  onWrap?: (wrap: boolean) => void;
+}) {
+  const [own, setOwn] = useState(true);
+  const wrap = given ?? own;
+  const setWrap = onWrap ?? setOwn;
   return (
     <div className={styles.command}>
       <Button size="sm" variant="ghost" onClick={() => setWrap(!wrap)}>
@@ -55,19 +66,35 @@ const DATE = /^\d{4}-\d{2}-\d{2}([T ][\d:.,]+)?\s?(Z|[+-]\d{2}:?\d{2})?$/;
 
 function CellValue({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
+  const menu = useContextMenu<null>();
   const lines = text.split('\n').length;
   if ((text.length <= LONG && lines === 1) || DATE.test(text)) return text;
   if (text.length <= CLAMPED && lines <= 4) return <span className={styles.long}>{text}</span>;
+  const toggle = () => setOpen(!open);
   return (
-    <button
-      type="button"
-      className={cx(styles.long, styles.cell)}
-      aria-expanded={open}
-      title={text}
-      onClick={() => setOpen(!open)}
-    >
-      <span className={cx(!open && styles.clamped)}>{text}</span>
-    </button>
+    <>
+      <button
+        type="button"
+        className={cx(styles.long, styles.cell)}
+        aria-expanded={open}
+        title={text}
+        onClick={toggle}
+        {...menu.bind(null)}
+      >
+        <span className={cx(!open && styles.clamped)}>{text}</span>
+      </button>
+      <ContextMenu
+        menu={menu}
+        label={t('tools.nik.cellMenu')}
+        items={() => [
+          {
+            id: 'toggle',
+            label: t(open ? 'tools.nik.collapseCell' : 'tools.nik.expandCell'),
+            onSelect: toggle,
+          },
+        ]}
+      />
+    </>
   );
 }
 

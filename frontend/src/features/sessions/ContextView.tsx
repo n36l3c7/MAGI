@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ContextItem, MessageContext } from '../../api/types';
@@ -7,10 +8,12 @@ import {
   Badge,
   Button,
   Card,
+  ContextMenu,
   DataTable,
   Dialog,
   Skeleton,
   Tag,
+  useContextMenu,
   type Column,
 } from '../../components';
 import { t } from '../../i18n';
@@ -112,6 +115,17 @@ function formatScore(value: unknown): string {
 
 export function ContextDetails({ context }: { context: MessageContext }) {
   const { composition } = context;
+  const menu = useContextMenu<number>();
+  // The sources whose text is shown, by position.
+  const [shownText, setShownText] = useState<ReadonlySet<number>>(new Set());
+  const showText = (ordinal: number, open: boolean) =>
+    setShownText((current) => {
+      if (current.has(ordinal) === open) return current;
+      const next = new Set(current);
+      if (open) next.add(ordinal);
+      else next.delete(ordinal);
+      return next;
+    });
   // The summary is a part only when one was sent.
   const parts = PARTS.filter((key) => !OPTIONAL_PARTS.has(key) || (composition[key] ?? 0) > 0);
   const summary = context.summary ?? null;
@@ -153,7 +167,11 @@ export function ContextDetails({ context }: { context: MessageContext }) {
             {(i.step ?? 1) > 1 ? ` · ${t('tools.context.step', { number: i.step ?? 1 })}` : ''}
           </span>
           {i.review_overdue ? <Badge tone="solid">{reviewNote(i)}</Badge> : null}
-          <details className={styles.details}>
+          <details
+            className={styles.details}
+            open={shownText.has(i.ordinal)}
+            onToggle={(event) => showText(i.ordinal, event.currentTarget.open)}
+          >
             <summary>{t('sessions.context.items.showText')}</summary>
             <pre className={styles.pre}>{i.content}</pre>
           </details>
@@ -329,7 +347,23 @@ export function ContextDetails({ context }: { context: MessageContext }) {
           columns={columns}
           rows={context.items}
           getRowKey={(i) => `${i.ordinal}`}
+          getRowProps={(i) => ({ ...menu.bind(i.ordinal), tabIndex: 0 })}
           empty={t('sessions.context.noItems')}
+        />
+        <ContextMenu
+          menu={menu}
+          label={t('sessions.menu.sourceLabel')}
+          items={(ordinal) => [
+            {
+              id: 'text',
+              label: t(
+                shownText.has(ordinal)
+                  ? 'sessions.context.items.hideText'
+                  : 'sessions.context.items.showText',
+              ),
+              onSelect: () => showText(ordinal, !shownText.has(ordinal)),
+            },
+          ]}
         />
       </Card>
 

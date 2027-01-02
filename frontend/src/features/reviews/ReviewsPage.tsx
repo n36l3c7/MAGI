@@ -64,6 +64,15 @@ function RequestList({ scope }: { scope: TabId }) {
       label: t('teamwork.sharing.open'),
       onSelect: () => void navigate(resourcePaths.review(request.id)),
     },
+    ...(mine && request.document_id
+      ? [
+          {
+            id: 'open-document',
+            label: t('teamwork.sharing.openDocument'),
+            onSelect: () => void navigate(resourcePaths.document(request.document_id as string)),
+          },
+        ]
+      : []),
     ...(request.own && request.status === 'pending'
       ? [
           {

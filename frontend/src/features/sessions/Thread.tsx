@@ -340,7 +340,10 @@ export function Thread({
   };
 
   const messageItems = (target: MessageTarget): MenuItem[] => [
-    { id: 'copy', label: t('sessions.menu.copy'), onSelect: () => copy(target.text) },
+    // Nothing to copy from a hidden answer, or one with no text yet.
+    ...(target.text
+      ? [{ id: 'copy', label: t('sessions.menu.copy'), onSelect: () => copy(target.text) }]
+      : []),
     ...(target.hasContext
       ? [
           {
@@ -433,9 +436,17 @@ export function Thread({
     if (place.compare) {
       const keep = () => (answer.active === false ? activate(answer.id) : turn.onCloseCompare());
       controls = {
-        items: turn.canAct
-          ? [{ id: 'keep', label: t('sessions.variants.keep'), separated: true, onSelect: keep }]
-          : [],
+        items: [
+          ...(turn.canAct
+            ? [{ id: 'keep', label: t('sessions.variants.keep'), separated: true, onSelect: keep }]
+            : []),
+          {
+            id: 'close-compare',
+            label: t('sessions.variants.closeCompare'),
+            separated: true,
+            onSelect: turn.onCloseCompare,
+          },
+        ],
         buttons: (
           <>
             {turn.canAct ? (
@@ -1232,6 +1243,8 @@ function LiveAnswerView({
         aria-atomic="false"
         aria-busy={live ? !live.finished : false}
         data-testid="live-answer"
+        // The text being written is part of the same message: same menu.
+        {...(target ? { onContextMenu: menu.bind(target).onContextMenu } : {})}
       >
         {live && live.text ? (
           <CodeScopeContext.Provider value={scope}>

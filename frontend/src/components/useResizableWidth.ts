@@ -65,6 +65,8 @@ export function useResizableWidth({ storageKey, min, max, fallback, wide }: Resi
     expanded,
     clamp,
     resize: (value: number) => save(clamp(value)),
+    /** Back to the default width. */
+    reset: () => save(null),
     toggle: () => save(expanded ? null : 'wide'),
   };
 }

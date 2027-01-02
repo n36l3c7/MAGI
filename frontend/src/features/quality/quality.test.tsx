@@ -1,5 +1,5 @@
 import { listing } from '../../test/listing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EvalCase, EvalRun, FeedbackItem } from '../../api/types';
@@ -725,5 +725,24 @@ describe('Valutazione: esecuzioni', () => {
     expect(labelsOf(menu)).toEqual(['Open run', 'Select for comparison']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Open run' }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/status/evaluation/runs/r1'));
+  });
+});
+
+describe('case dialog chip menus', () => {
+  it('offers remove on an expected document and on an expected phrase', async () => {
+    const { user } = open('/status/evaluation', MANAGER);
+    await user.click(await screen.findByRole('button', { name: 'New case' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New evaluation case' }));
+    await user.type(dialog.getByRole('searchbox', { name: 'Search for a shared document' }), 'vpn');
+    await user.click(await dialog.findByRole('button', { name: 'Add Guida VPN' }));
+    await user.type(dialog.getByRole('textbox', { name: 'New phrase' }), 'accesso remoto{Enter}');
+    for (const list of ['Expected documents', 'Expected phrases']) {
+      fireEvent.contextMenu(
+        within(dialog.getByRole('list', { name: new RegExp(list, 'i') })).getByRole('listitem'),
+      );
+      const menu = await screen.findByRole('menu');
+      expect(within(menu).getByRole('menuitem', { name: /^Remove/ })).toBeInTheDocument();
+      fireEvent.keyDown(menu, { key: 'Escape' });
+    }
   });
 });

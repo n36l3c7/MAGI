@@ -207,6 +207,11 @@ function CallItem({
     if (result) copy(result);
   };
 
+  const toggleResult = () => {
+    setShowResult(!showResult);
+    onWantResult();
+  };
+
   const items = (): MenuItem[] => [
     {
       id: 'arguments',
@@ -220,6 +225,15 @@ function CallItem({
       disabled: !hasResult,
       onSelect: () => void copyResult(),
     },
+    ...(hasResult
+      ? [
+          {
+            id: 'toggle-result',
+            label: t(showResult ? 'tools.steps.hideResult' : 'tools.steps.showResult'),
+            onSelect: toggleResult,
+          },
+        ]
+      : []),
     ...call.documents.map((document) => ({
       id: `document-${document.id}`,
       label:
@@ -322,15 +336,7 @@ function CallItem({
         ) : null}
         {hasResult ? (
           <>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-expanded={showResult}
-              onClick={() => {
-                setShowResult(!showResult);
-                onWantResult();
-              }}
-            >
+            <Button variant="ghost" size="sm" aria-expanded={showResult} onClick={toggleResult}>
               {t(showResult ? 'tools.steps.hideResult' : 'tools.steps.showResult')}
             </Button>
             {showResult ? (

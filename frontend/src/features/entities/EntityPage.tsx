@@ -66,6 +66,9 @@ export function EntityPage() {
     ],
   });
 
+  // The title stands for the entity itself.
+  const titleMenu = useEntityMenu({ withoutOpen: true });
+
   const toast = useToast();
   const sessionMenu = useContextMenu<{ id: string; title: string }>();
   const sessionItems = (s: { id: string }): MenuItem[] => [
@@ -167,21 +170,30 @@ export function EntityPage() {
 
   return (
     <PageLayout width="wide" topBar={topBar}>
-      <PageHeader
-        title={data.value}
-        mono
-        description={<Badge mono>{entityTypeSingular(data.type)}</Badge>}
-        actions={
-          <>
-            <LinkButton size="sm" to={entityPaths.searchInDocuments(data.value)}>
-              {t('entities.chip.searchDocs')}
-            </LinkButton>
-            <LinkButton size="sm" to={entityPaths.newSession(data.value)}>
-              {t('entities.chip.newSession')}
-            </LinkButton>
-          </>
-        }
-      />
+      <div
+        role="group"
+        aria-label={data.value}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        {...titleMenu.bind({ type: data.type, value: data.value })}
+      >
+        <PageHeader
+          title={data.value}
+          mono
+          description={<Badge mono>{entityTypeSingular(data.type)}</Badge>}
+          actions={
+            <>
+              <LinkButton size="sm" to={entityPaths.searchInDocuments(data.value)}>
+                {t('entities.chip.searchDocs')}
+              </LinkButton>
+              <LinkButton size="sm" to={entityPaths.newSession(data.value)}>
+                {t('entities.chip.newSession')}
+              </LinkButton>
+            </>
+          }
+        />
+      </div>
+      {titleMenu.node}
       <div className={styles.stack}>
         <Card index={1} title={t('entities.page.summary')} aria-label={t('entities.page.summary')}>
           <KeyValue

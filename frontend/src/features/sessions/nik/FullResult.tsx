@@ -99,6 +99,9 @@ export function FullResult({ name, command, about, view, onClose }: Props) {
       onSelect: () => hide(column, true),
     },
     { id: 'csv', label: t('tools.nik.copyCsv'), onSelect: copyShown },
+    ...(command !== null
+      ? [{ id: 'command', label: t('tools.nik.copyCommand'), onSelect: () => copy(command) }]
+      : []),
   ];
 
   return (

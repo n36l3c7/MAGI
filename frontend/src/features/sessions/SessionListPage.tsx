@@ -3,7 +3,7 @@ import { useState, type HTMLAttributes } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
-import type { ChatSession, SessionListParams } from '../../api/types';
+import type { ChatSession, SessionLabel, SessionListParams } from '../../api/types';
 import {
   Badge,
   Button,
@@ -29,7 +29,7 @@ import { formatDate, formatDateTime } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { personName } from '../../lib/person';
 import { ContentSearch } from './ContentSearch';
-import { ManageLabelsDialog } from './labels/ManageLabelsDialog';
+import { labelItems, ManageLabelsDialog, type LabelEdit } from './labels/ManageLabelsDialog';
 import { useSessionLabels } from './labels/queries';
 import labelStyles from './labels/labels.module.css';
 import { apiErrorText } from './errors';
@@ -69,7 +69,8 @@ export function SessionListPage() {
   const pending = usePendingBadges();
   const [label, setLabel] = useState<string | null>(null);
   const [onlyPinned, setOnlyPinned] = useState(false);
-  const [managing, setManaging] = useState(false);
+  const [managing, setManaging] = useState<{ initial?: LabelEdit } | null>(null);
+  const labelMenu = useContextMenu<SessionLabel>();
 
   // A new `?q=` while the page is open (the palette again) takes over the bar.
   const [seenQuery, setSeenQuery] = useState(urlQuery);
@@ -337,11 +338,12 @@ export function SessionListPage() {
               setLabel((current) => (current === l.id ? null : l.id));
               setOffset(0);
             }}
+            {...labelMenu.bind(l)}
           >
             {l.name}
           </button>
         ))}
-        <Button variant="ghost" size="sm" onClick={() => setManaging(true)}>
+        <Button variant="ghost" size="sm" onClick={() => setManaging({})}>
           {t('sessions.labels.manage')}
         </Button>
       </div>
@@ -359,10 +361,21 @@ export function SessionListPage() {
         label={t('sessions.menu.label')}
         items={(session) => actions.items(session)}
       />
+      <ContextMenu
+        menu={labelMenu}
+        label={t('sessions.labels.menuLabel')}
+        items={(target) =>
+          labelItems({
+            rename: () => setManaging({ initial: { id: target.id, mode: 'rename' } }),
+            remove: () => setManaging({ initial: { id: target.id, mode: 'delete' } }),
+          })
+        }
+      />
       {actions.dialogs}
       <ManageLabelsDialog
-        open={managing}
-        onClose={() => setManaging(false)}
+        open={managing !== null}
+        initial={managing?.initial}
+        onClose={() => setManaging(null)}
         onDeleted={(id) => setLabel((current) => (current === id ? null : current))}
       />
     </PageLayout>

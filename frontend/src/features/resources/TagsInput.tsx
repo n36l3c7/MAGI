@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from 'react';
-import { Button, Tag } from '../../components';
+import { Button, ContextMenu, Tag, useContextMenu, type MenuItem } from '../../components';
 import { t } from '../../i18n';
 import styles from './fields.module.css';
 
@@ -24,6 +24,12 @@ export function TagsInput({ value, onChange, disabled, label }: TagsInputProps) 
   const id = useId();
   const [draft, setDraft] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
+  const menu = useContextMenu<string>();
+  const remove = (tag: string) => onChange(value.filter((x) => x !== tag));
+  const items = (tag: string): MenuItem[] =>
+    disabled
+      ? []
+      : [{ id: 'remove', label: t('common.removeTag', { tag }), onSelect: () => remove(tag) }];
 
   const add = () => {
     const tag = normalizeTag(draft.replace(/,/g, ' '));
@@ -61,14 +67,13 @@ export function TagsInput({ value, onChange, disabled, label }: TagsInputProps) 
       {value.length > 0 ? (
         <ul className={styles.chips} aria-label={t('resources.tags.current')}>
           {value.map((tag) => (
-            <li key={tag}>
-              <Tag onRemove={disabled ? undefined : () => onChange(value.filter((x) => x !== tag))}>
-                {tag}
-              </Tag>
+            <li key={tag} tabIndex={-1} {...menu.bind(tag)}>
+              <Tag onRemove={disabled ? undefined : () => remove(tag)}>{tag}</Tag>
             </li>
           ))}
         </ul>
       ) : null}
+      <ContextMenu menu={menu} label={t('resources.tags.current')} items={items} />
       <div className={styles.addRow}>
         <input
           id={id}

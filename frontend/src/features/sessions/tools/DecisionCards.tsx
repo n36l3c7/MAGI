@@ -235,6 +235,8 @@ export function QuestionCard({
     reply.mutate({ option, ...(text.trim() ? { text: text.trim() } : {}) });
   };
 
+  const sendOwn = () => reply.mutate({ text: text.trim() });
+
   const answered = () => {
     if (shown.decision === 'expired') return t('tools.question.expired');
     if (shown.decision === 'playbook') {
@@ -297,11 +299,7 @@ export function QuestionCard({
               onChange={(event) => setText(event.target.value)}
             />
             <div className={styles.buttons}>
-              <Button
-                variant="primary"
-                disabled={!usable || text.trim() === ''}
-                onClick={() => reply.mutate({ text: text.trim() })}
-              >
+              <Button variant="primary" disabled={!usable || text.trim() === ''} onClick={sendOwn}>
                 {t('tools.question.send')}
               </Button>
             </div>
@@ -332,6 +330,17 @@ export function QuestionCard({
                 separated: index === 0,
                 onSelect: () => choose(index),
               }))
+            : []),
+          ...(usable && question
+            ? [
+                {
+                  id: 'send',
+                  label: t('tools.question.send'),
+                  separated: true,
+                  disabled: text.trim() === '',
+                  onSelect: sendOwn,
+                },
+              ]
             : []),
         ]}
       />

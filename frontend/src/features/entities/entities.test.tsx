@@ -1,5 +1,5 @@
 import { listing } from '../../test/listing';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import { errorBody } from '../../test/fixtures';
@@ -313,5 +313,19 @@ describe('entity page session rows', () => {
     expect(within(menu).getAllByRole('menuitem')).toHaveLength(3);
     await user.click(within(menu).getAllByRole('menuitem')[0]!);
     await waitFor(() => expect(router.state.location.pathname).toBe('/sessions/s1'));
+  });
+});
+
+describe('entity title menu', () => {
+  it('offers copy, search and new session on right click', async () => {
+    renderResources(`/entities/ip?v=${encodeURIComponent(IP)}`, undefined, () => mockEntities());
+    fireEvent.contextMenu(await screen.findByRole('heading', { name: IP, level: 1 }));
+    await screen.findByRole('menu', { name: 'Entity actions' });
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Copy value',
+      'Copy defanged',
+      'Search in documents',
+      'New session on this entity',
+    ]);
   });
 });

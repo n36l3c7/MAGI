@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { errorBody } from '../../test/fixtures';
@@ -325,5 +325,39 @@ describe('entities', () => {
     expect(
       screen.getByText('Your role does not allow you to correct entities.'),
     ).toBeInTheDocument();
+  });
+});
+
+describe('entity and tag menus', () => {
+  it('offers remove and the other documents on an entity row and on its chip', async () => {
+    renderResources(open(D_RUNBOOK, 'entities'));
+    const chip = await screen.findByRole('link', { name: '10.0.0.5' });
+    fireEvent.contextMenu(chip.closest('li')!);
+    let menu = await screen.findByRole('menu', { name: 'Entity actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Other documents' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Remove' })).toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    fireEvent.contextMenu(chip);
+    menu = await screen.findByRole('menu', { name: 'Entity actions' });
+    expect(within(menu).getByRole('menuitem', { name: 'Remove' })).toBeInTheDocument();
+  });
+
+  it('offers restore on a removed entity', async () => {
+    const { user } = renderResources(open(D_RUNBOOK, 'entities'));
+    await user.click(
+      await screen.findByRole('button', { name: 'Remove 10.0.0.5 from the entities' }),
+    );
+    const restore = await screen.findByRole('button', { name: 'Restore 10.0.0.5' });
+    fireEvent.contextMenu(restore.closest('li')!);
+    await screen.findByRole('menu', { name: 'Removed by hand' });
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Restore']);
+  });
+
+  it('offers remove on a tag chip', async () => {
+    renderResources(open(D_RUNBOOK, 'meta'));
+    const remove = await screen.findByRole('button', { name: 'Remove ir' });
+    fireEvent.contextMenu(remove.closest('li')!);
+    await screen.findByRole('menu');
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Remove ir']);
   });
 });

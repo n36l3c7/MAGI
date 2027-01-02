@@ -272,3 +272,50 @@ describe('shortcuts', () => {
     expect(screen.getByRole('button', { name: 'Altro' })).toHaveFocus();
   });
 });
+
+describe('ContextMenu on an object without rows', () => {
+  function Host({ allowed }: { allowed: boolean }) {
+    const outer = useContextMenu<string>();
+    const menu = useContextMenu<string>();
+    return (
+      <>
+        <button {...menu.bind('x')}>Oggetto</button>
+        <div {...outer.bind('y')}>
+          <span {...menu.bind('x')}>Interno</span>
+        </div>
+        <ContextMenu
+          menu={menu}
+          items={() => (allowed ? [{ id: 'a', label: 'Azione', onSelect: () => undefined }] : [])}
+        />
+        <ContextMenu
+          menu={outer}
+          label="Esterno"
+          items={() => [{ id: 'b', label: 'Altro', onSelect: () => undefined }]}
+        />
+      </>
+    );
+  }
+
+  it('leaves the browser menu alone, for right click and keyboard', () => {
+    render(<Host allowed={false} />);
+    const target = screen.getByRole('button', { name: 'Oggetto' });
+    expect(fireEvent.contextMenu(target)).toBe(true);
+    expect(fireEvent.keyDown(target, { key: 'ContextMenu' })).toBe(true);
+    expect(fireEvent.keyDown(target, { key: 'F10', shiftKey: true })).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('follows the rows of the latest render', () => {
+    const { rerender } = render(<Host allowed={false} />);
+    const target = screen.getByRole('button', { name: 'Oggetto' });
+    rerender(<Host allowed />);
+    expect(fireEvent.contextMenu(target)).toBe(false);
+    expect(screen.getByRole('menuitem', { name: 'Azione' })).toBeInTheDocument();
+  });
+
+  it('lets the object around it open its own menu', () => {
+    render(<Host allowed={false} />);
+    fireEvent.contextMenu(screen.getByText('Interno'));
+    expect(screen.getByRole('menu', { name: 'Esterno' })).toBeInTheDocument();
+  });
+});

@@ -36,6 +36,11 @@ export interface ContextMenuController<T> {
   bind: (target: T, options?: { disabled?: boolean }) => ContextMenuHandlers;
   open: (target: T, point: { x: number; y: number }, opener?: Opener | null) => void;
   close: (options?: { returnFocus?: boolean }) => void;
+  /**
+   * Used by `<ContextMenu>`: tells the controller which rows an object has, so that an object
+   * without rows keeps the browser menu. Returns the undo.
+   */
+  register: (items: (target: T) => readonly MenuItem[]) => () => void;
 }
 
 /** Text fields keep the browser menu (copy, paste, spelling). */
@@ -53,7 +58,8 @@ function isEditable(target: EventTarget | null): boolean {
  * draws the menu for whichever row opened it.
  *
  * Opens on right click (at the pointer) and on Shift+F10 / the Menu key (at the element).
- * Shift+right-click and right-click on a text field keep the browser menu.
+ * Shift+right-click, right-click on a text field and on an object whose menu would be empty
+ * keep the browser menu.
  */
 export function useContextMenu<T>(): ContextMenuController<T> {
   const [state, setState] = useState<OpenState<T> | null>(null);
@@ -69,10 +75,19 @@ export function useContextMenu<T>(): ContextMenuController<T> {
     setState(null);
   };
 
+  const itemsRef = useRef<((target: T) => readonly MenuItem[]) | null>(null);
+  const register = useCallback((items: (target: T) => readonly MenuItem[]) => {
+    itemsRef.current = items;
+    return () => {
+      itemsRef.current = null;
+    };
+  }, []);
+
   const bind = useCallback(
     (target: T, options?: { disabled?: boolean }): ContextMenuHandlers => ({
       onContextMenu: (event) => {
         if (options?.disabled || event.shiftKey || isEditable(event.target)) return;
+        if (itemsRef.current?.(target).length === 0) return;
         event.preventDefault();
         // The innermost object wins: its row must not also open the menu of its parent.
         event.stopPropagation();
@@ -81,6 +96,7 @@ export function useContextMenu<T>(): ContextMenuController<T> {
       onKeyDown: (event) => {
         const menuKey = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
         if (!menuKey || options?.disabled || isEditable(event.target)) return;
+        if (itemsRef.current?.(target).length === 0) return;
         event.preventDefault();
         event.stopPropagation();
         const rect = event.currentTarget.getBoundingClientRect();
@@ -97,7 +113,7 @@ export function useContextMenu<T>(): ContextMenuController<T> {
     [open],
   );
 
-  return { state, bind, open, close };
+  return { state, bind, open, close, register };
 }
 
 interface ContextMenuProps<T> {
@@ -106,7 +122,7 @@ interface ContextMenuProps<T> {
   label?: string;
   /**
    * The rows for one object. Leave out what the user may not do: a hidden row is the caller's
-   * decision (permissions), a `disabled` row is for "not now". An empty list shows nothing.
+   * decision (permissions), a `disabled` row is for "not now". An empty list leaves the browser menu alone.
    */
   items: (target: T) => readonly MenuItem[];
 }
@@ -115,12 +131,15 @@ const EDGE = 8;
 
 /** The popup of `useContextMenu`. Same rows as `Menu`. */
 export function ContextMenu<T>({ menu, label, items }: ContextMenuProps<T>) {
-  const { state, close } = menu;
+  const { state, close, register } = menu;
   const listRef = useRef<HTMLUListElement>(null);
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const rows = state ? items(state.target) : [];
   const enabled = rows.map((row, i) => (row.disabled ? -1 : i)).filter((i) => i >= 0);
   const visible = state !== null && rows.length > 0;
+
+  // Every commit: the rows may depend on what changed.
+  useLayoutEffect(() => register(items));
 
   // Keep the popup inside the viewport: measure, then shift.
   useLayoutEffect(() => {

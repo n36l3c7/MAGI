@@ -54,3 +54,5 @@ export function metaLine(attachment: Attachment): string {
   }
   return parts.join(' · ');
 }
+
+export const tlpName = (level: Tlp) => `TLP:${level.toUpperCase().replace('_', '+')}`;
