@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import type { ContextMenuHandlers } from './ContextMenu';
 import styles from './ResizeHandle.module.css';
 import { cx } from './cx';
 import type { Resizable } from './useResizableWidth';
@@ -14,13 +15,15 @@ interface Props {
   resizable: Resizable;
   /** The element whose width follows the pointer during a drag. */
   targetRef: RefObject<HTMLElement | null>;
+  /** Context menu of the separator, from `useContextMenu`. */
+  menu?: ContextMenuHandlers;
 }
 
 /**
  * Separator that resizes its panel: pointer drag, arrows (Shift for larger steps), Home/End,
  * Enter or double click to switch between the default and the wide width.
  */
-export function ResizeHandle({ edge, label, resizable, targetRef }: Props) {
+export function ResizeHandle({ edge, label, resizable, targetRef, menu }: Props) {
   const drag = useRef<{ x: number; from: number; to: number | null } | null>(null);
   useEffect(() => () => document.body.classList.remove(DRAGGING), []);
 
@@ -103,7 +106,11 @@ export function ResizeHandle({ edge, label, resizable, targetRef }: Props) {
       onPointerCancel={end}
       onLostPointerCapture={end}
       onDoubleClick={resizable.toggle}
-      onKeyDown={onKeyDown}
+      onContextMenu={menu?.onContextMenu}
+      onKeyDown={(event) => {
+        menu?.onKeyDown(event);
+        if (!event.defaultPrevented) onKeyDown(event);
+      }}
     />
   );
 }

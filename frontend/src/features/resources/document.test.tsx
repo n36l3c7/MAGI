@@ -1,5 +1,5 @@
 import type { UserEvent } from '@testing-library/user-event';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { errorBody } from '../../test/fixtures';
@@ -316,6 +316,20 @@ describe('actions and permissions', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'You do not have permission',
+    );
+  });
+});
+
+describe('document title menu', () => {
+  it('offers the actions of the page on right click', async () => {
+    renderResources(open(D_RUNBOOK));
+    fireEvent.contextMenu(
+      await screen.findByRole('heading', { name: 'Runbook ransomware', level: 1 }),
+    );
+    const menu = await screen.findByRole('menu', { name: 'Document actions' });
+    const rows = within(menu).getAllByRole('menuitem');
+    expect(rows.map((i) => i.textContent)).toEqual(
+      expect.arrayContaining(['Edit', 'Export to Markdown', 'Print / PDF']),
     );
   });
 });

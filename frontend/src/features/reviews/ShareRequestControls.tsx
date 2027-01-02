@@ -1,6 +1,7 @@
 /** The author's side of a sharing review: ask, see that it waits, take it back. */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { queryKeys } from '../../api/keys';
 import { shareRequestsApi } from '../../api/teamwork';
@@ -190,12 +191,18 @@ export function PendingShare({ doc }: { doc: DocumentSummary }) {
   const [withdrawing, setWithdrawing] = useState(false);
   const [renewing, setRenewing] = useState(false);
   const menu = useContextMenu<Uuid>();
+  const navigate = useNavigate();
   const { has } = usePermissions();
   const id = doc.pending_share_request_id;
   const request = useOwnPendingRequest(id);
   const renewable = isStale(request) && has(PERMISSIONS.documentsShareOwn);
   if (!id) return null;
   const items = (): MenuItem[] => [
+    {
+      id: 'open',
+      label: t('teamwork.sharing.open'),
+      onSelect: () => void navigate(resourcePaths.review(id)),
+    },
     {
       id: 'withdraw',
       label: t('teamwork.sharing.withdraw'),

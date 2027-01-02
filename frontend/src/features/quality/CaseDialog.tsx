@@ -271,6 +271,15 @@ function DocumentPicker({
   const [text, setText] = useState('');
   const [query, setQuery] = useState('');
   const titles = useTitles(value);
+  const menu = useContextMenu<string>();
+  const remove = (id: string) => onChange(value.filter((x) => x !== id));
+  const items = (id: string): MenuItem[] => [
+    {
+      id: 'remove',
+      label: t('common.removeTag', { tag: titles.get(id) ?? id }),
+      onSelect: () => remove(id),
+    },
+  ];
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(text.trim()), 250);
@@ -291,16 +300,15 @@ function DocumentPicker({
       {value.length > 0 ? (
         <ul className={styles.chips} aria-label={t('quality.cases.dialog.expectedList')}>
           {value.map((id) => (
-            <li key={id}>
-              <Tag onRemove={() => onChange(value.filter((x) => x !== id))}>
-                {titles.get(id) ?? id}
-              </Tag>
+            <li key={id} tabIndex={-1} {...menu.bind(id)}>
+              <Tag onRemove={() => remove(id)}>{titles.get(id) ?? id}</Tag>
             </li>
           ))}
         </ul>
       ) : (
         <p className={styles.muted}>{t('quality.cases.dialog.documentsNone')}</p>
       )}
+      <ContextMenu menu={menu} label={t('quality.cases.dialog.expectedList')} items={items} />
       <TextField
         type="search"
         label={t('quality.cases.dialog.documentsSearch')}
@@ -333,6 +341,15 @@ function DocumentPicker({
 /** Expected phrases as removable tags; Enter or comma adds the typed one. */
 function PhrasesInput({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
   const [draft, setDraft] = useState('');
+  const menu = useContextMenu<string>();
+  const remove = (phrase: string) => onChange(value.filter((x) => x !== phrase));
+  const items = (phrase: string): MenuItem[] => [
+    {
+      id: 'remove',
+      label: t('common.removeTag', { tag: phrase }),
+      onSelect: () => remove(phrase),
+    },
+  ];
   const add = () => {
     const phrase = draft.replace(/,/g, ' ').trim();
     setDraft('');
@@ -344,12 +361,13 @@ function PhrasesInput({ value, onChange }: { value: string[]; onChange: (v: stri
       {value.length > 0 ? (
         <ul className={styles.chips} aria-label={t('quality.cases.dialog.phrasesList')}>
           {value.map((phrase) => (
-            <li key={phrase}>
-              <Tag onRemove={() => onChange(value.filter((x) => x !== phrase))}>{phrase}</Tag>
+            <li key={phrase} tabIndex={-1} {...menu.bind(phrase)}>
+              <Tag onRemove={() => remove(phrase)}>{phrase}</Tag>
             </li>
           ))}
         </ul>
       ) : null}
+      <ContextMenu menu={menu} label={t('quality.cases.dialog.phrasesList')} items={items} />
       <div className={styles.pickRow}>
         <TextField
           label={t('quality.cases.dialog.phraseField')}

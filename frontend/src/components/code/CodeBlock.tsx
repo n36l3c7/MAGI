@@ -106,6 +106,11 @@ export function CodeBlock({
       '',
     );
 
+  const toggleExpanded = () => {
+    if (key) scope?.expanded.set(key, !expanded);
+    setExpanded(!expanded);
+  };
+
   const content = (
     <code>
       {lines
@@ -223,10 +228,7 @@ export function CodeBlock({
           aria-expanded={expanded}
           aria-label={moreLabel}
           data-label={moreLabel}
-          onClick={() => {
-            if (key) scope?.expanded.set(key, !expanded);
-            setExpanded(!expanded);
-          }}
+          onClick={toggleExpanded}
         />
       ) : null}
       <ContextMenu
@@ -234,6 +236,7 @@ export function CodeBlock({
         label={t('markdown.code.menu')}
         items={() => [
           { id: 'copy', label: t('common.copy'), onSelect: copy },
+          ...(long ? [{ id: 'expand', label: moreLabel, onSelect: toggleExpanded }] : []),
           {
             id: 'wrap',
             label: t('markdown.code.wrap'),

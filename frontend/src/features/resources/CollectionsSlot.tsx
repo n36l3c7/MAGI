@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { usePermissions } from '../../api/auth';
 import { PERMISSIONS, type Collection } from '../../api/types';
 import { Button, ContextMenu, Icon, Skeleton, cx, useContextMenu } from '../../components';
@@ -45,11 +45,12 @@ function CollectionLink({
 
 /**
  * The collections, in the sidebar slot: all documents, one row per collection with its count,
- * the trash and, for those who may, "new collection". Right click: edit, archive, delete.
+ * the trash and, for those who may, "new collection". Right click: open, edit, archive, delete.
  */
 export function CollectionsSlot() {
   const { has } = usePermissions();
   const location = useLocation();
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const collections = useCollections();
   const actions = useCollectionActions();
@@ -163,7 +164,14 @@ export function CollectionsSlot() {
       <ContextMenu
         menu={menu}
         label={t('resources.menu.collection')}
-        items={(c) => actions.menuItems(c)}
+        items={(c) => [
+          {
+            id: 'open',
+            label: t('resources.menu.open'),
+            onSelect: () => void navigate(resourcePaths.collection(c.id)),
+          },
+          ...actions.menuItems(c),
+        ]}
       />
       {actions.dialogs}
     </SidebarSlot>

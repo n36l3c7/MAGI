@@ -18,17 +18,31 @@ import { apiErrorText } from '../errors';
 import { LABEL_MAX, useSessionLabels } from './queries';
 import styles from './labels.module.css';
 
-type Editing = { id: string; mode: 'rename' | 'delete' } | null;
+export interface LabelEdit {
+  id: string;
+  mode: 'rename' | 'delete';
+}
+
+type Editing = LabelEdit | null;
+
+/** The menu of one label, here and on the filter chips of the session list. */
+export const labelItems = (on: { rename: () => void; remove: () => void }): MenuItem[] => [
+  { id: 'rename', label: t('sessions.list.rename'), onSelect: on.rename },
+  { id: 'delete', label: t('common.delete'), danger: true, separated: true, onSelect: on.remove },
+];
 
 /** Create, rename and delete the caller's labels. */
 export function ManageLabelsDialog({
   open,
   onClose,
   onDeleted,
+  initial,
 }: {
   open: boolean;
   onClose: () => void;
   onDeleted?: (id: string) => void;
+  /** Opens already renaming, or asking to delete, one label. */
+  initial?: LabelEdit | undefined;
 }) {
   return (
     <Dialog
@@ -37,17 +51,25 @@ export function ManageLabelsDialog({
       title={t('sessions.labels.manageTitle')}
       footer={<Button onClick={onClose}>{t('common.close')}</Button>}
     >
-      {open ? <Manage onDeleted={onDeleted} /> : null}
+      {open ? <Manage onDeleted={onDeleted} initial={initial} /> : null}
     </Dialog>
   );
 }
 
-function Manage({ onDeleted }: { onDeleted: ((id: string) => void) | undefined }) {
+function Manage({
+  onDeleted,
+  initial,
+}: {
+  onDeleted: ((id: string) => void) | undefined;
+  initial: LabelEdit | undefined;
+}) {
   const queryClient = useQueryClient();
   const labels = useSessionLabels();
   const menu = useContextMenu<SessionLabel>();
-  const [editing, setEditing] = useState<Editing>(null);
-  const [draft, setDraft] = useState('');
+  const [editing, setEditing] = useState<Editing>(initial ?? null);
+  const [draft, setDraft] = useState(
+    () => labels.data?.find((label) => label.id === initial?.id)?.name ?? '',
+  );
   const [name, setName] = useState('');
 
   const refresh = () =>
@@ -90,16 +112,8 @@ function Manage({ onDeleted }: { onDeleted: ((id: string) => void) | undefined }
     reset();
     setEditing({ id: label.id, mode: 'delete' });
   };
-  const items = (label: SessionLabel): MenuItem[] => [
-    { id: 'rename', label: t('sessions.list.rename'), onSelect: () => startRename(label) },
-    {
-      id: 'delete',
-      label: t('common.delete'),
-      danger: true,
-      separated: true,
-      onSelect: () => startDelete(label),
-    },
-  ];
+  const items = (label: SessionLabel): MenuItem[] =>
+    labelItems({ rename: () => startRename(label), remove: () => startDelete(label) });
 
   return (
     <div className={styles.stack}>

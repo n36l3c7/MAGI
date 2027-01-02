@@ -25,6 +25,8 @@ export interface FolderTarget {
   id: Uuid | null;
   /** Empty space of the list: only what creates something in the open folder. */
   space?: boolean;
+  /** A node of the tree that opens and closes. */
+  expansion?: { expanded: boolean; toggle: () => void };
 }
 
 export type RenamePlace = 'table' | 'tree';
@@ -129,6 +131,19 @@ export function useFolderActions(
         label: t('resources.folders.open'),
         onSelect: () => open(target.id),
       },
+      ...(target.expansion
+        ? [
+            {
+              id: 'expansion',
+              label: t(
+                target.expansion.expanded
+                  ? 'resources.folders.collapseShort'
+                  : 'resources.folders.expandShort',
+              ),
+              onSelect: target.expansion.toggle,
+            },
+          ]
+        : []),
       ...createItems(target.id),
       ...(folder ? manageItems(folder, place) : []),
     ];

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it, vi } from 'vitest';
 import type { MailSettings } from '../../api/mail';
@@ -175,5 +175,18 @@ describe('mail settings', () => {
     await user.click(screen.getByRole('button', { name: 'Send a test e-mail' }));
     await confirm(user, 'Send a test e-mail');
     expect(await screen.findByRole('alert')).toHaveTextContent('30 seconds');
+  });
+});
+
+describe('stored password menu', () => {
+  it('offers replace and remove on right click', async () => {
+    mock(stored);
+    render();
+    fireEvent.contextMenu(await screen.findByText('A password is stored'));
+    await screen.findByRole('menu');
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Replace',
+      'Remove',
+    ]);
   });
 });

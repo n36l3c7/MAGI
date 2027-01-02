@@ -13,12 +13,15 @@ import {
 import {
   Button,
   Checkbox,
+  ContextMenu,
   Dialog,
   FormError,
   Select,
   TextArea,
   TextField,
+  useContextMenu,
   useToast,
+  type MenuItem,
 } from '../../components';
 import { t } from '../../i18n';
 import { ProviderModelPicker } from '../sessions/ProviderModelPicker';
@@ -69,6 +72,20 @@ export function TemplateDialog({ template, initial, onClose }: Props) {
   const [suggestions, setSuggestions] = useState(triState(start.suggestions_enabled));
   const [first, setFirst] = useState(start.first_message ?? '');
   const [nameMissing, setNameMissing] = useState(false);
+  const pinMenu = useContextMenu<Uuid>();
+  const unpin = (id: Uuid) => setPins((current) => current.filter((p) => p.document_id !== id));
+  const pinItems = (id: Uuid): MenuItem[] => {
+    const pin = pins.find((p) => p.document_id === id);
+    return pin
+      ? [
+          {
+            id: 'remove',
+            label: t('teamwork.templates.pinnedRemove', { title: pin.title }),
+            onSelect: () => unpin(id),
+          },
+        ]
+      : [];
+  };
   const changeProvider = useCallback((id: string) => setProviderId(id), []);
 
   const shared = visibility === 'shared';
@@ -217,19 +234,18 @@ export function TemplateDialog({ template, initial, onClose }: Props) {
           ) : null}
           <ul className={styles.chips}>
             {pins.map((pin) => (
-              <li key={pin.document_id}>
+              <li key={pin.document_id} tabIndex={-1} {...pinMenu.bind(pin.document_id)}>
                 <Button
                   size="sm"
                   aria-label={t('teamwork.templates.pinnedRemove', { title: pin.title })}
-                  onClick={() =>
-                    setPins((current) => current.filter((p) => p.document_id !== pin.document_id))
-                  }
+                  onClick={() => unpin(pin.document_id)}
                 >
                   {pin.title} ×
                 </Button>
               </li>
             ))}
           </ul>
+          <ContextMenu menu={pinMenu} label={t('teamwork.templates.pinned')} items={pinItems} />
           <TextField
             label={t('teamwork.templates.pinnedSearch')}
             value={search}

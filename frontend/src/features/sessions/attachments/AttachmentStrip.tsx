@@ -2,7 +2,7 @@ import { TLP_LEVELS, type Attachment, type Tlp, type Uuid } from '../../../api/t
 import { Button, cx, IconButton } from '../../../components';
 import { t } from '../../../i18n';
 import { formatBytes } from '../../../lib/format';
-import { metaLine, typeLabel } from './shared';
+import { metaLine, tlpName, typeLabel } from './shared';
 import { Thumb } from './Thumb';
 import type { PendingFile } from './useAttachments';
 import { useAttachmentActions } from './useAttachmentActions';
@@ -38,8 +38,6 @@ function describe(item: PendingFile): string {
   return parts.join(' · ');
 }
 
-const tlpName = (level: Tlp) => `TLP:${level.toUpperCase().replace('_', '+')}`;
-
 /** The tiles of the files waiting to be sent: they wrap, then scroll. */
 export function AttachmentStrip({
   sessionId,
@@ -57,11 +55,21 @@ export function AttachmentStrip({
     <>
       <ul className={styles.tiles} aria-label={t('sessions.attachments.toSend')}>
         {items.map((item) => {
+          const locked = disabled === true || item.saving || item.status === 'uploading';
           const target = {
             name: item.name,
             data: item.data,
             group,
             onRemove: () => onRemove(item.key),
+            // The cancel button of a running upload is never locked.
+            removeDisabled: disabled === true && item.status !== 'uploading',
+            ...(item.status === 'error' ? { onRetry: () => onRetry(item.key) } : {}),
+            tlp: {
+              current: item.tlp,
+              marked: item.data?.tlp_marked ?? null,
+              disabled: locked,
+              set: (level: Tlp) => onTlp(item.key, level),
+            },
           };
           const image = item.kind === 'image';
           const marked = item.data?.tlp_marked ?? null;
@@ -144,7 +152,7 @@ export function AttachmentStrip({
                   className={styles.tlp}
                   aria-label={t('sessions.attachments.tlp', { name: item.name })}
                   value={item.tlp}
-                  disabled={disabled || item.saving || item.status === 'uploading'}
+                  disabled={locked}
                   onChange={(event) => onTlp(item.key, event.target.value as Tlp)}
                 >
                   {TLP_LEVELS.map((level) => (

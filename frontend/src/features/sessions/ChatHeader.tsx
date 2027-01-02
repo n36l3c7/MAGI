@@ -5,7 +5,17 @@ import { paths } from '../../app/paths';
 import { queryKeys } from '../../api/keys';
 import { sessionsApi } from '../../api/resources';
 import type { ChatSession, Participant } from '../../api/types';
-import { Avatar, Badge, Button, Dialog, Icon, Menu, type MenuItem } from '../../components';
+import {
+  Avatar,
+  Badge,
+  Button,
+  ContextMenu,
+  Dialog,
+  Icon,
+  Menu,
+  useContextMenu,
+  type MenuItem,
+} from '../../components';
 import { t } from '../../i18n';
 import { IncidentBadge } from '../integrations/IncidentBadge';
 import { useMediaQuery } from '../shell/useMediaQuery';
@@ -74,19 +84,30 @@ export function ChatHeader({
   }, [session.title]);
   const sourcesCount = sources.data?.length;
 
+  const titleMenu = useContextMenu<null>();
+  const titleHandlers = titleMenu.bind(null);
+
+  // The same rows for the bar's buttons, its overflow menu and the menu of the title.
+  const shareItem: MenuItem = {
+    id: 'share',
+    label: t('sessions.share.button'),
+    disabled: streaming,
+    onSelect: () => actions.share(session),
+  };
+  const sourcesItem: MenuItem = {
+    id: 'sources',
+    label: t('sessions.chat.sources'),
+    onSelect: onOpenSources,
+  };
+  const instructionsItem: MenuItem = {
+    id: 'instructions',
+    label: t('teamwork.templates.tagLabel'),
+    onSelect: () => setShowInstructions(true),
+  };
   const before: MenuItem[] = compact
     ? [
-        ...(owner
-          ? [
-              {
-                id: 'share-compact',
-                label: t('sessions.share.button'),
-                disabled: streaming,
-                onSelect: () => actions.share(session),
-              },
-            ]
-          : []),
-        { id: 'sources-compact', label: t('sessions.chat.sources'), onSelect: onOpenSources },
+        ...(owner ? [{ ...shareItem, id: 'share-compact' }] : []),
+        { ...sourcesItem, id: 'sources-compact' },
       ]
     : [];
   const afterRename: MenuItem[] = [
@@ -109,10 +130,30 @@ export function ChatHeader({
     afterRename,
   });
 
+  const titleItems = () =>
+    actions.items(session, {
+      withoutOpen: true,
+      withoutShare: true,
+      streaming,
+      before: [
+        ...(owner ? [shareItem] : []),
+        sourcesItem,
+        ...(session.instructions ? [instructionsItem] : []),
+      ],
+      afterRename,
+    });
+
   return (
     <div className={styles.top} role="toolbar" aria-label={t('shell.layout.topBar')}>
-      <div className={styles.titles}>
-        <h1 ref={titleRef} tabIndex={-1} className={styles.title}>
+      {/* Right click anywhere on the title; the keyboard from the focused heading. */}
+      <div className={styles.titles} onContextMenu={titleHandlers.onContextMenu}>
+        {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
+        <h1
+          ref={titleRef}
+          tabIndex={-1}
+          className={styles.title}
+          onKeyDown={titleHandlers.onKeyDown}
+        >
           {session.title}
         </h1>
         <p className={styles.meta}>
@@ -236,6 +277,7 @@ export function ChatHeader({
           </p>
         </>
       ) : null}
+      <ContextMenu menu={titleMenu} label={t('sessions.menu.label')} items={titleItems} />
       {actions.dialogs}
       <Dialog
         open={showInstructions}

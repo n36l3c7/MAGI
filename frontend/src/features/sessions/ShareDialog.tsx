@@ -70,6 +70,7 @@ export function ShareDialog({ open, onClose, session }: Props) {
   const [query, setQuery] = useState('');
   const [newLevel, setNewLevel] = useState<MemberLevel>('read');
   const memberMenu = useContextMenu<SessionMember>();
+  const candidateMenu = useContextMenu<{ id: Uuid; display_name: string }>();
 
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), SEARCH_PAUSE_MS);
@@ -190,6 +191,15 @@ export function ShareDialog({ open, onClose, session }: Props) {
     },
   ];
 
+  const add = (candidate: { id: Uuid; display_name: string }) =>
+    void run({
+      kind: 'member',
+      userId: candidate.id,
+      name: candidate.display_name,
+      level: newLevel,
+      added: true,
+    });
+
   return (
     <>
       <Dialog
@@ -294,22 +304,20 @@ export function ShareDialog({ open, onClose, session }: Props) {
             ) : (
               <ul className={styles.list} aria-label={t('sessions.share.candidates')}>
                 {available.map((candidate) => (
-                  <li key={candidate.id} className={styles.row}>
+                  <li
+                    key={candidate.id}
+                    className={styles.row}
+                    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+                    tabIndex={0}
+                    {...candidateMenu.bind(candidate)}
+                  >
                     <Avatar name={candidate.display_name} size="sm" />
                     <span className={styles.name}>{candidate.display_name}</span>
                     <Badge>{t(`sessions.share.levelOptions.${newLevel}`)}</Badge>
                     <Button
                       disabled={busy}
                       aria-label={t('sessions.share.addFor', { name: candidate.display_name })}
-                      onClick={() =>
-                        void run({
-                          kind: 'member',
-                          userId: candidate.id,
-                          name: candidate.display_name,
-                          level: newLevel,
-                          added: true,
-                        })
-                      }
+                      onClick={() => add(candidate)}
                     >
                       {t('sessions.share.addButton')}
                     </Button>
@@ -322,6 +330,18 @@ export function ShareDialog({ open, onClose, session }: Props) {
           <FormError>{error}</FormError>
         </div>
         <ContextMenu menu={memberMenu} label={t('sessions.share.memberMenu')} items={memberItems} />
+        <ContextMenu
+          menu={candidateMenu}
+          label={t('sessions.share.memberMenu')}
+          items={(candidate) => [
+            {
+              id: 'add',
+              label: t('sessions.share.addButton'),
+              disabled: busy,
+              onSelect: () => add(candidate),
+            },
+          ]}
+        />
       </Dialog>
 
       <Dialog

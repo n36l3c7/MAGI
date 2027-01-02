@@ -4,7 +4,18 @@ import { Link } from 'react-router-dom';
 import { queryKeys } from '../../api/keys';
 import { entitiesApi } from '../../api/resources';
 import { ENTITY_TYPES, type DocumentDetail, type Entity, type EntityType } from '../../api/types';
-import { Badge, Button, FormError, Select, Skeleton, TextField, useToast } from '../../components';
+import {
+  Badge,
+  Button,
+  ContextMenu,
+  FormError,
+  Select,
+  Skeleton,
+  TextField,
+  useContextMenu,
+  useToast,
+  type MenuItem,
+} from '../../components';
 import { t } from '../../i18n';
 import { EntityChip } from '../entities/EntityChip';
 import { useEntityMenu } from '../entities/useEntityMenu';
@@ -56,14 +67,33 @@ interface RowProps {
 function EntityRow({ entity, docId, canEdit, onRemove, busy }: RowProps) {
   const [open, setOpen] = useState(false);
   const manual = entity.origin === 'manual';
-  const menu = useEntityMenu();
+  const overrideItems: MenuItem[] = canEdit
+    ? [
+        {
+          id: 'override',
+          label: t(manual ? 'resources.entities.undoAdd' : 'resources.entities.remove'),
+          disabled: busy,
+          onSelect: () => onRemove(entity),
+        },
+      ]
+    : [];
+  const menu = useEntityMenu({
+    before: () => [
+      {
+        id: 'others',
+        label: t('resources.entities.others'),
+        onSelect: () => setOpen((v) => !v),
+      },
+      ...overrideItems,
+    ],
+  });
   const elsewhere = entity.seen_elsewhere ?? 0;
   return (
     // The row is the object: right-click or Shift+F10 on any of its buttons opens the menu.
     <li className={styles.entity} {...menu.bind({ type: entity.type, value: entity.value })}>
       <div className={styles.entityLine}>
         <span className={styles.value}>
-          <EntityChip type={entity.type} value={entity.value} />
+          <EntityChip type={entity.type} value={entity.value} before={overrideItems} />
         </span>
         {elsewhere > 0 ? (
           <span className={styles.muted}>
@@ -151,6 +181,19 @@ export function EntitiesTab({ doc, canEdit }: { doc: DocumentDetail; canEdit: bo
     run.mutate({ kind: 'add', type: newType, value: newValue.trim() });
   };
 
+  const removedMenu = useContextMenu<{ type: string; value: string }>();
+  const removedItems = (entity: { type: string; value: string }): MenuItem[] =>
+    canEdit
+      ? [
+          {
+            id: 'restore',
+            label: t('resources.entities.restore'),
+            disabled: busyKey === `${entity.type}:${entity.value}`,
+            onSelect: () => run.mutate({ kind: 'clear', type: entity.type, value: entity.value }),
+          },
+        ]
+      : [];
+
   const data = entities.data;
   const grouped = ENTITY_TYPES.map((type) => ({
     type,
@@ -213,7 +256,12 @@ export function EntitiesTab({ doc, canEdit }: { doc: DocumentDetail; canEdit: bo
               <p className={styles.muted}>{t('resources.entities.removedHint')}</p>
               <ul className={styles.list}>
                 {data.removed.map((entity) => (
-                  <li key={`${entity.type}:${entity.value}`} className={styles.entity}>
+                  <li
+                    key={`${entity.type}:${entity.value}`}
+                    className={styles.entity}
+                    tabIndex={-1}
+                    {...removedMenu.bind(entity)}
+                  >
                     <div className={styles.entityLine}>
                       <span className={styles.muted}>{entityTypeLabel(entity.type)}</span>
                       <span className={styles.value}>{entity.value}</span>
@@ -232,6 +280,11 @@ export function EntitiesTab({ doc, canEdit }: { doc: DocumentDetail; canEdit: bo
                   </li>
                 ))}
               </ul>
+              <ContextMenu
+                menu={removedMenu}
+                label={t('resources.entities.removedTitle')}
+                items={removedItems}
+              />
             </section>
           ) : null}
         </>

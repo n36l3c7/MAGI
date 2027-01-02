@@ -27,6 +27,9 @@ export const shellStrings = {
     sidebar: 'Resize sidebar',
     expand: 'Expand panel',
     restore: 'Restore panel size',
+    defaultWidth: 'Default width',
+    widest: 'Widest',
+    narrowest: 'Narrowest',
   },
   keys: { delete: 'Del', enter: 'Enter', space: 'Space' },
   shortcuts: {

@@ -36,6 +36,7 @@ export function ToolsTab() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const menu = useContextMenu<Tool>();
+  const sourceMenu = useContextMenu<string>();
   const marks = useToolMarks();
   const { update } = marks;
   const [enabling, setEnabling] = useState<string | null>(null);
@@ -143,7 +144,9 @@ export function ToolsTab() {
       {listed.length === 0 ? <p>{t('tools.admin.empty')}</p> : null}
       {sources.map((source) => (
         <section key={source} aria-label={sourceName(source)}>
-          <h3>{sourceName(source)}</h3>
+          <h3 {...(source === BUILTIN ? {} : { tabIndex: 0, ...sourceMenu.bind(source) })}>
+            {sourceName(source)}
+          </h3>
           {source === BUILTIN ? null : (
             <>
               <p>{t('tools.admin.externalNote')}</p>
@@ -164,6 +167,17 @@ export function ToolsTab() {
       ))}
       <NikSource />
       <ContextMenu menu={menu} label={t('tools.admin.menu')} items={items} />
+      <ContextMenu
+        menu={sourceMenu}
+        label={t('tools.admin.menu')}
+        items={(source) => [
+          {
+            id: 'enable-source',
+            label: t('tools.admin.enableSource'),
+            onSelect: () => setEnabling(source),
+          },
+        ]}
+      />
       {enabling !== null ? (
         <ConfirmDialog
           title={t('tools.admin.enableSourceTitle', { source: enabling })}

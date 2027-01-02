@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { C1, C2, D_RUNBOOK, MANAGER_PERMISSIONS } from '../../test/resources/fixtures';
 import { renderResources } from '../../test/resources/render';
@@ -104,5 +104,20 @@ describe('collections', () => {
     await waitFor(() => expect(state.collections.some((c) => c.id === C2)).toBe(false));
     await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(state.documents.some((d) => d.id === D_RUNBOOK)).toBe(true);
+  });
+});
+
+describe('collection header menu', () => {
+  it('offers edit, archive and delete on right click', async () => {
+    renderResources(`/resources?c=${C1}`, MANAGER_PERMISSIONS);
+    fireEvent.contextMenu(
+      await screen.findByRole('heading', { name: 'Incident response', level: 2 }),
+    );
+    await screen.findByRole('menu', { name: 'Collection actions' });
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Edit',
+      'Archive',
+      'Delete',
+    ]);
   });
 });

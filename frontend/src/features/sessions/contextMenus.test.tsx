@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { makeMessage, makeSession, makeSource, OTHER_USER } from '../../test/sessions/fakeBackend';
 import { renderSessions } from '../../test/sessions/render';
@@ -208,5 +208,53 @@ describe('context menu on a person in the share dialog', () => {
     await user.keyboard('{Shift>}{F10}{/Shift}');
     await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === 'DELETE')).toBe(true));
+  });
+});
+
+describe('context menu on the title of the chat', () => {
+  it('carries the buttons of the top bar and the overflow menu', async () => {
+    const { user } = renderSessions('/sessions/s1', { backend: backend() });
+    const title = await screen.findByRole('heading', { level: 1 });
+    await user.pointer({ keys: '[MouseRight]', target: title });
+    const menu = await screen.findByRole('menu', { name: 'Session actions' });
+    for (const name of ['Share', 'Sources', 'Rename', 'Change model', 'Delete']) {
+      expect(labels(menu).some((label) => String(label).startsWith(name))).toBe(true);
+    }
+    await user.keyboard('{Escape}');
+    title.focus();
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    await user.click(await screen.findByRole('menuitem', { name: 'Sources' }));
+    expect(await screen.findByRole('dialog', { name: 'Session sources' })).toBeInTheDocument();
+  });
+});
+
+describe('context menu on the answer being written', () => {
+  it('opens on the streamed text too', async () => {
+    const { user, backend: fake } = renderSessions('/sessions/s1', { backend: backend() });
+    await waitFor(() => expect(fake.eventConnections('s1')).toBeGreaterThan(0));
+    act(() => fake.emit('s1', 'answer.started', { message_id: 'a9', asker_id: OTHER_USER }));
+    act(() => fake.emit('s1', 'answer.delta', { message_id: 'a9', text: 'Isola l’host' }));
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: await within(screen.getByTestId('live-answer')).findByText('Isola l’host'),
+    });
+    const menu = await screen.findByRole('menu', { name: 'Message actions' });
+    expect(labels(menu)[0]).toBe('Copy text');
+  });
+});
+
+describe('context menu on a person to add to the share', () => {
+  it('offers to add them', async () => {
+    const { user } = renderSessions('/sessions/s1', {
+      backend: {
+        ...backend(),
+        candidates: [{ id: OTHER_USER, display_name: 'Bruno Verdi' }],
+      },
+    });
+    await user.click(await screen.findByRole('button', { name: 'Share' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Share session' });
+    const row = (await within(dialog).findByText('Bruno Verdi')).closest('li')!;
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    expect(labels(await screen.findByRole('menu', { name: 'Person actions' }))).toEqual(['Add']);
   });
 });

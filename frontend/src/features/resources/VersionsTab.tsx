@@ -340,6 +340,15 @@ export function VersionsTab({ doc }: { doc: DocumentDetail }) {
                 },
               ]
             : []),
+          {
+            id: 'pick',
+            label: t(
+              picked.includes(v.number)
+                ? 'resources.menu.versionUnpick'
+                : 'resources.menu.versionPick',
+            ),
+            onSelect: () => toggle(v.number, !picked.includes(v.number)),
+          },
           ...(restorable(v)
             ? [
                 {

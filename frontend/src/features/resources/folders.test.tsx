@@ -186,7 +186,8 @@ describe('folders: explorer', () => {
     await user.keyboard('{Escape}');
 
     await rightClick(user, item(tree, /Procedure/));
-    expect(menuNames()).toEqual(FOLDER_MENU);
+    // A node with subfolders also opens and closes from the menu.
+    expect(menuNames()).toEqual(['Open', 'Collapse', ...FOLDER_MENU.slice(1)]);
     await user.keyboard('{Escape}');
 
     const crumbs = screen.getByRole('navigation', { name: 'Path' });

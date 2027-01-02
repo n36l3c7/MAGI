@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import type { ContextMenuHandlers } from './ContextMenu';
 import styles from './Menu.module.css';
 import { cx } from './cx';
 import { Kbd } from './Kbd';
@@ -57,10 +58,20 @@ interface MenuProps {
   /** Open upwards (for triggers at the bottom of the screen). */
   openUp?: boolean;
   triggerClassName?: string;
+  /** Context menu of the trigger itself, from `useContextMenu`. */
+  triggerProps?: ContextMenuHandlers;
 }
 
 /** Menu button pattern: Enter/Space/ArrowDown open, arrows/Home/End move, Escape closes. */
-export function Menu({ label, trigger, items, alignEnd, openUp, triggerClassName }: MenuProps) {
+export function Menu({
+  label,
+  trigger,
+  items,
+  alignEnd,
+  openUp,
+  triggerClassName,
+  triggerProps,
+}: MenuProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -142,7 +153,11 @@ export function Menu({ label, trigger, items, alignEnd, openUp, triggerClassName
           setInitial('first');
           setOpen((v) => !v);
         }}
-        onKeyDown={onTriggerKey}
+        onContextMenu={triggerProps?.onContextMenu}
+        onKeyDown={(event) => {
+          triggerProps?.onKeyDown(event);
+          if (!event.defaultPrevented) onTriggerKey(event);
+        }}
       >
         {trigger}
       </button>

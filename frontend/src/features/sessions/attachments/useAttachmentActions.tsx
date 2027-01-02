@@ -4,7 +4,7 @@ import { attachmentsApi } from '../../../api/attachments';
 import { usePermissions } from '../../../api/auth';
 import { isApiError } from '../../../api/errors';
 import { queryKeys } from '../../../api/keys';
-import { PERMISSIONS, type Attachment, type Uuid } from '../../../api/types';
+import { PERMISSIONS, TLP_LEVELS, type Attachment, type Tlp, type Uuid } from '../../../api/types';
 import {
   ConfirmDialog,
   ContextMenu,
@@ -16,6 +16,7 @@ import { t } from '../../../i18n';
 import { apiErrorText } from '../errors';
 import { useCopy } from '../useCopy';
 import { ImageViewer } from './ImageViewer';
+import { tlpName } from './shared';
 import { SaveAttachmentDialog } from './SaveAttachmentDialog';
 
 /** What a tile's menu acts on. `data` is null while the file is not on the server. */
@@ -26,6 +27,12 @@ export interface TileTarget {
   group: readonly Attachment[];
   /** Offered for a file not sent yet. */
   onRemove?: () => void;
+  /** While the tile's own remove button is not usable. */
+  removeDisabled?: boolean;
+  /** Given for a failed upload. */
+  onRetry?: () => void;
+  /** The level choice of a file not sent yet, the same as its select. */
+  tlp?: { current: Tlp; marked: Tlp | null; disabled: boolean; set: (level: Tlp) => void };
   /** A sent file the caller may remove (uploader or session owner). */
   removable?: boolean;
 }
@@ -96,6 +103,18 @@ export function useAttachmentActions(sessionId: Uuid) {
     );
   };
 
+  const tlpItems = (choice: TileTarget['tlp']): MenuItem[] => {
+    if (!choice) return [];
+    const floor = choice.marked === null ? 0 : TLP_LEVELS.indexOf(choice.marked);
+    return TLP_LEVELS.filter((level) => level !== choice.current).map((level, index) => ({
+      id: `tlp-${level}`,
+      label: t('sessions.attachments.setTlp', { level: tlpName(level) }),
+      separated: index === 0,
+      disabled: choice.disabled || TLP_LEVELS.indexOf(level) < floor,
+      onSelect: () => choice.set(level),
+    }));
+  };
+
   const items = (target: TileTarget): MenuItem[] => {
     const data = target.data;
     return [
@@ -115,6 +134,10 @@ export function useAttachmentActions(sessionId: Uuid) {
           ]
         : []),
       { id: 'name', label: t('sessions.attachments.copyName'), onSelect: () => copy(target.name) },
+      ...(target.onRetry
+        ? [{ id: 'retry', label: t('common.retry'), onSelect: target.onRetry }]
+        : []),
+      ...tlpItems(target.tlp),
       ...(data && target.removable
         ? [
             {
@@ -133,6 +156,7 @@ export function useAttachmentActions(sessionId: Uuid) {
               label: t('sessions.attachments.removeShort'),
               separated: true,
               danger: true,
+              disabled: target.removeDisabled === true,
               onSelect: target.onRemove,
             },
           ]

@@ -7,6 +7,7 @@ import { PERMISSIONS, type CommentAnchor, type DocumentDetail } from '../../api/
 import {
   Badge,
   Button,
+  ContextMenu,
   EmptyState,
   Icon,
   LinkButton,
@@ -17,6 +18,7 @@ import {
   TabCount,
   Tabs,
   TlpBadge,
+  useContextMenu,
   useShortcut,
   useToast,
   type MenuItem,
@@ -64,6 +66,7 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
   const navigate = useNavigate();
   const invalidate = useInvalidateDocuments();
   const exporter = useDocumentExport();
+  const headerMenu = useContextMenu<null>();
   const [params, setParams] = useSearchParams();
   const collections = useCollections();
   const [draft, setDraft] = useState<string | null>(null);
@@ -134,6 +137,24 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
       onSelect: () => setDeleting(true),
     });
   }
+
+  // The title stands for the document: every action of the top bar.
+  const headerItems = (): MenuItem[] => [
+    ...(caps.restore
+      ? [
+          {
+            id: 'restore',
+            label: t('resources.trash.restore'),
+            disabled: restore.isPending,
+            onSelect: () => restore.mutate(),
+          },
+        ]
+      : []),
+    ...(caps.edit && tab !== 'edit'
+      ? [{ id: 'edit', label: t('resources.doc.edit'), onSelect: () => goTo('edit') }]
+      : []),
+    ...menuItems,
+  ];
 
   const topBar = (
     <>
@@ -231,7 +252,16 @@ function DocumentView({ doc }: { doc: DocumentDetail }) {
 
   return (
     <PageLayout width="wide" topBar={topBar}>
-      <PageHeader title={doc.title} />
+      <div
+        role="group"
+        aria-label={doc.title}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        {...headerMenu.bind(null)}
+      >
+        <PageHeader title={doc.title} />
+      </div>
+      <ContextMenu menu={headerMenu} label={t('resources.menu.document')} items={headerItems} />
       <dl className={styles.dataStrip}>
         <div>
           <dt className="label">{t('resources.fields.collection')}</dt>

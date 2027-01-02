@@ -16,12 +16,15 @@ import {
   Button,
   Card,
   ConfirmDialog,
+  ContextMenu,
   FormError,
   PasswordField,
   Select,
   Switch,
   TextField,
+  useContextMenu,
   useToast,
+  type MenuItem,
 } from '../../components';
 import { dictionary, t } from '../../i18n';
 import { apiErrorMessage } from '../../lib/errorText';
@@ -197,6 +200,21 @@ function MailForm({
   const [password, setPassword] = useState('');
   const [replacing, setReplacing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const passwordMenu = useContextMenu<null>();
+  const passwordItems = (): MenuItem[] => [
+    {
+      id: 'replace',
+      label: t('governance.mail.replace'),
+      onSelect: () => setReplacing((before) => !before),
+    },
+    {
+      id: 'remove',
+      label: t('governance.mail.remove'),
+      separated: true,
+      danger: true,
+      onSelect: () => setRemoving(true),
+    },
+  ];
   // A save waiting for the confirmation of identity.
   const [confirming, setConfirming] = useState<MailPatch | null>(null);
   const [problems, setProblems] = useState<{ port?: string; timeout?: string; password?: string }>(
@@ -323,7 +341,7 @@ function MailForm({
           onChange={(e) => edit({ username: e.target.value })}
         />
         {saved.has_password ? (
-          <div className={styles.defaultLine}>
+          <div className={styles.defaultLine} tabIndex={-1} {...passwordMenu.bind(null)}>
             <span>{t('governance.mail.passwordStored')}</span>
             <Button size="sm" aria-pressed={replacing} onClick={() => setReplacing(!replacing)}>
               {t('governance.mail.replace')}
@@ -379,6 +397,11 @@ function MailForm({
         </div>
         <FormError>{save.error ? mailErrorText(save.error) : null}</FormError>
       </form>
+      <ContextMenu
+        menu={passwordMenu}
+        label={t('governance.mail.passwordStored')}
+        items={passwordItems}
+      />
       <TestForm unsaved={dirty} />
       {confirming ? (
         <IdentityDialog

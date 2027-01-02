@@ -144,4 +144,16 @@ describe('context view', () => {
     const dialog = await openContext(user);
     expect(await within(dialog).findByText(/No context was saved/)).toBeInTheDocument();
   });
+
+  it('shows the text of a source from its context menu', async () => {
+    const { user } = renderSessions('/sessions/s1', { backend: backendWith() });
+    const dialog = await openContext(user);
+    const table = await within(dialog).findByRole('table', { name: /excerpts sent/i });
+    const row = within(table).getAllByRole('row')[1]!;
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    await user.click(await screen.findByRole('menuitem', { name: 'Show the text sent' }));
+    expect(row.querySelector('details')).toHaveAttribute('open');
+    await user.pointer({ keys: '[MouseRight]', target: row });
+    expect(screen.getByRole('menuitem', { name: 'Hide the text sent' })).toBeInTheDocument();
+  });
 });

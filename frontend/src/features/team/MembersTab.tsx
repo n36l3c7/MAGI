@@ -253,48 +253,58 @@ export function MembersTab() {
           <div className={styles.rail}>
             {selected ? (
               <>
-                <Card
-                  title={selected.display_name}
-                  aria-label={t('team.members.detail')}
-                  footer={
-                    <>
-                      {userItems(selected).map((item) => (
-                        <Button
-                          key={item.id}
-                          size="sm"
-                          disabled={item.disabled}
-                          variant={item.id === 'deactivate' || item.danger ? 'danger' : 'secondary'}
-                          onClick={item.onSelect}
-                        >
-                          {item.label}
-                        </Button>
-                      ))}
-                    </>
-                  }
+                <div
+                  role="group"
+                  aria-label={selected.display_name}
+                  // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+                  tabIndex={0}
+                  {...menu.bind(selected)}
                 >
-                  <KeyValue
-                    items={[
-                      { label: t('team.members.username'), value: selected.username },
-                      { label: t('team.members.columns.role'), value: roleName(selected) },
-                      {
-                        label: t('team.members.columns.state'),
-                        value: selected.is_active
-                          ? t('team.members.active')
-                          : t('team.members.inactive'),
-                      },
-                      {
-                        label: t('team.members.columns.mfa'),
-                        value: selected.mfa_enabled
-                          ? t('team.members.mfaOn')
-                          : t('team.members.mfaOff'),
-                      },
-                      {
-                        label: t('team.members.createdAt'),
-                        value: formatDateTime(selected.created_at),
-                      },
-                    ]}
-                  />
-                </Card>
+                  <Card
+                    title={selected.display_name}
+                    aria-label={t('team.members.detail')}
+                    footer={
+                      <>
+                        {userItems(selected).map((item) => (
+                          <Button
+                            key={item.id}
+                            size="sm"
+                            disabled={item.disabled}
+                            variant={
+                              item.id === 'deactivate' || item.danger ? 'danger' : 'secondary'
+                            }
+                            onClick={item.onSelect}
+                          >
+                            {item.label}
+                          </Button>
+                        ))}
+                      </>
+                    }
+                  >
+                    <KeyValue
+                      items={[
+                        { label: t('team.members.username'), value: selected.username },
+                        { label: t('team.members.columns.role'), value: roleName(selected) },
+                        {
+                          label: t('team.members.columns.state'),
+                          value: selected.is_active
+                            ? t('team.members.active')
+                            : t('team.members.inactive'),
+                        },
+                        {
+                          label: t('team.members.columns.mfa'),
+                          value: selected.mfa_enabled
+                            ? t('team.members.mfaOn')
+                            : t('team.members.mfaOff'),
+                        },
+                        {
+                          label: t('team.members.createdAt'),
+                          value: formatDateTime(selected.created_at),
+                        },
+                      ]}
+                    />
+                  </Card>
+                </div>
                 <UserKeysCard user={selected} />
                 {selectedPermissions ? (
                   <Card title={t('team.members.permissionsOf', { role: roleName(selected) })}>

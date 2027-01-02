@@ -5,6 +5,7 @@ import { canAccessRoute, visibleNavItems } from '../../app/navigation';
 import { paths } from '../../app/paths';
 import {
   Avatar,
+  ContextMenu,
   Icon,
   IconButton,
   Kbd,
@@ -12,7 +13,9 @@ import {
   Menu,
   ModulePlate,
   useCommandPalette,
+  useContextMenu,
   useShortcutsHelp,
+  type MenuItem,
 } from '../../components';
 import { ResizeHandle } from '../../components/ResizeHandle';
 import { useResizableWidth, type ResizableOptions } from '../../components/useResizableWidth';
@@ -52,6 +55,28 @@ export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
   const asideRef = useRef<HTMLElement>(null);
   const resizable = useResizableWidth(RESIZING);
   const resizes = !drawer && !collapsed;
+  const resizeMenu = useContextMenu<null>();
+  const resizeItems = (): MenuItem[] => [
+    {
+      id: 'default',
+      label: t('shell.resize.defaultWidth'),
+      disabled: !resizable.custom,
+      onSelect: resizable.reset,
+    },
+    {
+      id: 'widest',
+      label: t('shell.resize.widest'),
+      disabled: resizable.width >= resizable.max,
+      onSelect: () => resizable.resize(resizable.max),
+    },
+    {
+      id: 'narrowest',
+      label: t('shell.resize.narrowest'),
+      disabled: resizable.width <= resizable.min,
+      onSelect: () => resizable.resize(resizable.min),
+    },
+    { id: 'collapse', label: t('nav.collapse'), separated: true, onSelect: onToggle },
+  ];
   const drawerOpen = drawer?.open ?? false;
   const closeDrawer = drawer?.onClose;
   useEffect(() => {
@@ -160,12 +185,16 @@ export function Sidebar({ collapsed, onToggle, drawer }: SidebarProps) {
       <SystemPlates collapsed={collapsed} onNavigate={onNavigate} />
       <UserMenu collapsed={collapsed} />
       {resizes ? (
-        <ResizeHandle
-          edge="right"
-          label={t('shell.resize.sidebar')}
-          resizable={resizable}
-          targetRef={asideRef}
-        />
+        <>
+          <ResizeHandle
+            edge="right"
+            label={t('shell.resize.sidebar')}
+            resizable={resizable}
+            targetRef={asideRef}
+            menu={resizeMenu.bind(null)}
+          />
+          <ContextMenu menu={resizeMenu} label={t('shell.resize.sidebar')} items={resizeItems} />
+        </>
       ) : null}
     </aside>
   );
@@ -195,7 +224,43 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
   const actions = useAuthActions();
   const navigate = useNavigate();
   const showHelp = useShortcutsHelp();
+  const menu = useContextMenu<null>();
   if (!me) return null;
+  const items: MenuItem[] = [
+    {
+      id: 'account',
+      label: t('userMenu.account'),
+      onSelect: () => void navigate(paths.account),
+    },
+    {
+      id: 'my-usage',
+      label: t('userMenu.myUsage'),
+      onSelect: () => void navigate(paths.profileUsage),
+    },
+    ...(canAccessRoute(paths.profileKeys, me)
+      ? [
+          {
+            id: 'my-keys',
+            label: t('userMenu.myKeys'),
+            onSelect: () => void navigate(paths.profileKeys),
+          },
+        ]
+      : []),
+    {
+      id: 'shortcuts',
+      label: t('shell.shortcuts.title'),
+      shortcut: '?',
+      onSelect: showHelp,
+    },
+    {
+      id: 'logout',
+      label: t('userMenu.logout'),
+      separated: true,
+      onSelect: () => {
+        void actions.logout();
+      },
+    },
+  ];
   return (
     <div className={styles.user}>
       <NotificationBell collapsed={collapsed} />
@@ -218,42 +283,10 @@ function UserMenu({ collapsed }: { collapsed: boolean }) {
             )}
           </>
         }
-        items={[
-          {
-            id: 'account',
-            label: t('userMenu.account'),
-            onSelect: () => void navigate(paths.account),
-          },
-          {
-            id: 'my-usage',
-            label: t('userMenu.myUsage'),
-            onSelect: () => void navigate(paths.profileUsage),
-          },
-          ...(canAccessRoute(paths.profileKeys, me)
-            ? [
-                {
-                  id: 'my-keys',
-                  label: t('userMenu.myKeys'),
-                  onSelect: () => void navigate(paths.profileKeys),
-                },
-              ]
-            : []),
-          {
-            id: 'shortcuts',
-            label: t('shell.shortcuts.title'),
-            shortcut: '?',
-            onSelect: showHelp,
-          },
-          {
-            id: 'logout',
-            label: t('userMenu.logout'),
-            separated: true,
-            onSelect: () => {
-              void actions.logout();
-            },
-          },
-        ]}
+        items={items}
+        triggerProps={menu.bind(null)}
       />
+      <ContextMenu menu={menu} label={t('userMenu.label')} items={() => items} />
     </div>
   );
 }

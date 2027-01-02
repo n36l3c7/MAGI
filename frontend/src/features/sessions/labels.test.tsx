@@ -171,4 +171,24 @@ describe('labels and pins', () => {
     await user.click(dialog.getByRole('button', { name: 'Confirm deletion of “allarme”' }));
     await waitFor(() => expect(calls).toContain('DELETE /session-labels/l1'));
   });
+
+  it('offers rename and delete on a filter chip, and opens the dialog on that label', async () => {
+    const { user } = open();
+    const bar = within(await screen.findByRole('group', { name: 'Filter by label' }));
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: await bar.findByRole('button', { name: 'incidente' }),
+    });
+    const menu = await screen.findByRole('menu', { name: 'Label actions' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((i) => i.textContent),
+    ).toEqual(['Rename', 'Delete']);
+    await user.click(within(menu).getByRole('menuitem', { name: 'Rename' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Manage labels' }));
+    expect(dialog.getByRole('textbox', { name: 'New name of “incidente”' })).toHaveValue(
+      'incidente',
+    );
+  });
 });

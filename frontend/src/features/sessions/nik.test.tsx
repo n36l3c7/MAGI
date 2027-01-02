@@ -462,4 +462,19 @@ describe('the full size of a result', () => {
     expect(screen.getByRole('tab', { name: 'Nik' })).toBeInTheDocument();
     expect(opener).toHaveFocus();
   });
+
+  it('has a context menu on a long cell and copies the command from a column', async () => {
+    const { user, dialog } = await openFull();
+    const names = () => screen.getAllByRole('menuitem').map((i) => i.textContent);
+    const cell = within(dialog).getByRole('button', { name: /<b>alpha<\/b>/ });
+    await user.pointer({ keys: '[MouseRight]', target: cell });
+    expect(names()).toEqual(['Expand value']);
+    await user.click(screen.getByRole('menuitem', { name: 'Expand value' }));
+    expect(cell).toHaveAttribute('aria-expanded', 'true');
+    await user.pointer({
+      keys: '[MouseRight]',
+      target: within(dialog).getByRole('columnheader', { name: 'host' }),
+    });
+    expect(names()).toContain('Copy command');
+  });
 });

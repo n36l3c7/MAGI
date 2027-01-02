@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { mockAuthServer } from '../../test/authServer';
@@ -164,5 +164,29 @@ describe('sidebar mark', () => {
     const home = await screen.findByRole('link', { name: 'MAGI' });
     expect(home).toHaveTextContent('M');
     expect(home.querySelector('[aria-hidden="true"]')).toHaveTextContent('M');
+  });
+});
+
+describe('sidebar context menus', () => {
+  it('offers the widths and collapse on the resize handle', async () => {
+    mockAuthServer(makeMe());
+    renderApp('/sessions');
+    fireEvent.contextMenu(await screen.findByRole('separator', { name: 'Resize sidebar' }));
+    await screen.findByRole('menu', { name: 'Resize sidebar' });
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Default width',
+      'Widest',
+      'Narrowest',
+      'Collapse sidebar',
+    ]);
+  });
+
+  it('offers the actions of the user menu on the user button', async () => {
+    mockAuthServer(makeMe());
+    renderApp('/sessions');
+    fireEvent.contextMenu(await screen.findByRole('button', { name: 'User menu' }));
+    const menu = await screen.findByRole('menu', { name: 'User menu' });
+    expect(within(menu).getByRole('menuitem', { name: 'Account and security' })).toBeVisible();
+    expect(within(menu).getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
   });
 });
