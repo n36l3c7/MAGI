@@ -5,6 +5,35 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2027-01-02
+
+### Changed
+
+- The documentation and the install scripts now show Docker first and Podman as the
+  alternative.
+
+### Added
+
+- A right-click menu where an object had actions and no menu: the title of the open session, an
+  answer while it arrives, the full-screen image, the header of a document, of a collection and
+  of an entity, the handles that resize the side bars, the user button, tags, label filters,
+  people to share with, removed entities and the mail password. The menus open with Shift+F10
+  and the Menu key too.
+- Actions that were buttons only are now also in the menu of their object: expand a code block,
+  show the result of a step, wrap a Nik command, copy the command of a Nik result, retry an
+  attachment and set its TLP, pick a version to compare, open a collection, remove the Nik key.
+
+### Fixed
+
+- Right click did nothing, and hid the browser's own menu, on an object whose menu had no
+  action for the person (for example without the permission to manage it). The browser's menu
+  now shows there, so selected text can be copied.
+- After the host restarted, the database container stayed down while the API and the web
+  container came back, so the application showed "Loading" for ever. The database now has the
+  same restart rule as the other two.
+- When Compose recreated or restarted the API alone, the web container kept its old address
+  and answered 502 until it was restarted by hand. It now restarts with the API.
+
 ## [1.0.0] - 2026-12-31
 
 The first stable version. It is 1.0.0-rc.1 with nothing changed: the release candidate was
