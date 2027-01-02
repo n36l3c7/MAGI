@@ -27,6 +27,8 @@ services:
     image: docker.io/pgvector/pgvector:pg17
     # Without DETAIL, which quotes the values of a failing row in the server log.
     command: ["postgres", "-c", "log_error_verbosity=terse"]
+    # Like api and web: without it the database stays down after the host restarts.
+    restart: unless-stopped
     networks:
       - magi
     environment:
@@ -87,6 +89,9 @@ services:
     depends_on:
       api:
         condition: service_healthy
+        # nginx looks the API's address up once, at start: follow the API when Compose
+        # recreates or restarts it, or every request answers 502.
+        restart: true
     ports:
       - "${MAGI_WEB_BIND:-127.0.0.1}:${MAGI_WEB_PORT:-8080}:8080"
     restart: unless-stopped
