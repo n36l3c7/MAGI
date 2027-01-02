@@ -81,7 +81,7 @@ try {
         }
         Write-Host ''
         Write-Host 'Next, start MAGI:'
-        Write-Host '  podman compose up -d --build      (or: docker compose up -d --build)'
+        Write-Host '  docker compose up -d --build      (or: podman compose up -d --build)'
         Write-Host "Then open http://localhost:$port"
     }
 }
