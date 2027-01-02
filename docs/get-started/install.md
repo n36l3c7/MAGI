@@ -12,7 +12,7 @@ You need git and Docker or Podman (with Compose).
 ```sh
 git clone https://github.com/n36l3c7/MAGI.git magi && cd magi
 ./init.sh                              # Windows: .\init.ps1
-podman compose up -d --build           # or: docker compose up -d --build
+docker compose up -d --build           # or: podman compose up -d --build
 ```
 
 Then open <http://localhost:8080> on the same machine. The first visit asks you to create

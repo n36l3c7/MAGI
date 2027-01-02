@@ -83,6 +83,6 @@ port=$(sed -n 's/^MAGI_WEB_PORT=//p' .env | tail -n 1 | tr -d '\r"'"'")
 cat <<NEXT
 
 Next, start MAGI:
-  podman compose up -d --build      (or: docker compose up -d --build)
+  docker compose up -d --build      (or: podman compose up -d --build)
 Then open http://localhost:${port:-8080}
 NEXT

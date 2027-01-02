@@ -41,7 +41,7 @@ hands it to the model chosen for the session, in a chat or through an API.
 ```sh
 git clone https://github.com/n36l3c7/MAGI.git magi && cd magi
 ./init.sh                        # Windows: .\init.ps1
-podman compose up -d --build     # or: docker compose up -d --build
+docker compose up -d --build     # or: podman compose up -d --build
 ```
 
 Then open <http://localhost:8080> and [create the first administrator](get-started/first-administrator.md).

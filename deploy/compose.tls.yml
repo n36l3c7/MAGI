@@ -14,6 +14,6 @@ services:
     ports:
       - "${MAGI_WEB_BIND:-0.0.0.0}:${MAGI_HTTPS_PORT:-8443}:8443"
     volumes:
-      # Z: relabel for SELinux (Podman, Docker on Fedora/RHEL); ignored elsewhere.
+      # Z: relabel for SELinux (Docker on Fedora/RHEL, Podman); ignored elsewhere.
       - ./deploy/certs/magi.crt:/etc/nginx/certs/magi.crt:ro,Z
       - ./deploy/certs/magi.key:/etc/nginx/certs/magi.key:ro,Z
